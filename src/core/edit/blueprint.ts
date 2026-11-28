@@ -1,5 +1,6 @@
 import type { BlueprintEnvelope } from '../codec'
 import { getNode, type BookPath } from '../model'
+import { setItemKey } from './book'
 import { CommandRejected, defineCommand } from './command'
 
 /**
@@ -10,18 +11,14 @@ import { CommandRejected, defineCommand } from './command'
 export interface SetTextArgs {
   /** Book path of the item ([] = the root). */
   path: BookPath
-  /** New text; empty removes the key, as the game does for an empty label. */
+  /** New text; empty removes the key, as the game does for an empty label. A new key goes where the game writes it. */
   text: string
 }
 
 function setText(draft: BlueprintEnvelope, args: SetTextArgs, key: 'label' | 'description'): void {
   const node = getNode(draft, args.path)
   if (!node) throw new CommandRejected('That book slot no longer exists.')
-  if (args.text === '') {
-    if (key in node.payload) delete node.payload[key]
-  } else if (node.payload[key] !== args.text) {
-    node.payload[key] = args.text
-  }
+  if (node.payload[key] !== (args.text || undefined)) setItemKey(node, key, args.text || undefined)
 }
 
 export const setLabel = defineCommand<SetTextArgs>({

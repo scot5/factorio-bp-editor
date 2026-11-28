@@ -164,3 +164,28 @@ export {
   type PasteArgs
 } from './clipboard'
 export { needsRenumber, prepareExport, type ExportOptions } from './export'
+export {
+  addItem,
+  freeIndex,
+  ICON_SLOTS,
+  iconsOf,
+  ITEM_NAMES,
+  ITEM_ORDER,
+  moveItem,
+  newItem,
+  parentPath,
+  pathAfterMove,
+  removeItem,
+  setActiveIndex,
+  setIcons,
+  setItemKey,
+  setSnapping,
+  snappingOf,
+  type AddItemArgs,
+  type MoveItemArgs,
+  type RemoveItemArgs,
+  type SetActiveIndexArgs,
+  type SetIconsArgs,
+  type SetSnappingArgs,
+  type Snapping
+} from './book'

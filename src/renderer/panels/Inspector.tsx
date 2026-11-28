@@ -15,6 +15,7 @@ import { kindLabel } from '../components/kinds'
 import { useAssets } from '../store/assets'
 import { useDocuments, type CommandResult, type OpenDocument } from '../store/documents'
 import { EntityForms } from './EntityForms'
+import { IconsEditor, SnappingEditor } from './ItemForms'
 import { RawJsonEditor } from './RawJsonEditor'
 
 const DIRECTION_NAMES = [
@@ -65,7 +66,7 @@ export function Inspector({
   if (selected.length > 1)
     return <SelectionSummary entities={selected} path={path} onResult={onResult} />
   if (!node) return <p className="p-3 text-ink-muted">Nothing selected.</p>
-  return <NodeDetails doc={doc} node={node} layout={layout} />
+  return <NodeDetails doc={doc} node={node} layout={layout} onResult={onResult} />
 }
 
 interface EditProps {
@@ -162,12 +163,14 @@ function SelectionSummary({
 function NodeDetails({
   doc,
   node,
-  layout
-}: {
+  layout,
+  onResult
+}: Readonly<{
   doc: OpenDocument
   node: EnvelopeNode
   layout: BlueprintLayout | null
-}): React.JSX.Element {
+  onResult(result: CommandResult): void
+}>): React.JSX.Element {
   const p = node.payload
   const label = typeof p['label'] === 'string' ? p['label'] : ''
   const description = typeof p['description'] === 'string' ? p['description'] : ''
@@ -227,6 +230,14 @@ function NodeDetails({
           testId="node-description"
         />
       </div>
+      <div className="panel-title mt-2">Icons</div>
+      <IconsEditor key={`icons:${path.join('/')}`} node={node} onResult={onResult} />
+      {node.kind === 'blueprint' && (
+        <>
+          <div className="panel-title mt-2">Grid</div>
+          <SnappingEditor key={`snap:${path.join('/')}`} node={node} onResult={onResult} />
+        </>
+      )}
 
       {doc.migration && (
         <>

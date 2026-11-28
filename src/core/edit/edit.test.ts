@@ -291,11 +291,11 @@ describe('setLabel and setDescription', () => {
     expect(bp['unknown_future_field']).toEqual({ kept: true })
   })
 
-  it('removes the key for empty text and adds it at the end when missing', () => {
+  it('removes the key for empty text and adds it where the game writes it when missing', () => {
     const removed = ok(execute(book(), emptyHistory(), setLabel, { path: [0], text: '' }))
     expect('label' in payload(removed.envelope, [0])).toBe(false)
     const added = ok(execute(book(), emptyHistory(), setDescription, { path: [1], text: 'Hi' }))
-    expect(Object.keys(payload(added.envelope, [1])).at(-1)).toBe('description')
+    expect(Object.keys(payload(added.envelope, [1]))[0]).toBe('description')
   })
 
   it('puts a removed key back in its place on undo, and keeps redo order too', () => {
@@ -312,7 +312,7 @@ describe('setLabel and setDescription', () => {
     const added = ok(execute(book(), emptyHistory(), setDescription, { path: [0], text: 'D' }))
     const back = undo(added.envelope, added.history)!
     const again = redo(back.envelope, back.history)!
-    expect(Object.keys(payload(again.envelope, [0]))).toEqual([...keys, 'description'])
+    expect(Object.keys(payload(again.envelope, [0]))).toEqual(['description', ...keys])
   })
 
   it('keeps key order when a merged step removes and re-adds a key', () => {
