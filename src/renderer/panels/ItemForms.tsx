@@ -1,5 +1,14 @@
-import { iconsOf, setIcons, setSnapping, snappingOf, type Snapping } from '@core/edit'
+import {
+  ICON_SLOTS,
+  iconsOf,
+  setIcons,
+  setSnapping,
+  snappingOf,
+  type SignalValue,
+  type Snapping
+} from '@core/edit'
 import type { EnvelopeNode } from '@core/model'
+import type { PrototypeDb } from '@core/prototypes'
 import { NumberField } from '../components/NumberField'
 import { useAssets } from '../store/assets'
 import { useDocuments, type CommandResult } from '../store/documents'
@@ -9,6 +18,9 @@ import { Check, RemoveButton, SignalField } from './FormParts'
  * Inspector forms of the shown item (docs/spec/05-editing.md § Blueprint and
  * book commands): its icons, and a blueprint's grid snapping.
  */
+
+/** Icon slot numbers, 1-based as in the game. */
+const SLOTS = Array.from({ length: ICON_SLOTS }, (_, i) => i + 1)
 
 interface Props {
   node: EnvelopeNode
@@ -26,29 +38,43 @@ export function IconsEditor({ node, onResult }: Readonly<Props>): React.JSX.Elem
   }
   return (
     <div className="space-y-1 px-3 text-[12px]" data-testid="item-icons">
-      {icons.map((signal, slot) => (
-        <div key={slot} className="flex items-center gap-1.5">
-          <span className="w-3 shrink-0 text-right font-mono text-[10px] text-ink-muted">
-            {slot + 1}
-          </span>
-          <div className="min-w-0 flex-1">
-            <SignalField
-              db={db}
-              value={signal}
-              onPick={(picked) => set(slot, picked && { ...picked })}
-              placeholder="No icon"
-              testId={`item-icon-${slot + 1}`}
-            />
-          </div>
-          {signal && (
-            <RemoveButton
-              label={`Remove icon ${slot + 1}`}
-              onClick={() => set(slot, undefined)}
-              testId={`item-icon-${slot + 1}-remove`}
-            />
-          )}
-        </div>
+      {SLOTS.map((n) => (
+        <IconRow key={n} n={n} db={db} signal={icons[n - 1]} onSet={(s) => set(n - 1, s)} />
       ))}
+    </div>
+  )
+}
+
+function IconRow({
+  n,
+  db,
+  signal,
+  onSet
+}: Readonly<{
+  n: number
+  db: PrototypeDb | null
+  signal: SignalValue | undefined
+  onSet(signal: SignalValue | undefined): void
+}>): React.JSX.Element {
+  return (
+    <div className="flex items-center gap-1.5">
+      <span className="w-3 shrink-0 text-right font-mono text-[10px] text-ink-muted">{n}</span>
+      <div className="min-w-0 flex-1">
+        <SignalField
+          db={db}
+          value={signal}
+          onPick={onSet}
+          placeholder="No icon"
+          testId={`item-icon-${n}`}
+        />
+      </div>
+      {signal && (
+        <RemoveButton
+          label={`Remove icon ${n}`}
+          onClick={() => onSet(undefined)}
+          testId={`item-icon-${n}-remove`}
+        />
+      )}
     </div>
   )
 }

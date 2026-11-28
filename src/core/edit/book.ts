@@ -283,14 +283,10 @@ export const addItem = defineCommand<AddItemArgs>({
     const list = slotList(book)
     if (findSlot(list, args.index) >= 0)
       throw new CommandRejected(`Book slot ${args.index} is not empty.`)
-    insertSlot(list, { [args.kind]: structuredCopy(args.item), index: args.index }, args.index)
+    // Envelopes are immutable, so a duplicate may share its JSON with the original.
+    insertSlot(list, { [args.kind]: args.item, index: args.index }, args.index)
   }
 })
-
-/** A deep copy of JSON (core has no `structuredClone`). */
-function structuredCopy<T extends JsonValue>(value: T): T {
-  return JSON.parse(JSON.stringify(value)) as T
-}
 
 export interface RemoveItemArgs {
   /** The item to remove (not the root). */
@@ -328,6 +324,29 @@ function samePath(a: BookPath, b: BookPath): boolean {
 }
 
 /**
+ * Gives the slot at array position `at` of `book` the slot index `index`,
+ * swapping with the slot there; `active_index` follows the items.
+ */
+function reorder(book: JsonObject, at: number, index: number): void {
+  const list = slotList(book)
+  const slot = list[at] as JsonObject
+  const fromIndex = slot['index'] as number
+  if (index === fromIndex) return
+  const other = findSlot(list, index)
+  list.splice(at, 1)
+  if (other >= 0) {
+    const swapped = list.splice(other > at ? other - 1 : other, 1)[0] as JsonObject
+    swapped['index'] = fromIndex
+    insertSlot(list, swapped, fromIndex)
+  }
+  slot['index'] = index
+  insertSlot(list, slot, index)
+  const active = book['active_index']
+  if (active === fromIndex) book['active_index'] = index
+  else if (active === index && other >= 0) book['active_index'] = fromIndex
+}
+
+/**
  * Moves a book slot. Within its book it takes the target index, swapping with
  * the item there; into another book it needs an empty slot. A book's
  * `active_index` follows the items it pointed at.
@@ -348,21 +367,8 @@ export const moveItem = defineCommand<MoveItemArgs>({
     if (at < 0) throw new CommandRejected('That book slot no longer exists.')
     if (isWithin(args.to, args.from)) throw new CommandRejected('A book cannot go inside itself.')
     const slot = list[at] as JsonObject
-
     if (samePath(parent, args.to)) {
-      if (args.index === fromIndex) return
-      const other = findSlot(list, args.index)
-      list.splice(at, 1)
-      if (other >= 0) {
-        const swapped = list.splice(other > at ? other - 1 : other, 1)[0] as JsonObject
-        swapped['index'] = fromIndex
-        insertSlot(list, swapped, fromIndex)
-      }
-      slot['index'] = args.index
-      insertSlot(list, slot, args.index)
-      const active = source['active_index']
-      if (active === fromIndex) source['active_index'] = args.index
-      else if (active === args.index && other >= 0) source['active_index'] = fromIndex
+      reorder(source, at, args.index)
       return
     }
 
