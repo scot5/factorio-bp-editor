@@ -52,7 +52,7 @@ export function copySelection(
 ): Blueprint {
   const entities = blueprint.entities ?? []
   const picked = [...new Set(indexes)].sort((a, b) => a - b).map((i) => entities[i])
-  if (picked.some((e) => e === undefined)) throw new Error('A selected entity does not exist.')
+  if (picked.includes(undefined)) throw new Error('A selected entity does not exist.')
   const list = picked as BlueprintEntity[]
   const box = unionBoxes(list.map((e) => entityFootprint(e, lookup(e.name)).box))
   const step = selectionOnRailGrid(list, lookup) ? 2 : 1

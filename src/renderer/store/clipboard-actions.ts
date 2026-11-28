@@ -163,17 +163,18 @@ export function pasteGhostFactory(context: PasteContext): (world: Position) => P
   return (world) => {
     const { blueprint, layout, lookup, info, parts } = context
     const offset = pasteOffset(blueprint, info, world, lookup)
-    if (last && last.offset.x === offset.x && last.offset.y === offset.y) return last
+    if (last?.offset.x === offset.x && last.offset.y === offset.y) return last
     let index = indexes.get(layout)
     if (!index) {
       index = entityIndex(layout.entities)
       indexes.set(layout, index)
     }
     const blocked = new Set(pasteCollisions(info, offset, index, lookup))
+    const overlaps = blocked.size ? ` blocked ${blocked.size}` : ''
     last = {
       parts: parts.map((p, i) => (blocked.has(i) ? { ...p, blocked: true } : p)),
       offset,
-      state: `${parts.length}@${offset.x},${offset.y}${blocked.size ? ` blocked ${blocked.size}` : ''}`
+      state: `${parts.length}@${offset.x},${offset.y}${overlaps}`
     }
     return last
   }

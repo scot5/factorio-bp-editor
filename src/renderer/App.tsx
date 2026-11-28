@@ -595,7 +595,8 @@ export function App(): React.JSX.Element {
  * Tool keys (05 § Tools): B searches the palette, Q picks the hovered entity
  * (or drops the tool), V and Escape drop it, and R / Shift+R turn the ghost
  * while it is held. W takes a wire, or changes its colour; Escape first lets
- * go of the wire's first end, then drops it. Returns whether the key was handled.
+ * go of the wire's first end, then drops it. With the clipboard in hand, R
+ * turns and F / G mirror it. Returns whether the key was handled.
  */
 function toolKey(
   event: KeyboardEvent,
@@ -620,25 +621,34 @@ function toolKey(
       tool.cycleWire()
       return true
     case 'escape':
-      if (tool.wire?.from) tool.setWireFrom(null)
-      else if (tool.wire) tool.setWire(null)
-      else if (tool.place) tool.setPlace(null)
-      else if (tool.paste) tool.setPaste(null)
-      else return false
-      return true
-    case 'r':
-      if (tool.paste) turnPaste(event.shiftKey ? 'ccw' : 'cw')
-      else if (tool.place) tool.rotate(event.shiftKey ? 'ccw' : 'cw')
-      else return false
-      return true
-    case 'f':
-    case 'g':
-      if (!tool.paste) return false
-      flipPaste(event.key.toLowerCase() === 'f' ? 'horizontal' : 'vertical')
-      return true
+      return dropTool()
     default:
-      return false
+      return turnKey(event)
   }
+}
+
+/** Escape: lets go of the wire's first end, else drops the tool in hand. */
+function dropTool(): boolean {
+  const tool = useTool.getState()
+  if (tool.wire?.from) tool.setWireFrom(null)
+  else if (tool.wire) tool.setWire(null)
+  else if (tool.place) tool.setPlace(null)
+  else if (tool.paste) tool.setPaste(null)
+  else return false
+  return true
+}
+
+/** R / Shift+R turn the ghost or the clipboard in hand; F / G mirror the clipboard. */
+function turnKey(event: KeyboardEvent): boolean {
+  const tool = useTool.getState()
+  const key = event.key.toLowerCase()
+  const turn = event.shiftKey ? 'ccw' : 'cw'
+  if (key === 'r' && tool.paste) turnPaste(turn)
+  else if (key === 'r' && tool.place) tool.rotate(turn)
+  else if ((key === 'f' || key === 'g') && tool.paste)
+    flipPaste(key === 'f' ? 'horizontal' : 'vertical')
+  else return false
+  return true
 }
 
 /** A toolbar group: kept on one row, with a divider before it. */

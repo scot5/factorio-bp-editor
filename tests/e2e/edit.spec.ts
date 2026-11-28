@@ -842,7 +842,7 @@ test('copies, pastes, cuts and extracts the selection, and undoes it all', async
   await app.evaluate(({ clipboard }, s) => clipboard.writeText(s), text)
   await page.keyboard.press('Control+v')
   await expect(status).toContainText('Pasting 4 entities')
-  expect(await documents.count()).toBe(before)
+  await expect(documents).toHaveCount(before)
   await page.keyboard.press('v')
   await expect(status).toBeHidden()
 
