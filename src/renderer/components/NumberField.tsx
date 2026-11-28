@@ -6,12 +6,17 @@ interface Props {
   onCommit(value: number | undefined): void
   min?: number
   max?: number
+  /** Allow fractions (multipliers, percentages, temperatures); default whole numbers. */
+  fraction?: boolean
+  /** Width class; default `w-20`. */
+  width?: string
   placeholder?: string
   testId: string
 }
 
 /**
- * A whole-number field that commits on Enter or leaving it; Escape reverts.
+ * A number field (whole numbers unless `fraction`) that commits on Enter or
+ * leaving it; Escape reverts.
  * Values are clamped to `min` / `max`; an empty field means "not set".
  */
 export function NumberField({
@@ -19,6 +24,8 @@ export function NumberField({
   onCommit,
   min,
   max,
+  fraction = false,
+  width = 'w-20',
   placeholder,
   testId
 }: Readonly<Props>): React.JSX.Element {
@@ -31,7 +38,7 @@ export function NumberField({
     const text = draft.trim()
     let next: number | undefined
     if (text !== '') {
-      const n = Math.round(Number(text))
+      const n = fraction ? Number(text) : Math.round(Number(text))
       if (!Number.isFinite(n)) return
       next = Math.min(max ?? Infinity, Math.max(min ?? -Infinity, n))
     }
@@ -41,8 +48,9 @@ export function NumberField({
   return (
     <input
       type="number"
-      inputMode="numeric"
-      className="w-20 rounded border border-edge bg-panel-2 px-1.5 py-0.5"
+      inputMode={fraction ? 'decimal' : 'numeric'}
+      step={fraction ? 'any' : undefined}
+      className={`${width} rounded border border-edge bg-panel-2 px-1.5 py-0.5`}
       value={shown}
       min={min}
       max={max}

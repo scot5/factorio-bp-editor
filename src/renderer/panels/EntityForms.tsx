@@ -22,7 +22,10 @@ import { Picker } from '../components/Picker'
 import { useAssets } from '../store/assets'
 import { useDocuments, type CommandResult } from '../store/documents'
 import { CircuitSection } from './CircuitForms'
+import { DisplayPanelRows } from './DisplayPanelForm'
 import { NameField, QualitySelect, type FormContext } from './FormParts'
+import { InfinityPipeRows, InfinityRows, WagonRows } from './InventoryForms'
+import { RequestSection } from './RequestSection'
 
 /**
  * Inspector forms per prototype type (docs/spec/05-editing.md § Inspector
@@ -38,7 +41,13 @@ interface Props {
 }
 
 const SPLITTER_TYPES: ReadonlySet<string> = new Set(['splitter', 'lane-splitter'])
-const CHEST_TYPES: ReadonlySet<string> = new Set(['container', 'logistic-container'])
+const CHEST_TYPES: ReadonlySet<string> = new Set([
+  'container',
+  'logistic-container',
+  'infinity-container'
+])
+const WAGON_TYPES: ReadonlySet<string> = new Set(['cargo-wagon', 'infinity-cargo-wagon'])
+const INFINITY_TYPES: ReadonlySet<string> = new Set(['infinity-container', 'infinity-cargo-wagon'])
 
 export function EntityForms({ entities, path, onResult }: Readonly<Props>): React.JSX.Element {
   const db = useAssets((s) => s.db)
@@ -72,7 +81,12 @@ export function EntityForms({ entities, path, onResult }: Readonly<Props>): Reac
         {SPLITTER_TYPES.has(type) && <SplitterRows ctx={ctx} />}
         {CHEST_TYPES.has(type) && <ChestRows ctx={ctx} />}
         {type === 'train-stop' && <TrainStopRows ctx={ctx} />}
+        {type === 'display-panel' && <DisplayPanelRows ctx={ctx} />}
+        {WAGON_TYPES.has(type) && <WagonRows ctx={ctx} />}
+        {INFINITY_TYPES.has(type) && <InfinityRows ctx={ctx} />}
+        {type === 'infinity-pipe' && <InfinityPipeRows ctx={ctx} />}
       </dl>
+      <RequestSection ctx={ctx} />
       <CircuitSection ctx={ctx} />
     </>
   )

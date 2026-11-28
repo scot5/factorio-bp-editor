@@ -1,70 +1,57 @@
 import { isJsonObject, type JsonObject, type JsonValue } from '@core/codec'
 import {
   circuitForm,
-  COMPARATORS,
-  comparatorOf,
   deciderParameters,
   newDeciderCondition,
   newSection,
   OPERATIONS,
   sectionsOf,
-  signalChoices,
   signalId,
-  signalKey,
-  signalOfKey,
   signalValue,
   withArithmetic,
   withCondition,
   withItem,
   withOperand,
   withOutput,
-  withSectionActive,
-  withSectionFilter,
   withSections,
-  type Choice,
   type ConditionSpec,
-  type SignalValue,
   type ToggleSpec
 } from '@core/edit'
-import type { PrototypeDb } from '@core/prototypes'
 import { NumberField } from '../components/NumberField'
-import { NameField, QualitySelect, type FormContext } from './FormParts'
+import { ConditionEditor } from './ConditionEditor'
+import { DisplayPanelMessages } from './DisplayPanelForm'
+import { AddButton, Check, RemoveButton, SignalField, type FormContext } from './FormParts'
+import { SectionEditor } from './SectionEditor'
+import { SelectorRows } from './SelectorForm'
+import { GROUP, SELECT } from './form-styles'
 
 /**
  * The inspector's circuit network section (docs/spec/05-editing.md § Inspector
  * editing): conditions and switches from the per-type table in core, and
- * forms of their own for decider, arithmetic and constant combinators.
+ * forms of their own for combinators and display panel messages.
  */
 
 type Settings = Readonly<Record<string, JsonValue | undefined>>
 
-const SELECT = 'rounded border border-edge bg-panel-2 px-1 py-0.5'
-const SMALL_BUTTON =
-  'rounded border border-edge px-1.5 text-ink-muted hover:border-accent/60 hover:text-ink'
-
-const choiceCache = new WeakMap<PrototypeDb, Choice[]>()
-
-function signalChoicesOf(db: PrototypeDb | null): Choice[] {
-  if (!db) return []
-  let choices = choiceCache.get(db)
-  if (!choices) {
-    choices = signalChoices(db)
-    choiceCache.set(db, choices)
-  }
-  return choices
+/** Forms with their own component, by prototype type. */
+const OWN_FORMS: Readonly<
+  Record<string, (props: { ctx: FormContext; cb: Settings }) => React.JSX.Element>
+> = {
+  'decider-combinator': DeciderRows,
+  'arithmetic-combinator': ArithmeticRows,
+  'constant-combinator': ConstantRows,
+  'selector-combinator': SelectorRows,
+  'display-panel': DisplayPanelMessages
 }
-
-const ICON_KIND: Readonly<Record<string, string>> = { virtual: 'virtual-signal' }
 
 export function CircuitSection({ ctx }: Readonly<{ ctx: FormContext }>): React.JSX.Element | null {
   const type = ctx.type ?? ''
   const raw = ctx.entity['control_behavior']
   const cb: Settings = isJsonObject(raw) ? raw : {}
   const spec = circuitForm(type)
+  const Own = Object.hasOwn(OWN_FORMS, type) ? OWN_FORMS[type] : undefined
   let body: React.JSX.Element | null = null
-  if (type === 'decider-combinator') body = <DeciderRows ctx={ctx} cb={cb} />
-  else if (type === 'arithmetic-combinator') body = <ArithmeticRows ctx={ctx} cb={cb} />
-  else if (type === 'constant-combinator') body = <ConstantRows ctx={ctx} cb={cb} />
+  if (Own) body = <Own ctx={ctx} cb={cb} />
   else if (spec)
     body = <SpecRows ctx={ctx} cb={cb} conditions={spec.conditions} toggles={spec.toggles} />
   if (!body) return null
@@ -78,120 +65,7 @@ export function CircuitSection({ ctx }: Readonly<{ ctx: FormContext }>): React.J
   )
 }
 
-/** A signal picker; read-only without game data. */
-function SignalField({
-  ctx,
-  value,
-  onPick,
-  placeholder,
-  testId
-}: Readonly<{
-  ctx: FormContext
-  value: SignalValue | undefined
-  onPick(signal: SignalValue | undefined): void
-  placeholder?: string
-  testId: string
-}>): React.JSX.Element {
-  const type = value?.type ?? 'item'
-  return (
-    <NameField
-      db={ctx.db}
-      value={value ? signalKey(value.type, value.name) : undefined}
-      kind={ICON_KIND[type] ?? type}
-      quality={value?.quality}
-      choices={signalChoicesOf(ctx.db)}
-      onPick={(key) => onPick(key === undefined ? undefined : signalOfKey(key))}
-      placeholder={placeholder}
-      testId={testId}
-    />
-  )
-}
-
-function Check({
-  checked,
-  label,
-  onChange,
-  testId
-}: Readonly<{
-  checked: boolean
-  label: string
-  onChange(checked: boolean): void
-  testId: string
-}>): React.JSX.Element {
-  return (
-    <label className="flex items-center gap-1.5">
-      <input
-        type="checkbox"
-        checked={checked}
-        onChange={(event) => onChange(event.target.checked)}
-        data-testid={testId}
-      />
-      <span>{label}</span>
-    </label>
-  )
-}
-
 const testKey = (key: string): string => key.replaceAll('_', '-')
-
-/** One circuit condition: signal, comparator, then a second signal or a constant. */
-function ConditionEditor({
-  ctx,
-  value,
-  onChange,
-  testId
-}: Readonly<{
-  ctx: FormContext
-  value: JsonValue | undefined
-  onChange(condition: JsonObject): void
-  testId: string
-}>): React.JSX.Element {
-  const c = isJsonObject(value) ? value : {}
-  const second = signalValue(c['second_signal'])
-  const constant = typeof c['constant'] === 'number' ? c['constant'] : undefined
-  return (
-    <div className="min-w-0 space-y-1" data-testid={testId}>
-      <SignalField
-        ctx={ctx}
-        value={signalValue(c['first_signal'])}
-        onPick={(s) => onChange(withCondition(value, { first: s ?? null }))}
-        placeholder="Signal"
-        testId={`${testId}-first`}
-      />
-      <div className="flex min-w-0 items-center gap-1">
-        <select
-          className={SELECT}
-          value={comparatorOf(value)}
-          onChange={(event) => onChange(withCondition(value, { comparator: event.target.value }))}
-          aria-label="Comparator"
-          data-testid={`${testId}-comparator`}
-        >
-          {COMPARATORS.map((cmp) => (
-            <option key={cmp} value={cmp}>
-              {cmp}
-            </option>
-          ))}
-        </select>
-        {(ctx.db || second) && (
-          <SignalField
-            ctx={ctx}
-            value={second}
-            onPick={(s) => onChange(withCondition(value, { second: s ?? null }))}
-            placeholder="Constant"
-            testId={`${testId}-second`}
-          />
-        )}
-        {!second && (
-          <NumberField
-            value={constant}
-            placeholder="0"
-            onCommit={(n) => onChange(withCondition(value, { constant: n }))}
-            testId={`${testId}-constant`}
-          />
-        )}
-      </div>
-    </div>
-  )
-}
 
 /** Switches and conditions from the per-type table (`circuitForm`). */
 function SpecRows({
@@ -259,7 +133,7 @@ function ConditionField({
       <dt className="col-span-2 pl-5">{field.label}</dt>
       <dd className="col-span-2 pl-5">
         <ConditionEditor
-          ctx={ctx}
+          db={ctx.db}
           value={cb[field.key]}
           onChange={(condition) => ctx.setCb({ [field.key]: condition }, 'Set condition')}
           testId={`form-cond-${testKey(field.key)}`}
@@ -322,44 +196,13 @@ function SignalRow({
       <dt className="pl-5">{label}</dt>
       <dd className="flex">
         <SignalField
-          ctx={ctx}
+          db={ctx.db}
           value={signalValue(cb[keyName])}
           onPick={(s) => ctx.setCb({ [keyName]: s ? signalId(s) : undefined }, 'Set signal')}
           testId={`form-cb-${testKey(keyName)}`}
         />
       </dd>
     </>
-  )
-}
-
-function RemoveButton({
-  label,
-  onClick,
-  testId
-}: Readonly<{ label: string; onClick(): void; testId: string }>): React.JSX.Element {
-  return (
-    <button
-      type="button"
-      className={SMALL_BUTTON}
-      onClick={onClick}
-      aria-label={label}
-      title={label}
-      data-testid={testId}
-    >
-      ×
-    </button>
-  )
-}
-
-function AddButton({
-  label,
-  onClick,
-  testId
-}: Readonly<{ label: string; onClick(): void; testId: string }>): React.JSX.Element {
-  return (
-    <button type="button" className={SMALL_BUTTON} onClick={onClick} data-testid={testId}>
-      + {label}
-    </button>
   )
 }
 
@@ -376,7 +219,7 @@ function DeciderRows({ ctx, cb }: Readonly<{ ctx: FormContext; cb: Settings }>):
         {p.conditions.map((c, i) => (
           <div
             key={i} // NOSONAR: decider conditions have no id in the blueprint; the position is their identity
-            className="space-y-1 rounded border border-edge/60 p-1"
+            className={GROUP}
           >
             <div className="flex items-center gap-1">
               {i > 0 ? (
@@ -412,7 +255,7 @@ function DeciderRows({ ctx, cb }: Readonly<{ ctx: FormContext; cb: Settings }>):
               />
             </div>
             <ConditionEditor
-              ctx={ctx}
+              db={ctx.db}
               value={c}
               onChange={(next) => setConditions(withItem(p.conditions, i, next), 'Set condition')}
               testId={`form-decider-cond-${i}`}
@@ -475,7 +318,7 @@ function OutputList({
               className="flex min-w-0 items-center gap-1"
             >
               <SignalField
-                ctx={ctx}
+                db={ctx.db}
                 value={signalValue(o['signal'])}
                 onPick={(s) => set(i, s ? withOutput(o, { signal: s }) : null)}
                 testId={`${testId}-${i}`}
@@ -510,7 +353,7 @@ function OutputList({
         })}
         {ctx.db && (
           <SignalField
-            ctx={ctx}
+            db={ctx.db}
             value={undefined}
             onPick={(s) => s && onChange([...list, withOutput({}, { signal: s })], 'Add output')}
             placeholder="Add output"
@@ -539,7 +382,7 @@ function Operand({
     <div className="flex min-w-0 items-center gap-1">
       {(ctx.db || signal) && (
         <SignalField
-          ctx={ctx}
+          db={ctx.db}
           value={signal}
           onPick={(s) => save(withOperand(params, side, { signal: s ?? null }))}
           placeholder="Constant"
@@ -599,7 +442,7 @@ function ArithmeticRows({
       <dt>Output</dt>
       <dd className="flex">
         <SignalField
-          ctx={ctx}
+          db={ctx.db}
           value={signalValue(params['output_signal'])}
           onPick={(s) => save(withArithmetic(params, 'output_signal', s ? signalId(s) : undefined))}
           testId="form-arith-output"
@@ -630,7 +473,7 @@ function ConstantRows({
         {sections.map((section, si) => (
           <SectionEditor
             key={typeof section['index'] === 'number' ? section['index'] : `at-${si}`}
-            ctx={ctx}
+            db={ctx.db}
             section={section}
             onChange={(next, label) => save(withItem(sections, si, next), label)}
             testId={`form-cc-section-${si}`}
@@ -643,88 +486,5 @@ function ConstantRows({
         />
       </dd>
     </>
-  )
-}
-
-function SectionEditor({
-  ctx,
-  section,
-  onChange,
-  testId
-}: Readonly<{
-  ctx: FormContext
-  section: JsonObject
-  onChange(section: JsonObject | null, label: string): void
-  testId: string
-}>): React.JSX.Element {
-  const filters = Array.isArray(section['filters']) ? section['filters'].filter(isJsonObject) : []
-  const group = typeof section['group'] === 'string' ? section['group'] : undefined
-  const setFilter = (i: number, f: Parameters<typeof withSectionFilter>[2], label: string): void =>
-    onChange(withSectionFilter(section, i, f), label)
-  return (
-    <div className="space-y-1 rounded border border-edge/60 p-1" data-testid={testId}>
-      <div className="flex min-w-0 items-center gap-1">
-        <Check
-          checked={section['active'] !== false}
-          label={group ?? 'Section'}
-          onChange={(on) => onChange(withSectionActive(section, on), 'Switch section')}
-          testId={`${testId}-active`}
-        />
-        <span className="ml-auto" />
-        <RemoveButton
-          label="Remove section"
-          onClick={() => onChange(null, 'Remove section')}
-          testId={`${testId}-remove`}
-        />
-      </div>
-      {filters.map((f, fi) => {
-        const signal = signalValue(f)
-        return (
-          <div
-            key={typeof f['index'] === 'number' ? f['index'] : `at-${fi}`}
-            className="flex min-w-0 items-center gap-1"
-          >
-            <SignalField
-              ctx={ctx}
-              value={signal}
-              onPick={(s) =>
-                setFilter(fi, s ? { signal: s } : null, s ? 'Set signal' : 'Remove signal')
-              }
-              testId={`${testId}-filter-${fi}`}
-            />
-            {signal && ctx.db && (
-              <QualitySelect
-                db={ctx.db}
-                value={signal.quality}
-                onChange={(quality) =>
-                  setFilter(fi, { signal: { ...signal, quality } }, 'Set quality')
-                }
-                testId={`${testId}-filter-${fi}-quality`}
-              />
-            )}
-            <NumberField
-              value={typeof f['count'] === 'number' ? f['count'] : undefined}
-              placeholder="0"
-              onCommit={(n) => setFilter(fi, { count: n ?? 0 }, 'Set signal count')}
-              testId={`${testId}-filter-${fi}-count`}
-            />
-            <RemoveButton
-              label="Remove signal"
-              onClick={() => setFilter(fi, null, 'Remove signal')}
-              testId={`${testId}-filter-${fi}-remove`}
-            />
-          </div>
-        )
-      })}
-      {ctx.db && (
-        <SignalField
-          ctx={ctx}
-          value={undefined}
-          onPick={(s) => s && setFilter(filters.length, { signal: s }, 'Add signal')}
-          placeholder="Add signal"
-          testId={`${testId}-add`}
-        />
-      )}
-    </div>
   )
 }

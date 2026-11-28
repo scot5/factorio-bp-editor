@@ -131,7 +131,8 @@ describe('buildPrototypeDb', () => {
           nauvis: {
             name: 'nauvis',
             surface_properties: { 'day-night-cycle': 25200 },
-            solar_power_in_space: 300
+            solar_power_in_space: 300,
+            order: 'a[nauvis]'
           },
           aquilo: {
             name: 'aquilo',
@@ -147,7 +148,8 @@ describe('buildPrototypeDb', () => {
       nauvis: {
         solarPower: 100,
         solarPowerInSpace: 300,
-        properties: { 'day-night-cycle': 25200 }
+        properties: { 'day-night-cycle': 25200 },
+        order: 'a[nauvis]'
       },
       aquilo: { solarPower: 1, solarPowerInSpace: 60, properties: { 'solar-power': 1 } },
       edge: { solarPower: 100 }

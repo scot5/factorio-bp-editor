@@ -302,23 +302,60 @@ export function withSectionActive(section: JsonObject, active: boolean): JsonObj
   return withKey(section, 'active', active ? undefined : false, SECTION_ORDER)
 }
 
+/**
+ * A section with its `group` (logistic group name; empty removes it) or
+ * `multiplier` (1 removes it) set.
+ */
+export function withSectionKey(
+  section: JsonObject,
+  key: 'group' | 'multiplier',
+  value: string | number | undefined
+): JsonObject {
+  const none = value === '' || (key === 'multiplier' && value === 1)
+  return withKey(section, key, none ? undefined : value, SECTION_ORDER)
+}
+
 export interface SectionFilterPatch {
   signal?: SignalValue
   count?: number
+  /** Request maximum (`undefined` with the key present removes it: no maximum). */
+  maxCount?: number
+  /** Request source planet (space platform hubs). */
+  importFrom?: string
 }
 
-const FILTER_ORDER = ['index', 'type', 'name', 'quality', 'comparator', 'count']
+/** What a new section filter gets besides its signal. */
+export interface NewFilterDefaults {
+  /** Default 1. */
+  count?: number
+  importFrom?: string
+}
+
+const FILTER_ORDER = [
+  'index',
+  'type',
+  'name',
+  'quality',
+  'comparator',
+  'count',
+  'max_count',
+  'minimum_delivery_count',
+  'import_from',
+  'request_from'
+]
 
 /**
  * A section with one filter changed (`i` = the filter's position; the list's
  * length adds one), or removed with `null`. New filters get the next free
  * `index` and are written as the game does:
- * `{ index, type, name, quality: 'normal', comparator: '=', count }`.
+ * `{ index, type, name, quality: 'normal', comparator: '=', count }`, plus
+ * `import_from` when `defaults` names one (request filters).
  */
 export function withSectionFilter(
   section: JsonObject,
   i: number,
-  patch: SectionFilterPatch | null
+  patch: SectionFilterPatch | null,
+  defaults: NewFilterDefaults = {}
 ): JsonObject {
   const filters = objects(section['filters'])
   if (patch === null) {
@@ -326,14 +363,20 @@ export function withSectionFilter(
     return withKey(section, 'filters', rest.length ? rest : undefined, SECTION_ORDER)
   }
   let f: JsonObject = filters[i] ?? { index: nextIndex(filters) }
+  const set = (key: string, value: JsonValue | undefined): void => {
+    f = withKey(f, key, value, FILTER_ORDER)
+  }
   if (patch.signal) {
     const id = signalId(patch.signal)
-    f = withKey(f, 'type', id['type'], FILTER_ORDER)
-    f = withKey(f, 'name', id['name'], FILTER_ORDER)
-    f = withKey(f, 'quality', patch.signal.quality ?? 'normal', FILTER_ORDER)
-    if (!('comparator' in f)) f = withKey(f, 'comparator', '=', FILTER_ORDER)
-    if (!('count' in f)) f = withKey(f, 'count', 1, FILTER_ORDER)
+    set('type', id['type'])
+    set('name', id['name'])
+    set('quality', patch.signal.quality ?? 'normal')
+    if (!('comparator' in f)) set('comparator', '=')
+    if (!('count' in f)) set('count', defaults.count ?? 1)
+    if (defaults.importFrom && !('import_from' in f)) set('import_from', defaults.importFrom)
   }
-  if (patch.count !== undefined) f = withKey(f, 'count', patch.count, FILTER_ORDER)
+  if (patch.count !== undefined) set('count', patch.count)
+  if ('maxCount' in patch) set('max_count', patch.maxCount)
+  if (patch.importFrom !== undefined) set('import_from', patch.importFrom || undefined)
   return withKey(section, 'filters', withItem(filters, i, f), SECTION_ORDER)
 }

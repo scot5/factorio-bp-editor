@@ -28,7 +28,7 @@ import {
  * Bump DB_FORMAT_VERSION whenever the shape or contents change, so cached
  * databases are rebuilt.
  */
-export const DB_FORMAT_VERSION = 15
+export const DB_FORMAT_VERSION = 16
 
 /** Types whose prototype `color` tints their runtime-tint masks. */
 const TINTED_TYPES: ReadonlySet<string> = new Set([
@@ -188,6 +188,8 @@ export interface PlanetProto {
   solarPowerInSpace?: number
   /** The planet's own `surface_properties` (format 9+); see `surfaceProperties`. */
   properties?: Record<string, number>
+  /** Menu `order` (format 16+), for the import-from picker. */
+  order?: string
 }
 
 /** Icon categories as written by `--dump-icon-sprites` (one folder each). */
@@ -625,7 +627,8 @@ function planets(raw: Raw): Record<string, PlanetProto> {
     out[name] = {
       solarPower: typeof solar === 'number' ? solar : fallback,
       ...(typeof space === 'number' ? { solarPowerInSpace: space } : {}),
-      ...(Object.keys(properties).length ? { properties } : {})
+      ...(Object.keys(properties).length ? { properties } : {}),
+      ...(typeof proto['order'] === 'string' ? { order: proto['order'] } : {})
     }
   }
   return out
