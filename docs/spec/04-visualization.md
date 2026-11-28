@@ -18,6 +18,8 @@
 
 The agent panel docks on the right as a tab next to Analysis, or opens as a separate window.
 
+The toolbar's button groups (file, undo/redo, view, selection, clipboard, wires) each stay on one row; on a narrow window (down to the 900 px minimum) whole groups wrap to a second row, and the open-document tabs move there first. The tabs scroll sideways when there are more than fit.
+
 ## Side panel
 
 The right sidebar has **Inspector** and **Analysis** tabs (the agent tab joins them in M6).

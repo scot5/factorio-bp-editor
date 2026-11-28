@@ -149,3 +149,17 @@ export {
   type WireArgs,
   type WireConnectors
 } from './wires'
+export {
+  clipInfo,
+  copySelection,
+  cutEntities,
+  entityIndex,
+  mirrorClip,
+  pasteCollisions,
+  pasteEntities,
+  pasteOffset,
+  rotateClip,
+  shiftedLayout,
+  type ClipInfo,
+  type PasteArgs
+} from './clipboard'

@@ -770,3 +770,100 @@ test('connects, disconnects and removes wires with the wire tool, and undoes it 
   await expect(page.getByTestId('export-text')).toHaveValue(encode(decode(text)))
   await page.keyboard.press('Escape')
 })
+
+/** M5 step 6: copy, cut, paste and extract (05 § Copy and paste), without game data. */
+test('copies, pastes, cuts and extracts the selection, and undoes it all', async () => {
+  const text = encode({
+    blueprint: {
+      item: 'blueprint',
+      label: 'Clipboard',
+      entities: [
+        { entity_number: 1, name: 'iron-chest', position: { x: 0.5, y: 0.5 } },
+        { entity_number: 2, name: 'inserter', position: { x: 1.5, y: 0.5 }, direction: 4 },
+        { entity_number: 3, name: 'iron-chest', position: { x: 2.5, y: 0.5 } },
+        { entity_number: 4, name: 'small-electric-pole', position: { x: 10.5, y: 0.5 } }
+      ],
+      wires: [[1, 1, 3, 1]],
+      version: 562954250027018
+    }
+  })
+  await page.getByTestId('import-button').click()
+  await page.getByTestId('import-text').fill(text)
+  await page.getByTestId('import-submit').click()
+  await expect(page.getByTestId('entity-count')).toHaveText('4 entities')
+
+  const canvas = page.getByTestId('blueprint-canvas')
+  const view = (await canvas.boundingBox())!
+  const scale = Math.min((view.width - 96) / 11, (view.height - 96) / 1, 64)
+  const screen = (x: number): [number, number] => [
+    view.x + view.width / 2 + (x - 5.5) * scale,
+    view.y + view.height / 2
+  ]
+  const pasteState = (): Promise<string | null> =>
+    page.locator('[data-testid="blueprint-canvas"] canvas').getAttribute('data-paste')
+  const clipboard = (): Promise<string> => app.evaluate(({ clipboard }) => clipboard.readText())
+  const status = page.getByTestId('tool-status')
+  const undoTitle = page.getByTestId('undo-button')
+
+  // Select the two chests and the inserter, then Ctrl+C: a blueprint string of the three, with their wire.
+  await page.mouse.click(...screen(0.5))
+  await page.keyboard.down('Shift')
+  await page.mouse.click(...screen(1.5))
+  await page.mouse.click(...screen(2.5))
+  await page.keyboard.up('Shift')
+  await expect(page.getByTestId('selection-count')).toHaveText('3 selected')
+  await page.keyboard.press('Control+c')
+  await expect(page.getByTestId('toast')).toContainText('Copied 3 entities.')
+  const copied = rootPayload(decode(await clipboard()))
+  expect((copied['entities'] as JsonObject[]).map((e) => e['entity_number'])).toEqual([1, 2, 3])
+  expect(copied['wires']).toEqual([[1, 1, 3, 1]])
+
+  // Paste takes it in hand; the ghost's centre follows the cursor, R turns it, a click pastes.
+  await page.getByTestId('tool-paste').click()
+  await expect(status).toContainText('Pasting 3 entities')
+  await page.mouse.move(...screen(6.5))
+  await expect.poll(pasteState).toBe('3@7,1')
+  await page.keyboard.press('r')
+  await page.keyboard.press('Shift+r')
+  await page.mouse.move(...screen(6.6))
+  await expect.poll(pasteState).toBe('3@7,1')
+  await page.mouse.click(...screen(6.5))
+  await expect(page.getByTestId('entity-count')).toHaveText('7 entities')
+  await expect(undoTitle).toHaveAttribute('title', /Undo paste 3 entities/)
+  // It stays in hand, now over what it pasted; Escape drops it.
+  await expect.poll(pasteState).toBe('3@7,1 blocked 3')
+  await page.keyboard.press('Escape')
+  await expect(status).toBeHidden()
+  await expect.poll(pasteState).toBe('')
+
+  // A pasted string with a blueprint goes into hand too (Ctrl+V), instead of importing.
+  const documents = page.getByRole('navigation', { name: 'Open documents' }).getByRole('button')
+  const before = await documents.count()
+  await app.evaluate(({ clipboard }, s) => clipboard.writeText(s), text)
+  await page.keyboard.press('Control+v')
+  await expect(status).toContainText('Pasting 4 entities')
+  await expect(documents).toHaveCount(before)
+  await page.keyboard.press('v')
+  await expect(status).toBeHidden()
+
+  // Cut the pole: it goes to the clipboard and out of the blueprint.
+  await page.mouse.click(...screen(10.5))
+  await page.keyboard.press('Control+x')
+  await expect(page.getByTestId('entity-count')).toHaveText('6 entities')
+  await expect(undoTitle).toHaveAttribute('title', /Undo cut 1 entity/)
+  expect(rootPayload(decode(await clipboard()))['entities']).toHaveLength(1)
+
+  // New blueprint: the selection opens as a new document; the source is unchanged.
+  await page.mouse.click(...screen(0.5))
+  await page.getByTestId('tool-extract').click()
+  await expect(documents).toHaveCount(before + 2)
+  await expect(page.getByTestId('entity-count')).toHaveText('1 entities')
+  await page.getByRole('button', { name: 'Close Blueprint' }).click()
+
+  await documents.filter({ hasText: 'Clipboard' }).first().click()
+  for (let i = 0; i < 2; i++) await page.keyboard.press('Control+z')
+  await expect(undoTitle).toBeDisabled()
+  await page.getByTestId('export-button').click()
+  await expect(page.getByTestId('export-text')).toHaveValue(encode(decode(text)))
+  await page.keyboard.press('Escape')
+})

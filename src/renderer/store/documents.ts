@@ -4,6 +4,7 @@ import { castDraft, type Draft } from 'immer'
 import {
   decode,
   DecodeError,
+  encode,
   rootKind,
   rootPayload,
   type BlueprintEnvelope,
@@ -65,6 +66,8 @@ interface DocumentState {
   /** Wires drawn highlighted (indexes into the blueprint's `wires`): a circuit network picked in the Analysis tab. */
   wireHighlight: number[]
   importString(text: string, fileName?: string): { ok: true } | { ok: false; message: string }
+  /** Opens an envelope made in the app (a selection extracted to a new blueprint) as a new document. */
+  openEnvelope(envelope: BlueprintEnvelope): void
   closeDocument(id: string): void
   setActiveDocument(id: string): void
   setActivePath(path: BookPath): void
@@ -100,35 +103,19 @@ export const useDocuments = create<DocumentState>()(
         }
       }
       const result = migrate1to2(decoded)
-      const envelope = result.envelope
-      const doc: OpenDocument = {
-        id: `doc-${nextId++}`,
-        title: documentTitle(envelope, fileName),
-        kind: rootKind(envelope),
-        envelope,
-        activePath: [...defaultPath(envelope)],
-        issues: validateEnvelope(envelope),
-        migration: result.migrated
-          ? {
-              fromVersion: result.fromVersion,
-              notes: result.notes,
-              renamedCount: [...result.renamed.values()].reduce((n, r) => n + r.count, 0)
-            }
-          : null,
-        source: {
-          importedAt: new Date().toISOString(),
-          originalString: text.trim(),
-          ...(fileName ? { fileName } : {})
-        },
-        history: emptyHistory()
-      }
-      set((state) => {
-        state.documents.push(castDraft(doc))
-        state.activeId = doc.id
-        state.selection = []
-        state.wireHighlight = []
-      })
+      const migration = result.migrated
+        ? {
+            fromVersion: result.fromVersion,
+            notes: result.notes,
+            renamedCount: [...result.renamed.values()].reduce((n, r) => n + r.count, 0)
+          }
+        : null
+      openDocument(newDocument(result.envelope, text.trim(), fileName, migration))
       return { ok: true }
+    },
+
+    openEnvelope(envelope) {
+      openDocument(newDocument(envelope, encode(envelope), undefined, null))
     },
 
     closeDocument(id) {
@@ -230,6 +217,39 @@ export const useDocuments = create<DocumentState>()(
     }
   }))
 )
+
+function newDocument(
+  envelope: BlueprintEnvelope,
+  originalString: string,
+  fileName: string | undefined,
+  migration: MigrationInfo | null
+): OpenDocument {
+  return {
+    id: `doc-${nextId++}`,
+    title: documentTitle(envelope, fileName),
+    kind: rootKind(envelope),
+    envelope,
+    activePath: [...defaultPath(envelope)],
+    issues: validateEnvelope(envelope),
+    migration,
+    source: {
+      importedAt: new Date().toISOString(),
+      originalString,
+      ...(fileName ? { fileName } : {})
+    },
+    history: emptyHistory()
+  }
+}
+
+/** Adds a document and shows it. */
+function openDocument(doc: OpenDocument): void {
+  useDocuments.setState((state) => {
+    state.documents.push(castDraft(doc))
+    state.activeId = doc.id
+    state.selection = []
+    state.wireHighlight = []
+  })
+}
 
 /** Undo or redo on the active document, then show the blueprint the step was made on. */
 function step(

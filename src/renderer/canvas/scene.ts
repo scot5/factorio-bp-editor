@@ -99,6 +99,18 @@ export interface Ghost {
 
 const GHOST_ALPHA = 0.6
 
+/**
+ * The clipboard in hand (05 § Copy and paste): one ghost per entity, at its
+ * clipboard position, drawn moved by `offset`.
+ */
+export interface PasteGhost {
+  parts: readonly Ghost[]
+  /** Whole tiles added to every part. */
+  offset: Position
+  /** For tests: on the canvas as `data-paste` ("n@dx,dy", plus " blocked k"). */
+  state: string
+}
+
 /** The wire tool's wire in hand (05 § Tools). */
 export interface WireDraft {
   color: WireColor
@@ -180,6 +192,7 @@ export class Scene {
   private readonly ghostBox = new Graphics()
   private readonly ghostSprites = new Container()
   private ghost: Ghost | null = null
+  private paste: PasteGhost | null = null
   private readonly wireDraftLayer = new Graphics()
   private wireDraft: WireDraft | null = null
   private readonly labels = new Container()
@@ -354,6 +367,12 @@ export class Scene {
   /** The place tool's ghost, or null to hide it. */
   setGhost(ghost: Ghost | null): void {
     this.ghost = ghost
+    this.invalidate()
+  }
+
+  /** The clipboard in hand, or null to hide it. */
+  setPaste(paste: PasteGhost | null): void {
+    this.paste = paste
     this.invalidate()
   }
 
@@ -714,31 +733,49 @@ export class Scene {
   private drawGhost(): void {
     const g = this.ghostBox
     g.clear()
-    const ghost = this.ghost
+    const parts = this.ghost ? [this.ghost] : (this.paste?.parts ?? [])
+    const offset = (!this.ghost && this.paste?.offset) || { x: 0, y: 0 }
+    g.position.set(offset.x, offset.y)
+    this.ghostSprites.position.set(offset.x, offset.y)
     let used = 0
-    if (ghost) {
-      const { box } = ghost.layout
-      const color = ghost.blocked ? GHOST_COLORS.blocked : GHOST_COLORS.free
-      g.rect(box.left, box.top, box.right - box.left, box.bottom - box.top)
-        .fill({ color, alpha: 0.18 })
-        .stroke({ color, width: 0.06, alignment: 1 })
-      const spriteCount = this.drawGhostSprites(ghost)
-      used = spriteCount || this.drawGhostIcon(ghost)
-      if (used === 0) {
-        // No picture: a translucent footprint in its category colour, as without game data.
-        g.rect(box.left, box.top, box.right - box.left, box.bottom - box.top).fill({
-          color: CATEGORY_COLORS[ghost.layout.category],
-          alpha: 0.5
-        })
-      }
-      if (spriteCount === 0 && this.camera.scale >= ARROW_MIN_SCALE) strokeArrows(g, [ghost.layout])
+    const arrows: EntityLayout[] = []
+    for (const ghost of parts) {
+      const [count, sprites] = this.drawGhostPart(g, ghost, used)
+      used += count
+      if (sprites === 0) arrows.push(ghost.layout)
     }
+    if (arrows.length && this.camera.scale >= ARROW_MIN_SCALE) strokeArrows(g, arrows)
     const sprites = this.ghostSprites.children as Sprite[]
     for (let i = used; i < sprites.length; i++) {
       sprites[i]!.visible = false
       sprites[i]!.texture = Texture.EMPTY
     }
-    if (this.ready) this.app.canvas.dataset['ghost'] = ghost ? ghostState(ghost) : ''
+    if (this.ready) {
+      this.app.canvas.dataset['ghost'] = this.ghost ? ghostState(this.ghost) : ''
+      this.app.canvas.dataset['paste'] = this.paste?.state ?? ''
+    }
+  }
+
+  /**
+   * One ghost: its footprint, then its sprites or icon from sprite `start` on.
+   * Returns the sprites used and how many of them are entity sprites.
+   */
+  private drawGhostPart(g: Graphics, ghost: Ghost, start: number): [number, number] {
+    const { box } = ghost.layout
+    const color = ghost.blocked ? GHOST_COLORS.blocked : GHOST_COLORS.free
+    g.rect(box.left, box.top, box.right - box.left, box.bottom - box.top)
+      .fill({ color, alpha: 0.18 })
+      .stroke({ color, width: 0.06, alignment: 1 })
+    const spriteCount = this.drawGhostSprites(ghost, start)
+    const used = spriteCount || this.drawGhostIcon(ghost, start)
+    if (used === 0) {
+      // No picture: a translucent footprint in its category colour, as without game data.
+      g.rect(box.left, box.top, box.right - box.left, box.bottom - box.top).fill({
+        color: CATEGORY_COLORS[ghost.layout.category],
+        alpha: 0.5
+      })
+    }
+    return [used, spriteCount]
   }
 
   /**
@@ -768,7 +805,7 @@ export class Scene {
   }
 
   /** The ghost's sprites, without shadows, once its sheets are loaded; returns how many. */
-  private drawGhostSprites(ghost: Ghost): number {
+  private drawGhostSprites(ghost: Ghost, start: number): number {
     if (!ghost.layers || this.camera.scale < SPRITE_MIN_SCALE) return 0
     const textures = ghost.layers.map((l) => this.spriteTextures.frame(l.url, l.rect))
     if (textures.includes('loading')) return 0
@@ -784,7 +821,7 @@ export class Scene {
     const cx = (box.left + box.right) / 2
     const cy = (box.top + box.bottom) / 2
     layers.forEach(({ layer, texture }, i) => {
-      const sprite = this.ghostSprite(i)
+      const sprite = this.ghostSprite(start + i)
       sprite.texture = texture
       sprite.position.set(cx + layer.shift[0], cy + layer.shift[1])
       const s = layer.scale / PX_PER_TILE_AT_SCALE_1
@@ -798,11 +835,11 @@ export class Scene {
   }
 
   /** The ghost's icon in the middle of its footprint; returns 1 when drawn. */
-  private drawGhostIcon(ghost: Ghost): number {
+  private drawGhostIcon(ghost: Ghost, start: number): number {
     const texture = ghost.icon ? this.texture(ghost.icon) : null
     if (!texture) return 0
     const { box } = ghost.layout
-    const sprite = this.ghostSprite(0)
+    const sprite = this.ghostSprite(start)
     const size = Math.min(Math.min(box.right - box.left, box.bottom - box.top) * 0.72, 3)
     sprite.texture = texture
     sprite.anchor.set(0.5)

@@ -8,6 +8,7 @@ import {
   type DiffOverlay,
   type Ghost,
   type IconSource,
+  type PasteGhost,
   type SpriteSource,
   type WireDraft
 } from './scene'
@@ -22,6 +23,15 @@ export interface PlaceTool {
   place(ghost: Ghost, stroke: number, first: boolean): void
   /** Escape: back to the select tool. */
   cancel(): void
+}
+
+/**
+ * Paste (05 § Copy and paste): the clipboard in hand for a cursor position,
+ * and a click that pastes it. Escape, R and F / G are the app's tool keys.
+ */
+export interface PasteTool {
+  at(world: Position): PasteGhost
+  paste(ghost: PasteGhost): void
 }
 
 /**
@@ -67,6 +77,8 @@ interface Props {
   placeTool: PlaceTool | null
   /** The wire tool, or null when no wire is held. */
   wireTool: WireTool | null
+  /** Paste, or null when the clipboard is not in hand. */
+  pasteTool: PasteTool | null
 }
 
 interface MoveDrag {
@@ -104,7 +116,8 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     wireHighlight,
     diff,
     placeTool,
-    wireTool
+    wireTool,
+    pasteTool
   } = props
   const hostRef = useRef<HTMLDivElement>(null)
   const sceneRef = useRef<Scene | null>(null)
@@ -184,6 +197,13 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     sceneRef.current?.setGhost(placeTool && world ? placeTool.ghostAt(world) : null)
   }, [ready, placeTool])
 
+  // The clipboard in hand follows the cursor; rebuilt when it turns or the blueprint changes.
+  useEffect(() => {
+    if (!ready) return
+    const world = cursorWorld.current
+    sceneRef.current?.setPaste(pasteTool && world ? pasteTool.at(world) : null)
+  }, [ready, pasteTool])
+
   // The wire in hand follows the cursor; rebuilt when the tool, its first end or the blueprint change.
   useEffect(() => {
     const scene = sceneRef.current
@@ -230,6 +250,11 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     if (wireTool) {
       const world = screenToWorld(cameraRef.current, p.x, p.y)
       wireTool.click(world, sceneRef.current?.hitTest(world), event.shiftKey)
+      return
+    }
+    const paste = propsRef.current.pasteTool
+    if (paste) {
+      paste.paste(paste.at(screenToWorld(cameraRef.current, p.x, p.y)))
       return
     }
     const tool = propsRef.current.placeTool
@@ -283,12 +308,19 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     propsRef.current.onHover(hit ? { entity: hit, screen: p } : null)
   }
 
-  /** The wire or place tool follows the cursor; returns whether one is held. */
+  /** The wire, paste or place tool follows the cursor; returns whether one is held. */
   const moveTool = (scene: Scene, world: Position, p: Position, d: PlaceDrag | null): boolean => {
-    const { wireTool, placeTool } = propsRef.current
+    const { wireTool, placeTool, pasteTool } = propsRef.current
     if (wireTool) moveWireTool(scene, wireTool, world, p)
+    else if (pasteTool) movePasteTool(scene, pasteTool, world)
     else if (placeTool) movePlaceTool(scene, placeTool, world, d)
-    return wireTool !== null || placeTool !== null
+    return wireTool !== null || placeTool !== null || pasteTool !== null
+  }
+
+  const movePasteTool = (scene: Scene, tool: PasteTool, world: Position): void => {
+    scene.setPaste(tool.at(world))
+    scene.setHover(null)
+    propsRef.current.onHover(null)
   }
 
   const onPointerMove = (event: React.PointerEvent): void => {
@@ -366,6 +398,7 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
   const onPointerLeave = (): void => {
     cursorWorld.current = null
     sceneRef.current?.setGhost(null)
+    sceneRef.current?.setPaste(null)
     sceneRef.current?.setWireDraft(null)
     sceneRef.current?.setHover(null)
     propsRef.current.onHover(null)
@@ -412,11 +445,13 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
         break
       case 'f':
       case 'F':
-        if (propsRef.current.selection.length > 0) return // mirrors the selection (App)
+        // Mirrors the selection or the clipboard in hand (App).
+        if (propsRef.current.selection.length > 0 || propsRef.current.pasteTool) return
         fit()
         break
       case 'Escape':
-        if (propsRef.current.wireTool) return // the app's tool keys drop the end, then the tool
+        // The app's tool keys drop the wire's end, then the tool, and the clipboard.
+        if (propsRef.current.wireTool || propsRef.current.pasteTool) return
         if (propsRef.current.placeTool) {
           drag.current = null
           propsRef.current.placeTool.cancel()

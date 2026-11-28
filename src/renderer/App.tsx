@@ -1,12 +1,13 @@
 import clsx from 'clsx'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { isDirty, type History } from '@core/edit'
+import { clipInfo, isDirty, type History } from '@core/edit'
 import type { Position } from '@core/geometry'
 import { getNode, layoutBlueprint, type Blueprint, type WireColor } from '@core/model'
 import { wireSegments } from '@core/sprites'
 import {
   BlueprintCanvas,
   type CanvasHover,
+  type PasteTool,
   type PlaceTool,
   type WireTool
 } from './canvas/BlueprintCanvas'
@@ -37,6 +38,18 @@ import {
 import { ghostAt, pipette, placeGhost } from './store/place-actions'
 import { useTool, type WireToolState } from './store/tool'
 import { connectSelectedPoles, wireClick, wireDraft } from './store/wire-actions'
+import {
+  copyToClipboard,
+  cutToClipboard,
+  extractSelection,
+  flipPaste,
+  pasteAt,
+  pasteFromClipboard,
+  pasteGhostFactory,
+  pasteParts,
+  startPaste,
+  turnPaste
+} from './store/clipboard-actions'
 
 const DIRECTIONS = [
   'N',
@@ -101,6 +114,18 @@ export function App(): React.JSX.Element {
   )
   const wires = useMemo(() => (layout ? wireSegments(db, layout) : []), [db, layout])
 
+  // A rejected edit or one with warnings shows a toast.
+  const report = (result: CommandResult): void => {
+    if (!result.ok) setToast({ kind: 'error', text: result.message })
+    else if (result.warnings.length) setToast({ kind: 'info', text: result.warnings.join(' ') })
+  }
+  const reportRef = useRef(report)
+  const hoverRef = useRef(hover)
+  useLayoutEffect(() => {
+    reportRef.current = report
+    hoverRef.current = hover
+  })
+
   // Place tool (05 § Tools): the palette pick follows the cursor as a ghost.
   const place = useTool((s) => s.place)
   const placeDirection = useTool((s) => s.direction)
@@ -135,6 +160,26 @@ export function App(): React.JSX.Element {
       click: (world, hit, shift) => reportRef.current(wireClick(context, world, hit, shift))
     }
   }, [wire, payload, layout, db, lookup])
+
+  // Paste (05 § Copy and paste): the clipboard in hand follows the cursor as a ghost.
+  const paste = useTool((s) => s.paste)
+  const pasteInfo = useMemo(() => (paste ? clipInfo(paste.clip, lookup) : null), [paste, lookup])
+  const parts = useMemo(() => {
+    if (!pasteInfo) return null
+    const sprites = spriteResolver ? spriteSourceFor(spriteResolver, pasteInfo.layout) : null
+    return pasteParts(pasteInfo, sprites, (name) => (hasGameData ? icon('entity', name) : null))
+  }, [pasteInfo, spriteResolver, hasGameData, icon])
+  const pasteTool = useMemo<PasteTool | null>(() => {
+    if (!pasteInfo || !parts || !payload || !layout) return null
+    const at = pasteGhostFactory({
+      blueprint: payload as Blueprint,
+      layout,
+      lookup,
+      info: pasteInfo,
+      parts
+    })
+    return { at, paste: (ghost) => reportRef.current(pasteAt(ghost)) }
+  }, [pasteInfo, parts, payload, layout, lookup])
 
   // Analysis runs in a Web Worker whenever the blueprint or the game data changes.
   const blueprint = (payload as Blueprint | undefined) ?? null
@@ -176,7 +221,8 @@ export function App(): React.JSX.Element {
     setToast(result.ok ? null : { kind: 'error', text: result.message })
   }
 
-  // Paste anywhere (outside text fields) imports a string.
+  // Paste anywhere (outside text fields): with a blueprint on the canvas, a
+  // blueprint string goes into hand to paste; anything else imports.
   useEffect(() => {
     const onPaste = (event: ClipboardEvent): void => {
       const target = event.target as HTMLElement | null
@@ -184,6 +230,10 @@ export function App(): React.JSX.Element {
       const text = event.clipboardData?.getData('text/plain') ?? ''
       if (!text.trim()) return
       event.preventDefault()
+      if (startPaste(text)) {
+        setToast(null)
+        return
+      }
       const result = useDocuments.getState().importString(text)
       setToast(result.ok ? null : { kind: 'error', text: result.message })
     }
@@ -191,7 +241,7 @@ export function App(): React.JSX.Element {
     return () => window.removeEventListener('paste', onPaste)
   }, [])
 
-  // Undo / redo shortcuts (05 § Tools). Text fields keep their own undo.
+  // Undo / redo, copy and cut shortcuts (05 § Tools). Text fields keep their own.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       const target = event.target as HTMLElement | null
@@ -201,24 +251,15 @@ export function App(): React.JSX.Element {
       const store = useDocuments.getState()
       if (key === 'z' && !event.shiftKey) store.undo()
       else if (key === 'y' || (key === 'z' && event.shiftKey)) store.redo()
-      else return
+      else if (clipboardKey(key, target, store.selection.length)) {
+        const run = key === 'c' ? copyToClipboard : cutToClipboard
+        void run().then((result) => reportRef.current(result))
+      } else return
       event.preventDefault()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
-
-  // A rejected edit or one with warnings shows a toast.
-  const report = (result: CommandResult): void => {
-    if (!result.ok) setToast({ kind: 'error', text: result.message })
-    else if (result.warnings.length) setToast({ kind: 'info', text: result.warnings.join(' ') })
-  }
-  const reportRef = useRef(report)
-  const hoverRef = useRef(hover)
-  useLayoutEffect(() => {
-    reportRef.current = report
-    hoverRef.current = hover
-  })
 
   // Selection shortcuts (05 § Tools): R / Shift+R rotate, F / G mirror, Delete.
   useEffect(() => {
@@ -302,43 +343,61 @@ export function App(): React.JSX.Element {
       onDrop={(e) => void onDrop(e)}
     >
       {/* Toolbar */}
-      <header className="flex h-10 shrink-0 items-center gap-2 border-b border-edge bg-panel px-2">
-        <span className="mr-2 font-semibold text-accent">Blueprint Editor</span>
-        <button className="btn" onClick={() => setImportOpen(true)} data-testid="import-button">
-          Import
-        </button>
-        <button className="btn" onClick={() => void openFile()}>
-          Open file…
-        </button>
-        <button
-          className="btn"
-          disabled={!doc}
-          onClick={() => setExportOpen(true)}
-          data-testid="export-button"
+      <header className="flex min-h-10 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-edge bg-panel px-2 py-1">
+        {/* Groups wrap as a whole when the window is narrow; the tabs go to the next row first. */}
+        <div className="flex shrink-0 items-center gap-2">
+          <span className="mr-2 font-semibold text-accent">Blueprint Editor</span>
+          <button className="btn" onClick={() => setImportOpen(true)} data-testid="import-button">
+            Import
+          </button>
+          <button className="btn" onClick={() => void openFile()}>
+            Open file…
+          </button>
+          <button
+            className="btn"
+            disabled={!doc}
+            onClick={() => setExportOpen(true)}
+            data-testid="export-button"
+          >
+            Export
+          </button>
+        </div>
+        <ToolGroup>
+          <UndoRedo history={doc?.history} />
+        </ToolGroup>
+        <ToolGroup>
+          <button
+            className="btn"
+            disabled={!layout}
+            onClick={() => setFitRequest((n) => n + 1)}
+            title="Fit (F)"
+          >
+            Fit
+          </button>
+        </ToolGroup>
+        <ToolGroup>
+          <SelectionTools disabled={!layout || selection.length === 0} onResult={report} />
+        </ToolGroup>
+        <ToolGroup>
+          <ClipboardTools
+            disabled={!layout}
+            hasSelection={selection.length > 0}
+            pasting={paste !== null}
+            onResult={report}
+          />
+        </ToolGroup>
+        <ToolGroup>
+          <WireTools
+            disabled={!layout}
+            wire={wire}
+            canConnectPoles={hasGameData && selection.length > 1}
+            onResult={report}
+          />
+        </ToolGroup>
+        <nav
+          className="ml-2 flex min-w-0 flex-1 basis-40 gap-1 overflow-x-auto"
+          aria-label="Open documents"
         >
-          Export
-        </button>
-        <div className="mx-1 h-5 w-px bg-edge" />
-        <UndoRedo history={doc?.history} />
-        <div className="mx-1 h-5 w-px bg-edge" />
-        <button
-          className="btn"
-          disabled={!layout}
-          onClick={() => setFitRequest((n) => n + 1)}
-          title="Fit (F)"
-        >
-          Fit
-        </button>
-        <div className="mx-1 h-5 w-px bg-edge" />
-        <SelectionTools disabled={!layout || selection.length === 0} onResult={report} />
-        <div className="mx-1 h-5 w-px bg-edge" />
-        <WireTools
-          disabled={!layout}
-          wire={wire}
-          canConnectPoles={hasGameData && selection.length > 1}
-          onResult={report}
-        />
-        <nav className="ml-2 flex min-w-0 flex-1 gap-1 overflow-x-auto" aria-label="Open documents">
           {documents.map((d) => (
             <div
               key={d.id}
@@ -410,6 +469,7 @@ export function App(): React.JSX.Element {
             diff={diffOverlay}
             placeTool={placeTool}
             wireTool={wireTool}
+            pasteTool={pasteTool}
             onSelect={select}
             onMove={(dx, dy) => report(moveSelection(dx, dy))}
             moveStep={moveStep(blueprint, selection)}
@@ -508,6 +568,12 @@ export function App(): React.JSX.Element {
             Placing {place.entity} · R rotates · Q or Esc stops
           </span>
         )}
+        {layout && paste && (
+          <span className="text-accent" data-testid="tool-status">
+            Pasting {entities(paste.clip.entities?.length ?? 0)} · click pastes · R rotates · F / G
+            flip · Esc stops
+          </span>
+        )}
         {layout && wire && (
           <span className="text-accent" data-testid="tool-status">
             {wire.from
@@ -529,7 +595,8 @@ export function App(): React.JSX.Element {
  * Tool keys (05 § Tools): B searches the palette, Q picks the hovered entity
  * (or drops the tool), V and Escape drop it, and R / Shift+R turn the ghost
  * while it is held. W takes a wire, or changes its colour; Escape first lets
- * go of the wire's first end, then drops it. Returns whether the key was handled.
+ * go of the wire's first end, then drops it. With the clipboard in hand, R
+ * turns and F / G mirror it. Returns whether the key was handled.
  */
 function toolKey(
   event: KeyboardEvent,
@@ -548,23 +615,47 @@ function toolKey(
     case 'v':
       tool.setPlace(null)
       tool.setWire(null)
+      tool.setPaste(null)
       return true
     case 'w':
       tool.cycleWire()
       return true
     case 'escape':
-      if (tool.wire?.from) tool.setWireFrom(null)
-      else if (tool.wire) tool.setWire(null)
-      else if (tool.place) tool.setPlace(null)
-      else return false
-      return true
-    case 'r':
-      if (!tool.place) return false
-      tool.rotate(event.shiftKey ? 'ccw' : 'cw')
-      return true
+      return dropTool()
     default:
-      return false
+      return turnKey(event)
   }
+}
+
+/** Escape: lets go of the wire's first end, else drops the tool in hand. */
+function dropTool(): boolean {
+  const tool = useTool.getState()
+  if (tool.wire?.from) tool.setWireFrom(null)
+  else if (tool.wire) tool.setWire(null)
+  else if (tool.place) tool.setPlace(null)
+  else if (tool.paste) tool.setPaste(null)
+  else return false
+  return true
+}
+
+/** R / Shift+R turn the ghost or the clipboard in hand; F / G mirror the clipboard. */
+function turnKey(event: KeyboardEvent): boolean {
+  const tool = useTool.getState()
+  const key = event.key.toLowerCase()
+  const turn = event.shiftKey ? 'ccw' : 'cw'
+  if (key === 'r' && tool.paste) turnPaste(turn)
+  else if (key === 'r' && tool.place) tool.rotate(turn)
+  else if ((key === 'f' || key === 'g') && tool.paste)
+    flipPaste(key === 'f' ? 'horizontal' : 'vertical')
+  else return false
+  return true
+}
+
+/** A toolbar group: kept on one row, with a divider before it. */
+function ToolGroup({ children }: Readonly<{ children: React.ReactNode }>): React.JSX.Element {
+  return (
+    <div className="flex shrink-0 items-center gap-2 border-l border-edge pl-2">{children}</div>
+  )
 }
 
 function UndoRedo({ history }: Readonly<{ history: History | undefined }>): React.JSX.Element {
@@ -630,6 +721,74 @@ function SelectionTools({
           aria-label={tool.title}
           data-testid={`tool-${tool.id}`}
           onClick={() => onResult(tool.run())}
+        >
+          {tool.text}
+        </button>
+      ))}
+    </>
+  )
+}
+
+const entities = (n: number): string => (n === 1 ? '1 entity' : `${n} entities`)
+
+/** Ctrl+C / Ctrl+X act on a selection, but not inside dialogs (they copy text there). */
+function clipboardKey(key: string, target: HTMLElement | null, selected: number): boolean {
+  return (key === 'c' || key === 'x') && selected > 0 && !target?.closest('[role="dialog"]')
+}
+
+const CLIPBOARD_BUTTONS = [
+  {
+    id: 'copy',
+    text: 'Copy',
+    title: 'Copy the selection as a blueprint string (Ctrl+C)',
+    needsSelection: true,
+    run: copyToClipboard
+  },
+  {
+    id: 'cut',
+    text: 'Cut',
+    title: 'Cut the selection to the clipboard (Ctrl+X)',
+    needsSelection: true,
+    run: cutToClipboard
+  },
+  {
+    id: 'paste',
+    text: 'Paste',
+    title: 'Paste the blueprint on the clipboard (Ctrl+V)',
+    needsSelection: false,
+    run: pasteFromClipboard
+  },
+  {
+    id: 'extract',
+    text: 'New blueprint',
+    title: 'Open the selection as a new blueprint',
+    needsSelection: true,
+    run: (): Promise<CommandResult> => Promise.resolve(extractSelection())
+  }
+] as const
+
+/** Copy, cut, paste and extract (05 § Copy and paste). */
+function ClipboardTools({
+  disabled,
+  hasSelection,
+  pasting,
+  onResult
+}: Readonly<{
+  disabled: boolean
+  hasSelection: boolean
+  pasting: boolean
+  onResult(result: CommandResult): void
+}>): React.JSX.Element {
+  return (
+    <>
+      {CLIPBOARD_BUTTONS.map((tool) => (
+        <button
+          key={tool.id}
+          className={clsx('btn', tool.id === 'paste' && pasting && 'border-accent bg-panel-3')}
+          disabled={disabled || (tool.needsSelection && !hasSelection)}
+          title={tool.title}
+          data-testid={`tool-${tool.id}`}
+          onClick={() => void tool.run().then(onResult)}
         >
           {tool.text}
         </button>
