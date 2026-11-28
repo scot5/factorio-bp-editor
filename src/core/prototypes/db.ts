@@ -28,7 +28,7 @@ import {
  * Bump DB_FORMAT_VERSION whenever the shape or contents change, so cached
  * databases are rebuilt.
  */
-export const DB_FORMAT_VERSION = 16
+export const DB_FORMAT_VERSION = 17
 
 /** Types whose prototype `color` tints their runtime-tint masks. */
 const TINTED_TYPES: ReadonlySet<string> = new Set([
@@ -77,6 +77,21 @@ export interface EntityProto {
   rotatable?: false
   /** Mirroring sets its `mirror` flag (`use_mirroring`; format 12+). */
   mirroring?: true
+  /** `fast_replaceable_group`: upgrade planner targets share it (format 17+). */
+  fastReplaceableGroup?: string
+  /** The `not-upgradable` flag: never an upgrade planner source or target (format 17+). */
+  upgradable?: false
+}
+
+/**
+ * An entity a deconstruction planner filter can name (format 17+): buildings,
+ * and also trees, rocks, cliffs, fish, ghosts and items on the ground, which
+ * are not in `entities`. Menu position from the item that places it, else its own.
+ */
+export interface FilterEntityProto {
+  type: string
+  subgroup?: string
+  order?: string
 }
 
 export interface ItemProto extends ItemStats {
@@ -213,6 +228,8 @@ export interface PrototypeDb {
   gameVersion: string
   mods: { name: string; version: string }[]
   entities: Record<string, EntityProto>
+  /** Entities deconstruction filters offer (format 17+; see `FilterEntityProto`). */
+  filterEntities?: Record<string, FilterEntityProto>
   items: Record<string, ItemProto>
   recipes: Record<string, RecipeProto>
   fluids: string[]
@@ -517,7 +534,8 @@ export function buildPrototypeDb(
         ...(wirePoints ? { wirePoints } : {}),
         ...(stats ? { stats } : {}),
         ...collisionFields(type, proto, defaultMasks),
-        ...transformTraits(type, proto, size)
+        ...transformTraits(type, proto, size),
+        ...upgradeTraits(proto)
       }
     }
   }
@@ -561,12 +579,14 @@ export function buildPrototypeDb(
   }
 
   const names = (type: string): string[] => Object.keys(raw[type] ?? {}).sort()
+  const filters = filterEntities(raw, items)
 
   return {
     formatVersion: DB_FORMAT_VERSION,
     gameVersion: meta.gameVersion,
     mods: meta.mods,
     entities,
+    filterEntities: filters,
     items,
     recipes,
     fluids: names('fluid'),
@@ -585,9 +605,66 @@ export function buildPrototypeDb(
     resources: resources(raw),
     ...itemGroups(raw),
     surfaces: surfaces(raw),
-    names: meta.locale ? displayNames(raw, entities, items, meta.locale) : {},
+    names: meta.locale ? displayNames(raw, { ...filters, ...entities }, items, meta.locale) : {},
     icons: {}
   }
+}
+
+function upgradeTraits(proto: Record<string, unknown>): Partial<EntityProto> {
+  const group = proto['fast_replaceable_group']
+  const flags = Array.isArray(proto['flags']) ? proto['flags'] : []
+  return {
+    ...(typeof group === 'string' && group ? { fastReplaceableGroup: group } : {}),
+    ...(flags.includes('not-upgradable') ? { upgradable: false as const } : {})
+  }
+}
+
+/** Entity types without a collision or selection box that filters can still name. */
+const BOXLESS_FILTER_TYPES: ReadonlySet<string> = new Set([
+  'entity-ghost',
+  'tile-ghost',
+  'item-entity',
+  'item-request-proxy',
+  'cliff'
+])
+
+/** Minable, yet never deconstructed: resources are mined, not removed. */
+const NOT_FILTER_TYPES: ReadonlySet<string> = new Set(['resource'])
+
+/**
+ * Entities a deconstruction filter can name (docs/spec/03-game-assets.md §
+ * Planner fields): visible entities without the `not-deconstructable` flag
+ * that can be mined, plus cliffs (cliff explosives) and ghosts.
+ */
+function filterEntities(
+  raw: Raw,
+  items: Record<string, ItemProto>
+): Record<string, FilterEntityProto> {
+  const placedBy = new Map<string, ItemProto>()
+  for (const item of Object.values(items))
+    if (item.placeResult && !item.hidden && !placedBy.has(item.placeResult))
+      placedBy.set(item.placeResult, item)
+  const out: Record<string, FilterEntityProto> = {}
+  for (const [type, prototypes] of Object.entries(raw)) {
+    if (NOT_FILTER_TYPES.has(type) || ITEM_TYPES.includes(type)) continue
+    for (const [name, proto] of Object.entries(prototypes)) {
+      if (proto['hidden'] === true) continue
+      const boxed = proto['collision_box'] !== undefined || proto['selection_box'] !== undefined
+      if (!boxed && !BOXLESS_FILTER_TYPES.has(type)) continue
+      const flags = Array.isArray(proto['flags']) ? proto['flags'] : []
+      if (flags.includes('not-deconstructable')) continue
+      if (!proto['minable'] && type !== 'cliff' && type !== 'entity-ghost') continue
+      const item = placedBy.get(name)
+      const subgroup = item?.subgroup ?? proto['subgroup']
+      const order = item?.order ?? proto['order']
+      out[name] = {
+        type,
+        ...(typeof subgroup === 'string' ? { subgroup } : {}),
+        ...(typeof order === 'string' ? { order } : {})
+      }
+    }
+  }
+  return out
 }
 
 const orderOf = (proto: Record<string, unknown>): string =>
@@ -653,7 +730,7 @@ function tileItems(raw: Raw, items: Record<string, ItemProto>): Record<string, I
  */
 function displayNames(
   raw: Raw,
-  entities: Record<string, EntityProto>,
+  entities: Record<string, { type: string }>,
   items: Record<string, ItemProto>,
   locale: Locale
 ): PrototypeDb['names'] {

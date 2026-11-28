@@ -128,11 +128,7 @@ test('adds, moves, duplicates, drags and deletes book items, and undoes it all',
   expect(slots(inner)).toEqual(['0:Charlie', '1:Alpha'])
 
   // Undo everything: the export is the imported string again.
-  await page.locator('body').click({ position: { x: 5, y: 600 } })
-  while (await page.getByTestId('undo-button').isEnabled()) await page.keyboard.press('Control+z')
-  await page.getByTestId('export-button').click()
-  await expect(page.getByTestId('export-text')).toHaveValue(encode(decode(text)))
-  await page.keyboard.press('Escape')
+  await undoAllAndCheck(text)
 })
 
 test('edits icons and grid snapping of the shown item', async () => {
@@ -165,4 +161,120 @@ test('edits icons and grid snapping of the shown item', async () => {
   await page.getByTestId('snap-x').fill('')
   await page.getByTestId('snap-x').press('Enter')
   await expect(page.getByTestId('snap-absolute')).toHaveCount(0)
+})
+
+/** M5 step 8b: planner forms. Without game data the pickers are read-only; modes, quality comparators and removal work. */
+async function importAndExport(
+  envelope: BlueprintEnvelope,
+  edit: () => Promise<void>
+): Promise<{ text: string; out: BlueprintEnvelope }> {
+  const text = encode(envelope)
+  await page.getByTestId('import-button').click()
+  await page.getByTestId('import-text').fill(text)
+  await page.getByTestId('import-submit').click()
+  await edit()
+  await page.getByTestId('export-button').click()
+  const out = decode(await page.getByTestId('export-text').inputValue())
+  await page.keyboard.press('Escape')
+  return { text, out }
+}
+
+async function undoAllAndCheck(text: string): Promise<void> {
+  await page.locator('body').click({ position: { x: 5, y: 600 } })
+  while (await page.getByTestId('undo-button').isEnabled()) await page.keyboard.press('Control+z')
+  await page.getByTestId('export-button').click()
+  await expect(page.getByTestId('export-text')).toHaveValue(encode(decode(text)))
+  await page.keyboard.press('Escape')
+}
+
+test('edits deconstruction planner filters and modes', async () => {
+  const planner: BlueprintEnvelope = {
+    deconstruction_planner: {
+      settings: {
+        entity_filters: [
+          { name: 'inserter', quality: 'normal', comparator: '=', index: 0 },
+          { name: 'stone-wall', index: 3 }
+        ],
+        tile_selection_mode: 2,
+        tile_filters: [{ name: 'landfill', index: 0 }]
+      },
+      item: 'deconstruction-planner',
+      label: 'Decon',
+      version: V
+    }
+  }
+  const { text, out } = await importAndExport(planner, async () => {
+    await expect(page.getByTestId('planner-entity-0-name')).toContainText('inserter')
+    await page.getByTestId('planner-entity-mode').selectOption('blacklist')
+    await page.getByTestId('planner-trees-rocks').check()
+    await page.getByTestId('planner-entity-0-comparator').selectOption('≥')
+    await page.getByTestId('planner-entity-3-comparator').selectOption('=')
+    await expect(page.getByTestId('planner-entity-3-quality')).toHaveText('normal')
+    await page.getByTestId('planner-entity-0-remove').click()
+    await page.getByTestId('planner-tile-selection').selectOption('0')
+    await page.getByTestId('planner-tile-mode').selectOption('blacklist')
+    await page.getByTestId('planner-tile-0-remove').click()
+    await expect(page.getByTestId('planner-tile-0')).toHaveCount(0)
+  })
+  const settings = (out['deconstruction_planner'] as JsonObject)['settings'] as JsonObject
+  expect(settings).toEqual({
+    entity_filters: [{ name: 'stone-wall', quality: 'normal', comparator: '=', index: 3 }],
+    entity_filter_mode: 1,
+    trees_and_rocks_only: true,
+    tile_filter_mode: 1
+  })
+  expect(Object.keys(settings)).toEqual([
+    'entity_filters',
+    'entity_filter_mode',
+    'trees_and_rocks_only',
+    'tile_filter_mode'
+  ])
+  await undoAllAndCheck(text)
+})
+
+test('edits upgrade planner mappings', async () => {
+  const planner: BlueprintEnvelope = {
+    upgrade_planner: {
+      settings: {
+        mappers: [
+          {
+            from: { type: 'entity', name: 'inserter', quality: 'normal', comparator: '=' },
+            to: { type: 'entity', name: 'fast-inserter' },
+            index: 0
+          },
+          {
+            from: { type: 'item', name: 'speed-module' },
+            to: { type: 'item', name: 'speed-module-2', module_limit: 2 },
+            index: 4
+          }
+        ]
+      },
+      item: 'upgrade-planner',
+      version: V
+    }
+  }
+  const { text, out } = await importAndExport(planner, async () => {
+    await expect(page.getByTestId('planner-map-0-from')).toContainText('inserter')
+    await expect(page.getByTestId('planner-map-0-to')).toContainText('fast-inserter')
+    await page.getByTestId('planner-map-0-from-comparator').selectOption('any')
+    await page.getByTestId('planner-map-4-limit').fill('3')
+    await page.getByTestId('planner-map-4-limit').press('Enter')
+    await page.getByTestId('planner-map-4-from-comparator').selectOption('≠')
+    await expect(page.getByTestId('planner-map-4-from-quality')).toHaveText('normal')
+  })
+  expect(((out['upgrade_planner'] as JsonObject)['settings'] as JsonObject)['mappers']).toEqual([
+    {
+      from: { type: 'entity', name: 'inserter' },
+      to: { type: 'entity', name: 'fast-inserter' },
+      index: 0
+    },
+    {
+      from: { type: 'item', name: 'speed-module', quality: 'normal', comparator: '≠' },
+      to: { type: 'item', name: 'speed-module-2', module_limit: 3 },
+      index: 4
+    }
+  ])
+  await page.getByTestId('planner-map-4-remove').click()
+  await expect(page.getByTestId('planner-map-4')).toHaveCount(0)
+  await undoAllAndCheck(text)
 })

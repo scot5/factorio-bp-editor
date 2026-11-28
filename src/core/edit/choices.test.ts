@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import { buildPrototypeDb } from '../prototypes'
 import {
+  deconstructionChoices,
   itemChoices,
   moduleChoices,
   qualityChoices,
   recipeChoices,
   signalChoices,
   signalKey,
-  signalOfKey
+  signalOfKey,
+  tileChoices,
+  upgradeSourceChoices,
+  upgradeTargetChoices
 } from './choices'
 
 const item = (name: string): Record<string, unknown> => ({ type: 'item', name, amount: 1 })
@@ -193,5 +197,188 @@ describe('signalChoices', () => {
     expect(signalOfKey('fluid/water')).toEqual({ type: 'fluid', name: 'water' })
     expect(signalOfKey('coal')).toEqual({ type: 'item', name: 'coal' })
     expect(signalOfKey('odd/name')).toEqual({ type: 'item', name: 'odd/name' })
+  })
+})
+
+describe('planner choices', () => {
+  const small = [
+    [-0.4, -0.4],
+    [0.4, 0.4]
+  ]
+  const planners = buildPrototypeDb(
+    {
+      inserter: {
+        inserter: {
+          name: 'inserter',
+          collision_box: small,
+          fast_replaceable_group: 'inserter',
+          minable: {}
+        },
+        'fast-inserter': {
+          name: 'fast-inserter',
+          collision_box: small,
+          fast_replaceable_group: 'inserter',
+          minable: {}
+        },
+        'odd-inserter': {
+          name: 'odd-inserter',
+          collision_box: small,
+          fast_replaceable_group: 'inserter',
+          flags: ['not-upgradable'],
+          minable: {}
+        }
+      },
+      'transport-belt': {
+        belt: { name: 'belt', collision_box: small, fast_replaceable_group: 'belt', minable: {} }
+      },
+      splitter: {
+        splitter: {
+          name: 'splitter',
+          collision_box: [
+            [-0.9, -0.4],
+            [0.9, 0.4]
+          ],
+          fast_replaceable_group: 'belt',
+          minable: {}
+        }
+      },
+      tree: {
+        'tree-01': {
+          name: 'tree-01',
+          collision_box: small,
+          subgroup: 'trees',
+          order: 'a',
+          minable: {}
+        },
+        'dead-tree': { name: 'dead-tree', collision_box: small, minable: {}, hidden: true }
+      },
+      cliff: { cliff: { name: 'cliff', collision_box: small } },
+      'entity-ghost': { 'entity-ghost': { name: 'entity-ghost', order: 'a' } },
+      resource: { 'iron-ore': { name: 'iron-ore', collision_box: small, minable: {} } },
+      'simple-entity': {
+        wreck: { name: 'wreck', collision_box: small, flags: ['not-deconstructable'], minable: {} }
+      },
+      'item-group': {
+        logistics: { name: 'logistics', order: 'a' },
+        environment: { name: 'environment', order: 'b' },
+        other: { name: 'other', order: 'z' },
+        intermediate: { name: 'intermediate', order: 'c' }
+      },
+      'item-subgroup': {
+        belts: { name: 'belts', group: 'logistics', order: 'a' },
+        inserters: { name: 'inserters', group: 'logistics', order: 'b' },
+        trees: { name: 'trees', group: 'environment', order: 'a' },
+        other: { name: 'other', group: 'other', order: 'a' },
+        terrain: { name: 'terrain', group: 'logistics', order: 'c' },
+        modules: { name: 'modules', group: 'intermediate', order: 'a' }
+      },
+      item: {
+        inserter: { name: 'inserter', place_result: 'inserter', subgroup: 'inserters', order: 'a' },
+        'fast-inserter': {
+          name: 'fast-inserter',
+          place_result: 'fast-inserter',
+          subgroup: 'inserters',
+          order: 'b'
+        },
+        'odd-inserter': {
+          name: 'odd-inserter',
+          place_result: 'odd-inserter',
+          subgroup: 'inserters',
+          order: 'c'
+        },
+        belt: { name: 'belt', place_result: 'belt', subgroup: 'belts', order: 'a' },
+        splitter: { name: 'splitter', place_result: 'splitter', subgroup: 'belts', order: 'b' },
+        concrete: {
+          name: 'concrete',
+          place_as_tile: { result: 'concrete' },
+          subgroup: 'terrain',
+          order: 'b'
+        },
+        landfill: {
+          name: 'landfill',
+          place_as_tile: { result: 'landfill' },
+          subgroup: 'terrain',
+          order: 'a'
+        },
+        'empty-module-slot': {
+          name: 'empty-module-slot',
+          subgroup: 'modules',
+          order: 'z',
+          hidden: true
+        }
+      },
+      module: {
+        'speed-module': {
+          name: 'speed-module',
+          subgroup: 'modules',
+          order: 'a',
+          category: 'speed',
+          tier: 1,
+          effect: {}
+        }
+      },
+      tile: {
+        concrete: { name: 'concrete' },
+        landfill: { name: 'landfill' },
+        water: { name: 'water' }
+      }
+    } as never,
+    { gameVersion: '2.1.25', mods: [] }
+  )
+  const keys = (list: { name: string; key?: string }[]): string[] =>
+    list.map((c) => c.key ?? c.name)
+
+  it('stores fast-replaceable groups and the not-upgradable flag', () => {
+    expect(planners.entities['fast-inserter']?.fastReplaceableGroup).toBe('inserter')
+    expect(planners.entities['odd-inserter']?.upgradable).toBe(false)
+    expect(planners.entities['inserter']?.upgradable).toBeUndefined()
+  })
+
+  it('offers deconstructable entities in menu order, trees and ghosts included', () => {
+    expect(names(deconstructionChoices(planners))).toEqual([
+      'belt',
+      'splitter',
+      'inserter',
+      'fast-inserter',
+      'odd-inserter',
+      'tree-01',
+      'cliff',
+      'entity-ghost'
+    ])
+    expect(deconstructionChoices(planners)[0]).toMatchObject({ kind: 'entity' })
+  })
+
+  it('offers tiles that an item places, by the item order', () => {
+    expect(tileChoices(planners)).toEqual([
+      { name: 'landfill', kind: 'tile', label: 'landfill' },
+      { name: 'concrete', kind: 'tile', label: 'concrete' }
+    ])
+  })
+
+  it('offers upgradable entities and modules as sources', () => {
+    expect(keys(upgradeSourceChoices(planners))).toEqual([
+      'entity/belt',
+      'entity/splitter',
+      'entity/inserter',
+      'entity/fast-inserter',
+      'item/speed-module',
+      'item/empty-module-slot'
+    ])
+  })
+
+  it('offers targets of the same group and size, modules for modules', () => {
+    expect(keys(upgradeTargetChoices(planners, { type: 'entity', name: 'inserter' }))).toEqual([
+      'entity/inserter',
+      'entity/fast-inserter'
+    ])
+    expect(keys(upgradeTargetChoices(planners, { type: 'entity', name: 'belt' }))).toEqual([
+      'entity/belt'
+    ])
+    expect(keys(upgradeTargetChoices(planners, { type: 'item', name: 'speed-module' }))).toEqual([
+      'item/speed-module',
+      'item/empty-module-slot'
+    ])
+    expect(upgradeTargetChoices(planners, { type: 'entity', name: 'unknown' })).toEqual([])
+    expect(upgradeTargetChoices(planners, undefined)).toHaveLength(6)
   })
 })
