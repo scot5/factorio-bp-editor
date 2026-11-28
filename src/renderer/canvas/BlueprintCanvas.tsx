@@ -283,6 +283,14 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     propsRef.current.onHover(hit ? { entity: hit, screen: p } : null)
   }
 
+  /** The wire or place tool follows the cursor; returns whether one is held. */
+  const moveTool = (scene: Scene, world: Position, p: Position, d: PlaceDrag | null): boolean => {
+    const { wireTool, placeTool } = propsRef.current
+    if (wireTool) moveWireTool(scene, wireTool, world, p)
+    else if (placeTool) movePlaceTool(scene, placeTool, world, d)
+    return wireTool !== null || placeTool !== null
+  }
+
   const onPointerMove = (event: React.PointerEvent): void => {
     const scene = sceneRef.current
     if (!scene) return
@@ -292,16 +300,7 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     cursorWorld.current = world
 
     const d = drag.current
-    const wireTool = propsRef.current.wireTool
-    if (wireTool && d?.kind !== 'pan') {
-      moveWireTool(scene, wireTool, world, p)
-      return
-    }
-    const tool = propsRef.current.placeTool
-    if (tool && d?.kind !== 'pan') {
-      movePlaceTool(scene, tool, world, d?.kind === 'place' ? d : null)
-      return
-    }
+    if (d?.kind !== 'pan' && moveTool(scene, world, p, d?.kind === 'place' ? d : null)) return
     if (d?.kind === 'place') return // the tool was dropped mid-drag
     if (d?.kind === 'pan') {
       const c = cameraRef.current
