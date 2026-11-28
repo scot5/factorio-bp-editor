@@ -26,7 +26,9 @@ export const setControlBehavior = defineCommand<SetControlBehaviorArgs>({
   name: 'setControlBehavior',
   label: (args) => args.label,
   mergeKey: (args) =>
-    `setControlBehavior:${indexKey(args)}:${Object.keys(args.values).sort().join(',')}`,
+    `setControlBehavior:${indexKey(args)}:${Object.keys(args.values)
+      .sort((a, b) => a.localeCompare(b))
+      .join(',')}`,
   run(draft, args) {
     for (const entity of selected(draft, args)) {
       const raw = entity as JsonObject
@@ -128,7 +130,7 @@ export interface ConditionPatch {
   /** A signal to compare with, or `null` to compare with the constant. */
   second?: SignalValue | null
   /** The constant (`undefined` removes it: 0). */
-  constant?: number | undefined
+  constant?: number
   comparator?: string
   /** Decider conditions after the first: how they join the ones before. */
   compareType?: 'and' | 'or'
@@ -200,7 +202,7 @@ export interface OutputPatch {
   /** Output the input count (the default), or `constant`. */
   copyCount?: boolean
   /** The value when not copying (`undefined`: 1). */
-  constant?: number | undefined
+  constant?: number
 }
 
 /** A `DeciderCombinatorOutput` with `patch` applied. */
@@ -237,7 +239,7 @@ const ARITHMETIC_ORDER = [
 export interface OperandPatch {
   /** A signal, or `null` to use the constant. */
   signal?: SignalValue | null
-  constant?: number | undefined
+  constant?: number
 }
 
 /** An arithmetic combinator's `arithmetic_conditions` with one operand changed. */

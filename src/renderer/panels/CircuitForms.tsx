@@ -374,7 +374,10 @@ function DeciderRows({ ctx, cb }: Readonly<{ ctx: FormContext; cb: Settings }>):
       <dt className="col-span-2">Conditions</dt>
       <dd className="col-span-2 space-y-1" data-testid="form-decider-conditions">
         {p.conditions.map((c, i) => (
-          <div key={i} className="space-y-1 rounded border border-edge/60 p-1">
+          <div
+            key={i} // NOSONAR: decider conditions have no id in the blueprint; the position is their identity
+            className="space-y-1 rounded border border-edge/60 p-1"
+          >
             <div className="flex items-center gap-1">
               {i > 0 ? (
                 <select
@@ -467,7 +470,10 @@ function OutputList({
         {list.map((o, i) => {
           const copy = o['copy_count_from_input'] !== false
           return (
-            <div key={i} className="flex min-w-0 items-center gap-1">
+            <div
+              key={i} // NOSONAR: decider outputs have no id in the blueprint; the position is their identity
+              className="flex min-w-0 items-center gap-1"
+            >
               <SignalField
                 ctx={ctx}
                 value={signalValue(o['signal'])}
@@ -623,7 +629,7 @@ function ConstantRows({
       <dd className="col-span-2 space-y-1" data-testid="form-cc-sections">
         {sections.map((section, si) => (
           <SectionEditor
-            key={si}
+            key={typeof section['index'] === 'number' ? section['index'] : `at-${si}`}
             ctx={ctx}
             section={section}
             onChange={(next, label) => save(withItem(sections, si, next), label)}
@@ -674,7 +680,10 @@ function SectionEditor({
       {filters.map((f, fi) => {
         const signal = signalValue(f)
         return (
-          <div key={fi} className="flex min-w-0 items-center gap-1">
+          <div
+            key={typeof f['index'] === 'number' ? f['index'] : `at-${fi}`}
+            className="flex min-w-0 items-center gap-1"
+          >
             <SignalField
               ctx={ctx}
               value={signal}
