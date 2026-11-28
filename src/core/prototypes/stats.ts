@@ -118,6 +118,10 @@ export interface EntityStats {
    * `fluid_temperature_signal`, …), used when a reading is switched on (format 15+).
    */
   defaultSignals?: Record<string, DefaultSignal>
+  /** Logistic chests: `logistic_mode` (`requester`, `buffer`, `storage`, …; format 16+). */
+  logisticMode?: string
+  /** Logistic chests: `max_logistic_slots` (storage chests: 1 filter; format 16+). */
+  maxLogisticSlots?: number
 }
 
 export interface DefaultSignal {
@@ -372,7 +376,9 @@ export function entityStats(
     beaconCounter: proto['beacon_counter'] === 'same_type' ? 'same_type' : undefined,
     researchingSpeed: num(proto['researching_speed']),
     inventorySize: num(proto['inventory_size']),
-    defaultSignals: defaultSignals(proto)
+    defaultSignals: defaultSignals(proto),
+    logisticMode: typeof proto['logistic_mode'] === 'string' ? proto['logistic_mode'] : undefined,
+    maxLogisticSlots: num(proto['max_logistic_slots'])
   })
   return Object.keys(s).length ? s : undefined
 }

@@ -88,8 +88,10 @@ export {
   withOutput,
   withSectionActive,
   withSectionFilter,
+  withSectionKey,
   withSections,
   type ConditionPatch,
+  type NewFilterDefaults,
   type OperandPatch,
   type OutputPatch,
   type SectionFilterPatch,
@@ -104,3 +106,32 @@ export {
   type SignalSpec,
   type ToggleSpec
 } from './circuit-forms'
+export {
+  defaultImportFrom,
+  defaultRequestCount,
+  nonEmpty,
+  planetChoices,
+  requestForm,
+  withRequestFlag,
+  type RequestFormSpec
+} from './logistics'
+export { messagesOf, newMessage, withMessage, type MessagePatch } from './display-panel'
+export {
+  SELECTOR_OPERATIONS,
+  selectorOperation,
+  type SelectorField,
+  type SelectorOperation
+} from './selector'
+export {
+  freeSlot,
+  INFINITY_MODES,
+  INFINITY_PIPE_MODES,
+  infinityFiltersOf,
+  inventoryOf,
+  withInfinityFilter,
+  withInfinityPipe,
+  withInventory,
+  withRemoveUnfiltered,
+  type InfinityFilterPatch,
+  type InfinityPipePatch
+} from './inventory'

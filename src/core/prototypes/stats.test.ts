@@ -121,6 +121,19 @@ describe('entityStats', () => {
     })
   })
 
+  it('reads logistic modes and slots (format 16)', () => {
+    expect(
+      entityStats('logistic-container', {
+        logistic_mode: 'storage',
+        max_logistic_slots: 1,
+        inventory_size: 48
+      })
+    ).toEqual({ logisticMode: 'storage', maxLogisticSlots: 1, inventorySize: 48 })
+    expect(entityStats('logistic-container', { logistic_mode: 'requester' })).toEqual({
+      logisticMode: 'requester'
+    })
+  })
+
   it('reads inventory sizes (format 14)', () => {
     expect(entityStats('container', { inventory_size: 48 })).toEqual({ inventorySize: 48 })
     expect(entityStats('inserter', { filter_count: 0 })).toBeUndefined()

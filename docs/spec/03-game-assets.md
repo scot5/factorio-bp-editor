@@ -155,6 +155,14 @@ Added in M5 plan step 4b for the circuit network forms (05 § Inspector editing)
 - **`EntityStats.defaultSignals`** copies every `default_<key>` prototype field whose value is a signal, keyed by `<key>`: `train_stopped_signal` → `signal-T`, `empty_slots_signal` → `signal-E`, `fluid_temperature_signal` (the storage tank's, written to `temperature_signal`), and so on.
 - **`PrototypeDb.signals`** keeps the `subgroup`, `order` and `hidden` of each fluid and virtual signal, so the signal picker follows the game's menu order. `fluid-unknown` and `signal-unknown` are hidden.
 
+### Logistic fields (DB format 16)
+
+Added in M5 plan step 4c for the request forms (05 § Inspector editing). Checked against the 2.1.25 dump.
+
+- **`EntityStats.logisticMode`** copies a logistic chest's `logistic_mode` (`active-provider`, `passive-provider`, `storage`, `buffer`, `requester`); only requester and buffer chests get a request form.
+- **`EntityStats.maxLogisticSlots`** copies `max_logistic_slots` (the storage chest's 1 filter).
+- **`PlanetProto.order`** copies the planet's `order` (`a[nauvis]`, `b[vulcanus]`, …), for the hub's import-from picker.
+
 ### Typed schemas
 
 `doc-html/prototype-api.json` describes every prototype type and property in machine-readable form. Use it at build time to generate TypeScript types for the parts of the dump the app reads. Do not hand-write them.

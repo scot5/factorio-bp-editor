@@ -502,3 +502,189 @@ test('edits circuit conditions, combinators and constant sections, and undoes it
   await expect(page.getByTestId('form-cc-section-0-filter-0-count')).toHaveCount(0)
   await undoAll(text)
 })
+
+test('edits requests, display panels, selectors, wagon and infinity settings, and undoes it all', async () => {
+  const canvas = page.getByTestId('blueprint-canvas')
+  const open = async (label: string, entity: JsonObject): Promise<string> => {
+    const text = encode({
+      blueprint: {
+        item: 'blueprint',
+        label,
+        entities: [{ entity_number: 1, ...entity }],
+        version: 562954250027018
+      }
+    })
+    await page.getByTestId('import-button').click()
+    await page.getByTestId('import-text').fill(text)
+    await page.getByTestId('import-submit').click()
+    await expect(page.getByTestId('entity-count')).toHaveText('1 entities')
+    await page.getByTestId('tab-inspector').click()
+    const box = (await canvas.boundingBox())!
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    await expect(page.getByTestId('entity-forms')).toBeVisible()
+    return text
+  }
+  const exported = async (): Promise<JsonObject> => {
+    await page.getByTestId('export-button').click()
+    const value = await page.getByTestId('export-text').inputValue()
+    await page.keyboard.press('Escape')
+    return (rootPayload(decode(value))['entities'] as JsonObject[])[0]!
+  }
+  const undoAll = async (text: string): Promise<void> => {
+    await canvas.click({ position: { x: 5, y: 5 } })
+    while (await page.getByTestId('undo-button').isEnabled()) await page.keyboard.press('Control+z')
+    await page.getByTestId('export-button').click()
+    await expect(page.getByTestId('export-text')).toHaveValue(encode(decode(text)))
+    await page.keyboard.press('Escape')
+  }
+  const commit = async (testId: string, value: string): Promise<void> => {
+    await page.getByTestId(testId).fill(value)
+    await page.getByTestId(testId).press('Enter')
+  }
+  const editText = async (testId: string, value: string): Promise<void> => {
+    await page.getByTestId(testId).click()
+    await page.keyboard.press('Control+a')
+    await page.keyboard.type(value)
+    await page.keyboard.press('Enter')
+  }
+
+  // A space platform hub (as space_science_platform.txt): requests, a maximum, a group, trash.
+  let text = await open('Hub', {
+    name: 'space-platform-hub',
+    position: { x: 0, y: 0 },
+    request_filters: {
+      sections: [
+        {
+          index: 1,
+          filters: [
+            {
+              index: 1,
+              name: 'space-platform-foundation',
+              quality: 'normal',
+              comparator: '=',
+              count: 200,
+              import_from: 'nauvis'
+            }
+          ]
+        }
+      ]
+    }
+  })
+  await expect(page.getByTestId('form-req-request-from-buffers')).toHaveCount(0)
+  await commit('form-req-section-0-filter-0-count', '50')
+  await commit('form-req-section-0-filter-0-max', '400')
+  await editText('form-req-section-0-group', 'Platform')
+  await commit('form-req-section-0-multiplier', '2.5')
+  await page.getByTestId('form-req-trash-not-requested').check()
+  await page.getByTestId('form-req-add-section').click()
+  expect((await exported())['request_filters']).toEqual({
+    sections: [
+      {
+        index: 1,
+        filters: [
+          {
+            index: 1,
+            name: 'space-platform-foundation',
+            quality: 'normal',
+            comparator: '=',
+            count: 50,
+            max_count: 400,
+            import_from: 'nauvis'
+          }
+        ],
+        group: 'Platform',
+        multiplier: 2.5
+      },
+      { index: 2 }
+    ],
+    trash_not_requested: true
+  })
+  await page.getByTestId('form-req-section-0-remove').click()
+  await page.getByTestId('form-req-section-0-remove').click()
+  expect((await exported())['request_filters']).toEqual({ trash_not_requested: true })
+  await undoAll(text)
+
+  // A display panel: its own text and switches, then a message with a condition.
+  text = await open('Panel', { name: 'display-panel', position: { x: 0.5, y: 0.5 } })
+  await editText('form-panel-text', 'Iron')
+  await page.getByTestId('form-show-in-chart').check()
+  await page.getByTestId('form-panel-add-message').click()
+  await editText('form-panel-msg-0-text', 'Low')
+  await page.getByTestId('form-panel-msg-0-cond-comparator').selectOption('≤')
+  await commit('form-panel-msg-0-cond-constant', '5')
+  const panel = await exported()
+  expect(panel['text']).toBe('Iron')
+  expect(panel['show_in_chart']).toBe(true)
+  expect(panel['control_behavior']).toEqual({
+    parameters: [{ condition: { constant: 5, comparator: '≤' }, text: 'Low' }]
+  })
+  await page.getByTestId('form-panel-msg-0-remove').click()
+  expect((await exported())['control_behavior']).toBeUndefined()
+  await undoAll(text)
+
+  // A selector combinator: min select with a constant index, then random with an interval.
+  text = await open('Selector', { name: 'selector-combinator', position: { x: 0.5, y: 1 } })
+  await page.getByTestId('form-selector-select-max').selectOption('off')
+  await commit('form-selector-index-constant', '2')
+  expect((await exported())['control_behavior']).toEqual({ select_max: false, index_constant: 2 })
+  await page.getByTestId('form-selector-operation').selectOption('random')
+  await commit('form-selector-random-update-interval', '60')
+  expect((await exported())['control_behavior']).toEqual({
+    select_max: false,
+    index_constant: 2,
+    operation: 'random',
+    random_update_interval: 60
+  })
+  await undoAll(text)
+
+  // A cargo wagon: a slot limit, then removing its only filter and the limit writes null.
+  text = await open('Wagon', {
+    name: 'cargo-wagon',
+    position: { x: 0, y: 0 },
+    orientation: 0.25,
+    inventory: { filters: [{ index: 3, name: 'coal', quality: 'normal', comparator: '=' }] }
+  })
+  await commit('form-wagon-bar', '10')
+  expect((await exported())['inventory']).toEqual({
+    filters: [{ index: 3, name: 'coal', quality: 'normal', comparator: '=' }],
+    bar: 10
+  })
+  await page.getByTestId('form-wagon-filter-3-remove').click()
+  await commit('form-wagon-bar', '')
+  expect((await exported())['inventory']).toBeNull()
+  await undoAll(text)
+
+  // An infinity chest: remove unfiltered items, a mode and a count.
+  text = await open('Infinity', {
+    name: 'infinity-chest',
+    position: { x: 0.5, y: 0.5 },
+    infinity_settings: {
+      filters: [{ name: 'iron-plate', count: 100, mode: 'at-least', index: 1 }]
+    }
+  })
+  await page.getByTestId('form-infinity-remove-unfiltered').check()
+  await page.getByTestId('form-infinity-filter-0-mode').selectOption('exactly')
+  await commit('form-infinity-filter-0-count', '7')
+  expect((await exported())['infinity_settings']).toEqual({
+    remove_unfiltered_items: true,
+    filters: [{ name: 'iron-plate', count: 7, mode: 'exactly', index: 1 }]
+  })
+  await undoAll(text)
+
+  // An infinity pipe: fill, temperature and mode of its fluid.
+  text = await open('Pipe', {
+    name: 'infinity-pipe',
+    position: { x: 0.5, y: 0.5 },
+    infinity_settings: { name: 'water', percentage: 1, mode: 'at-least' }
+  })
+  await commit('form-infinity-pipe-percentage', '50')
+  await commit('form-infinity-pipe-temperature', '165')
+  await page.getByTestId('form-infinity-pipe-mode').selectOption('remove')
+  expect((await exported())['infinity_settings']).toEqual({
+    name: 'water',
+    percentage: 0.5,
+    temperature: 165,
+    mode: 'remove'
+  })
+  await undoAll(text)
+})

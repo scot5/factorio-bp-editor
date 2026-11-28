@@ -1,10 +1,20 @@
 import { useMemo } from 'react'
-import { qualityChoices, type Choice, type Command, type EntitiesArgs } from '@core/edit'
+import {
+  qualityChoices,
+  signalChoices,
+  signalKey,
+  signalOfKey,
+  type Choice,
+  type Command,
+  type EntitiesArgs,
+  type SignalValue
+} from '@core/edit'
 import type { JsonValue } from '@core/codec'
 import type { BlueprintEntity } from '@core/model'
 import type { PrototypeDb } from '@core/prototypes'
 import { Icon } from '../components/Icon'
 import { Picker } from '../components/Picker'
+import { SMALL_BUTTON } from './form-styles'
 
 /** What every inspector form gets: the first selected entity and ways to edit them all. */
 export interface FormContext {
@@ -96,5 +106,113 @@ export function NameField({
       <Icon kind={kind} name={name} quality={quality} size={16} fallback="none" />
       <span className="truncate">{name}</span>
     </span>
+  )
+}
+
+const choiceCache = new WeakMap<PrototypeDb, Map<string, Choice[]>>()
+
+/** Signal choices per DB (built once): all, or only one signal type (`item`, `fluid`). */
+function signalChoicesOf(db: PrototypeDb | null, only?: 'item' | 'fluid'): Choice[] {
+  if (!db) return []
+  let byKind = choiceCache.get(db)
+  if (!byKind) {
+    byKind = new Map()
+    choiceCache.set(db, byKind)
+  }
+  const key = only ?? 'all'
+  let choices = byKind.get(key)
+  if (!choices) {
+    const all = signalChoices(db)
+    choices = only ? all.filter((c) => signalOfKey(c.key ?? c.name).type === only) : all
+    byKind.set(key, choices)
+  }
+  return choices
+}
+
+const ICON_KIND: Readonly<Record<string, string>> = { virtual: 'virtual-signal' }
+
+/** A signal picker (items, fluids and virtual signals, or `only` one type); read-only without game data. */
+export function SignalField({
+  db,
+  value,
+  onPick,
+  only,
+  placeholder,
+  testId
+}: Readonly<{
+  db: PrototypeDb | null
+  value: SignalValue | undefined
+  onPick(signal: SignalValue | undefined): void
+  only?: 'item' | 'fluid'
+  placeholder?: string
+  testId: string
+}>): React.JSX.Element {
+  const type = value?.type ?? 'item'
+  return (
+    <NameField
+      db={db}
+      value={value ? signalKey(value.type, value.name) : undefined}
+      kind={ICON_KIND[type] ?? type}
+      quality={value?.quality}
+      choices={signalChoicesOf(db, only)}
+      onPick={(key) => onPick(key === undefined ? undefined : signalOfKey(key))}
+      placeholder={placeholder}
+      testId={testId}
+    />
+  )
+}
+
+export function Check({
+  checked,
+  label,
+  onChange,
+  testId
+}: Readonly<{
+  checked: boolean
+  label: string
+  onChange(checked: boolean): void
+  testId: string
+}>): React.JSX.Element {
+  return (
+    <label className="flex items-center gap-1.5">
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={(event) => onChange(event.target.checked)}
+        data-testid={testId}
+      />
+      <span>{label}</span>
+    </label>
+  )
+}
+
+export function RemoveButton({
+  label,
+  onClick,
+  testId
+}: Readonly<{ label: string; onClick(): void; testId: string }>): React.JSX.Element {
+  return (
+    <button
+      type="button"
+      className={SMALL_BUTTON}
+      onClick={onClick}
+      aria-label={label}
+      title={label}
+      data-testid={testId}
+    >
+      ×
+    </button>
+  )
+}
+
+export function AddButton({
+  label,
+  onClick,
+  testId
+}: Readonly<{ label: string; onClick(): void; testId: string }>): React.JSX.Element {
+  return (
+    <button type="button" className={SMALL_BUTTON} onClick={onClick} data-testid={testId}>
+      + {label}
+    </button>
   )
 }
