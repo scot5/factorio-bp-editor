@@ -867,3 +867,53 @@ test('copies, pastes, cuts and extracts the selection, and undoes it all', async
   await expect(page.getByTestId('export-text')).toHaveValue(encode(decode(text)))
   await page.keyboard.press('Escape')
 })
+
+/** M5 step 7: export closes the gaps a delete leaves (05 § Export). */
+test('renumbers entities and wires on export after a delete', async () => {
+  const pole = (n: number, x: number): JsonObject => ({
+    entity_number: n,
+    name: 'small-electric-pole',
+    position: { x, y: 0.5 }
+  })
+  const text = encode({
+    blueprint: {
+      item: 'blueprint',
+      label: 'Renumber',
+      entities: [pole(1, 0.5), pole(2, 5.5), pole(3, 10.5)],
+      wires: [
+        [1, 5, 2, 5],
+        [2, 5, 3, 5]
+      ],
+      version: 562954250027018
+    }
+  })
+  await page.getByTestId('import-button').click()
+  await page.getByTestId('import-text').fill(text)
+  await page.getByTestId('import-submit').click()
+  await expect(page.getByTestId('entity-count')).toHaveText('3 entities')
+
+  // The view fits the 11 × 1 tile blueprint (camera.ts fitBox, 48 px margin).
+  const canvas = page.getByTestId('blueprint-canvas')
+  const view = (await canvas.boundingBox())!
+  const scale = Math.min((view.width - 96) / 11, (view.height - 96) / 1, 64)
+  await page.mouse.click(view.x + view.width / 2 - 5 * scale, view.y + view.height / 2)
+  await expect(page.getByTestId('selection-count')).toHaveText('1 selected')
+  await canvas.press('Delete')
+  await expect(page.getByTestId('entity-count')).toHaveText('2 entities')
+
+  await page.getByTestId('export-button').click()
+  const payload = rootPayload(decode(await page.getByTestId('export-text').inputValue()))
+  await page.keyboard.press('Escape')
+  const entities = payload['entities'] as JsonObject[]
+  expect(entities.map((e) => [e['entity_number'], (e['position'] as JsonObject)['x']])).toEqual([
+    [1, 5.5],
+    [2, 10.5]
+  ])
+  expect(payload['wires']).toEqual([[1, 5, 2, 5]])
+
+  // Undo: the original numbers are back, and the export is the imported string.
+  await page.keyboard.press('Control+z')
+  await page.getByTestId('export-button').click()
+  await expect(page.getByTestId('export-text')).toHaveValue(encode(decode(text)))
+  await page.keyboard.press('Escape')
+})

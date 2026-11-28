@@ -1,8 +1,16 @@
 import * as Dialog from '@radix-ui/react-dialog'
 import { useMemo, useState } from 'react'
-import { encode, type BlueprintEnvelope } from '@core/codec'
+import {
+  encode,
+  formatVersion,
+  packVersion,
+  parseVersion,
+  type BlueprintEnvelope
+} from '@core/codec'
+import { prepareExport } from '@core/edit'
 import { richTextToPlain } from '@core/richtext'
 import type { EnvelopeNode } from '@core/model'
+import { useAssets } from '../store/assets'
 import { useDocuments, type OpenDocument } from '../store/documents'
 
 /** Export (docs/spec/05-editing.md § Export): the whole document, or the active item only. */
@@ -20,15 +28,24 @@ export function ExportDialog({
   const canExportActive = node !== undefined && node.path.length > 0
   const [scope, setScope] = useState<'document' | 'active'>('document')
   const [status, setStatus] = useState<string | null>(null)
+  const [stamp, setStamp] = useState(false)
   const effectiveScope = canExportActive ? scope : 'document'
+  const installVersion = useAssets((s) => s.status.install?.version)
+  const gameVersion = useMemo(
+    () => (installVersion === undefined ? null : parseVersion(installVersion)),
+    [installVersion]
+  )
 
+  // Renumbering and the version stamp change only the string (05 § Export).
   const text = useMemo(() => {
     if (!open) return ''
-    if (effectiveScope === 'active' && node) {
-      return encode({ [node.kind]: node.payload } as BlueprintEnvelope)
-    }
-    return encode(doc.envelope)
-  }, [open, effectiveScope, node, doc.envelope])
+    const envelope =
+      effectiveScope === 'active' && node
+        ? ({ [node.kind]: node.payload } as BlueprintEnvelope)
+        : doc.envelope
+    const stampVersion = stamp && gameVersion ? packVersion(gameVersion) : undefined
+    return encode(prepareExport(envelope, { stampVersion }))
+  }, [open, effectiveScope, node, doc.envelope, stamp, gameVersion])
 
   const label =
     effectiveScope === 'active' && node && typeof node.payload['label'] === 'string'
@@ -92,6 +109,17 @@ export function ExportDialog({
                 Selected item only
               </label>
             </div>
+          )}
+          {gameVersion && (
+            <label className="flex items-center gap-1.5">
+              <input
+                type="checkbox"
+                checked={stamp}
+                onChange={(e) => setStamp(e.currentTarget.checked)}
+                data-testid="export-stamp"
+              />
+              Stamp game version {formatVersion(gameVersion)}
+            </label>
           )}
           <textarea
             readOnly
