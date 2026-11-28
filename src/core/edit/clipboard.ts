@@ -87,7 +87,7 @@ function copyEntity(entity: BlueprintEntity, number: number, shift: Position): J
  * entities in `numbers` (old → new `entity_number`), renumbered. References to
  * other entities are dropped; a schedule without a locomotive left is dropped.
  */
-function remapReferences(
+export function remapReferences(
   blueprint: Blueprint,
   numbers: ReadonlyMap<number, number>
 ): Record<string, JsonValue> {

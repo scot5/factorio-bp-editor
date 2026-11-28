@@ -18,5 +18,11 @@ export {
   type BlueprintEnvelope,
   type RootKind
 } from './envelope'
-export { packVersion, unpackVersion, formatVersion, type GameVersion } from './version'
+export {
+  packVersion,
+  unpackVersion,
+  formatVersion,
+  parseVersion,
+  type GameVersion
+} from './version'
 export { isJsonObject, type JsonObject, type JsonPrimitive, type JsonValue } from './json'

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatVersion, packVersion, unpackVersion } from './version'
+import { formatVersion, packVersion, parseVersion, unpackVersion } from './version'
 
 describe('version', () => {
   it('unpacks 2.1.25.10 (from the 2.1.25 corpus)', () => {
@@ -36,5 +36,13 @@ describe('version', () => {
     const v = { major: 2, minor: 1, patch: 25, build: 10 }
     expect(formatVersion(v)).toBe('2.1.25')
     expect(formatVersion(v, true)).toBe('2.1.25.10')
+  })
+
+  it('parses version strings', () => {
+    expect(parseVersion('2.1.25')).toEqual({ major: 2, minor: 1, patch: 25, build: 0 })
+    expect(parseVersion(' 2.1.25.10 ')).toEqual({ major: 2, minor: 1, patch: 25, build: 10 })
+    expect(parseVersion('2.1')).toBeNull()
+    expect(parseVersion('2.1.x')).toBeNull()
+    expect(parseVersion('2.65536.0')).toBeNull()
   })
 })

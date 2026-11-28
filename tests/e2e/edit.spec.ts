@@ -21,6 +21,24 @@ test.afterAll(async () => {
   await app?.close()
 })
 
+/** Imports a string through the dialog and waits until its entities are shown. */
+async function importString(text: string, entities: number): Promise<void> {
+  await page.getByTestId('import-button').click()
+  await page.getByTestId('import-text').fill(text)
+  await page.getByTestId('import-submit').click()
+  await expect(page.getByTestId('entity-count')).toHaveText(`${entities} entities`)
+}
+
+/**
+ * Screen point of tile column `x` on the middle row of a fitted 11 × 1 tile
+ * blueprint (camera.ts fitBox, 48 px margin).
+ */
+async function rowScreen(): Promise<(x: number) => [number, number]> {
+  const view = (await page.getByTestId('blueprint-canvas').boundingBox())!
+  const scale = Math.min((view.width - 96) / 11, (view.height - 96) / 1, 64)
+  return (x) => [view.x + view.width / 2 + (x - 5.5) * scale, view.y + view.height / 2]
+}
+
 test('edits the label and description, undoes, redoes and exports the edit', async () => {
   const text = corpus('roboport.txt')
   await page.getByTestId('import-button').click()
@@ -703,19 +721,10 @@ test('connects, disconnects and removes wires with the wire tool, and undoes it 
       version: 562954250027018
     }
   })
-  await page.getByTestId('import-button').click()
-  await page.getByTestId('import-text').fill(text)
-  await page.getByTestId('import-submit').click()
-  await expect(page.getByTestId('entity-count')).toHaveText('3 entities')
+  await importString(text, 3)
 
-  // The view fits the 11 × 1 tile blueprint (camera.ts fitBox, 48 px margin).
   const canvas = page.getByTestId('blueprint-canvas')
-  const view = (await canvas.boundingBox())!
-  const scale = Math.min((view.width - 96) / 11, (view.height - 96) / 1, 64)
-  const screen = (x: number): [number, number] => [
-    view.x + view.width / 2 + (x - 5.5) * scale,
-    view.y + view.height / 2
-  ]
+  const screen = await rowScreen()
   const draft = (): Promise<string | null> =>
     page.locator('[data-testid="blueprint-canvas"] canvas').getAttribute('data-wire-draft')
   const status = page.getByTestId('tool-status')
@@ -787,18 +796,9 @@ test('copies, pastes, cuts and extracts the selection, and undoes it all', async
       version: 562954250027018
     }
   })
-  await page.getByTestId('import-button').click()
-  await page.getByTestId('import-text').fill(text)
-  await page.getByTestId('import-submit').click()
-  await expect(page.getByTestId('entity-count')).toHaveText('4 entities')
+  await importString(text, 4)
 
-  const canvas = page.getByTestId('blueprint-canvas')
-  const view = (await canvas.boundingBox())!
-  const scale = Math.min((view.width - 96) / 11, (view.height - 96) / 1, 64)
-  const screen = (x: number): [number, number] => [
-    view.x + view.width / 2 + (x - 5.5) * scale,
-    view.y + view.height / 2
-  ]
+  const screen = await rowScreen()
   const pasteState = (): Promise<string | null> =>
     page.locator('[data-testid="blueprint-canvas"] canvas').getAttribute('data-paste')
   const clipboard = (): Promise<string> => app.evaluate(({ clipboard }) => clipboard.readText())
@@ -863,6 +863,51 @@ test('copies, pastes, cuts and extracts the selection, and undoes it all', async
   await documents.filter({ hasText: 'Clipboard' }).first().click()
   for (let i = 0; i < 2; i++) await page.keyboard.press('Control+z')
   await expect(undoTitle).toBeDisabled()
+  await page.getByTestId('export-button').click()
+  await expect(page.getByTestId('export-text')).toHaveValue(encode(decode(text)))
+  await page.keyboard.press('Escape')
+})
+
+/** M5 step 7: export closes the gaps a delete leaves (05 § Export). */
+test('renumbers entities and wires on export after a delete', async () => {
+  const pole = (n: number, x: number): JsonObject => ({
+    entity_number: n,
+    name: 'small-electric-pole',
+    position: { x, y: 0.5 }
+  })
+  const text = encode({
+    blueprint: {
+      item: 'blueprint',
+      label: 'Renumber',
+      entities: [pole(1, 0.5), pole(2, 5.5), pole(3, 10.5)],
+      wires: [
+        [1, 5, 2, 5],
+        [2, 5, 3, 5]
+      ],
+      version: 562954250027018
+    }
+  })
+  await importString(text, 3)
+
+  const canvas = page.getByTestId('blueprint-canvas')
+  const screen = await rowScreen()
+  await page.mouse.click(...screen(0.5))
+  await expect(page.getByTestId('selection-count')).toHaveText('1 selected')
+  await canvas.press('Delete')
+  await expect(page.getByTestId('entity-count')).toHaveText('2 entities')
+
+  await page.getByTestId('export-button').click()
+  const payload = rootPayload(decode(await page.getByTestId('export-text').inputValue()))
+  await page.keyboard.press('Escape')
+  const entities = payload['entities'] as JsonObject[]
+  expect(entities.map((e) => [e['entity_number'], (e['position'] as JsonObject)['x']])).toEqual([
+    [1, 5.5],
+    [2, 10.5]
+  ])
+  expect(payload['wires']).toEqual([[1, 5, 2, 5]])
+
+  // Undo: the original numbers are back, and the export is the imported string.
+  await page.keyboard.press('Control+z')
   await page.getByTestId('export-button').click()
   await expect(page.getByTestId('export-text')).toHaveValue(encode(decode(text)))
   await page.keyboard.press('Escape')

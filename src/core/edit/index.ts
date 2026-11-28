@@ -163,3 +163,4 @@ export {
   type ClipInfo,
   type PasteArgs
 } from './clipboard'
+export { needsRenumber, prepareExport, type ExportOptions } from './export'

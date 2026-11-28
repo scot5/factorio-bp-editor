@@ -46,3 +46,20 @@ export function formatVersion(v: GameVersion, withBuild = false): string {
   const base = `${v.major}.${v.minor}.${v.patch}`
   return withBuild ? `${base}.${v.build}` : base
 }
+
+/**
+ * Parses "2.1.25" or "2.1.25.10" (as in a mod's `info.json`); a missing build
+ * part is 0. `null` for anything else or a part out of range.
+ */
+export function parseVersion(text: string): GameVersion | null {
+  const match = /^(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?$/.exec(text.trim())
+  if (!match) return null
+  const [major, minor, patch, build] = match.slice(1).map((p) => Number(p ?? 0))
+  const version = { major: major!, minor: minor!, patch: patch!, build: build! }
+  try {
+    packVersion(version)
+  } catch {
+    return null
+  }
+  return version
+}
