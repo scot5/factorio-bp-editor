@@ -10,9 +10,11 @@ import { byOrder, displayName, type NameCategory, type PrototypeDb } from '../pr
 export interface Choice {
   name: string
   /** Icon folder and name category. */
-  kind: 'item' | 'recipe' | 'quality'
+  kind: 'item' | 'recipe' | 'quality' | 'fluid' | 'virtual-signal'
   /** Display name (the internal name without locale). */
   label: string
+  /** What the picker reports when names repeat across kinds (signals: `fluid/water`); default `name`. */
+  key?: string
 }
 
 /** Recipe categories never picked in a machine: parameter recipes of parametrised blueprints. */
@@ -55,6 +57,52 @@ function choices(
   return keys
     .toSorted(menuOrder)
     .map((k) => ({ name: k.name, kind, label: displayName(db, category, k.name) }))
+}
+
+/** A signal type as blueprints write it: `item` (or absent), `fluid`, `virtual`. */
+export type SignalType = 'item' | 'fluid' | 'virtual'
+
+/** The picker key of a signal: the name for items, else `<type>/<name>`. */
+export function signalKey(type: string | undefined, name: string): string {
+  return !type || type === 'item' ? name : `${type}/${name}`
+}
+
+/** The signal a picker key stands for (see `signalKey`). */
+export function signalOfKey(key: string): { type: SignalType; name: string } {
+  const slash = key.indexOf('/')
+  const type = key.slice(0, slash)
+  if (slash > 0 && (type === 'fluid' || type === 'virtual'))
+    return { type, name: key.slice(slash + 1) }
+  return { type: 'item', name: key }
+}
+
+/**
+ * Items, fluids and virtual signals for signal pickers, in the game's menu
+ * order (fluids sit in their item group's tab, virtual signals in Signals).
+ */
+export function signalChoices(db: PrototypeDb): Choice[] {
+  type Keyed = Sortable & { choice: Choice }
+  const keyed: Keyed[] = []
+  for (const [name, item] of Object.entries(db.items))
+    if (!item.hidden)
+      keyed.push({
+        ...itemSortKey(db, name),
+        choice: { name, kind: 'item', label: displayName(db, 'item', name) }
+      })
+  const others = [
+    ['fluid', 'fluid', db.fluids, db.signals?.fluid] as const,
+    ['virtual', 'virtual-signal', db.virtualSignals, db.signals?.virtual] as const
+  ]
+  for (const [type, kind, names, protos] of others)
+    for (const name of names) {
+      const proto = protos?.[name]
+      if (proto?.hidden) continue
+      keyed.push({
+        ...itemSortKey(db, name, proto?.subgroup ?? 'other', proto?.order ?? ''),
+        choice: { name, kind, label: displayName(db, kind, name), key: signalKey(type, name) }
+      })
+    }
+  return keyed.toSorted(menuOrder).map((k) => k.choice)
 }
 
 /**

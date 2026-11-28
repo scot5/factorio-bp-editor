@@ -90,8 +90,14 @@ const raw = {
     },
     legacy: { name: 'legacy', ingredients: [['iron-plate', 3]], results: [] }
   },
-  fluid: { water: { name: 'water' }, 'crude-oil': { name: 'crude-oil' } },
-  'virtual-signal': { 'signal-A': { name: 'signal-A' } },
+  fluid: {
+    water: { name: 'water', subgroup: 'fluid', order: 'a' },
+    'crude-oil': { name: 'crude-oil' }
+  },
+  'virtual-signal': {
+    'signal-A': { name: 'signal-A', subgroup: 'virtual-signal-letter', order: 'b' },
+    'signal-unknown': { name: 'signal-unknown', hidden: true }
+  },
   quality: {
     normal: { name: 'normal', level: 0, color: { r: 0.7, g: 0.7, b: 0.7 } },
     rare: { name: 'rare', level: 2, color: [17, 115, 242] }
@@ -399,7 +405,14 @@ describe('buildPrototypeDb', () => {
 
   it('lists fluids, signals, tiles and qualities', () => {
     expect(db.fluids).toEqual(['crude-oil', 'water'])
-    expect(db.virtualSignals).toEqual(['signal-A'])
+    expect(db.virtualSignals).toEqual(['signal-A', 'signal-unknown'])
+    expect(db.signals).toEqual({
+      fluid: { water: { subgroup: 'fluid', order: 'a' }, 'crude-oil': {} },
+      virtual: {
+        'signal-A': { subgroup: 'virtual-signal-letter', order: 'b' },
+        'signal-unknown': { hidden: true }
+      }
+    })
     expect(db.tiles).toEqual(['concrete'])
     expect(db.qualities).toEqual({
       normal: { level: 0, color: '#b3b3b3' },

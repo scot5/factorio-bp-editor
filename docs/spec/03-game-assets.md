@@ -148,6 +148,13 @@ Added in M5 plan step 4 for the inspector forms (05 § Inspector editing). Check
 - **`EntityStats.inventorySize`** copies `inventory_size` (chests 16 / 32 / 48, logistic chests 48, cargo wagon 40, hub 59, landing pad 80). It is the size at normal quality; the inspector shows it as the slot limit's maximum.
 - **`QualityProto.hidden: true`** copies `hidden` (only `quality-unknown` in 2.1.25), so pickers skip it.
 
+### Circuit fields (DB format 15)
+
+Added in M5 plan step 4b for the circuit network forms (05 § Inspector editing).
+
+- **`EntityStats.defaultSignals`** copies every `default_<key>` prototype field whose value is a signal, keyed by `<key>`: `train_stopped_signal` → `signal-T`, `empty_slots_signal` → `signal-E`, `fluid_temperature_signal` (the storage tank's, written to `temperature_signal`), and so on.
+- **`PrototypeDb.signals`** keeps the `subgroup`, `order` and `hidden` of each fluid and virtual signal, so the signal picker follows the game's menu order. `fluid-unknown` and `signal-unknown` are hidden.
+
 ### Typed schemas
 
 `doc-html/prototype-api.json` describes every prototype type and property in machine-readable form. Use it at build time to generate TypeScript types for the parts of the dump the app reads. Do not hand-write them.

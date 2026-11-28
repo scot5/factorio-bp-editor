@@ -105,6 +105,22 @@ describe('entityStats', () => {
     })
   })
 
+  it('reads default signals by key (format 15)', () => {
+    expect(
+      entityStats('train-stop', {
+        default_train_stopped_signal: { type: 'virtual', name: 'signal-T' },
+        default_priority_signal: { name: 'iron-plate' },
+        default_broken_signal: { type: 'virtual' },
+        default_color: { r: 1 }
+      })
+    ).toEqual({
+      defaultSignals: {
+        train_stopped_signal: { type: 'virtual', name: 'signal-T' },
+        priority_signal: { name: 'iron-plate' }
+      }
+    })
+  })
+
   it('reads inventory sizes (format 14)', () => {
     expect(entityStats('container', { inventory_size: 48 })).toEqual({ inventorySize: 48 })
     expect(entityStats('inserter', { filter_count: 0 })).toBeUndefined()

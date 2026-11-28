@@ -113,6 +113,16 @@ export interface EntityStats {
   filterCount?: number
   /** Containers, wagons, hubs: `inventory_size` in slots, before quality (format 14+). */
   inventorySize?: number
+  /**
+   * The prototype's `default_<key>` signals by `<key>` (`train_stopped_signal`,
+   * `fluid_temperature_signal`, …), used when a reading is switched on (format 15+).
+   */
+  defaultSignals?: Record<string, DefaultSignal>
+}
+
+export interface DefaultSignal {
+  type?: string
+  name: string
 }
 
 const SI: Readonly<Record<string, number>> = {
@@ -361,9 +371,25 @@ export function entityStats(
       : undefined,
     beaconCounter: proto['beacon_counter'] === 'same_type' ? 'same_type' : undefined,
     researchingSpeed: num(proto['researching_speed']),
-    inventorySize: num(proto['inventory_size'])
+    inventorySize: num(proto['inventory_size']),
+    defaultSignals: defaultSignals(proto)
   })
   return Object.keys(s).length ? s : undefined
+}
+
+/** `default_*_signal` fields, keyed without the `default_` prefix. */
+function defaultSignals(proto: Record<string, unknown>): Record<string, DefaultSignal> | undefined {
+  const out: Record<string, DefaultSignal> = {}
+  for (const [key, value] of Object.entries(proto)) {
+    if (!key.startsWith('default_') || !key.endsWith('_signal')) continue
+    const v = value as Record<string, unknown> | null
+    if (!v || typeof v !== 'object' || typeof v['name'] !== 'string') continue
+    out[key.slice('default_'.length)] = {
+      ...(typeof v['type'] === 'string' ? { type: v['type'] } : {}),
+      name: v['name']
+    }
+  }
+  return Object.keys(out).length ? out : undefined
 }
 
 /** Drops undefined values. */

@@ -13,6 +13,7 @@ import {
   replaceEntity,
   rotateEntities,
   setDescription,
+  setControlBehavior,
   setEntityProperty,
   setLabel,
   setModules,
@@ -64,6 +65,10 @@ describe.each(loadCorpus())('$name', ({ text }) => {
       const inspector: [Command<never>, object][] = [
         [setEntityProperty as Command<never>, { ...sel, key: 'bar', value: 3 }],
         [setQuality as Command<never>, { ...sel, quality: 'legendary', db: null }],
+        [
+          setControlBehavior as Command<never>,
+          { ...sel, values: { circuit_enabled: true, read_contents: undefined }, label: 'Edit' }
+        ],
         [replaceEntity as Command<never>, { path: sel.path, index: 0, entity: { ...first, x: 1 } }]
       ]
       if (middleKey)
