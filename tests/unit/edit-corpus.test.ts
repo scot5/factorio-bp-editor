@@ -8,6 +8,8 @@ import {
   execute,
   mirrorEntities,
   moveEntities,
+  placeEntity,
+  railGridOrigin,
   rotateEntities,
   setDescription,
   setLabel,
@@ -15,8 +17,8 @@ import {
   type Command,
   type History
 } from '@core/edit'
-import { defaultPath, getNode, type Blueprint } from '@core/model'
-import { fallbackPrototypeLookup as lookup } from '@core/prototypes'
+import { defaultPath, findAll, getNode, type Blueprint } from '@core/model'
+import { fallbackPrototypeLookup as lookup, railGridOffset } from '@core/prototypes'
 import { CORPUS_DIR, loadCorpus } from './corpus'
 
 /**
@@ -50,7 +52,15 @@ describe.each(loadCorpus())('$name', ({ text }) => {
         [moveEntities as Command<never>, { ...sel, dx: 2, dy: -2 }],
         [mirrorEntities as Command<never>, { ...sel, axis: 'vertical' }],
         [rotateEntities as Command<never>, { ...sel, turn: 'ccw' }],
-        [deleteEntities as Command<never>, { ...sel, indexes: [0, count - 1] }]
+        [deleteEntities as Command<never>, { ...sel, indexes: [0, count - 1] }],
+        [
+          placeEntity as Command<never>,
+          { ...sel, name: 'steel-chest', point: { x: 0, y: 0 }, direction: 0 }
+        ],
+        [
+          placeEntity as Command<never>,
+          { ...sel, name: 'straight-rail', point: { x: 9, y: 9 }, direction: 4 }
+        ]
       ]
       for (const [command, args] of edits) {
         const result = execute(envelope, history, command, args as never)
@@ -105,3 +115,32 @@ describe('elevated_rail_intersection.txt', () => {
     }
   })
 })
+
+/**
+ * Every rail piece of a blueprint sits on one rail grid: subtracting its
+ * offset (`railGridOffset`) gives the same origin, which is also the one
+ * `position-relative-to-grid` predicts for absolute snapping (05 § Place).
+ */
+describe.each(loadCorpus().filter((f) => f.category !== 'legacy'))(
+  'rail grid: $name',
+  ({ text }) => {
+    it('puts all rail pieces on one grid', () => {
+      for (const node of findAll(decode(text), 'blueprint')) {
+        const bp = node.payload as Blueprint
+        const origins = new Set<string>()
+        for (const e of bp.entities ?? []) {
+          const info = lookup(e.name)
+          const offset = info ? railGridOffset(info.type, e.direction ?? 0) : undefined
+          if (!offset) continue
+          const mod2 = (v: number): number => ((v % 2) + 2) % 2
+          origins.add(`${mod2(e.position.x - offset[0])},${mod2(e.position.y - offset[1])}`)
+        }
+        expect(origins.size).toBeLessThanOrEqual(1)
+        if (origins.size === 1 && bp['absolute-snapping']) {
+          const origin = railGridOrigin({ ...bp, entities: [] }, lookup)
+          expect([...origins][0]).toBe(`${origin.x},${origin.y}`)
+        }
+      }
+    })
+  }
+)

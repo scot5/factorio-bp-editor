@@ -1,9 +1,21 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { Box, Position } from '@core/geometry'
+import { boxesOverlap, type Box, type Position } from '@core/geometry'
 import type { BlueprintLayout, EntityLayout } from '@core/model'
 import type { WireSegment } from '@core/sprites'
 import { fitBox, screenToWorld, zoomAt, type Camera } from './camera'
-import { Scene, type DiffOverlay, type IconSource, type SpriteSource } from './scene'
+import { Scene, type DiffOverlay, type Ghost, type IconSource, type SpriteSource } from './scene'
+
+/** The place tool (05 § Tools): the ghost for a cursor position, and placing it. */
+export interface PlaceTool {
+  ghostAt(world: Position): Ghost | null
+  /**
+   * Places the ghost. Placements in one press share a `stroke` id (one undo
+   * step); `first` is the click that starts it, later ones come from dragging.
+   */
+  place(ghost: Ghost, stroke: number, first: boolean): void
+  /** Escape: back to the select tool. */
+  cancel(): void
+}
 
 export interface CanvasHover {
   entity: EntityLayout
@@ -35,12 +47,21 @@ interface Props {
   wireHighlight: readonly number[]
   /** Diff overlay, or null when not comparing. */
   diff: DiffOverlay | null
+  /** The place tool, or null in select mode. */
+  placeTool: PlaceTool | null
 }
 
 interface MoveDrag {
   start: Position
   startWorld: Position
   offset: Position
+}
+
+interface PlaceDrag {
+  kind: 'place'
+  stroke: number
+  /** Footprints placed in this drag: a drag never places over its own entities. */
+  placed: Box[]
 }
 
 const DRAG_THRESHOLD = 4 // px before a press becomes a drag
@@ -63,7 +84,8 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     spriteSource,
     wires,
     wireHighlight,
-    diff
+    diff,
+    placeTool
   } = props
   const hostRef = useRef<HTMLDivElement>(null)
   const sceneRef = useRef<Scene | null>(null)
@@ -135,6 +157,14 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     if (ready) sceneRef.current?.setDiff(diff)
   }, [ready, diff])
 
+  // The ghost follows the cursor; it is rebuilt when the tool, its direction or the blueprint change.
+  const cursorWorld = useRef<Position | null>(null)
+  useEffect(() => {
+    if (!ready) return
+    const world = cursorWorld.current
+    sceneRef.current?.setGhost(placeTool && world ? placeTool.ghostAt(world) : null)
+  }, [ready, placeTool])
+
   // ---------------------------------------------------------------------------
   // Pointer input
 
@@ -148,6 +178,7 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     | { kind: 'pan'; last: Position }
     | (MoveDrag & { kind: 'pending-move' })
     | (MoveDrag & { kind: 'move' })
+    | PlaceDrag
     | null
   >(null)
   const spaceDown = useRef(false)
@@ -166,6 +197,14 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
       return
     }
     if (event.button !== 0) return
+    const tool = propsRef.current.placeTool
+    if (tool) {
+      const ghost = tool.ghostAt(screenToWorld(cameraRef.current, p.x, p.y))
+      const stroke = Date.now()
+      drag.current = { kind: 'place', stroke, placed: ghost ? [ghost.layout.box] : [] }
+      if (ghost) tool.place(ghost, stroke, true)
+      return
+    }
     const mode = event.shiftKey ? 'add' : event.ctrlKey || event.metaKey ? 'toggle' : 'replace'
     const startWorld = screenToWorld(cameraRef.current, p.x, p.y)
     const hit = sceneRef.current?.hitTest(startWorld)
@@ -187,8 +226,26 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     const p = local(event)
     const world = screenToWorld(cameraRef.current, p.x, p.y)
     propsRef.current.onCursor({ x: Math.floor(world.x), y: Math.floor(world.y) })
+    cursorWorld.current = world
 
     const d = drag.current
+    const tool = propsRef.current.placeTool
+    if (tool && d?.kind !== 'pan') {
+      const ghost = tool.ghostAt(world)
+      scene.setGhost(ghost)
+      scene.setHover(null)
+      propsRef.current.onHover(null)
+      if (d?.kind === 'place' && ghost && !ghost.blocked) {
+        // Dragging lays a line, skipping spots that would overlap (as the game does).
+        const box = ghost.layout.box
+        if (!d.placed.some((b) => boxesOverlap(b, box))) {
+          d.placed.push(box)
+          tool.place(ghost, d.stroke, false)
+        }
+      }
+      return
+    }
+    if (d?.kind === 'place') return // the tool was dropped mid-drag
     if (d?.kind === 'pan') {
       const c = cameraRef.current
       setCamera({ ...c, x: c.x - (p.x - d.last.x) / c.scale, y: c.y - (p.y - d.last.y) / c.scale })
@@ -226,7 +283,7 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     const scene = sceneRef.current
     const d = drag.current
     drag.current = null
-    if (!scene || !d || d.kind === 'pan') return
+    if (!scene || !d || d.kind === 'pan' || d.kind === 'place') return
     const p = local(event)
     const world = screenToWorld(cameraRef.current, p.x, p.y)
     if (d.kind === 'move') {
@@ -251,6 +308,8 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
   }
 
   const onPointerLeave = (): void => {
+    cursorWorld.current = null
+    sceneRef.current?.setGhost(null)
     sceneRef.current?.setHover(null)
     propsRef.current.onHover(null)
     propsRef.current.onCursor(null)
@@ -300,7 +359,10 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
         fit()
         break
       case 'Escape':
-        if (drag.current?.kind === 'move' || drag.current?.kind === 'pending-move') {
+        if (propsRef.current.placeTool) {
+          drag.current = null
+          propsRef.current.placeTool.cancel()
+        } else if (drag.current?.kind === 'move' || drag.current?.kind === 'pending-move') {
           drag.current = null
           scene.setMoveOffset(null)
         } else {

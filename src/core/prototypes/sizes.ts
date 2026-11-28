@@ -13,6 +13,10 @@ export interface EntityPrototypeInfo {
   rotatable?: boolean
   /** True when mirroring sets the `mirror` flag (`use_mirroring`; format 12+; see `canMirror`). */
   mirroring?: boolean
+  /** Collision fields of a PrototypeDb entity (format 10+); absent in the fallback table. */
+  collisionBox?: readonly [readonly [number, number], readonly [number, number]]
+  collisionLayers?: readonly string[]
+  notCollidingWithItself?: boolean
 }
 
 export type PrototypeLookup = (name: string) => EntityPrototypeInfo | undefined

@@ -26,6 +26,7 @@ import {
   CATEGORY_COLORS,
   CHUNK_COLOR,
   DIFF_COLORS,
+  GHOST_COLORS,
   GRID_COLOR,
   HOVER_COLOR,
   SELECTION_COLOR,
@@ -77,7 +78,6 @@ const PX_PER_TILE_AT_SCALE_1 = 32 // Factorio sprites: 32 px per tile at scale 1
  */
 const SHADOW_ALPHA = 0.5
 
-/** Icon URL for an entity, or null when it has none. */
 /** What the diff overlay shows: entity indexes in the current layout, and removed footprints. */
 export interface DiffOverlay {
   added: readonly number[]
@@ -85,7 +85,19 @@ export interface DiffOverlay {
   removed: readonly Box[]
 }
 
+/** Icon URL for an entity, or null when it has none. */
 export type IconSource = (entity: EntityLayout) => string | null
+
+/** The place tool's ghost: what a click would place, and whether it overlaps something. */
+export interface Ghost {
+  layout: EntityLayout
+  /** Its sprites, or null without game graphics (footprint and icon). */
+  layers: readonly SpriteLayer[] | null
+  icon: string | null
+  blocked: boolean
+}
+
+const GHOST_ALPHA = 0.6
 
 /** Game graphics for a blueprint (null when there is no game data). */
 export interface SpriteSource {
@@ -147,6 +159,10 @@ export class Scene {
   private readonly selectionLayer = new Graphics()
   private readonly hoverLayer = new Graphics()
   private readonly boxSelect = new Graphics()
+  private readonly ghostLayer = new Container()
+  private readonly ghostBox = new Graphics()
+  private readonly ghostSprites = new Container()
+  private ghost: Ghost | null = null
   private readonly labels = new Container()
   private readonly labelPool: Text[] = []
   private readonly labelStyle = new TextStyle({
@@ -196,8 +212,11 @@ export class Scene {
       this.selectionLayer,
       this.wireHighlightLayer,
       this.hoverLayer,
-      this.boxSelect
+      this.boxSelect,
+      this.ghostLayer
     )
+    this.ghostSprites.alpha = GHOST_ALPHA
+    this.ghostLayer.addChild(this.ghostSprites, this.ghostBox)
     this.pools.get('shadow')!.container.filters = [new AlphaFilter({ alpha: SHADOW_ALPHA })]
     host.appendChild(this.app.canvas)
     this.app.renderer.on('resize', () => this.invalidate())
@@ -313,6 +332,12 @@ export class Scene {
     this.invalidate()
   }
 
+  /** The place tool's ghost, or null to hide it. */
+  setGhost(ghost: Ghost | null): void {
+    this.ghost = ghost
+    this.invalidate()
+  }
+
   /** Topmost (smallest) entity at a world position. */
   hitTest(p: Position): EntityLayout | undefined {
     const hits = this.index.queryPoint(p)
@@ -365,6 +390,7 @@ export class Scene {
         for (const sprite of this.iconPool) sprite.visible = false
       }
       this.drawLabels(withIcons, withSprites)
+      this.drawGhost()
       this.app.render()
     })
   }
@@ -649,6 +675,86 @@ export class Scene {
     if (this.ready) {
       this.app.canvas.dataset['diff'] = diff
         ? `${diff.added.length},${diff.changed.length},${diff.removed.length}`
+        : ''
+    }
+  }
+
+  /**
+   * The ghost: its sprites (or icon) at reduced opacity over a footprint tinted
+   * green, or red when it overlaps another entity, with a direction arrow when
+   * no sprite shows the facing. The state is on the canvas as `data-ghost`
+   * ("name@x,y:direction" plus " blocked"), for tests.
+   */
+  private drawGhost(): void {
+    const g = this.ghostBox
+    g.clear()
+    const sprites = this.ghostSprites.children as Sprite[]
+    const ghost = this.ghost
+    let used = 0
+    if (ghost) {
+      const { box } = ghost.layout
+      const color = ghost.blocked ? GHOST_COLORS.blocked : GHOST_COLORS.free
+      g.rect(box.left, box.top, box.right - box.left, box.bottom - box.top)
+        .fill({ color, alpha: 0.18 })
+        .stroke({ color, width: 0.06, alignment: 1 })
+      const cx = (box.left + box.right) / 2
+      const cy = (box.top + box.bottom) / 2
+      const ready =
+        this.camera.scale >= SPRITE_MIN_SCALE && ghost.layers
+          ? ghost.layers.map((l) => this.spriteTextures.frame(l.url, l.rect))
+          : []
+      if (ready.length && !ready.includes('loading')) {
+        const order = (l: SpriteLayer): number => POOL_ORDER.indexOf(poolOf(l))
+        const layers = ghost.layers!.map((layer, i) => ({ layer, texture: ready[i]! }))
+        layers.sort((a, b) => order(a.layer) - order(b.layer))
+        for (const { layer, texture } of layers) {
+          if (texture === 'failed' || texture === 'loading' || layer.shadow) continue
+          const sprite = sprites[used] ?? this.ghostSprites.addChild(new Sprite())
+          used++
+          sprite.texture = texture
+          sprite.position.set(cx + layer.shift[0], cy + layer.shift[1])
+          const s = layer.scale / PX_PER_TILE_AT_SCALE_1
+          sprite.scale.set(s, s * (layer.squash ?? 1))
+          sprite.anchor.set(layer.anchor?.[0] ?? 0.5, layer.anchor?.[1] ?? 0.5)
+          sprite.rotation = layer.rotation ?? 0
+          sprite.tint = layer.tint ? rgb(layer.tint) : 0xffffff
+          sprite.blendMode = layer.additive ? 'add' : 'normal'
+          sprite.visible = true
+        }
+      }
+      if (used === 0) {
+        const texture = ghost.icon ? this.texture(ghost.icon) : null
+        if (texture) {
+          const sprite = sprites[used] ?? this.ghostSprites.addChild(new Sprite())
+          used++
+          const size = Math.min(Math.min(box.right - box.left, box.bottom - box.top) * 0.72, 3)
+          sprite.texture = texture
+          sprite.anchor.set(0.5)
+          sprite.rotation = 0
+          sprite.tint = 0xffffff
+          sprite.blendMode = 'normal'
+          sprite.width = size
+          sprite.height = size
+          sprite.position.set(cx, cy)
+          sprite.visible = true
+        }
+        // No picture: a translucent footprint in its category colour, as without game data.
+        if (used === 0)
+          g.rect(box.left, box.top, box.right - box.left, box.bottom - box.top).fill({
+            color: CATEGORY_COLORS[ghost.layout.category],
+            alpha: 0.5
+          })
+        if (this.camera.scale >= ARROW_MIN_SCALE) strokeArrows(g, [ghost.layout])
+      }
+    }
+    for (let i = used; i < sprites.length; i++) {
+      sprites[i]!.visible = false
+      sprites[i]!.texture = Texture.EMPTY
+    }
+    if (this.ready) {
+      const l = ghost?.layout
+      this.app.canvas.dataset['ghost'] = l
+        ? `${l.entity.name}@${l.entity.position.x},${l.entity.position.y}:${l.entity.direction ?? 0}${ghost.blocked ? ' blocked' : ''}`
         : ''
     }
   }

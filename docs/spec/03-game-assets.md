@@ -131,6 +131,15 @@ Added in M5 plan step 2 for the entity commands (05 § Rotate and mirror). Code:
 - `LuaEntityPrototype.allows_flipping` (whether a blueprint holding the entity may be flipped at all) is runtime-only and not in the dump, so it is not stored.
 - **Without game data,** the type decides: `NON_ROTATABLE_TYPES` stay fixed, and only inserters and mining drills mirror. Crafting machines then turn and never set `mirror`.
 
+### Palette fields (DB format 13)
+
+Added in M5 plan step 3 for the place tool's palette (05 § Place). Checked against the 2.1.25 dump.
+
+- **`itemGroups`** (`item-group` prototypes: the crafting menu tabs) and **`itemSubgroups`** (`item-subgroup`: the rows inside a tab), each with its `order`; a subgroup also names its `group`. 2.1.25 has 12 groups (logistics `a`, production `b`, intermediate products `c`, space `d`, combat `e`, …) and 136 subgroups.
+- **`ItemProto.hidden: true`** copies the item's `hidden`. The items that place an entity and are hidden in 2.1.25: loaders (all tiers), lane splitter, linked belt and chest, infinity chest, pipe and cargo wagon, heat and electric energy interfaces, burner generator, the valves, simple entities with force or owner, proxy and bottomless containers, and the space platform hub. They are buildable in blueprints, so the palette shows them when searching.
+- **Display names** of item groups (`item-group-name.<name>`, the `item-group` name category).
+- Every entity is placed by at most one item in 2.1.25 (the `rail` and `rail-ramp` rail planners place `straight-rail` and `rail-ramp`); curved, half-diagonal and elevated rails have no item of their own: the game builds them with the rail planner.
+
 ### Typed schemas
 
 `doc-html/prototype-api.json` describes every prototype type and property in machine-readable form. Use it at build time to generate TypeScript types for the parts of the dump the app reads. Do not hand-write them.

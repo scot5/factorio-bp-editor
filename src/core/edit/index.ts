@@ -31,3 +31,13 @@ export {
   type RotateArgs,
   type Turn
 } from './entities'
+export {
+  nextEntityNumber,
+  placeEntity,
+  placement,
+  placementLayout,
+  railGridOrigin,
+  type PlaceArgs,
+  type Placement,
+  type PlacementQuery
+} from './place'

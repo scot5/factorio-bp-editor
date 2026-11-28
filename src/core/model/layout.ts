@@ -81,25 +81,34 @@ export function entityFootprint(
   return { box: footprint(entity.position, size), size, direction, rolling }
 }
 
+/** The layout of one entity (`index` is its place in `blueprint.entities`). */
+export function layoutEntity(
+  entity: BlueprintEntity,
+  index: number,
+  info: EntityPrototypeInfo | undefined
+): EntityLayout {
+  const { box, size, direction, rolling } = entityFootprint(entity, info)
+  return {
+    index,
+    entity,
+    box,
+    size,
+    direction,
+    directional:
+      entity.direction !== undefined ||
+      rolling ||
+      (info !== undefined && FACING_TYPES.has(info.type)),
+    category: categoryOf(info),
+    known: info !== undefined
+  }
+}
+
 export function layoutBlueprint(blueprint: Blueprint, lookup: PrototypeLookup): BlueprintLayout {
   const unknown = new Set<string>()
   const entities = (blueprint.entities ?? []).map((entity, index): EntityLayout => {
     const info = lookup(entity.name)
     if (!info) unknown.add(entity.name)
-    const { box, size, direction, rolling } = entityFootprint(entity, info)
-    return {
-      index,
-      entity,
-      box,
-      size,
-      direction,
-      directional:
-        entity.direction !== undefined ||
-        rolling ||
-        (info !== undefined && FACING_TYPES.has(info.type)),
-      category: categoryOf(info),
-      known: info !== undefined
-    }
+    return layoutEntity(entity, index, info)
   })
 
   const tiles = (blueprint.tiles ?? []).map((t) => ({
