@@ -8,6 +8,11 @@ export interface Settings {
   gamePath?: string
   /** Open/closed state of collapsible panel sections (docs/spec/04-visualization.md § Side panel). */
   sections?: SectionState
+  /**
+   * A custom ACP agent command (docs/spec/07-agent-acp.md). When absent, the
+   * bundled Claude adapter runs with Electron's Node.
+   */
+  agent?: { command?: string; args?: string[] }
 }
 
 export class SettingsStore {

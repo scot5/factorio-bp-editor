@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { AgentEvent } from '@core/agent'
 import { IpcChannel, type AssetStatus, type BridgeApi } from '@core/ipc'
 
 // The only surface the renderer gets. Each method maps to one IPC channel;
@@ -32,6 +33,22 @@ const api: BridgeApi = {
   ui: {
     getSections: () => ipcRenderer.invoke(IpcChannel.UiGetSections),
     setSections: (state) => ipcRenderer.invoke(IpcChannel.UiSetSections, state)
+  },
+  agent: {
+    getStatus: () => ipcRenderer.invoke(IpcChannel.AgentGetStatus),
+    start: () => ipcRenderer.invoke(IpcChannel.AgentStart),
+    stop: () => ipcRenderer.invoke(IpcChannel.AgentStop),
+    prompt: (docId, text) => ipcRenderer.invoke(IpcChannel.AgentPrompt, docId, text),
+    cancel: (docId) => ipcRenderer.invoke(IpcChannel.AgentCancel, docId),
+    respondPermission: (requestId, optionId) =>
+      ipcRenderer.invoke(IpcChannel.AgentRespondPermission, requestId, optionId),
+    onEvent: (listener) => {
+      const handler = (_event: unknown, event: AgentEvent): void => listener(event)
+      ipcRenderer.on(IpcChannel.AgentEvent, handler)
+      return () => {
+        ipcRenderer.removeListener(IpcChannel.AgentEvent, handler)
+      }
+    }
   }
 }
 
