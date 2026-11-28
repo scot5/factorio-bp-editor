@@ -442,7 +442,7 @@ export function App(): React.JSX.Element {
           <div className={clsx('overflow-y-auto', layout ? 'max-h-[40%] shrink-0' : 'flex-1')}>
             <div className="panel-title">Contents</div>
             {doc ? (
-              <BookTree doc={doc} />
+              <BookTree doc={doc} onResult={report} />
             ) : (
               <p className="px-3 text-ink-muted">No document open.</p>
             )}

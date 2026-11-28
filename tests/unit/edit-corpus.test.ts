@@ -3,6 +3,7 @@ import { readFileSync } from 'fs'
 import { join } from 'path'
 import { decode, encode, type BlueprintEnvelope } from '@core/codec'
 import {
+  addItem,
   connectWire,
   copySelection,
   cutEntities,
@@ -10,26 +11,33 @@ import {
   disconnectWire,
   emptyHistory,
   execute,
+  freeIndex,
   mirrorEntities,
+  moveItem,
+  newItem,
   moveEntities,
   pasteEntities,
   placeEntity,
+  removeItem,
   removeWires,
   railGridOrigin,
   replaceEntity,
   rotateEntities,
+  setActiveIndex,
   setDescription,
   setControlBehavior,
+  setIcons,
   setEntityProperty,
   setLabel,
   setModules,
   setQuality,
   setRecipe,
+  setSnapping,
   undo,
   type Command,
   type History
 } from '@core/edit'
-import { defaultPath, findAll, getNode, type Blueprint } from '@core/model'
+import { bookSlots, defaultPath, findAll, getNode, type Blueprint } from '@core/model'
 import { fallbackPrototypeLookup as lookup, railGridOffset } from '@core/prototypes'
 import { CORPUS_DIR, loadCorpus } from './corpus'
 
@@ -152,6 +160,43 @@ describe.each(loadCorpus())('$name', ({ text }) => {
         envelope = result.envelope
         history = result.history
       }
+    }
+    // Item and book edits: icons, snapping, adding, moving and removing slots, the active slot.
+    const items: [Command<never>, object][] = []
+    for (const path of paths) {
+      items.push(
+        [setIcons as Command<never>, { path, icons: [undefined, { name: 'rail' }] }],
+        [setIcons as Command<never>, { path, icons: [] }]
+      )
+      if (getNode(envelope, path)?.kind === 'blueprint')
+        items.push([
+          setSnapping as Command<never>,
+          { path, grid: { x: 3, y: 5 }, absolute: true, offset: { x: 1, y: 2 } }
+        ])
+    }
+    const root = getNode(envelope, [])!
+    if (root.kind === 'blueprint_book') {
+      const slots = bookSlots(root.payload)
+      const free = freeIndex(root.payload)
+      items.push(
+        [
+          addItem as Command<never>,
+          { path: [], index: free, kind: 'blueprint', item: newItem('blueprint', 1) }
+        ],
+        [setActiveIndex as Command<never>, { path: [], index: free }]
+      )
+      if (slots.length > 1) {
+        items.push(
+          [moveItem as Command<never>, { from: [slots[0]!.index], to: [], index: slots[1]!.index }],
+          [removeItem as Command<never>, { path: [slots.at(-1)!.index] }]
+        )
+      }
+    }
+    for (const [command, args] of items) {
+      const result = execute(envelope, history, command, args as never)
+      if (!result.ok) throw new Error(result.message)
+      envelope = result.envelope
+      history = result.history
     }
     for (let step = undo(envelope, history); step; step = undo(envelope, history)) {
       envelope = step.envelope

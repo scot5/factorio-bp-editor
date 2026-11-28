@@ -1,20 +1,45 @@
 import clsx from 'clsx'
-import { useState } from 'react'
-import type { JsonObject } from '@core/codec'
-import { bookSlots, rootNode, type BookPath, type EnvelopeNode } from '@core/model'
+import { useEffect, useRef, useState } from 'react'
+import type { JsonObject, RootKind } from '@core/codec'
+import { parentPath } from '@core/edit'
+import { bookSlots, getNode, rootNode, type BookPath, type EnvelopeNode } from '@core/model'
 import { Icon } from '../components/Icon'
 import { KindBadge } from '../components/KindBadge'
 import { RichText } from '../components/RichText'
-import { useDocuments, type OpenDocument } from '../store/documents'
+import {
+  addNewItem,
+  deleteItem,
+  dropOn,
+  duplicateItem,
+  insertTarget,
+  makeActive,
+  moveShownItem,
+  pasteIntoBook
+} from '../store/book-actions'
+import { useDocuments, type CommandResult, type OpenDocument } from '../store/documents'
+
+/** Drag data type of a tree row (its book path, `/`-joined). */
+const DRAG_TYPE = 'application/x-fbe-book-path'
+
+interface DropHint {
+  key: string
+  into: boolean
+}
 
 /**
- * Book tree (docs/spec/04-visualization.md § Layout). Slots are shown by their
- * in-game index; empty slots of sparse books are simply absent.
+ * Book tree (docs/spec/04-visualization.md § Layout, 05 § Blueprint and book
+ * commands). Slots are shown by their in-game index; empty slots of sparse
+ * books are simply absent. A book can be edited from the toolbar and by
+ * dragging rows.
  */
-export function BookTree({ doc }: { doc: OpenDocument }): React.JSX.Element {
+export function BookTree({
+  doc,
+  onResult
+}: Readonly<{ doc: OpenDocument; onResult(result: CommandResult): void }>): React.JSX.Element {
   const setActivePath = useDocuments((s) => s.setActivePath)
   const root = rootNode(doc.envelope)
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
+  const [drop, setDrop] = useState<DropHint | null>(null)
 
   const toggle = (key: string): void =>
     setCollapsed((prev) => {
@@ -24,37 +49,197 @@ export function BookTree({ doc }: { doc: OpenDocument }): React.JSX.Element {
       return next
     })
 
+  const drag: DragHandlers = {
+    hint: drop,
+    setHint: setDrop,
+    drop(from, onto, into) {
+      setDrop(null)
+      onResult(dropOn(from, onto, into))
+    }
+  }
+
   return (
-    <div
-      role="tree"
-      aria-label="Book contents"
-      className="py-1 text-[12px]"
-      data-testid="book-tree"
-    >
-      <TreeNode
-        node={root}
-        depth={0}
-        activePath={doc.activePath}
-        collapsed={collapsed}
-        onToggle={toggle}
-        onSelect={setActivePath}
-      />
+    <div>
+      {root.kind === 'blueprint_book' && <BookToolbar doc={doc} onResult={onResult} />}
+      <div
+        role="tree"
+        aria-label="Book contents"
+        className="py-1 text-[12px]"
+        data-testid="book-tree"
+      >
+        <TreeNode
+          node={root}
+          depth={0}
+          activePath={doc.activePath}
+          collapsed={collapsed}
+          onToggle={toggle}
+          onSelect={setActivePath}
+          drag={drag}
+        />
+      </div>
     </div>
   )
+}
+
+const NEW_KINDS: [RootKind, string][] = [
+  ['blueprint', 'Blueprint'],
+  ['blueprint_book', 'Book'],
+  ['deconstruction_planner', 'Deconstruction planner'],
+  ['upgrade_planner', 'Upgrade planner']
+]
+
+const TOOL =
+  'rounded border border-edge px-1.5 py-px text-ink-muted hover:border-accent/60 hover:text-ink disabled:opacity-40 disabled:hover:border-edge disabled:hover:text-ink-muted'
+
+function BookToolbar({
+  doc,
+  onResult
+}: Readonly<{ doc: OpenDocument; onResult(result: CommandResult): void }>): React.JSX.Element {
+  const [menu, setMenu] = useState(false)
+  const toolbar = useRef<HTMLDivElement>(null)
+  const path = doc.activePath
+
+  // The add menu closes on Escape and on a click outside the toolbar.
+  useEffect(() => {
+    if (!menu) return
+    const close = (event: Event): void => {
+      if (
+        event instanceof KeyboardEvent
+          ? event.key === 'Escape'
+          : !toolbar.current?.contains(event.target as Node)
+      )
+        setMenu(false)
+    }
+    document.addEventListener('pointerdown', close)
+    document.addEventListener('keydown', close)
+    return () => {
+      document.removeEventListener('pointerdown', close)
+      document.removeEventListener('keydown', close)
+    }
+  }, [menu])
+  const parent = parentPath(path)
+  const canAdd = insertTarget(doc) !== undefined
+  const book = parent && getNode(doc.envelope, parent)
+  const active = book?.payload['active_index'] === path.at(-1)
+
+  const button = (
+    label: string,
+    text: string,
+    testId: string,
+    action: () => CommandResult,
+    enabled: boolean
+  ): React.JSX.Element => (
+    <button
+      type="button"
+      className={TOOL}
+      title={label}
+      aria-label={label}
+      disabled={!enabled}
+      onClick={() => onResult(action())}
+      data-testid={testId}
+    >
+      {text}
+    </button>
+  )
+
+  return (
+    <div
+      ref={toolbar}
+      className="relative flex flex-wrap gap-1 px-2 pb-1 text-[11px]"
+      data-testid="book-toolbar"
+    >
+      <button
+        type="button"
+        className={TOOL}
+        title="Add to book"
+        aria-haspopup="menu"
+        aria-expanded={menu}
+        disabled={!canAdd}
+        onClick={() => setMenu(!menu)}
+        data-testid="book-add"
+      >
+        + New
+      </button>
+      {button('Duplicate', '⧉', 'book-duplicate', duplicateItem, parent !== undefined)}
+      {button('Move up', '↑', 'book-up', () => moveShownItem(-1), (path.at(-1) ?? 0) > 0)}
+      {button('Move down', '↓', 'book-down', () => moveShownItem(1), parent !== undefined)}
+      {button(
+        "Make this the book's active slot",
+        '★',
+        'book-make-active',
+        makeActive,
+        parent !== undefined && !active
+      )}
+      {button('Delete from book', '×', 'book-delete', deleteItem, parent !== undefined)}
+      {menu && (
+        <div
+          role="menu"
+          className="absolute top-full left-2 z-20 min-w-44 rounded border border-edge bg-panel-2 py-1 shadow-lg"
+        >
+          {NEW_KINDS.map(([kind, label]) => (
+            <button
+              key={kind}
+              type="button"
+              role="menuitem"
+              className="flex w-full items-center gap-1.5 px-2 py-0.5 text-left hover:bg-white/5"
+              onClick={() => {
+                setMenu(false)
+                onResult(addNewItem(kind))
+              }}
+              data-testid={`book-add-${kind}`}
+            >
+              <KindBadge kind={kind} />
+              {label}
+            </button>
+          ))}
+          <button
+            type="button"
+            role="menuitem"
+            className="w-full border-t border-edge px-2 py-0.5 text-left hover:bg-white/5"
+            onClick={() => {
+              setMenu(false)
+              void pasteIntoBook().then(onResult)
+            }}
+            data-testid="book-add-paste"
+          >
+            Paste string from clipboard
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+interface DragHandlers {
+  hint: DropHint | null
+  setHint(hint: DropHint | null): void
+  drop(from: BookPath, onto: BookPath, into: boolean): void
 }
 
 interface NodeProps {
   node: EnvelopeNode
   slotIndex?: number
+  /** Whether this is its book's `active_index` slot. */
+  activeSlot?: boolean
   depth: number
   activePath: BookPath
   collapsed: Set<string>
   onToggle(key: string): void
   onSelect(path: BookPath): void
+  drag: DragHandlers
 }
 
-function TreeNode(props: NodeProps): React.JSX.Element {
-  const { node, slotIndex, depth, activePath, collapsed, onToggle, onSelect } = props
+/** Whether a drop at `clientY` on a book row goes into the book (its middle half). */
+function dropsInto(event: React.DragEvent, isBook: boolean): boolean {
+  if (!isBook) return false
+  const rect = event.currentTarget.getBoundingClientRect()
+  const y = (event.clientY - rect.top) / rect.height
+  return y > 0.25 && y < 0.75
+}
+
+function TreeNode(props: Readonly<NodeProps>): React.JSX.Element {
+  const { node, slotIndex, activeSlot, depth, activePath, collapsed, onToggle, onSelect, drag } =
+    props
   const key = node.path.join('/')
   const isBook = node.kind === 'blueprint_book'
   const open = isBook && !collapsed.has(key)
@@ -63,18 +248,43 @@ function TreeNode(props: NodeProps): React.JSX.Element {
   const entities = Array.isArray(node.payload['entities']) ? node.payload['entities'].length : null
   const slots = isBook ? bookSlots(node.payload) : []
   const icons = itemIcons(node.payload)
+  const hint = drag.hint?.key === key ? drag.hint : null
+  const isRoot = node.path.length === 0
 
   return (
     <div role="treeitem" aria-expanded={isBook ? open : undefined} aria-selected={active}>
       <button
         type="button"
+        draggable={!isRoot}
         className={clsx(
           'flex w-full items-center gap-1.5 py-[3px] pr-2 text-left hover:bg-white/5',
-          active && 'bg-accent/15 text-ink shadow-[inset_2px_0_0_var(--color-accent)]'
+          active && 'bg-accent/15 text-ink shadow-[inset_2px_0_0_var(--color-accent)]',
+          hint?.into && 'outline outline-1 -outline-offset-1 outline-accent',
+          hint && !hint.into && 'shadow-[inset_0_2px_0_var(--color-accent)]'
         )}
         style={{ paddingLeft: 8 + depth * 14 }}
         onClick={() => onSelect(node.path)}
         onDoubleClick={() => isBook && onToggle(key)}
+        onDragStart={(event) => {
+          event.dataTransfer.setData(DRAG_TYPE, key)
+          event.dataTransfer.effectAllowed = 'move'
+        }}
+        onDragOver={(event) => {
+          if (!event.dataTransfer.types.includes(DRAG_TYPE)) return
+          event.preventDefault()
+          event.dataTransfer.dropEffect = 'move'
+          const into = isRoot || dropsInto(event, isBook)
+          if (hint?.into !== into) drag.setHint({ key, into })
+        }}
+        onDragLeave={() => hint && drag.setHint(null)}
+        onDrop={(event) => {
+          const from = event.dataTransfer.getData(DRAG_TYPE)
+          if (!from) return
+          event.preventDefault()
+          event.stopPropagation()
+          drag.drop(from.split('/').map(Number), node.path, isRoot || dropsInto(event, isBook))
+        }}
+        data-path={key}
       >
         <span
           className={clsx('w-3 shrink-0 text-ink-muted', !isBook && 'invisible')}
@@ -108,6 +318,15 @@ function TreeNode(props: NodeProps): React.JSX.Element {
             <span className="text-ink-muted italic">{untitled(node)}</span>
           )}
         </span>
+        {activeSlot && (
+          <span
+            className="shrink-0 text-[10px] text-accent"
+            title="The book's active slot"
+            data-testid="active-slot"
+          >
+            ★
+          </span>
+        )}
         {entities !== null && (
           <span className="shrink-0 text-[10px] text-ink-muted">{entities}</span>
         )}
@@ -124,6 +343,7 @@ function TreeNode(props: NodeProps): React.JSX.Element {
               path: [...node.path, slot.index]
             }}
             slotIndex={slot.index}
+            activeSlot={node.payload['active_index'] === slot.index}
             depth={depth + 1}
           />
         ))}
