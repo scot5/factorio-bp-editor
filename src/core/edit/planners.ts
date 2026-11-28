@@ -261,7 +261,7 @@ export function withDestinationQuality(side: JsonObject, quality: string | undef
 
 /** A copy of an item destination with its `module_limit` (0 or `undefined`: no limit). */
 export function withModuleLimit(side: JsonObject, limit: number | undefined): JsonObject {
-  return withKey(side, 'module_limit', limit ? limit : undefined, DESTINATION_ORDER)
+  return withKey(side, 'module_limit', limit || undefined, DESTINATION_ORDER)
 }
 
 const MAPPER_ORDER = ['from', 'to', 'index']

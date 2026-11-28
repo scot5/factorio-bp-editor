@@ -284,6 +284,7 @@ const ITEM_TYPES = [
   'tool',
   'upgrade-item'
 ]
+const ITEM_TYPE_SET: ReadonlySet<string> = new Set(ITEM_TYPES)
 
 type Raw = Record<string, Record<string, Record<string, unknown>>>
 type Vec = [number, number] | { x: number; y: number }
@@ -646,25 +647,36 @@ function filterEntities(
       placedBy.set(item.placeResult, item)
   const out: Record<string, FilterEntityProto> = {}
   for (const [type, prototypes] of Object.entries(raw)) {
-    if (NOT_FILTER_TYPES.has(type) || ITEM_TYPES.includes(type)) continue
-    for (const [name, proto] of Object.entries(prototypes)) {
-      if (proto['hidden'] === true) continue
-      const boxed = proto['collision_box'] !== undefined || proto['selection_box'] !== undefined
-      if (!boxed && !BOXLESS_FILTER_TYPES.has(type)) continue
-      const flags = Array.isArray(proto['flags']) ? proto['flags'] : []
-      if (flags.includes('not-deconstructable')) continue
-      if (!proto['minable'] && type !== 'cliff' && type !== 'entity-ghost') continue
-      const item = placedBy.get(name)
-      const subgroup = item?.subgroup ?? proto['subgroup']
-      const order = item?.order ?? proto['order']
-      out[name] = {
-        type,
-        ...(typeof subgroup === 'string' ? { subgroup } : {}),
-        ...(typeof order === 'string' ? { order } : {})
-      }
-    }
+    if (NOT_FILTER_TYPES.has(type) || ITEM_TYPE_SET.has(type)) continue
+    for (const [name, proto] of Object.entries(prototypes))
+      if (isFilterEntity(type, proto)) out[name] = filterEntity(type, proto, placedBy.get(name))
   }
   return out
+}
+
+/** The rule of `filterEntities` for one prototype. */
+function isFilterEntity(type: string, proto: Record<string, unknown>): boolean {
+  if (proto['hidden'] === true) return false
+  const boxed = proto['collision_box'] !== undefined || proto['selection_box'] !== undefined
+  if (!boxed && !BOXLESS_FILTER_TYPES.has(type)) return false
+  const flags = Array.isArray(proto['flags']) ? proto['flags'] : []
+  if (flags.includes('not-deconstructable')) return false
+  return Boolean(proto['minable']) || type === 'cliff' || type === 'entity-ghost'
+}
+
+/** Menu position from the placing item, else the prototype's own. */
+function filterEntity(
+  type: string,
+  proto: Record<string, unknown>,
+  item: ItemProto | undefined
+): FilterEntityProto {
+  const subgroup = item?.subgroup ?? proto['subgroup']
+  const order = item?.order ?? proto['order']
+  return {
+    type,
+    ...(typeof subgroup === 'string' ? { subgroup } : {}),
+    ...(typeof order === 'string' ? { order } : {})
+  }
 }
 
 const orderOf = (proto: Record<string, unknown>): string =>
