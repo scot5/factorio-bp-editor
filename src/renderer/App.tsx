@@ -2,9 +2,14 @@ import clsx from 'clsx'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { isDirty, type History } from '@core/edit'
 import type { Position } from '@core/geometry'
-import { getNode, layoutBlueprint, type Blueprint } from '@core/model'
+import { getNode, layoutBlueprint, type Blueprint, type WireColor } from '@core/model'
 import { wireSegments } from '@core/sprites'
-import { BlueprintCanvas, type CanvasHover, type PlaceTool } from './canvas/BlueprintCanvas'
+import {
+  BlueprintCanvas,
+  type CanvasHover,
+  type PlaceTool,
+  type WireTool
+} from './canvas/BlueprintCanvas'
 import type { DiffOverlay, IconSource } from './canvas/scene'
 import { spriteResolverFor, spriteSourceFor } from './canvas/sprite-source'
 import { GameDataStatus } from './components/GameDataStatus'
@@ -30,7 +35,8 @@ import {
   rotateSelection
 } from './store/selection-actions'
 import { ghostAt, pipette, placeGhost } from './store/place-actions'
-import { useTool } from './store/tool'
+import { useTool, type WireToolState } from './store/tool'
+import { connectSelectedPoles, wireClick, wireDraft } from './store/wire-actions'
 
 const DIRECTIONS = [
   'N',
@@ -118,6 +124,17 @@ export function App(): React.JSX.Element {
       cancel: () => useTool.getState().setPlace(null)
     }
   }, [place, placeDirection, payload, layout, lookup, spriteSource, hasGameData, icon])
+
+  // Wire tool (05 § Tools): click two entities to connect or disconnect them.
+  const wire = useTool((s) => s.wire)
+  const wireTool = useMemo<WireTool | null>(() => {
+    if (!wire || !payload || !layout) return null
+    const context = { blueprint: payload as Blueprint, layout, db, lookup }
+    return {
+      draft: (world, hit) => wireDraft(context, world, hit),
+      click: (world, hit, shift) => reportRef.current(wireClick(context, world, hit, shift))
+    }
+  }, [wire, payload, layout, db, lookup])
 
   // Analysis runs in a Web Worker whenever the blueprint or the game data changes.
   const blueprint = (payload as Blueprint | undefined) ?? null
@@ -269,6 +286,8 @@ export function App(): React.JSX.Element {
   }
 
   const viewKey = doc ? `${doc.id}:${doc.activePath.join('/')}` : 'none'
+  // The wire in hand belongs to the blueprint it started on.
+  useEffect(() => useTool.getState().setWireFrom(null), [viewKey])
 
   return (
     <div
@@ -312,6 +331,13 @@ export function App(): React.JSX.Element {
         </button>
         <div className="mx-1 h-5 w-px bg-edge" />
         <SelectionTools disabled={!layout || selection.length === 0} onResult={report} />
+        <div className="mx-1 h-5 w-px bg-edge" />
+        <WireTools
+          disabled={!layout}
+          wire={wire}
+          canConnectPoles={hasGameData && selection.length > 1}
+          onResult={report}
+        />
         <nav className="ml-2 flex min-w-0 flex-1 gap-1 overflow-x-auto" aria-label="Open documents">
           {documents.map((d) => (
             <div
@@ -383,6 +409,7 @@ export function App(): React.JSX.Element {
             wireHighlight={wireHighlight}
             diff={diffOverlay}
             placeTool={placeTool}
+            wireTool={wireTool}
             onSelect={select}
             onMove={(dx, dy) => report(moveSelection(dx, dy))}
             moveStep={moveStep(blueprint, selection)}
@@ -481,6 +508,13 @@ export function App(): React.JSX.Element {
             Placing {place.entity} · R rotates · Q or Esc stops
           </span>
         )}
+        {layout && wire && (
+          <span className="text-accent" data-testid="tool-status">
+            {wire.from
+              ? `${capitalize(wire.color)} wire from #${wire.from.entity} · click an entity to connect or disconnect · Esc lets go`
+              : `${capitalize(wire.color)} wire · click an entity · Shift+click removes its wires · W changes colour · Esc stops`}
+          </span>
+        )}
         <span className="ml-auto">{Math.round((scale / PX_PER_TILE) * 100)}%</span>
         <GameDataStatus />
       </footer>
@@ -492,9 +526,10 @@ export function App(): React.JSX.Element {
 }
 
 /**
- * Place tool keys (05 § Tools): B searches the palette, Q picks the hovered
- * entity (or drops the tool), V and Escape drop it, and R / Shift+R turn the
- * ghost while it is held. Returns whether the key was handled.
+ * Tool keys (05 § Tools): B searches the palette, Q picks the hovered entity
+ * (or drops the tool), V and Escape drop it, and R / Shift+R turn the ghost
+ * while it is held. W takes a wire, or changes its colour; Escape first lets
+ * go of the wire's first end, then drops it. Returns whether the key was handled.
  */
 function toolKey(
   event: KeyboardEvent,
@@ -512,10 +547,16 @@ function toolKey(
       return true
     case 'v':
       tool.setPlace(null)
+      tool.setWire(null)
+      return true
+    case 'w':
+      tool.cycleWire()
       return true
     case 'escape':
-      if (!tool.place) return false
-      tool.setPlace(null)
+      if (tool.wire?.from) tool.setWireFrom(null)
+      else if (tool.wire) tool.setWire(null)
+      else if (tool.place) tool.setPlace(null)
+      else return false
       return true
     case 'r':
       if (!tool.place) return false
@@ -593,6 +634,61 @@ function SelectionTools({
           {tool.text}
         </button>
       ))}
+    </>
+  )
+}
+
+const capitalize = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1)
+
+const WIRE_BUTTONS: readonly { color: WireColor; swatch: string }[] = [
+  { color: 'red', swatch: 'bg-[#c83718]' },
+  { color: 'green', swatch: 'bg-[#588c38]' },
+  { color: 'copper', swatch: 'bg-[#cf7c00]' }
+]
+
+/** Wire tool buttons, one per colour (W cycles them), and Connect poles for the selection. */
+function WireTools({
+  disabled,
+  wire,
+  canConnectPoles,
+  onResult
+}: Readonly<{
+  disabled: boolean
+  wire: WireToolState | null
+  canConnectPoles: boolean
+  onResult(result: CommandResult): void
+}>): React.JSX.Element {
+  return (
+    <>
+      {WIRE_BUTTONS.map(({ color, swatch }) => {
+        const active = wire?.color === color
+        return (
+          <button
+            key={color}
+            className={clsx('btn', active && 'border-accent bg-panel-3')}
+            disabled={disabled}
+            aria-pressed={active}
+            title={`${capitalize(color)} wire (W)`}
+            aria-label={`${capitalize(color)} wire`}
+            data-testid={`tool-wire-${color}`}
+            onClick={() => useTool.getState().setWire(active ? null : color)}
+          >
+            <span className={clsx('inline-block h-3 w-3 rounded-sm align-middle', swatch)} />
+          </button>
+        )
+      })}
+      <button
+        className="btn"
+        disabled={disabled || !canConnectPoles}
+        title="Connect the selected electric poles with copper wires"
+        data-testid="tool-connect-poles"
+        onClick={() => {
+          const { db, lookup } = useAssets.getState()
+          onResult(connectSelectedPoles(db, lookup))
+        }}
+      >
+        Connect poles
+      </button>
     </>
   )
 }

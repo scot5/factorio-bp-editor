@@ -3,12 +3,15 @@ import { readFileSync } from 'fs'
 import { join } from 'path'
 import { decode, encode, type BlueprintEnvelope } from '@core/codec'
 import {
+  connectWire,
   deleteEntities,
+  disconnectWire,
   emptyHistory,
   execute,
   mirrorEntities,
   moveEntities,
   placeEntity,
+  removeWires,
   railGridOrigin,
   replaceEntity,
   rotateEntities,
@@ -88,8 +91,37 @@ describe.each(loadCorpus())('$name', ({ text }) => {
           setModules as Command<never>,
           { ...sel, indexes: receivers, modules: [{ name: 'speed-module' }, null], db: null }
         ])
+      // Wire edits: a new red wire (creating `wires` when absent), removing one, removing all of an entity's.
+      const wires = (bp!.payload as Blueprint).wires ?? []
+      const numbers = entities.map((e) => e.entity_number)
+      const wiring: [Command<never>, object][] = []
+      if (count > 1)
+        wiring.push([
+          connectWire as Command<never>,
+          {
+            path: sel.path,
+            a: { entity: numbers[count - 1], connector: 1 },
+            b: { entity: numbers[0], connector: 1 },
+            db: null,
+            lookup
+          }
+        ])
+      const [w] = wires
+      if (w)
+        wiring.push(
+          [
+            disconnectWire as Command<never>,
+            {
+              path: sel.path,
+              a: { entity: w[0], connector: w[1] },
+              b: { entity: w[2], connector: w[3] }
+            }
+          ],
+          [removeWires as Command<never>, { path: sel.path, entities: [w[2]] }]
+        )
       const edits: [Command<never>, object][] = [
         ...inspector,
+        ...wiring,
         [rotateEntities as Command<never>, { ...sel, turn: 'cw' }],
         [mirrorEntities as Command<never>, { ...sel, axis: 'horizontal' }],
         [moveEntities as Command<never>, { ...sel, dx: 2, dy: -2 }],

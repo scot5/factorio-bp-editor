@@ -3,7 +3,14 @@ import { boxesOverlap, type Box, type Position } from '@core/geometry'
 import type { BlueprintLayout, EntityLayout } from '@core/model'
 import type { WireSegment } from '@core/sprites'
 import { fitBox, screenToWorld, zoomAt, type Camera } from './camera'
-import { Scene, type DiffOverlay, type Ghost, type IconSource, type SpriteSource } from './scene'
+import {
+  Scene,
+  type DiffOverlay,
+  type Ghost,
+  type IconSource,
+  type SpriteSource,
+  type WireDraft
+} from './scene'
 
 /** The place tool (05 § Tools): the ghost for a cursor position, and placing it. */
 export interface PlaceTool {
@@ -15,6 +22,15 @@ export interface PlaceTool {
   place(ghost: Ghost, stroke: number, first: boolean): void
   /** Escape: back to the select tool. */
   cancel(): void
+}
+
+/**
+ * The wire tool (05 § Tools): the wire in hand for a cursor position and the
+ * entity under it, and a click. Escape is handled by the app's tool keys.
+ */
+export interface WireTool {
+  draft(world: Position, hit: EntityLayout | undefined): WireDraft | null
+  click(world: Position, hit: EntityLayout | undefined, shift: boolean): void
 }
 
 export interface CanvasHover {
@@ -49,6 +65,8 @@ interface Props {
   diff: DiffOverlay | null
   /** The place tool, or null in select mode. */
   placeTool: PlaceTool | null
+  /** The wire tool, or null when no wire is held. */
+  wireTool: WireTool | null
 }
 
 interface MoveDrag {
@@ -85,7 +103,8 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     wires,
     wireHighlight,
     diff,
-    placeTool
+    placeTool,
+    wireTool
   } = props
   const hostRef = useRef<HTMLDivElement>(null)
   const sceneRef = useRef<Scene | null>(null)
@@ -165,6 +184,16 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     sceneRef.current?.setGhost(placeTool && world ? placeTool.ghostAt(world) : null)
   }, [ready, placeTool])
 
+  // The wire in hand follows the cursor; rebuilt when the tool, its first end or the blueprint change.
+  useEffect(() => {
+    const scene = sceneRef.current
+    if (!ready || !scene) return
+    const world = cursorWorld.current
+    const draft = wireTool && world ? wireTool.draft(world, scene.hitTest(world)) : null
+    scene.setWireDraft(draft)
+    if (wireTool && world) scene.setHover(draft?.target ?? null)
+  }, [ready, wireTool])
+
   // ---------------------------------------------------------------------------
   // Pointer input
 
@@ -197,6 +226,12 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
       return
     }
     if (event.button !== 0) return
+    const wireTool = propsRef.current.wireTool
+    if (wireTool) {
+      const world = screenToWorld(cameraRef.current, p.x, p.y)
+      wireTool.click(world, sceneRef.current?.hitTest(world), event.shiftKey)
+      return
+    }
     const tool = propsRef.current.placeTool
     if (tool) {
       const ghost = tool.ghostAt(screenToWorld(cameraRef.current, p.x, p.y))
@@ -248,6 +283,15 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     cursorWorld.current = world
 
     const d = drag.current
+    const wireTool = propsRef.current.wireTool
+    if (wireTool && d?.kind !== 'pan') {
+      const hit = scene.hitTest(world)
+      const draft = wireTool.draft(world, hit)
+      scene.setWireDraft(draft)
+      scene.setHover(draft?.target ?? null)
+      propsRef.current.onHover(hit ? { entity: hit, screen: p } : null)
+      return
+    }
     const tool = propsRef.current.placeTool
     if (tool && d?.kind !== 'pan') {
       movePlaceTool(scene, tool, world, d?.kind === 'place' ? d : null)
@@ -318,6 +362,7 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
   const onPointerLeave = (): void => {
     cursorWorld.current = null
     sceneRef.current?.setGhost(null)
+    sceneRef.current?.setWireDraft(null)
     sceneRef.current?.setHover(null)
     propsRef.current.onHover(null)
     propsRef.current.onCursor(null)
@@ -367,6 +412,7 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
         fit()
         break
       case 'Escape':
+        if (propsRef.current.wireTool) return // the app's tool keys drop the end, then the tool
         if (propsRef.current.placeTool) {
           drag.current = null
           propsRef.current.placeTool.cancel()
