@@ -28,7 +28,7 @@ import {
  * Bump DB_FORMAT_VERSION whenever the shape or contents change, so cached
  * databases are rebuilt.
  */
-export const DB_FORMAT_VERSION = 13
+export const DB_FORMAT_VERSION = 14
 
 /** Types whose prototype `color` tints their runtime-tint masks. */
 const TINTED_TYPES: ReadonlySet<string> = new Set([
@@ -168,6 +168,8 @@ export interface QualityProto {
   multipliers?: Record<string, number>
   /** Explicit `electric_pole_wire_reach_bonus` (format 10+); see `poleWireReachBonus`. */
   wireReachBonus?: number
+  /** Hidden quality (`quality-unknown`; format 14+): never offered in pickers. */
+  hidden?: true
 }
 
 /** Solar power of a planet (format 8+). */
@@ -541,7 +543,8 @@ export function buildPrototypeDb(
       ...(Object.keys(multipliers).length ? { multipliers } : {}),
       ...(typeof proto['electric_pole_wire_reach_bonus'] === 'number'
         ? { wireReachBonus: proto['electric_pole_wire_reach_bonus'] }
-        : {})
+        : {}),
+      ...(proto['hidden'] === true ? { hidden: true as const } : {})
     }
   }
 

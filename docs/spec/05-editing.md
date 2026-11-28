@@ -54,6 +54,14 @@ Implemented in `src/core/edit` (`command.ts`, `history.ts`, `invariants.ts`). Ev
 | `upgrade(selection, mapping)` | Bulk replace using an upgrade-planner-style mapping. |
 | `copy` / `cut` / `paste(at)` | Clipboard holds a sub-blueprint. Paste shows a ghost preview until the user confirms. |
 
+The inspector commands are implemented in `src/core/edit/properties.ts` and take the same `{ path, indexes, lookup }`:
+
+- `setEntityProperty({ key, value, label? })` sets one top-level key on every selected entity (`undefined` removes it; an existing key keeps its position; no step when nothing changes). Edits to the same key of the same entities merge like typing. `entity_number`, `name` and `position` are owned by other commands and rejected.
+- `setQuality({ quality, db })` writes `quality`, removing it for `normal`; warns about a quality the game data lacks.
+- `setRecipe({ recipe, quality?, db })` writes `recipe` and `recipe_quality` (kept when not given, else `normal`, as the game always writes both); `undefined` removes both. It rejects types without a settable recipe (only `assembling-machine` and `rocket-silo` have one) and a recipe other than a fixed one, and warns when the machine's crafting categories do not include the recipe's.
+- `setModules({ modules, db })` takes one entry per module slot (`null` for empty) and rewrites the insert plans of the type's module inventory (`MODULE_INVENTORY`: crafting machines 4, labs 3, mining drills 2, beacons 1): one plan per module and quality, stacks by slot. Plans for other inventories stay in place; the module plans take the place of the first one that held modules. It warns about more modules than slots and modules the machine or recipe forbids (the `invalid-module` rules of 06 § 6, shared through `moduleLimits`). It rejects types without module slots and 1.1 item maps.
+- `replaceEntity({ path, index, entity })` is the Raw JSON edit (§ Inspector editing).
+
 `moveEntities`, `rotateEntities`, `mirrorEntities` and `deleteEntities` are implemented (`src/core/edit/entities.ts`). They take `{ path, indexes, lookup }`: the blueprint's book path, indexes into its `entities` (the canvas selection uses indexes), and the prototype lookup for sizes and types (the PrototypeDb, or the fallback size table). An index that no longer exists rejects the edit.
 
 - **Move** rejects fractional offsets, and odd offsets when a rail-grid entity (rails, ramps, supports, train stops) is selected.
@@ -135,6 +143,27 @@ The **place tool** (§ Place) starts when a palette entry is picked. `B` focuses
 The inspector shows forms for the selected entity's known properties, by prototype type: recipe picker, quality, module slots, inserter filters and stack size, chest bar and filters, combinator conditions, train stop name and limit, splitter priorities, and so on. A "Raw JSON" tab allows editing with schema validation and preserves unknown keys.
 
 With no entity selected, the inspector shows the active item (blueprint, book or planner). Its label and description are edited in place: click the rich-text value to get the raw text, then Enter commits (Ctrl+Enter for the description), Escape cancels, and leaving the field commits.
+
+**Implemented (M5 plan step 4a; `src/renderer/panels/EntityForms.tsx`):**
+
+| Type | Form | Keys written |
+| --- | --- | --- |
+| every entity | Quality | `quality` (removed for normal) |
+| `assembling-machine` | Recipe (only recipes of the machine's crafting categories), recipe quality | `recipe`, `recipe_quality` |
+| module receivers (`MODULE_INVENTORY`) | One picker and quality per module slot (only modules the machine and recipe allow) | `items` |
+| `inserter` | Stack size; Use filters; whitelist / blacklist; one item filter and quality per `filter_count` slot | `override_stack_size`, `use_filters`, `filter_mode`, `filters` |
+| `splitter`, `lane-splitter` | Input and output priority (none / left / right); item filter and quality | `input_priority`, `output_priority`, `filter` |
+| `container`, `logistic-container` | Slot limit (empty = none), with the prototype's `inventory_size` as maximum | `bar` |
+| `train-stop` | Station name (rich text), train limit, priority (0–255, default 50) | `station`, `manual_trains_limit`, `priority` |
+
+- **Defaults are omitted**, as the game does: an empty field, "None", whitelist mode, unticked Use filters and normal quality remove the key. New filters are written as the corpus shows them: `{ index, name, quality: 'normal', comparator: '=' }`. A changed filter keeps its comparator.
+- **Several entities of one prototype** selected together get the same forms ("Settings (all N)"), showing the first one's values; each edit applies to all of them as one undo step. A mixed selection only lists the counts.
+- **Without game data,** quality, recipe and item names are shown read-only (the pickers need the DB's lists); plain fields (numbers, priorities, station name, filter switches) still work. Furnaces pick their recipe in the game, so they get no recipe form; a fixed recipe (rocket silo) is shown read-only.
+- **Raw JSON:** Edit opens the entity JSON as text; Apply (Ctrl+Enter) parses it, checks it with the entity schema and replaces the entity, keeping every key as typed. Invalid JSON or schema errors are shown under the field and change nothing. The `entity_number` cannot change there, since wires refer to it.
+- Pickers search by display and internal name (the palette's search rules) and list choices in crafting-menu order: item group, subgroup, then `order` (recipes by their main product). Enter picks the first match, Escape closes.
+- The canvas shortcuts ignore keys typed in a `select` as well as in text fields.
+- **Not confirmed in the corpus yet:** the train stop keys `manual_trains_limit` and `priority` (they follow the game's runtime names). Confirm them with a train stop exported from the game.
+- **Step 4b (next):** `control_behavior` forms: circuit and logistic conditions, combinators, constant combinator and logistic request sections, display panels; wagon and infinity chest filters.
 
 ## Export
 

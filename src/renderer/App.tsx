@@ -163,7 +163,7 @@ export function App(): React.JSX.Element {
   useEffect(() => {
     const onPaste = (event: ClipboardEvent): void => {
       const target = event.target as HTMLElement | null
-      if (target?.closest('input, textarea, [contenteditable="true"]')) return
+      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
       const text = event.clipboardData?.getData('text/plain') ?? ''
       if (!text.trim()) return
       event.preventDefault()
@@ -178,7 +178,7 @@ export function App(): React.JSX.Element {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       const target = event.target as HTMLElement | null
-      if (target?.closest('input, textarea, [contenteditable="true"]')) return
+      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
       if (!event.ctrlKey || event.altKey) return
       const key = event.key.toLowerCase()
       const store = useDocuments.getState()
@@ -207,7 +207,8 @@ export function App(): React.JSX.Element {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       const target = event.target as HTMLElement | null
-      if (target?.closest('input, textarea, [contenteditable="true"], [role="dialog"]')) return
+      if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]'))
+        return
       if (event.ctrlKey || event.altKey || event.metaKey) return
       if (toolKey(event, hoverRef.current, paletteSearch.current)) {
         event.preventDefault()
@@ -443,7 +444,13 @@ export function App(): React.JSX.Element {
           <div className="min-h-0 flex-1 overflow-y-auto">
             {!doc && <p className="p-3 text-ink-muted">Import a blueprint to inspect it.</p>}
             {doc && sideTab === 'inspector' && (
-              <Inspector doc={doc} node={node} layout={layout} selection={selection} />
+              <Inspector
+                doc={doc}
+                node={node}
+                layout={layout}
+                selection={selection}
+                onResult={report}
+              />
             )}
             {doc && sideTab === 'analysis' && (
               <AnalysisPanel

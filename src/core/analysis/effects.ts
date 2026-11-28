@@ -4,8 +4,10 @@ import type { BlueprintLayout } from '../model/layout'
 import {
   MODULE_EFFECTS,
   qualityMultiplier,
+  type EntityStats,
   type ModuleEffect,
-  type PrototypeDb
+  type PrototypeDb,
+  type RecipeProto
 } from '../prototypes'
 
 /**
@@ -70,6 +72,53 @@ export function installedModules(
         ...(plan.id.quality ? { quality: plan.id.quality } : {}),
         count
       })
+  }
+  return out
+}
+
+/** Why a module may not go into a machine: its category, or one of its beneficial effects. */
+export interface ModuleLimit {
+  /** The machine or its recipe sets the limit. */
+  by: 'machine' | 'recipe'
+  detail: 'category' | ModuleEffect
+}
+
+/** Effects a module applies that count for allowed-effect checks: only its beneficial ones (penalties never block it). */
+function moduleBenefits(db: PrototypeDb, item: string): ModuleEffect[] {
+  const effect = db.items[item]?.module?.effect ?? {}
+  return MODULE_EFFECTS.filter((k) => {
+    const v = effect[k]
+    return v !== undefined && isBeneficial(k, v)
+  })
+}
+
+function recipeForbids(recipe: RecipeProto, effect: ModuleEffect): boolean {
+  if (effect === 'productivity') return recipe.allowProductivity !== true
+  return recipe.disallowedEffects?.includes(effect) === true
+}
+
+/**
+ * The limits a module breaks in a machine (with the stats of its prototype)
+ * running `recipe` (06 § 6 `invalid-module`). Empty when it is allowed, or
+ * when the item is not a module.
+ */
+export function moduleLimits(
+  db: PrototypeDb,
+  stats: EntityStats | undefined,
+  recipe: RecipeProto | undefined,
+  item: string
+): ModuleLimit[] {
+  const module = db.items[item]?.module
+  if (!module) return []
+  const out: ModuleLimit[] = []
+  if (stats?.allowedModuleCategories && !stats.allowedModuleCategories.includes(module.category))
+    out.push({ by: 'machine', detail: 'category' })
+  if (recipe?.allowedModuleCategories && !recipe.allowedModuleCategories.includes(module.category))
+    out.push({ by: 'recipe', detail: 'category' })
+  for (const effect of moduleBenefits(db, item)) {
+    if (stats?.allowedEffects && !stats.allowedEffects.includes(effect))
+      out.push({ by: 'machine', detail: effect })
+    else if (recipe && recipeForbids(recipe, effect)) out.push({ by: 'recipe', detail: effect })
   }
   return out
 }

@@ -8,11 +8,10 @@ import {
   type PrototypeDb,
   type RecipeProto
 } from '../prototypes'
-import { MODULE_EFFECTS, type ModuleEffect } from '../prototypes/stats'
 import { feedsForward, tileIndex } from '../sprites/shapes'
 import { colliderOf, collides, collisionBoxAt, skipsOverlap, type Collider } from './collision'
 import { undergroundLines, type UndergroundLine } from './undergrounds'
-import { installedModules, isBeneficial, type InstalledModule } from './effects'
+import { installedModules, moduleLimits, type InstalledModule } from './effects'
 import type { PowerReport } from './power'
 import type { ProductionReport, SurfaceWarning } from './production'
 
@@ -400,20 +399,6 @@ function checkRecipes(out: Warnings, db: PrototypeDb, layout: BlueprintLayout): 
   }
 }
 
-/** Effects a module applies that count for allowed-effect checks: only its beneficial ones (penalties never block it). */
-function moduleBenefits(db: PrototypeDb, item: string): ModuleEffect[] {
-  const effect = db.items[item]?.module?.effect ?? {}
-  return MODULE_EFFECTS.filter((k) => {
-    const v = effect[k]
-    return v !== undefined && isBeneficial(k, v)
-  })
-}
-
-function recipeForbids(recipe: RecipeProto, effect: ModuleEffect): boolean {
-  if (effect === 'productivity') return recipe.allowProductivity !== true
-  return recipe.disallowedEffects?.includes(effect) === true
-}
-
 function checkModules(out: Warnings, db: PrototypeDb, layout: BlueprintLayout): void {
   for (const e of layout.entities) {
     const proto = db.entities[e.entity.name]
@@ -461,12 +446,10 @@ function checkModule(
     recipe: { name: string; recipe: RecipeProto } | undefined
   }
 ): void {
-  const module = db.items[m.item]?.module
-  if (!module) return
-  const stats = proto.stats ?? {}
   const machine: PrototypeRef = { kind: 'entity', name: e.entity.name }
-  const recipeRef: PrototypeRef | undefined = recipe && { kind: 'recipe', name: recipe.name }
-  const add = (related: PrototypeRef, detail: string): void =>
+  for (const limit of moduleLimits(db, proto.stats, recipe?.recipe, m.item)) {
+    const related: PrototypeRef =
+      limit.by === 'recipe' && recipe ? { kind: 'recipe', name: recipe.name } : machine
     out.add(
       {
         code: 'invalid-module',
@@ -475,19 +458,11 @@ function checkModule(
         name: m.item,
         ...(m.quality ? { quality: m.quality } : {}),
         related,
-        detail
+        detail: limit.detail
       },
       [e.index],
       m.count
     )
-  if (stats.allowedModuleCategories && !stats.allowedModuleCategories.includes(module.category))
-    add(machine, 'category')
-  const recipeCategories = recipe?.recipe.allowedModuleCategories
-  if (recipeRef && recipeCategories && !recipeCategories.includes(module.category))
-    add(recipeRef, 'category')
-  for (const effect of moduleBenefits(db, m.item)) {
-    if (stats.allowedEffects && !stats.allowedEffects.includes(effect)) add(machine, effect)
-    else if (recipeRef && recipe && recipeForbids(recipe.recipe, effect)) add(recipeRef, effect)
   }
 }
 
