@@ -220,6 +220,25 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     }
   }
 
+  /** The ghost follows the cursor; while the button is down, dragging lays a line. */
+  const movePlaceTool = (
+    scene: Scene,
+    tool: PlaceTool,
+    world: Position,
+    d: PlaceDrag | null
+  ): void => {
+    const ghost = tool.ghostAt(world)
+    scene.setGhost(ghost)
+    scene.setHover(null)
+    propsRef.current.onHover(null)
+    if (!d || !ghost || ghost.blocked) return
+    // Skip spots that would overlap, including this drag's own entities (as the game does).
+    const box = ghost.layout.box
+    if (d.placed.some((b) => boxesOverlap(b, box))) return
+    d.placed.push(box)
+    tool.place(ghost, d.stroke, false)
+  }
+
   const onPointerMove = (event: React.PointerEvent): void => {
     const scene = sceneRef.current
     if (!scene) return
@@ -231,18 +250,7 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     const d = drag.current
     const tool = propsRef.current.placeTool
     if (tool && d?.kind !== 'pan') {
-      const ghost = tool.ghostAt(world)
-      scene.setGhost(ghost)
-      scene.setHover(null)
-      propsRef.current.onHover(null)
-      if (d?.kind === 'place' && ghost && !ghost.blocked) {
-        // Dragging lays a line, skipping spots that would overlap (as the game does).
-        const box = ghost.layout.box
-        if (!d.placed.some((b) => boxesOverlap(b, box))) {
-          d.placed.push(box)
-          tool.place(ghost, d.stroke, false)
-        }
-      }
+      movePlaceTool(scene, tool, world, d?.kind === 'place' ? d : null)
       return
     }
     if (d?.kind === 'place') return // the tool was dropped mid-drag

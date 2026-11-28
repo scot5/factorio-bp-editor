@@ -688,7 +688,6 @@ export class Scene {
   private drawGhost(): void {
     const g = this.ghostBox
     g.clear()
-    const sprites = this.ghostSprites.children as Sprite[]
     const ghost = this.ghost
     let used = 0
     if (ghost) {
@@ -697,66 +696,79 @@ export class Scene {
       g.rect(box.left, box.top, box.right - box.left, box.bottom - box.top)
         .fill({ color, alpha: 0.18 })
         .stroke({ color, width: 0.06, alignment: 1 })
-      const cx = (box.left + box.right) / 2
-      const cy = (box.top + box.bottom) / 2
-      const ready =
-        this.camera.scale >= SPRITE_MIN_SCALE && ghost.layers
-          ? ghost.layers.map((l) => this.spriteTextures.frame(l.url, l.rect))
-          : []
-      if (ready.length && !ready.includes('loading')) {
-        const order = (l: SpriteLayer): number => POOL_ORDER.indexOf(poolOf(l))
-        const layers = ghost.layers!.map((layer, i) => ({ layer, texture: ready[i]! }))
-        layers.sort((a, b) => order(a.layer) - order(b.layer))
-        for (const { layer, texture } of layers) {
-          if (texture === 'failed' || texture === 'loading' || layer.shadow) continue
-          const sprite = sprites[used] ?? this.ghostSprites.addChild(new Sprite())
-          used++
-          sprite.texture = texture
-          sprite.position.set(cx + layer.shift[0], cy + layer.shift[1])
-          const s = layer.scale / PX_PER_TILE_AT_SCALE_1
-          sprite.scale.set(s, s * (layer.squash ?? 1))
-          sprite.anchor.set(layer.anchor?.[0] ?? 0.5, layer.anchor?.[1] ?? 0.5)
-          sprite.rotation = layer.rotation ?? 0
-          sprite.tint = layer.tint ? rgb(layer.tint) : 0xffffff
-          sprite.blendMode = layer.additive ? 'add' : 'normal'
-          sprite.visible = true
-        }
-      }
+      const spriteCount = this.drawGhostSprites(ghost)
+      used = spriteCount || this.drawGhostIcon(ghost)
       if (used === 0) {
-        const texture = ghost.icon ? this.texture(ghost.icon) : null
-        if (texture) {
-          const sprite = sprites[used] ?? this.ghostSprites.addChild(new Sprite())
-          used++
-          const size = Math.min(Math.min(box.right - box.left, box.bottom - box.top) * 0.72, 3)
-          sprite.texture = texture
-          sprite.anchor.set(0.5)
-          sprite.rotation = 0
-          sprite.tint = 0xffffff
-          sprite.blendMode = 'normal'
-          sprite.width = size
-          sprite.height = size
-          sprite.position.set(cx, cy)
-          sprite.visible = true
-        }
         // No picture: a translucent footprint in its category colour, as without game data.
-        if (used === 0)
-          g.rect(box.left, box.top, box.right - box.left, box.bottom - box.top).fill({
-            color: CATEGORY_COLORS[ghost.layout.category],
-            alpha: 0.5
-          })
-        if (this.camera.scale >= ARROW_MIN_SCALE) strokeArrows(g, [ghost.layout])
+        g.rect(box.left, box.top, box.right - box.left, box.bottom - box.top).fill({
+          color: CATEGORY_COLORS[ghost.layout.category],
+          alpha: 0.5
+        })
       }
+      if (spriteCount === 0 && this.camera.scale >= ARROW_MIN_SCALE) strokeArrows(g, [ghost.layout])
     }
+    const sprites = this.ghostSprites.children as Sprite[]
     for (let i = used; i < sprites.length; i++) {
       sprites[i]!.visible = false
       sprites[i]!.texture = Texture.EMPTY
     }
-    if (this.ready) {
-      const l = ghost?.layout
-      this.app.canvas.dataset['ghost'] = l
-        ? `${l.entity.name}@${l.entity.position.x},${l.entity.position.y}:${l.entity.direction ?? 0}${ghost.blocked ? ' blocked' : ''}`
-        : ''
-    }
+    if (this.ready) this.app.canvas.dataset['ghost'] = ghost ? ghostState(ghost) : ''
+  }
+
+  /** The ghost's sprites, without shadows, once its sheets are loaded; returns how many. */
+  private drawGhostSprites(ghost: Ghost): number {
+    if (!ghost.layers || this.camera.scale < SPRITE_MIN_SCALE) return 0
+    const textures = ghost.layers.map((l) => this.spriteTextures.frame(l.url, l.rect))
+    if (textures.includes('loading')) return 0
+    const order = (l: SpriteLayer): number => POOL_ORDER.indexOf(poolOf(l))
+    const layers = ghost.layers
+      .map((layer, i) => ({ layer, texture: textures[i]! }))
+      .filter(
+        (l): l is { layer: SpriteLayer; texture: Texture } =>
+          l.texture instanceof Texture && !l.layer.shadow
+      )
+    layers.sort((a, b) => order(a.layer) - order(b.layer))
+    const { box } = ghost.layout
+    const cx = (box.left + box.right) / 2
+    const cy = (box.top + box.bottom) / 2
+    layers.forEach(({ layer, texture }, i) => {
+      const sprite = this.ghostSprite(i)
+      sprite.texture = texture
+      sprite.position.set(cx + layer.shift[0], cy + layer.shift[1])
+      const s = layer.scale / PX_PER_TILE_AT_SCALE_1
+      sprite.scale.set(s, s * (layer.squash ?? 1))
+      sprite.anchor.set(layer.anchor?.[0] ?? 0.5, layer.anchor?.[1] ?? 0.5)
+      sprite.rotation = layer.rotation ?? 0
+      sprite.tint = layer.tint ? rgb(layer.tint) : 0xffffff
+      sprite.blendMode = layer.additive ? 'add' : 'normal'
+    })
+    return layers.length
+  }
+
+  /** The ghost's icon in the middle of its footprint; returns 1 when drawn. */
+  private drawGhostIcon(ghost: Ghost): number {
+    const texture = ghost.icon ? this.texture(ghost.icon) : null
+    if (!texture) return 0
+    const { box } = ghost.layout
+    const sprite = this.ghostSprite(0)
+    const size = Math.min(Math.min(box.right - box.left, box.bottom - box.top) * 0.72, 3)
+    sprite.texture = texture
+    sprite.anchor.set(0.5)
+    sprite.rotation = 0
+    sprite.tint = 0xffffff
+    sprite.blendMode = 'normal'
+    sprite.width = size
+    sprite.height = size
+    sprite.position.set((box.left + box.right) / 2, (box.top + box.bottom) / 2)
+    return 1
+  }
+
+  private ghostSprite(i: number): Sprite {
+    const sprite =
+      (this.ghostSprites.children[i] as Sprite | undefined) ??
+      this.ghostSprites.addChild(new Sprite())
+    sprite.visible = true
+    return sprite
   }
 
   private drawSelection(): void {
@@ -987,6 +999,13 @@ function strokeArrows(g: Graphics, entities: readonly EntityLayout[]): void {
   if (!any) return
   g.fill({ color: 0xf2f2f2, alpha: 0.95 })
   g.stroke({ color: 0x000000, width: 1, pixelLine: true, alpha: 0.8 })
+}
+
+/** `name@x,y:direction`, plus ` blocked`: the ghost on the canvas element, for tests. */
+function ghostState(ghost: Ghost): string {
+  const { entity } = ghost.layout
+  const state = `${entity.name}@${entity.position.x},${entity.position.y}:${entity.direction ?? 0}`
+  return ghost.blocked ? `${state} blocked` : state
 }
 
 function shortName(name: string): string {

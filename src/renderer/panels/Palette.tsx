@@ -62,7 +62,7 @@ export function Palette({
         />
       </div>
       {query.trim() ? (
-        <div className="min-h-0 flex-1 overflow-y-auto px-1" role="listbox" aria-label="Results">
+        <section className="min-h-0 flex-1 overflow-y-auto px-1" aria-label="Search results">
           {results.length === 0 && <p className="px-2 text-ink-muted">No entity matches.</p>}
           {results.map((entry) => (
             <EntryRow
@@ -73,7 +73,7 @@ export function Palette({
               onPick={pick}
             />
           ))}
-        </div>
+        </section>
       ) : (
         <>
           <GroupTabs groups={groups} current={group?.name} db={db} onSelect={setTab} />
@@ -190,8 +190,7 @@ function EntryButton({ entry, name, active, onPick }: Readonly<EntryProps>): Rea
 function EntryRow({ entry, name, active, onPick }: Readonly<EntryProps>): React.JSX.Element {
   return (
     <button
-      role="option"
-      aria-selected={active}
+      aria-pressed={active}
       className={clsx(
         'flex w-full items-center gap-1.5 rounded px-1.5 py-0.5 text-left',
         active ? 'bg-accent/20 text-ink' : 'hover:bg-white/5'

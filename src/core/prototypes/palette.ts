@@ -98,7 +98,7 @@ export function paletteFallback(
   sizes: Readonly<Record<string, readonly [string, number, number]>> = ENTITY_SIZES
 ): PaletteGroup[] {
   const byCategory = new Map<EntityCategory, PaletteEntry[]>()
-  for (const name of Object.keys(sizes).sort()) {
+  for (const name of Object.keys(sizes).sort((a, b) => a.localeCompare(b))) {
     const [type, width, height] = sizes[name]!
     const category = categoryOf({ type, width, height })
     const list = byCategory.get(category) ?? []
@@ -122,22 +122,23 @@ export function searchPalette(
   query: string,
   nameOf: (entry: PaletteEntry) => string
 ): PaletteEntry[] {
-  const words = query.toLowerCase().replace(/-/g, ' ').split(/\s+/).filter(Boolean)
+  const words = normalize(query).split(/\s+/).filter(Boolean)
   if (!words.length) return []
   const phrase = words.join(' ')
   const ranked: { entry: PaletteEntry; rank: number }[] = []
-  for (const group of groups)
-    for (const row of group.subgroups)
-      for (const entry of row.entries) {
-        const names = [nameOf(entry), entry.item, entry.entity].map((n) =>
-          n.toLowerCase().replace(/-/g, ' ')
-        )
-        const text = names.join('|')
-        if (!words.every((w) => text.includes(w))) continue
-        let rank = 2
-        if (names.includes(phrase)) rank = 0
-        else if (names.some((n) => n.startsWith(phrase))) rank = 1
-        ranked.push({ entry, rank })
-      }
-  return ranked.sort((a, b) => a.rank - b.rank).map((r) => r.entry)
+  for (const entry of groups.flatMap((g) => g.subgroups.flatMap((row) => row.entries))) {
+    const rank = searchRank([nameOf(entry), entry.item, entry.entity].map(normalize), words, phrase)
+    if (rank !== undefined) ranked.push({ entry, rank })
+  }
+  return ranked.toSorted((a, b) => a.rank - b.rank).map((r) => r.entry)
+}
+
+const normalize = (text: string): string => text.toLowerCase().replaceAll('-', ' ')
+
+/** 0 for an exact name, 1 for a name starting with the phrase, 2 for any other match, else undefined. */
+function searchRank(names: string[], words: string[], phrase: string): number | undefined {
+  const text = names.join('|')
+  if (!words.every((w) => text.includes(w))) return undefined
+  if (names.includes(phrase)) return 0
+  return names.some((n) => n.startsWith(phrase)) ? 1 : 2
 }
