@@ -175,7 +175,19 @@ const entitiesOf = (blueprint: JsonObject): BlueprintEntity[] =>
   (blueprint['entities'] ?? []) as BlueprintEntity[]
 
 /** Blueprint keys `wires` goes between, in the game's order (from the corpus). */
-const BLUEPRINT_ORDER = ['entities', 'schedules', 'wires', 'tiles', 'parameters', 'item']
+/** The order of a blueprint's keys, as the game writes them (read from the corpus). */
+export const BLUEPRINT_ORDER = [
+  'icons',
+  'entities',
+  'schedules',
+  'stock_connections',
+  'wires',
+  'tiles',
+  'parameters',
+  'item',
+  'label',
+  'version'
+]
 
 /** Adds wire tuples, creating `wires` after `entities` (and `schedules`) when the blueprint has none. */
 function addWires(blueprint: JsonObject, tuples: readonly WireTuple[]): void {
@@ -192,7 +204,7 @@ function addWires(blueprint: JsonObject, tuples: readonly WireTuple[]): void {
  * before the first later one (the keys behind it are removed and added back,
  * which moves them after it).
  */
-function insertKey(
+export function insertKey(
   object: JsonObject,
   key: string,
   value: JsonValue,

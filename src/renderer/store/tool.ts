@@ -1,10 +1,11 @@
 import { create } from 'zustand'
 import type { Turn } from '@core/edit'
-import type { WireColor, WireEnd } from '@core/model'
+import type { Blueprint, WireColor, WireEnd } from '@core/model'
 
 /**
  * The active editor tool (docs/spec/05-editing.md § Tools): select, place
- * with an entity from the palette held on the cursor, or the wire tool. The
+ * with an entity from the palette held on the cursor, the wire tool, or paste
+ * with the clipboard held on the cursor (05 § Copy and paste). The
  * ghost direction and the wire colour are kept between uses, as the game
  * keeps the cursor item's direction.
  */
@@ -19,6 +20,11 @@ export interface WireToolState {
   color: WireColor
   /** The end the wire in hand starts from, or null before the first click. */
   from: WireEnd | null
+}
+
+export interface PasteState {
+  /** The clipboard: a blueprint, turned and flipped while in hand. */
+  clip: Blueprint
 }
 
 const WIRE_COLORS: readonly WireColor[] = ['red', 'green', 'copper']
@@ -38,6 +44,9 @@ interface ToolState {
   /** W: takes the last wire colour, or the next colour when a wire is already held. */
   cycleWire(): void
   setWireFrom(from: WireEnd | null): void
+  paste: PasteState | null
+  /** Takes the clipboard in hand (dropping the other tools); null goes back to select. */
+  setPaste(clip: Blueprint | null): void
 }
 
 export const useTool = create<ToolState>()((set) => ({
@@ -49,7 +58,8 @@ export const useTool = create<ToolState>()((set) => ({
     set((s) => ({
       place: target,
       direction: direction ?? s.direction,
-      wire: target ? null : s.wire
+      wire: target ? null : s.wire,
+      paste: target ? null : s.paste
     }))
   },
   rotate(turn) {
@@ -58,7 +68,7 @@ export const useTool = create<ToolState>()((set) => ({
   setWire(color) {
     set((s) =>
       color
-        ? { wire: { color, from: null }, wireColor: color, place: null }
+        ? { wire: { color, from: null }, wireColor: color, place: null, paste: null }
         : { wire: null, wireColor: s.wireColor }
     )
   },
@@ -67,10 +77,14 @@ export const useTool = create<ToolState>()((set) => ({
       const color = s.wire
         ? WIRE_COLORS[(WIRE_COLORS.indexOf(s.wire.color) + 1) % WIRE_COLORS.length]!
         : s.wireColor
-      return { wire: { color, from: null }, wireColor: color, place: null }
+      return { wire: { color, from: null }, wireColor: color, place: null, paste: null }
     })
   },
   setWireFrom(from) {
     set((s) => (s.wire ? { wire: { ...s.wire, from } } : {}))
+  },
+  paste: null,
+  setPaste(clip) {
+    set(clip ? { paste: { clip }, place: null, wire: null } : { paste: null })
   }
 }))

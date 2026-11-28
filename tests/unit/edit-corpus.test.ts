@@ -4,12 +4,15 @@ import { join } from 'path'
 import { decode, encode, type BlueprintEnvelope } from '@core/codec'
 import {
   connectWire,
+  copySelection,
+  cutEntities,
   deleteEntities,
   disconnectWire,
   emptyHistory,
   execute,
   mirrorEntities,
   moveEntities,
+  pasteEntities,
   placeEntity,
   removeWires,
   railGridOrigin,
@@ -53,6 +56,7 @@ describe.each(loadCorpus())('$name', ({ text }) => {
     }
     const bp = getNode(envelope, defaultPath(envelope))
     const count = bp?.kind === 'blueprint' ? ((bp.payload as Blueprint).entities?.length ?? 0) : 0
+    const start0 = (): Blueprint => getNode(start, defaultPath(start))!.payload as Blueprint
     if (count > 0) {
       const sel = { path: [...defaultPath(start)], indexes: [...Array(count).keys()], lookup }
       const entities = (bp!.payload as Blueprint).entities!
@@ -128,6 +132,11 @@ describe.each(loadCorpus())('$name', ({ text }) => {
         [mirrorEntities as Command<never>, { ...sel, axis: 'vertical' }],
         [rotateEntities as Command<never>, { ...sel, turn: 'ccw' }],
         [deleteEntities as Command<never>, { ...sel, indexes: [0, count - 1] }],
+        [
+          pasteEntities as Command<never>,
+          { ...sel, clip: copySelection(start0(), sel.indexes, lookup), offset: { x: 40, y: 0 } }
+        ],
+        [cutEntities as Command<never>, { ...sel, indexes: [0] }],
         [
           placeEntity as Command<never>,
           { ...sel, name: 'steel-chest', point: { x: 0, y: 0 }, direction: 0 }
@@ -219,3 +228,51 @@ describe.each(loadCorpus().filter((f) => f.category !== 'legacy'))(
     })
   }
 )
+
+/**
+ * Copying every entity and pasting the copy back where it came from gives the
+ * same entities, wires, schedules and stock connections, renumbered 1..n
+ * (05 § Copy and paste).
+ */
+describe.each(loadCorpus())('copy and paste: $name', ({ text }) => {
+  it('pastes a copy of everything back as it was', () => {
+    for (const node of findAll(decode(text), 'blueprint')) {
+      const bp = node.payload as Blueprint
+      const entities = bp.entities ?? []
+      if (!entities.length) continue
+      const clip = copySelection(bp, [...entities.keys()], lookup)
+      const back = {
+        x: entities[0]!.position.x - clip.entities![0]!.position.x,
+        y: entities[0]!.position.y - clip.entities![0]!.position.y
+      }
+      const empty = { blueprint: { item: 'blueprint', version: 562954250027018 } }
+      const result = execute(empty, emptyHistory(), pasteEntities, {
+        path: [],
+        clip,
+        offset: back,
+        lookup
+      })
+      if (!result.ok) throw new Error(result.message)
+      const pasted = result.envelope['blueprint'] as unknown as Blueprint
+      const number = new Map(entities.map((e, i) => [e.entity_number, i + 1]))
+      const renumber = (n: unknown): unknown => number.get(n as number) ?? n
+      expect(pasted.entities).toEqual(
+        entities.map((e) => ({ ...e, entity_number: number.get(e.entity_number) }))
+      )
+      const wires = (bp.wires ?? []).map((w) => [renumber(w[0]), w[1], renumber(w[2]), w[3]])
+      const key = (w: readonly unknown[]): string => {
+        const [a, b] = [`${String(w[0])}/${String(w[1])}`, `${String(w[2])}/${String(w[3])}`]
+        return [a, b].sort((x, y) => x.localeCompare(y)).join(' ')
+      }
+      const keys = (list: readonly (readonly unknown[])[]): string[] =>
+        list.map(key).sort((x, y) => x.localeCompare(y))
+      expect(keys(pasted.wires ?? [])).toEqual(keys(wires))
+      expect((pasted['schedules'] as unknown[] | undefined)?.length ?? 0).toBe(
+        (bp['schedules'] as unknown[] | undefined)?.length ?? 0
+      )
+      expect((pasted['stock_connections'] as unknown[] | undefined)?.length ?? 0).toBe(
+        (bp['stock_connections'] as unknown[] | undefined)?.length ?? 0
+      )
+    }
+  })
+})
