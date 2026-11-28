@@ -116,6 +116,7 @@ export function wireDraft(
   if (!tool) return null
   const { color } = tool
   const target = hit ? endAt(context, hit, color, world) : null
+  const targetEntity = target && hit ? hit : null
   const from = tool.from ? cacheOf(context).byNumber.get(tool.from.entity) : undefined
   const to = hit && target ? endPoint(context, hit, target.connector, color) : null
   const start = from && tool.from ? endPoint(context, from, tool.from.connector, color) : null
@@ -123,8 +124,8 @@ export function wireDraft(
     color,
     from: start,
     to: to ?? [world.x, world.y],
-    target: target ? hit!.index : null,
-    tooLong: from ? tooLong(context, from, target ? hit! : null, world) : false,
+    target: targetEntity?.index ?? null,
+    tooLong: from ? tooLong(context, from, targetEntity, world) : false,
     state: draftState(tool.from, target, color)
   }
 }

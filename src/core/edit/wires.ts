@@ -325,38 +325,11 @@ export const connectPoles = defineCommand<ConnectPolesArgs>({
     const { db } = args
     if (!db) throw new CommandRejected('Connecting poles needs game data for the wire reach.')
     const blueprint = blueprintOf(draft, args.path)
-    const entities = entitiesOf(blueprint)
-    const poles: Wired[] = []
-    for (const i of new Set(args.indexes)) {
-      const entity = entities[i]
-      if (!entity) throw new CommandRejected('A selected entity no longer exists.')
-      if (db.entities[entity.name]?.stats?.maxWireDistance === undefined) continue
-      if (!wireConnectors(db, args.lookup, entity.name).copper.includes(PoleCopper)) continue
-      poles.push({ entity, layout: layoutEntity(entity, i, args.lookup(entity.name)) })
-    }
+    const poles = selectedPoles(db, entitiesOf(blueprint), args)
     if (poles.length < 2) throw new CommandRejected('Select at least two electric poles.')
     const networks = copperNetworks(blueprint)
-    const edges: { a: Wired; b: Wired; length: number }[] = []
-    for (let i = 0; i < poles.length; i++)
-      for (let j = i + 1; j < poles.length; j++) {
-        const a = poles[i]!
-        const b = poles[j]!
-        const length = wireLength(db, a.layout, b.layout)
-        if (length <= Math.min(wireReach(db, a.layout)!, wireReach(db, b.layout)!) + 1e-6)
-          edges.push({ a, b, length })
-      }
-    const number = (e: { a: Wired; b: Wired }): [number, number] => {
-      const [x, y] = [e.a.entity.entity_number, e.b.entity.entity_number]
-      return x < y ? [x, y] : [y, x]
-    }
-    edges.sort((p, q) => {
-      if (p.length !== q.length) return p.length - q.length
-      const [p1, p2] = number(p)
-      const [q1, q2] = number(q)
-      return p1 - q1 || p2 - q2
-    })
     const added: WireTuple[] = []
-    for (const edge of edges) {
+    for (const edge of edgesInReach(db, poles)) {
       const a = { entity: edge.a.entity.entity_number, connector: PoleCopper }
       const b = { entity: edge.b.entity.entity_number, connector: PoleCopper }
       if (!networks.union(endKey(a), endKey(b))) continue
@@ -367,6 +340,49 @@ export const connectPoles = defineCommand<ConnectPolesArgs>({
     return undefined
   }
 })
+
+/** The selected electric poles (entities with a wire reach and a copper connector). */
+function selectedPoles(
+  db: PrototypeDb,
+  entities: readonly BlueprintEntity[],
+  args: ConnectPolesArgs
+): Wired[] {
+  const poles: Wired[] = []
+  for (const i of new Set(args.indexes)) {
+    const entity = entities[i]
+    if (!entity) throw new CommandRejected('A selected entity no longer exists.')
+    if (db.entities[entity.name]?.stats?.maxWireDistance === undefined) continue
+    if (!wireConnectors(db, args.lookup, entity.name).copper.includes(PoleCopper)) continue
+    poles.push({ entity, layout: layoutEntity(entity, i, args.lookup(entity.name)) })
+  }
+  return poles
+}
+
+interface Edge {
+  a: Wired
+  b: Wired
+  length: number
+  /** The two entity_numbers, lower first (tie-break). */
+  numbers: [number, number]
+}
+
+/** Pole pairs within the shorter reach, shortest first, ties by entity_number. */
+function edgesInReach(db: PrototypeDb, poles: readonly Wired[]): Edge[] {
+  const edges: Edge[] = []
+  for (let i = 0; i < poles.length; i++)
+    for (let j = i + 1; j < poles.length; j++) {
+      const a = poles[i]!
+      const b = poles[j]!
+      const length = wireLength(db, a.layout, b.layout)
+      if (length > Math.min(wireReach(db, a.layout)!, wireReach(db, b.layout)!) + 1e-6) continue
+      const x = a.entity.entity_number
+      const y = b.entity.entity_number
+      edges.push({ a, b, length, numbers: x < y ? [x, y] : [y, x] })
+    }
+  return edges.sort(
+    (p, q) => p.length - q.length || p.numbers[0] - q.numbers[0] || p.numbers[1] - q.numbers[1]
+  )
+}
 
 const endKey = (end: WireEnd): string => `${end.entity}:${end.connector}`
 

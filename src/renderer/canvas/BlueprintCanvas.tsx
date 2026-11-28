@@ -274,6 +274,15 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     tool.place(ghost, d.stroke, false)
   }
 
+  /** The wire in hand follows the cursor and snaps to the hovered connector. */
+  const moveWireTool = (scene: Scene, tool: WireTool, world: Position, p: Position): void => {
+    const hit = scene.hitTest(world)
+    const draft = tool.draft(world, hit)
+    scene.setWireDraft(draft)
+    scene.setHover(draft?.target ?? null)
+    propsRef.current.onHover(hit ? { entity: hit, screen: p } : null)
+  }
+
   const onPointerMove = (event: React.PointerEvent): void => {
     const scene = sceneRef.current
     if (!scene) return
@@ -285,11 +294,7 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     const d = drag.current
     const wireTool = propsRef.current.wireTool
     if (wireTool && d?.kind !== 'pan') {
-      const hit = scene.hitTest(world)
-      const draft = wireTool.draft(world, hit)
-      scene.setWireDraft(draft)
-      scene.setHover(draft?.target ?? null)
-      propsRef.current.onHover(hit ? { entity: hit, screen: p } : null)
+      moveWireTool(scene, wireTool, world, p)
       return
     }
     const tool = propsRef.current.placeTool
