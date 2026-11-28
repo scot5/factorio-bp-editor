@@ -135,3 +135,17 @@ export {
   type InfinityFilterPatch,
   type InfinityPipePatch
 } from './inventory'
+export {
+  connectPoles,
+  connectWire,
+  disconnectWire,
+  hasWire,
+  pickConnector,
+  removeWires,
+  wireConnectors,
+  wireTuple,
+  type ConnectPolesArgs,
+  type RemoveWiresArgs,
+  type WireArgs,
+  type WireConnectors
+} from './wires'

@@ -52,7 +52,7 @@ The right sidebar has **Inspector** and **Analysis** tabs (the agent tab joins t
 7. Elevated rails and elevated signals, in the same passes as ground rails plus a fence pass, then other elevated objects
 8. Wires (copper, then red, then green), above every sprite pass and under icons and arrows of entities without sprites. Each wire is a cubic Bézier between its two end points (03 § Wire connection points) that sags downwards by up to 0.94 tiles, less for shorter and steeper wires, straight when vertical (the Factorio Blueprint Editor's curve). Colours `#cf7c00`, `#c83718`, `#588c38`. The width is fixed on screen, 1.5 px, growing to at most 4 px when zoomed in (0.04 tiles). The curve is drawn as straight pieces about 10 px long, since Pixi's own Bézier tessellation is too coarse in tile units. Wire shadows are not drawn. Implemented in `scene.ts` (`drawWires`); `wireSegments` in `src/core/sprites/wires.ts` computes the end points once per layout and game data
 9. Overlays (see below), including the diff overlay
-10. Selection, then the highlighted circuit network's wires (drawn over the selection tint so they stay visible), hover, ghost previews
+10. Selection, then the highlighted circuit network's wires (drawn over the selection tint so they stay visible), hover, ghost previews (the place tool's ghost, then the wire tool's wire in hand, 05 § Tools)
 
 ### Level of detail
 

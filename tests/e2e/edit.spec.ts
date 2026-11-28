@@ -688,3 +688,85 @@ test('edits requests, display panels, selectors, wagon and infinity settings, an
   })
   await undoAll(text)
 })
+
+/** M5 step 5: the wire tool (05 § Tools, § Wire commands), without game data. */
+test('connects, disconnects and removes wires with the wire tool, and undoes it all', async () => {
+  const text = encode({
+    blueprint: {
+      item: 'blueprint',
+      label: 'Wires',
+      entities: [
+        { entity_number: 1, name: 'small-electric-pole', position: { x: 0.5, y: 0.5 } },
+        { entity_number: 2, name: 'small-electric-pole', position: { x: 5.5, y: 0.5 } },
+        { entity_number: 3, name: 'iron-chest', position: { x: 10.5, y: 0.5 } }
+      ],
+      version: 562954250027018
+    }
+  })
+  await page.getByTestId('import-button').click()
+  await page.getByTestId('import-text').fill(text)
+  await page.getByTestId('import-submit').click()
+  await expect(page.getByTestId('entity-count')).toHaveText('3 entities')
+
+  // The view fits the 11 × 1 tile blueprint (camera.ts fitBox, 48 px margin).
+  const canvas = page.getByTestId('blueprint-canvas')
+  const view = (await canvas.boundingBox())!
+  const scale = Math.min((view.width - 96) / 11, (view.height - 96) / 1, 64)
+  const screen = (x: number): [number, number] => [
+    view.x + view.width / 2 + (x - 5.5) * scale,
+    view.y + view.height / 2
+  ]
+  const draft = (): Promise<string | null> =>
+    page.locator('[data-testid="blueprint-canvas"] canvas').getAttribute('data-wire-draft')
+  const status = page.getByTestId('tool-status')
+  const undoTitle = page.getByTestId('undo-button')
+
+  // W takes a red wire; the first click picks the end, the second connects (and keeps the wire in hand).
+  await canvas.click({ position: { x: 5, y: 5 } })
+  await page.keyboard.press('w')
+  await expect(status).toContainText('Red wire')
+  await expect(page.getByTestId('tool-wire-red')).toHaveAttribute('aria-pressed', 'true')
+  await page.mouse.move(...screen(0.5))
+  await expect.poll(draft).toBe('red ->1/1')
+  await page.mouse.click(...screen(0.5))
+  await expect(status).toContainText('Red wire from #1')
+  await page.mouse.move(...screen(10.5))
+  await expect.poll(draft).toBe('red 1/1>3/1')
+  await page.mouse.click(...screen(10.5))
+  await expect(undoTitle).toHaveAttribute('title', /Undo connect red wire/)
+  await expect(status).toContainText('from #3')
+
+  // W twice more: copper. A chest takes no copper wire; two poles connect, and clicking again disconnects.
+  await page.keyboard.press('w')
+  await page.keyboard.press('w')
+  await expect(status).toContainText('Copper wire ·')
+  await page.mouse.click(...screen(10.5))
+  await expect(page.getByTestId('toast')).toContainText('iron-chest takes no copper wire')
+  await page.mouse.click(...screen(0.5))
+  await page.mouse.click(...screen(5.5))
+  await expect(undoTitle).toHaveAttribute('title', /Undo connect copper wire/)
+  await page.mouse.click(...screen(0.5))
+  await expect(undoTitle).toHaveAttribute('title', /Undo disconnect copper wire/)
+
+  // Back to red: Shift+click removes the chest's red wires.
+  await page.getByTestId('tool-wire-red').click()
+  await page.keyboard.down('Shift')
+  await page.mouse.click(...screen(10.5))
+  await page.keyboard.up('Shift')
+  await expect(undoTitle).toHaveAttribute('title', /Undo remove red wires/)
+
+  // Escape lets go of the end, then drops the tool.
+  await page.mouse.click(...screen(0.5))
+  await expect(status).toContainText('from #1')
+  await page.keyboard.press('Escape')
+  await expect(status).toContainText('Red wire ·')
+  await page.keyboard.press('Escape')
+  await expect(status).toBeHidden()
+  await expect.poll(draft).toBe('')
+
+  for (let i = 0; i < 4; i++) await page.keyboard.press('Control+z')
+  await expect(undoTitle).toBeDisabled()
+  await page.getByTestId('export-button').click()
+  await expect(page.getByTestId('export-text')).toHaveValue(encode(decode(text)))
+  await page.keyboard.press('Escape')
+})

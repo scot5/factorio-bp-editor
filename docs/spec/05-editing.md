@@ -102,11 +102,21 @@ Implemented in `src/core/edit/place.ts` (`placeEntity`, `placement`, `railGridOr
 
 ### Wire commands
 
+Implemented in `src/core/edit/wires.ts`. Wire ends are `{ entity, connector }`: an `entity_number` and a connector id (02 § Wires).
+
 | Command | Notes |
 | --- | --- |
-| `connectWire(a, connA, b, connB, color)` | Checks wire reach from prototype data. Warns when out of reach. |
-| `disconnectWire(...)` | |
-| `autoConnectPoles(ids)` | Copper wires between poles in range, like the game's auto-connect. |
+| `connectWire({ path, a, b, db, lookup })` | Adds one wire. Checks the reach from prototype data and warns when out of reach. |
+| `disconnectWire({ path, a, b })` | Removes the wire between two ends. |
+| `removeWires({ path, entities, color? })` | Removes every wire (of one colour, or all) that touches the entities. |
+| `connectPoles({ path, indexes, db, lookup })` | Copper wires between the selected electric poles. |
+
+- **Connectors** come from the prototype's wire connection points (03 § Wire connection points, `wireConnectors`): red and green on 1 / 2, plus 3 / 4 on a combinator's output side; copper on 5, plus 6 on a power switch's right side. A prototype without points takes no wires. Without game data the type decides (poles, power switches and combinators as above) and every other entity takes red and green wires, since it cannot be told.
+- **Which connector a click means** (`pickConnector`): the one of the wire's colour whose wire point is nearest the cursor, so a click on a combinator's input or output half, or a power switch's left or right side, picks that side.
+- **Tuple order:** the lower `(entity_number, connector)` end comes first, `[a, ca, b, cb]`. Every wire in the corpus is written that way, including a combinator's input wired to its own output (`[n, 1, n, 3]`). New wires go at the end of `wires`. A blueprint without wires gets the key after `entities` (and `schedules`, when present) and before `tiles`, as in the corpus. A list that ends up empty is removed, as the game omits it.
+- **`connectWire` rejects** ends of different colours, a connector the entity does not have, the same end twice, and a copper wire from an entity to itself (a power switch's two sides). A wire that exists already (either way round) changes nothing. A wire longer than the shorter reach of its two ends still connects, with a warning; the length and the reach are those of the `wire-out-of-reach` validation (06 § 6). Without game data there is no reach check.
+- **`connectPoles`** joins the selected poles with the fewest and shortest copper wires: a minimum spanning forest over the pairs in reach of each other (centre distance, ties by `entity_number`), seeded with the blueprint's existing copper networks, so poles already joined (also through poles outside the selection) get no new wire and no triangles are made. Poles out of reach of every other selected pole stay unconnected. It warns when every selected pole is already connected, and rejects fewer than two poles or a missing game data (the reach comes from it). This is a deliberate editor rule, not the game's build-time auto-connect, which can also make triangles.
+- **Not done:** auto-connecting a pole placed with the place tool, as the game does on building; the 1.1 limit of five copper wires per pole is not checked.
 
 ### Blueprint and book commands
 
@@ -125,7 +135,7 @@ The deconstruction and upgrade planners get form-based editors: filter lists and
 | `V` | Select / move |
 | `B` | Place from palette (palette searchable by name, grouped like the game's crafting menu) |
 | `X` | Delete brush |
-| `W` | Wire tool (copper / red / green) |
+| `W` | Wire tool (red; `W` again for green, then copper) |
 | `T` | Tile brush |
 | `R` / `Shift+R` | Rotate |
 | `F` / `G` | Mirror horizontal / vertical (when something is selected) |
@@ -135,7 +145,9 @@ The deconstruction and upgrade planners get form-based editors: filter lists and
 
 Shortcuts SHOULD follow the game's defaults wherever there is an equivalent.
 
-**Implemented so far (M5 plan steps 2 and 3):** select (click, Shift / Ctrl, box; 04 § Interaction), drag to move, and `R` / `Shift+R`, `F` / `G` and `Delete` (also `Backspace`) on the selection, plus toolbar buttons for rotate, both mirrors and delete. `F` fits the view when nothing is selected. The selection shortcuts are ignored in text fields and dialogs.
+**Implemented so far (M5 plan steps 2, 3 and 5):** select (click, Shift / Ctrl, box; 04 § Interaction), drag to move, and `R` / `Shift+R`, `F` / `G` and `Delete` (also `Backspace`) on the selection, plus toolbar buttons for rotate, both mirrors and delete. `F` fits the view when nothing is selected. The selection shortcuts are ignored in text fields and dialogs.
+
+The **wire tool** (`W`) holds a red wire; `W` again switches to green, then copper, and the toolbar has one button per colour. The first click on an entity picks the wire's first end (`pickConnector`), and the wire in hand then follows the cursor from it, snapping to the hovered entity's connector, which gets a ring. The next click on another entity connects the two, or disconnects them when they are already wired, and keeps the wire in hand from that second end, so a chain is wired click by click, as in the game. Clicking the first end again, or empty space, lets go of it. A wire longer than the reach is drawn faded with a red ring at its end, and connecting it warns. `Shift`+click removes the entity's wires of the held colour. `Escape` first lets go of the first end, then drops the tool; `V` drops it too. Picking a palette entry or `Q` switches to the place tool. A click on an entity without a connector of the colour shows a message. The wire in hand is on the canvas as `data-wire-draft` (`red 6/3>7/1`: colour, first end, target end, `-` for none), for tests. **Connect poles** in the toolbar runs `connectPoles` on the selection (with game data and at least two entities selected).
 
 The **place tool** (§ Place) starts when a palette entry is picked. `B` focuses the palette search. The ghost follows the cursor, green when free and red when it overlaps, with the entity's sprites at reduced opacity (its icon or a category-coloured footprint without game data). While the tool is held, `R` / `Shift+R` turn the ghost instead of the selection, and the direction is kept for the next pick. A left click places, and dragging lays a line. Middle or right drag still pans. `Escape` or `V` drops the tool. `Q` picks the hovered entity's type and direction into the tool, and `Q` over empty space drops it, as in the game. The status bar names the held entity. Not yet: placing with `props` (recipe, quality), placing curved or elevated rails (they have no palette item; the game builds them with the rail planner), and quality in the ghost.
 

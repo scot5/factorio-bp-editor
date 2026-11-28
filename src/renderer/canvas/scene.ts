@@ -10,8 +10,8 @@ import {
   Texture
 } from 'pixi.js'
 import { directionVector, SpatialIndex, type Box, type Position } from '@core/geometry'
-import type { BlueprintLayout, EntityLayout, TileLayout } from '@core/model'
-import type { EntityCategory } from '@core/prototypes'
+import type { BlueprintLayout, EntityLayout, TileLayout, WireColor } from '@core/model'
+import type { EntityCategory, WireVec } from '@core/prototypes'
 import {
   DRAW_LAYERS,
   wireCurve,
@@ -99,6 +99,23 @@ export interface Ghost {
 
 const GHOST_ALPHA = 0.6
 
+/** The wire tool's wire in hand (05 § Tools). */
+export interface WireDraft {
+  color: WireColor
+  /** World point of the first end, or null before the first click. */
+  from: WireVec | null
+  /** The hovered connector's point, else the cursor. */
+  to: WireVec
+  /** Layout index of the entity the click would attach to, or null. */
+  target: number | null
+  /** Longer than the wire reach (drawn faded, with a red ring). */
+  tooLong: boolean
+  /** For tests: on the canvas as `data-wire-draft`. */
+  state: string
+}
+
+const WIRE_TARGET_PX = 5 // screen px radius of the ring on the hovered connector
+
 /** Game graphics for a blueprint (null when there is no game data). */
 export interface SpriteSource {
   /** Sprite layers for an entity, or null when it has no graphics (footprint fallback). */
@@ -163,6 +180,8 @@ export class Scene {
   private readonly ghostBox = new Graphics()
   private readonly ghostSprites = new Container()
   private ghost: Ghost | null = null
+  private readonly wireDraftLayer = new Graphics()
+  private wireDraft: WireDraft | null = null
   private readonly labels = new Container()
   private readonly labelPool: Text[] = []
   private readonly labelStyle = new TextStyle({
@@ -216,7 +235,7 @@ export class Scene {
       this.ghostLayer
     )
     this.ghostSprites.alpha = GHOST_ALPHA
-    this.ghostLayer.addChild(this.ghostSprites, this.ghostBox)
+    this.ghostLayer.addChild(this.ghostSprites, this.ghostBox, this.wireDraftLayer)
     this.pools.get('shadow')!.container.filters = [new AlphaFilter({ alpha: SHADOW_ALPHA })]
     host.appendChild(this.app.canvas)
     this.app.renderer.on('resize', () => this.invalidate())
@@ -338,6 +357,12 @@ export class Scene {
     this.invalidate()
   }
 
+  /** The wire tool's wire in hand, or null to hide it. */
+  setWireDraft(draft: WireDraft | null): void {
+    this.wireDraft = draft
+    this.invalidate()
+  }
+
   /** Topmost (smallest) entity at a world position. */
   hitTest(p: Position): EntityLayout | undefined {
     const hits = this.index.queryPoint(p)
@@ -391,6 +416,7 @@ export class Scene {
       }
       this.drawLabels(withIcons, withSprites)
       this.drawGhost()
+      this.drawWireDraft()
       this.app.render()
     })
   }
@@ -715,6 +741,32 @@ export class Scene {
     if (this.ready) this.app.canvas.dataset['ghost'] = ghost ? ghostState(ghost) : ''
   }
 
+  /**
+   * The wire in hand: a sagging wire from its first end to the hovered
+   * connector or the cursor, faded with a red ring when out of reach, and a
+   * ring on the connector a click would use.
+   */
+  private drawWireDraft(): void {
+    const g = this.wireDraftLayer
+    g.clear()
+    const draft = this.wireDraft
+    if (this.ready) this.app.canvas.dataset['wireDraft'] = draft?.state ?? ''
+    if (!draft) return
+    const { scale } = this.camera
+    const color = WIRE_COLORS[draft.color]
+    const width = Math.min(Math.max(WIRE_WIDTH, scale * WIRE_WIDTH_PER_PX), 4) / scale
+    if (draft.from) {
+      strokeWire(g, { a: draft.from, b: draft.to }, scale)
+      g.stroke({ color, alpha: draft.tooLong ? 0.45 : 1, width: width * 1.5, cap: 'round' })
+    }
+    const ring = WIRE_TARGET_PX / scale
+    if (draft.target !== null || draft.tooLong)
+      g.circle(draft.to[0], draft.to[1], ring).stroke({
+        color: draft.tooLong ? GHOST_COLORS.blocked : HIGHLIGHT_HALO,
+        width: 1.5 / scale
+      })
+  }
+
   /** The ghost's sprites, without shadows, once its sheets are loaded; returns how many. */
   private drawGhostSprites(ghost: Ghost): number {
     if (!ghost.layers || this.camera.scale < SPRITE_MIN_SCALE) return 0
@@ -925,7 +977,7 @@ function strokeWires(
  * A wire's sagging curve as straight pieces about WIRE_SEGMENT_PX long on
  * screen (Pixi's own Bézier tessellation is too coarse in tile units).
  */
-function strokeWire(g: Graphics, w: WireSegment, scale: number): void {
+function strokeWire(g: Graphics, w: Pick<WireSegment, 'a' | 'b'>, scale: number): void {
   const [a, b] = [w.a, w.b]
   const [c1, c2] = wireCurve(a, b)
   g.moveTo(a[0], a[1])
