@@ -129,7 +129,7 @@ function NameField({
 }: Readonly<{
   db: PrototypeDb | null
   value: string | undefined
-  quality?: string | undefined
+  quality?: string
   choices: readonly Choice[]
   onPick(name: string | undefined): void
   testId: string

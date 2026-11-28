@@ -7,7 +7,7 @@ import { Icon } from './Icon'
 interface Props {
   value: string | undefined
   /** Shown on the value's icon. */
-  quality?: string | undefined
+  quality?: string
   choices: readonly Choice[]
   /** Called with the picked name, or `undefined` for "None". */
   onPick(name: string | undefined): void

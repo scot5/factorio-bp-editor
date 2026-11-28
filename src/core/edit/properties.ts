@@ -66,8 +66,12 @@ export interface ReplaceEntityArgs {
 
 const json = (v: unknown): string => JSON.stringify(v) ?? 'undefined'
 
-/** A deep copy of a JSON value (drafts included), so entities never share objects. */
-const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T
+/**
+ * A deep copy of a JSON value (drafts included), so entities never share objects.
+ * Not `structuredClone`: core has only the ES2023 lib, and it throws on Immer
+ * drafts (Proxies), which `JSON.stringify` reads like plain objects.
+ */
+const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T // NOSONAR: see above
 
 /** Sets or removes one key; an existing key keeps its position. No-op when equal. */
 function setKey(obj: JsonObject, key: string, value: JsonValue | undefined): void {
