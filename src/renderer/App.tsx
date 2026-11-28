@@ -343,50 +343,61 @@ export function App(): React.JSX.Element {
       onDrop={(e) => void onDrop(e)}
     >
       {/* Toolbar */}
-      <header className="flex h-10 shrink-0 items-center gap-2 border-b border-edge bg-panel px-2">
-        <span className="mr-2 font-semibold text-accent">Blueprint Editor</span>
-        <button className="btn" onClick={() => setImportOpen(true)} data-testid="import-button">
-          Import
-        </button>
-        <button className="btn" onClick={() => void openFile()}>
-          Open file…
-        </button>
-        <button
-          className="btn"
-          disabled={!doc}
-          onClick={() => setExportOpen(true)}
-          data-testid="export-button"
+      <header className="flex min-h-10 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-edge bg-panel px-2 py-1">
+        {/* Groups wrap as a whole when the window is narrow; the tabs go to the next row first. */}
+        <div className="flex shrink-0 items-center gap-2">
+          <span className="mr-2 font-semibold text-accent">Blueprint Editor</span>
+          <button className="btn" onClick={() => setImportOpen(true)} data-testid="import-button">
+            Import
+          </button>
+          <button className="btn" onClick={() => void openFile()}>
+            Open file…
+          </button>
+          <button
+            className="btn"
+            disabled={!doc}
+            onClick={() => setExportOpen(true)}
+            data-testid="export-button"
+          >
+            Export
+          </button>
+        </div>
+        <ToolGroup>
+          <UndoRedo history={doc?.history} />
+        </ToolGroup>
+        <ToolGroup>
+          <button
+            className="btn"
+            disabled={!layout}
+            onClick={() => setFitRequest((n) => n + 1)}
+            title="Fit (F)"
+          >
+            Fit
+          </button>
+        </ToolGroup>
+        <ToolGroup>
+          <SelectionTools disabled={!layout || selection.length === 0} onResult={report} />
+        </ToolGroup>
+        <ToolGroup>
+          <ClipboardTools
+            disabled={!layout}
+            hasSelection={selection.length > 0}
+            pasting={paste !== null}
+            onResult={report}
+          />
+        </ToolGroup>
+        <ToolGroup>
+          <WireTools
+            disabled={!layout}
+            wire={wire}
+            canConnectPoles={hasGameData && selection.length > 1}
+            onResult={report}
+          />
+        </ToolGroup>
+        <nav
+          className="ml-2 flex min-w-0 flex-1 basis-40 gap-1 overflow-x-auto"
+          aria-label="Open documents"
         >
-          Export
-        </button>
-        <div className="mx-1 h-5 w-px bg-edge" />
-        <UndoRedo history={doc?.history} />
-        <div className="mx-1 h-5 w-px bg-edge" />
-        <button
-          className="btn"
-          disabled={!layout}
-          onClick={() => setFitRequest((n) => n + 1)}
-          title="Fit (F)"
-        >
-          Fit
-        </button>
-        <div className="mx-1 h-5 w-px bg-edge" />
-        <SelectionTools disabled={!layout || selection.length === 0} onResult={report} />
-        <div className="mx-1 h-5 w-px bg-edge" />
-        <ClipboardTools
-          disabled={!layout}
-          hasSelection={selection.length > 0}
-          pasting={paste !== null}
-          onResult={report}
-        />
-        <div className="mx-1 h-5 w-px bg-edge" />
-        <WireTools
-          disabled={!layout}
-          wire={wire}
-          canConnectPoles={hasGameData && selection.length > 1}
-          onResult={report}
-        />
-        <nav className="ml-2 flex min-w-0 flex-1 gap-1 overflow-x-auto" aria-label="Open documents">
           {documents.map((d) => (
             <div
               key={d.id}
@@ -628,6 +639,13 @@ function toolKey(
     default:
       return false
   }
+}
+
+/** A toolbar group: kept on one row, with a divider before it. */
+function ToolGroup({ children }: Readonly<{ children: React.ReactNode }>): React.JSX.Element {
+  return (
+    <div className="flex shrink-0 items-center gap-2 border-l border-edge pl-2">{children}</div>
+  )
 }
 
 function UndoRedo({ history }: Readonly<{ history: History | undefined }>): React.JSX.Element {
