@@ -42,6 +42,8 @@ export const CHUNK_COLOR = 0x3c3c3c
 export const SELECTION_COLOR = 0xffa200
 export const HOVER_COLOR = 0xffffff
 export const BOX_SELECT_COLOR = 0xffa200
+/** Place tool ghost: free, and overlapping another entity. */
+export const GHOST_COLORS = { free: 0x7bd389, blocked: 0xff6b5b } as const
 
 /** Wire colours, close to the game's wire sprites. */
 export const WIRE_COLORS = { copper: 0xcf7c00, red: 0xc83718, green: 0x588c38 } as const

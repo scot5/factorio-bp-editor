@@ -11,7 +11,15 @@ export type Locale = Record<string, string>
 
 /** Prototype categories that get a display name in the DB. */
 export type NameCategory =
-  'entity' | 'item' | 'recipe' | 'fluid' | 'tile' | 'virtual-signal' | 'quality' | 'space-location'
+  | 'entity'
+  | 'item'
+  | 'recipe'
+  | 'fluid'
+  | 'tile'
+  | 'virtual-signal'
+  | 'quality'
+  | 'space-location'
+  | 'item-group'
 
 /** Parses one locale file into `out` (later files win, as in the game's load order). */
 export function parseLocaleCfg(text: string, out: Locale = {}): Locale {

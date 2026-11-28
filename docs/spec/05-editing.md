@@ -42,7 +42,7 @@ Implemented in `src/core/edit` (`command.ts`, `history.ts`, `invariants.ts`). Ev
 
 | Command | Notes |
 | --- | --- |
-| `place(name, position, direction, props?)` | Snap to the grid using the prototype size. Assign the next free `entity_number`. |
+| `place(name, position, direction, props?)` | Snap to the grid using the prototype size. Assign the next free `entity_number`. See § Place. |
 | `delete(ids)` | Also removes wires that touch these entities. |
 | `move(ids, dx, dy)` | Whole tiles only (2-tile steps when rails are in the selection). |
 | `rotate(ids, cw \| ccw)` | Around the selection centre. Updates each entity's `direction`. Non-rotatable entities only move. |
@@ -73,6 +73,23 @@ Implemented in `src/core/edit/entities.ts` and `src/core/prototypes/transform.ts
 - **Rolling stock** (anything with an `orientation`) turns by `±0.25` and mirrors as `1 − o` (horizontal) or `0.5 − o` (vertical), mod 1. It gets no `direction`.
 - **Not handled yet:** blueprints the game refuses to flip (`allows_flipping`, runtime-only), and the power switch's left / right copper connectors on a mirror.
 - **Measured** on the 16,937-entity Step 7 of the rocket book: moving one entity 5 ms, moving all 107 ms, rotating all 160 ms, mirroring all 134 ms, deleting one 10 ms (undo 43 ms). A drag commits one move on release, so this is fine.
+
+### Place
+
+Implemented in `src/core/edit/place.ts` (`placeEntity`, `placement`, `railGridOrigin`), `src/core/prototypes/palette.ts` and `src/core/analysis/collision.ts`.
+
+- **`placeEntity({ path, name, point, direction, lookup, stroke? })`** adds one entity at the end of `entities` (creating the list when the blueprint has none), with `entity_number` one more than the largest in use, then `name`, `position` and `direction`, in the game's key order. `placement()` computes the same fields for the canvas ghost, so the ghost shows exactly what a click places.
+- **Snapping:** the centre snaps to the tile grid for the entity's size turned to its direction (`snapCenter`). Rolling stock gets `orientation` (direction ÷ 16) and no `direction`. A direction the entity does not have is dropped (`canRotate`), and half-turn symmetric pieces write 0–7 (§ Rotate and mirror). North is written by leaving `direction` out.
+- **Rail grid:** rail pieces, ramps, supports and train stops sit on one 2×2 grid per blueprint. Relative to its origin (the centre of a north–south straight rail), each piece type has a fixed cell offset of 0 or 1 per axis (`railGridOffset` in `prototypes/transform.ts`): straight rails 0 when cardinal and (1, 1) when diagonal; `curved-rail-b`, half-diagonals and train stops 0; `curved-rail-a`, ramps and cardinal supports (0, 1) for directions 0, 2, 8 and 10 and (1, 0) for 4, 6, 12 and 14; diagonal supports 0. The origin comes from the first rail piece in the blueprint, else from `position-relative-to-grid` with rails on odd world coordinates (origin (1, 1) plus the offset, mod 2). Read from the corpus: every rail blueprint puts all its pieces on one origin, and with absolute snapping that origin is the predicted one (`tests/unit/edit-corpus.test.ts`). This covers the train stop in `provider_station.txt`; the train stop and ramp offsets for other directions are derived, not yet checked in the game.
+- **Overlaps:** a placement that collides with an entity still applies, with a warning ("transport-belt overlaps iron-chest."). The rules are those of the `overlap` validation (06 § 6), shared through `collisionsWith`: collision layers with game data, shrunk footprints without, and rails, rolling stock and non-cardinal entities left out. An unknown prototype is placed as a 1×1 marker with a warning.
+- **Strokes:** placements made in one mouse press share a `stroke` id and merge into one undo step (the 1 s merge window applies between placements). Dragging lays a line: it places at each new snapped spot that neither overlaps an entity nor an entity of the same drag, as the game's drag building does; only the click that starts the press reports warnings.
+- **Measured** on the 16,937-entity Step 7 of the rocket book (no game data): the ghost (placement and collision check against every entity) 0.27 ms per mouse move; one placement about 56 ms, most of it laying out the whole blueprint for the overlap check. If fast drags on huge blueprints stutter, check only the entities near the placement.
+
+**Palette** (`paletteFromDb`, `paletteFallback`, `searchPalette`; UI in `src/renderer/panels/Palette.tsx`, under the book tree while a blueprint is shown):
+
+- With game data it lists the items that place an entity (`place_result` in the DB), by item group (a tab, with the group icon) and subgroup (a row), each sorted by `order` then name, like the game's crafting menu. An entity placed by several items takes the first in order. Items with no known subgroup go to `other`. Hidden items (DB format 13: loaders, infinity chests, …) are left out of the tabs but found by search, marked "hidden".
+- Without game data it lists every entity in the fallback size table, one tab per footprint category (Storage, Belts, …), as a list of names.
+- **Search** matches every word of the query (hyphens count as spaces) against the display name, item name and entity name, case-insensitive. A name equal to the query comes first, then names that start with it, then the rest, each in palette order. Enter picks the first result.
 
 ### Wire commands
 
@@ -109,7 +126,9 @@ The deconstruction and upgrade planners get form-based editors: filter lists and
 
 Shortcuts SHOULD follow the game's defaults wherever there is an equivalent.
 
-**Implemented so far (M5 plan step 2):** select (click, Shift / Ctrl, box; 04 § Interaction), drag to move, and `R` / `Shift+R`, `F` / `G` and `Delete` (also `Backspace`) on the selection, plus toolbar buttons for rotate, both mirrors and delete. `F` fits the view when nothing is selected. The selection shortcuts are ignored in text fields and dialogs.
+**Implemented so far (M5 plan steps 2 and 3):** select (click, Shift / Ctrl, box; 04 § Interaction), drag to move, and `R` / `Shift+R`, `F` / `G` and `Delete` (also `Backspace`) on the selection, plus toolbar buttons for rotate, both mirrors and delete. `F` fits the view when nothing is selected. The selection shortcuts are ignored in text fields and dialogs.
+
+The **place tool** (§ Place) starts when a palette entry is picked. `B` focuses the palette search. The ghost follows the cursor, green when free and red when it overlaps, with the entity's sprites at reduced opacity (its icon or a category-coloured footprint without game data). While the tool is held, `R` / `Shift+R` turn the ghost instead of the selection, and the direction is kept for the next pick. A left click places, and dragging lays a line. Middle or right drag still pans. `Escape` or `V` drops the tool. `Q` picks the hovered entity's type and direction into the tool, and `Q` over empty space drops it, as in the game. The status bar names the held entity. Not yet: placing with `props` (recipe, quality), placing curved or elevated rails (they have no palette item; the game builds them with the rail planner), and quality in the ghost.
 
 ## Inspector editing
 

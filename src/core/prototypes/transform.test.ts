@@ -5,6 +5,7 @@ import {
   isRailGrid,
   mirrorOffset,
   normalizeDirection,
+  railGridOffset,
   transformTraits
 } from './transform'
 
@@ -75,5 +76,27 @@ describe('directions', () => {
     expect(mirrorOffset('rail-chain-signal')).toBe(8)
     expect(mirrorOffset('inserter')).toBe(0)
     expect(mirrorOffset(undefined)).toBe(0)
+  })
+})
+
+describe('railGridOffset', () => {
+  it('puts each rail piece on its cell of the 2×2 grid', () => {
+    expect(railGridOffset('straight-rail', 0)).toEqual([0, 0])
+    expect(railGridOffset('elevated-straight-rail', 4)).toEqual([0, 0])
+    expect(railGridOffset('straight-rail', 2)).toEqual([1, 1])
+    expect(railGridOffset('curved-rail-b', 6)).toEqual([0, 0])
+    expect(railGridOffset('half-diagonal-rail', 2)).toEqual([0, 0])
+    expect(railGridOffset('train-stop', 4)).toEqual([0, 0])
+    for (const d of [0, 2, 8, 10]) expect(railGridOffset('curved-rail-a', d)).toEqual([0, 1])
+    for (const d of [4, 6, 12, 14])
+      expect(railGridOffset('elevated-curved-rail-a', d)).toEqual([1, 0])
+    expect(railGridOffset('rail-ramp', 4)).toEqual([1, 0])
+    expect(railGridOffset('rail-support', 0)).toEqual([0, 1])
+    expect(railGridOffset('rail-support', 2)).toEqual([0, 0])
+  })
+
+  it('knows nothing about other types', () => {
+    expect(railGridOffset('legacy-straight-rail', 0)).toBeUndefined()
+    expect(railGridOffset('transport-belt', 0)).toBeUndefined()
   })
 })

@@ -1,17 +1,16 @@
-import { isCardinal, SpatialIndex, type Box, type Direction } from '../geometry'
+import { SpatialIndex, type Box } from '../geometry'
 import type { BlueprintLayout, EntityLayout } from '../model/layout'
 import type { BlueprintEntity } from '../model/schema'
 import {
   fallbackPrototypeLookup,
   poleWireReachBonus,
-  ROLLING_STOCK_TYPES,
-  type BoxTuple,
   type EntityProto,
   type PrototypeDb,
   type RecipeProto
 } from '../prototypes'
 import { MODULE_EFFECTS, type ModuleEffect } from '../prototypes/stats'
 import { feedsForward, tileIndex } from '../sprites/shapes'
+import { colliderOf, collides, collisionBoxAt, skipsOverlap, type Collider } from './collision'
 import { undergroundLines, type UndergroundLine } from './undergrounds'
 import { installedModules, isBeneficial, type InstalledModule } from './effects'
 import type { PowerReport } from './power'
@@ -329,67 +328,7 @@ function knownPrototype(db: PrototypeDb, ref: PrototypeRef): boolean {
 
 // ---------------------------------------------------------------- overlap
 
-interface Collider {
-  e: EntityLayout
-  box: Box
-  /** Null without game data: collides with everything. */
-  layers: readonly string[] | null
-  notSelf: boolean
-}
-
-/**
- * Entities left out of the overlap check: rail pieces and signals (the game
- * lets rails cross and overlap, and their real collision shapes are not boxes),
- * rolling stock (placed on rails by orientation) and anything not facing a
- * cardinal direction (its box is rotated).
- */
-function skipsOverlap(e: EntityLayout, type: string | undefined): boolean {
-  if (type === undefined) return true
-  if (e.category === 'rail' && type !== 'train-stop') return true
-  return ROLLING_STOCK_TYPES.has(type) || !isCardinal(e.direction)
-}
-
-/** A collision box placed at the entity, rotated to its cardinal direction, shrunk against float noise. */
-export function collisionBoxAt(
-  box: BoxTuple,
-  position: { x: number; y: number },
-  direction: Direction
-): Box {
-  let [[l, t], [r, b]] = box
-  for (let turn = 0; turn < direction / 4; turn++) [l, t, r, b] = [-b, l, -t, r]
-  const eps = 1e-4
-  return {
-    left: position.x + l + eps,
-    top: position.y + t + eps,
-    right: position.x + r - eps,
-    bottom: position.y + b - eps
-  }
-}
-
-function collider(db: PrototypeDb | null, e: EntityLayout): Collider {
-  const proto: EntityProto | undefined = db?.entities[e.entity.name]
-  const shrink = 0.1
-  const box = proto?.collisionBox
-    ? collisionBoxAt(proto.collisionBox, e.entity.position, e.direction)
-    : {
-        left: e.box.left + shrink,
-        top: e.box.top + shrink,
-        right: e.box.right - shrink,
-        bottom: e.box.bottom - shrink
-      }
-  return {
-    e,
-    box,
-    layers: proto ? (proto.collisionLayers ?? ['object']) : null,
-    notSelf: proto?.notCollidingWithItself === true
-  }
-}
-
-function collides(a: Collider, b: Collider): boolean {
-  if (a.notSelf && a.e.entity.name === b.e.entity.name) return false
-  if (a.layers === null || b.layers === null) return true
-  return a.layers.some((l) => b.layers!.includes(l))
-}
+export { collisionBoxAt } from './collision'
 
 function checkOverlaps(
   out: Warnings,
@@ -402,7 +341,7 @@ function checkOverlaps(
   const colliders: Collider[] = []
   for (const e of layout.entities) {
     if (skipsOverlap(e, typeOf(e.entity.name))) continue
-    const c = collider(db, e)
+    const c = colliderOf(e, db?.entities[e.entity.name], db !== null)
     colliders.push(c)
     index.insert(c.box, c)
   }

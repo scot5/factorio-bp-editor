@@ -28,7 +28,7 @@ import {
  * Bump DB_FORMAT_VERSION whenever the shape or contents change, so cached
  * databases are rebuilt.
  */
-export const DB_FORMAT_VERSION = 12
+export const DB_FORMAT_VERSION = 13
 
 /** Types whose prototype `color` tints their runtime-tint masks. */
 const TINTED_TYPES: ReadonlySet<string> = new Set([
@@ -85,6 +85,19 @@ export interface ItemProto extends ItemStats {
   placeResult?: string
   subgroup?: string
   order?: string
+  /** Hidden from the crafting menu and the palette (`hidden`; format 13+). */
+  hidden?: true
+}
+
+/** An item group: a tab of the game's crafting menu (format 13+). */
+export interface ItemGroupProto {
+  order: string
+}
+
+/** An item subgroup: a row inside a crafting menu tab (format 13+). */
+export interface ItemSubgroupProto {
+  group: string
+  order: string
 }
 
 export interface RecipeIngredient {
@@ -202,6 +215,9 @@ export interface PrototypeDb {
   planets: Record<string, PlanetProto>
   /** Minable resources (format 9+). */
   resources: Record<string, ResourceProto>
+  /** Crafting menu tabs and their rows, for the palette (format 13+). */
+  itemGroups: Record<string, ItemGroupProto>
+  itemSubgroups: Record<string, ItemSubgroupProto>
   /**
    * Surface property defaults (`surface-property` `default_value`) and the space
    * platform surface's own properties (format 9+).
@@ -503,6 +519,7 @@ export function buildPrototypeDb(
           : {}),
         ...(typeof proto['subgroup'] === 'string' ? { subgroup: proto['subgroup'] } : {}),
         ...(typeof proto['order'] === 'string' ? { order: proto['order'] } : {}),
+        ...(proto['hidden'] === true ? { hidden: true } : {}),
         ...itemStats(type, proto)
       }
     }
@@ -550,10 +567,25 @@ export function buildPrototypeDb(
     tileItems: tileItems(raw, items),
     planets: planets(raw),
     resources: resources(raw),
+    ...itemGroups(raw),
     surfaces: surfaces(raw),
     names: meta.locale ? displayNames(raw, entities, items, meta.locale) : {},
     icons: {}
   }
+}
+
+const orderOf = (proto: Record<string, unknown>): string =>
+  typeof proto['order'] === 'string' ? proto['order'] : ''
+
+function itemGroups(raw: Raw): Pick<PrototypeDb, 'itemGroups' | 'itemSubgroups'> {
+  const itemGroups: Record<string, ItemGroupProto> = {}
+  for (const [name, proto] of Object.entries(raw['item-group'] ?? {}))
+    itemGroups[name] = { order: orderOf(proto) }
+  const itemSubgroups: Record<string, ItemSubgroupProto> = {}
+  for (const [name, proto] of Object.entries(raw['item-subgroup'] ?? {}))
+    if (typeof proto['group'] === 'string')
+      itemSubgroups[name] = { group: proto['group'], order: orderOf(proto) }
+  return { itemGroups, itemSubgroups }
 }
 
 function planets(raw: Raw): Record<string, PlanetProto> {
@@ -653,6 +685,9 @@ function displayNames(
       own('virtual-signal', raw['virtual-signal']?.[n], n)
     ),
     quality: fill(Object.keys(raw['quality'] ?? {}), (n) => own('quality', raw['quality']?.[n], n)),
+    'item-group': fill(Object.keys(raw['item-group'] ?? {}), (n) =>
+      own('item-group', raw['item-group']?.[n], n)
+    ),
     'space-location': fill(
       [...Object.keys(raw['planet'] ?? {}), ...Object.keys(raw['space-location'] ?? {})],
       (n) => own('space-location', protoOf(['planet', 'space-location'], n), n)
@@ -668,12 +703,12 @@ function mainProduct(proto: Record<string, unknown>): RecipeIngredient | undefin
   return results.length === 1 ? results[0] : undefined
 }
 
-/** The display name of a prototype, or its internal name without game data or locale. */
 /** Extra wire reach of electric poles at a quality level (default 2 × level). */
 export function poleWireReachBonus(quality: QualityProto | undefined): number {
   return quality?.wireReachBonus ?? 2 * (quality?.level ?? 0)
 }
 
+/** The display name of a prototype, or its internal name without game data or locale. */
 export function displayName(
   db: PrototypeDb | null | undefined,
   category: NameCategory,

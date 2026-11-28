@@ -4,7 +4,7 @@ import { isDirty, type History } from '@core/edit'
 import type { Position } from '@core/geometry'
 import { getNode, layoutBlueprint, type Blueprint } from '@core/model'
 import { wireSegments } from '@core/sprites'
-import { BlueprintCanvas, type CanvasHover } from './canvas/BlueprintCanvas'
+import { BlueprintCanvas, type CanvasHover, type PlaceTool } from './canvas/BlueprintCanvas'
 import type { DiffOverlay, IconSource } from './canvas/scene'
 import { spriteResolverFor, spriteSourceFor } from './canvas/sprite-source'
 import { GameDataStatus } from './components/GameDataStatus'
@@ -17,6 +17,7 @@ import { AnalysisPanel } from './panels/AnalysisPanel'
 import { loadSections } from './store/sections'
 import { BookTree } from './panels/BookTree'
 import { Inspector } from './panels/Inspector'
+import { Palette } from './panels/Palette'
 import { useAnalysis } from './store/analysis'
 import { useAssets } from './store/assets'
 import { useDiff } from './store/diff'
@@ -28,6 +29,8 @@ import {
   moveStep,
   rotateSelection
 } from './store/selection-actions'
+import { ghostAt, pipette, placeGhost } from './store/place-actions'
+import { useTool } from './store/tool'
 
 const DIRECTIONS = [
   'N',
@@ -91,6 +94,30 @@ export function App(): React.JSX.Element {
     [spriteResolver, layout]
   )
   const wires = useMemo(() => (layout ? wireSegments(db, layout) : []), [db, layout])
+
+  // Place tool (05 § Tools): the palette pick follows the cursor as a ghost.
+  const place = useTool((s) => s.place)
+  const placeDirection = useTool((s) => s.direction)
+  const paletteSearch = useRef<HTMLInputElement>(null)
+  const placeTool = useMemo<PlaceTool | null>(() => {
+    if (!place || !payload || !layout) return null
+    const context = {
+      blueprint: payload as Blueprint,
+      layout,
+      lookup,
+      spriteSource,
+      icon: (name: string) => (hasGameData ? icon('entity', name) : null)
+    }
+    return {
+      ghostAt: (world) => ghostAt(context, place.entity, placeDirection, world),
+      place: (ghost, stroke, first) => {
+        const result = placeGhost(ghost, stroke)
+        // A drag skips overlaps itself; only the click that starts it reports them.
+        if (first || !result.ok) reportRef.current(result)
+      },
+      cancel: () => useTool.getState().setPlace(null)
+    }
+  }, [place, placeDirection, payload, layout, lookup, spriteSource, hasGameData, icon])
 
   // Analysis runs in a Web Worker whenever the blueprint or the game data changes.
   const blueprint = (payload as Blueprint | undefined) ?? null
@@ -170,8 +197,10 @@ export function App(): React.JSX.Element {
     else if (result.warnings.length) setToast({ kind: 'info', text: result.warnings.join(' ') })
   }
   const reportRef = useRef(report)
+  const hoverRef = useRef(hover)
   useLayoutEffect(() => {
     reportRef.current = report
+    hoverRef.current = hover
   })
 
   // Selection shortcuts (05 § Tools): R / Shift+R rotate, F / G mirror, Delete.
@@ -180,6 +209,10 @@ export function App(): React.JSX.Element {
       const target = event.target as HTMLElement | null
       if (target?.closest('input, textarea, [contenteditable="true"], [role="dialog"]')) return
       if (event.ctrlKey || event.altKey || event.metaKey) return
+      if (toolKey(event, hoverRef.current, paletteSearch.current)) {
+        event.preventDefault()
+        return
+      }
       if (useDocuments.getState().selection.length === 0) return
       let result: CommandResult
       switch (event.key.toLowerCase()) {
@@ -318,10 +351,22 @@ export function App(): React.JSX.Element {
       </header>
 
       <div className="flex min-h-0 flex-1">
-        {/* Left: book tree */}
-        <aside className="w-64 shrink-0 overflow-y-auto border-r border-edge bg-panel">
-          <div className="panel-title">Contents</div>
-          {doc ? <BookTree doc={doc} /> : <p className="px-3 text-ink-muted">No document open.</p>}
+        {/* Left: book tree, and the palette while a blueprint is shown */}
+        <aside className="flex w-64 shrink-0 flex-col border-r border-edge bg-panel">
+          <div className={clsx('overflow-y-auto', layout ? 'max-h-[40%] shrink-0' : 'flex-1')}>
+            <div className="panel-title">Contents</div>
+            {doc ? (
+              <BookTree doc={doc} />
+            ) : (
+              <p className="px-3 text-ink-muted">No document open.</p>
+            )}
+          </div>
+          {layout && (
+            <div className="flex min-h-0 flex-1 flex-col border-t border-edge">
+              <div className="panel-title">Palette</div>
+              <Palette searchRef={paletteSearch} />
+            </div>
+          )}
         </aside>
 
         {/* Centre: canvas */}
@@ -336,6 +381,7 @@ export function App(): React.JSX.Element {
             wires={wires}
             wireHighlight={wireHighlight}
             diff={diffOverlay}
+            placeTool={placeTool}
             onSelect={select}
             onMove={(dx, dy) => report(moveSelection(dx, dy))}
             moveStep={moveStep(blueprint, selection)}
@@ -423,6 +469,11 @@ export function App(): React.JSX.Element {
           <span className="text-danger">{doc.issues.length} problems</span>
         )}
         {doc?.migration && <span className="text-accent">migrated from 1.1</span>}
+        {layout && place && (
+          <span className="text-accent" data-testid="tool-status">
+            Placing {place.entity} · R rotates · Q or Esc stops
+          </span>
+        )}
         <span className="ml-auto">{Math.round((scale / PX_PER_TILE) * 100)}%</span>
         <GameDataStatus />
       </footer>
@@ -431,6 +482,41 @@ export function App(): React.JSX.Element {
       {doc && <ExportDialog doc={doc} node={node} open={exportOpen} onOpenChange={setExportOpen} />}
     </div>
   )
+}
+
+/**
+ * Place tool keys (05 § Tools): B searches the palette, Q picks the hovered
+ * entity (or drops the tool), V and Escape drop it, and R / Shift+R turn the
+ * ghost while it is held. Returns whether the key was handled.
+ */
+function toolKey(
+  event: KeyboardEvent,
+  hover: CanvasHover | null,
+  search: HTMLInputElement | null
+): boolean {
+  const tool = useTool.getState()
+  switch (event.key.toLowerCase()) {
+    case 'b':
+      search?.focus()
+      search?.select()
+      return search !== null
+    case 'q':
+      pipette(hover?.entity.entity)
+      return true
+    case 'v':
+      tool.setPlace(null)
+      return true
+    case 'escape':
+      if (!tool.place) return false
+      tool.setPlace(null)
+      return true
+    case 'r':
+      if (!tool.place) return false
+      tool.rotate(event.shiftKey ? 'ccw' : 'cw')
+      return true
+    default:
+      return false
+  }
 }
 
 function UndoRedo({ history }: Readonly<{ history: History | undefined }>): React.JSX.Element {

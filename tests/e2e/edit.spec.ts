@@ -160,3 +160,86 @@ test('moves, rotates, mirrors and deletes the selection, and undoes it all', asy
   await expect(page.getByTestId('export-text')).toHaveValue(encode(decode(text)))
   await page.keyboard.press('Escape')
 })
+
+/** M5 PR 3: the palette, the place tool's ghost, drag placing and the pipette (05 § Place). */
+test('places entities from the palette, drags a line, pipettes, and undoes it all', async () => {
+  const text = encode({
+    blueprint: {
+      item: 'blueprint',
+      label: 'Place',
+      entities: [
+        { entity_number: 1, name: 'iron-chest', position: { x: 0.5, y: 0.5 } },
+        { entity_number: 2, name: 'iron-chest', position: { x: 20.5, y: 0.5 } }
+      ],
+      version: 562954250027018
+    }
+  })
+  await page.getByTestId('import-button').click()
+  await page.getByTestId('import-text').fill(text)
+  await page.getByTestId('import-submit').click()
+  await expect(page.getByTestId('entity-count')).toHaveText('2 entities')
+
+  // The view fits the 21 × 1 tile blueprint (camera.ts fitBox, 48 px margin).
+  const canvas = page.getByTestId('blueprint-canvas')
+  const view = (await canvas.boundingBox())!
+  const scale = Math.min((view.width - 96) / 21, (view.height - 96) / 1, 64)
+  const screen = (x: number, y: number): [number, number] => [
+    view.x + view.width / 2 + (x - 10.5) * scale,
+    view.y + view.height / 2 + (y - 0.5) * scale
+  ]
+  const ghost = (): Promise<string | null> =>
+    page.locator('[data-testid="blueprint-canvas"] canvas').getAttribute('data-ghost')
+
+  // Search the palette (B focuses it) and pick the first result with Enter.
+  await page.locator('body').click({ position: { x: 5, y: 200 } })
+  await page.keyboard.press('b')
+  await expect(page.getByTestId('palette-search')).toBeFocused()
+  await page.keyboard.type('transport belt')
+  await expect(page.getByTestId('palette-entry-transport-belt')).toBeVisible()
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('tool-status')).toContainText('transport-belt')
+
+  // The ghost follows the cursor, snapped to the tile centre; R turns it.
+  await page.mouse.move(...screen(5.3, 0.4))
+  await expect.poll(ghost).toBe('transport-belt@5.5,0.5:0')
+  await page.keyboard.press('r')
+  await expect.poll(ghost).toBe('transport-belt@5.5,0.5:4')
+
+  // A drag lays a line of belts in one undo step.
+  await page.mouse.down()
+  await page.mouse.move(...screen(9.5, 0.5), { steps: 12 })
+  await page.mouse.up()
+  await expect(page.getByTestId('entity-count')).toHaveText('7 entities')
+  await expect(page.getByTestId('undo-button')).toHaveAttribute(
+    'title',
+    /Undo place transport-belt/
+  )
+  await page.keyboard.press('Control+z')
+  await expect(page.getByTestId('entity-count')).toHaveText('2 entities')
+
+  // Over a chest the ghost is blocked; a click still places, with a warning.
+  await page.mouse.move(...screen(0.5, 0.5))
+  await expect.poll(ghost).toBe('transport-belt@0.5,0.5:4 blocked')
+  await page.mouse.click(...screen(0.5, 0.5))
+  await expect(page.getByTestId('toast')).toContainText('transport-belt overlaps iron-chest')
+  await expect(page.getByTestId('entity-count')).toHaveText('3 entities')
+  await page.keyboard.press('Control+z')
+
+  // Escape drops the tool; Q picks the hovered chest, and Q over nothing drops it again.
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('tool-status')).toBeHidden()
+  await expect.poll(ghost).toBe('')
+  await page.mouse.move(...screen(20.5, 0.5))
+  await expect(page.getByTestId('hover-tooltip')).toBeVisible()
+  await page.keyboard.press('q')
+  await expect(page.getByTestId('tool-status')).toContainText('iron-chest')
+  await page.mouse.move(...screen(12.5, 0.5))
+  await expect.poll(ghost).toBe('iron-chest@12.5,0.5:0')
+  await page.keyboard.press('q')
+  await expect(page.getByTestId('tool-status')).toBeHidden()
+
+  await expect(page.getByTestId('undo-button')).toBeDisabled()
+  await page.getByTestId('export-button').click()
+  await expect(page.getByTestId('export-text')).toHaveValue(encode(decode(text)))
+  await page.keyboard.press('Escape')
+})
