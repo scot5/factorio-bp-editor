@@ -10,7 +10,7 @@ import { byOrder, displayName, type NameCategory, type PrototypeDb } from '../pr
 export interface Choice {
   name: string
   /** Icon folder and name category. */
-  kind: 'item' | 'recipe' | 'quality' | 'fluid' | 'virtual-signal'
+  kind: 'item' | 'recipe' | 'quality' | 'fluid' | 'virtual-signal' | 'entity' | 'tile'
   /** Display name (the internal name without locale). */
   label: string
   /** What the picker reports when names repeat across kinds (signals: `fluid/water`); default `name`. */
@@ -152,6 +152,121 @@ export function itemChoices(db: PrototypeDb): Choice[] {
     .filter(([, item]) => !item.hidden)
     .map(([name]) => itemSortKey(db, name))
   return choices(db, keys, 'item', 'item')
+}
+
+// ---------------------------------------------------------------------------
+// Planners (05 § Planners)
+
+/** Entities a deconstruction filter can name: buildings, trees, rocks, cliffs, ghosts, … */
+export function deconstructionChoices(db: PrototypeDb): Choice[] {
+  const keys = Object.entries(db.filterEntities ?? {}).map(([name, e]) =>
+    itemSortKey(db, name, e.subgroup ?? 'other', e.order ?? '')
+  )
+  return choices(db, keys, 'entity', 'entity')
+}
+
+/** Tiles a deconstruction tile filter can name: those an item places. */
+export function tileChoices(db: PrototypeDb): Choice[] {
+  const keys = Object.entries(db.tileItems).map(([tile, items]) => {
+    const item = items[0]?.item
+    return { ...itemSortKey(db, item ?? tile), name: tile }
+  })
+  return choices(db, keys, 'tile', 'tile')
+}
+
+/** The game's placeholder item for "no module" in module upgrades. */
+export const EMPTY_MODULE_SLOT = 'empty-module-slot'
+
+/** Visible items that place each entity (the first one). */
+const placingItems = new WeakMap<PrototypeDb, Map<string, string>>()
+
+function placingItem(db: PrototypeDb, entity: string): string | undefined {
+  let map = placingItems.get(db)
+  if (!map) {
+    map = new Map()
+    for (const [name, item] of Object.entries(db.items))
+      if (item.placeResult && !item.hidden && !map.has(item.placeResult))
+        map.set(item.placeResult, name)
+    placingItems.set(db, map)
+  }
+  return map.get(entity)
+}
+
+/** Entities an upgrade planner can map: built from an item, with a fast-replaceable group. */
+function upgradableEntities(db: PrototypeDb): string[] {
+  return Object.entries(db.entities)
+    .filter(
+      ([name, e]) => e.fastReplaceableGroup && e.upgradable !== false && placingItem(db, name)
+    )
+    .map(([name]) => name)
+}
+
+function upgradeModules(db: PrototypeDb): string[] {
+  const modules = Object.entries(db.items)
+    .filter(([, item]) => item.module && !item.hidden)
+    .map(([name]) => name)
+  return db.items[EMPTY_MODULE_SLOT] ? [...modules, EMPTY_MODULE_SLOT] : modules
+}
+
+function upgradeChoiceList(db: PrototypeDb, entities: string[], modules: string[]): Choice[] {
+  type Keyed = Sortable & { choice: Choice }
+  const keyed: Keyed[] = [
+    ...entities.map((name) => {
+      const item = placingItem(db, name)
+      return {
+        ...itemSortKey(db, item ?? name),
+        name,
+        choice: {
+          name,
+          kind: 'entity' as const,
+          label: displayName(db, 'entity', name),
+          key: `entity/${name}`
+        }
+      }
+    }),
+    ...modules.map((name) => ({
+      ...itemSortKey(db, name),
+      choice: {
+        name,
+        kind: 'item' as const,
+        label: displayName(db, 'item', name),
+        key: `item/${name}`
+      }
+    }))
+  ]
+  return keyed.toSorted(menuOrder).map((k) => k.choice)
+}
+
+/**
+ * Upgrade planner sources: upgradable entities and modules (with the empty
+ * module slot). Keys are `entity/<name>` and `item/<name>` (see `mapperKey`).
+ */
+export function upgradeSourceChoices(db: PrototypeDb): Choice[] {
+  return upgradeChoiceList(db, upgradableEntities(db), upgradeModules(db))
+}
+
+/**
+ * Upgrade planner targets for a source: modules for a module, entities of the
+ * same fast-replaceable group and size for an entity (the game's upgrade rule),
+ * everything without a source.
+ */
+export function upgradeTargetChoices(
+  db: PrototypeDb,
+  from: { type: 'entity' | 'item'; name: string } | undefined
+): Choice[] {
+  if (!from) return upgradeSourceChoices(db)
+  if (from.type === 'item') return upgradeChoiceList(db, [], upgradeModules(db))
+  const source = db.entities[from.name]
+  if (!source?.fastReplaceableGroup) return []
+  const entities = upgradableEntities(db).filter((name) => {
+    const e = db.entities[name]!
+    return (
+      e.fastReplaceableGroup === source.fastReplaceableGroup &&
+      e.width === source.width &&
+      e.height === source.height
+    )
+  })
+  return upgradeChoiceList(db, entities, [])
 }
 
 /** Visible qualities by level. */

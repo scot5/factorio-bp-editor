@@ -16,6 +16,7 @@ import { useAssets } from '../store/assets'
 import { useDocuments, type CommandResult, type OpenDocument } from '../store/documents'
 import { EntityForms } from './EntityForms'
 import { IconsEditor, SnappingEditor } from './ItemForms'
+import { PlannerSettings } from './PlannerForms'
 import { RawJsonEditor } from './RawJsonEditor'
 
 const DIRECTION_NAMES = [
@@ -238,6 +239,14 @@ function NodeDetails({
           <SnappingEditor key={`snap:${path.join('/')}`} node={node} onResult={onResult} />
         </>
       )}
+      {(node.kind === 'upgrade_planner' || node.kind === 'deconstruction_planner') && (
+        <>
+          <div className="panel-title mt-2">
+            {node.kind === 'upgrade_planner' ? 'Upgrades' : 'Filters'}
+          </div>
+          <PlannerSettings key={`planner:${path.join('/')}`} node={node} onResult={onResult} />
+        </>
+      )}
 
       {doc.migration && (
         <>
@@ -286,15 +295,6 @@ function NodeDetails({
         <>
           <div className="panel-title mt-2">Entities by name</div>
           <CountList counts={counts} />
-        </>
-      )}
-
-      {(node.kind === 'upgrade_planner' || node.kind === 'deconstruction_planner') && (
-        <>
-          <div className="panel-title mt-2">Settings</div>
-          <pre className="mx-3 mb-3 max-h-[50vh] overflow-auto rounded bg-panel-2 p-2 font-mono text-[11px]">
-            {JSON.stringify(p['settings'] ?? {}, null, 2)}
-          </pre>
         </>
       )}
     </div>

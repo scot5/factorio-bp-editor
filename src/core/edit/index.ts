@@ -59,8 +59,13 @@ export {
   type SetRecipeArgs
 } from './properties'
 export {
+  deconstructionChoices,
+  EMPTY_MODULE_SLOT,
   itemChoices,
   moduleChoices,
+  tileChoices,
+  upgradeSourceChoices,
+  upgradeTargetChoices,
   qualityChoices,
   recipeChoices,
   signalChoices,
@@ -189,3 +194,35 @@ export {
   type SetSnappingArgs,
   type Snapping
 } from './book'
+export {
+  DEFAULT_QUALITY_FILTER,
+  filterModeOf,
+  filterModeValue,
+  firstFreeIndex,
+  isEmptyMapper,
+  isPlanner,
+  mapperKey,
+  mapperOfKey,
+  mapperTargetOf,
+  newEntityFilter,
+  QUALITY_COMPARATORS,
+  qualityFilterOf,
+  setPlannerSettings,
+  SETTINGS_ORDER,
+  settingsOf,
+  slotsOf,
+  TILE_SELECTION_MODES,
+  tileSelectionModeOf,
+  withDestinationQuality,
+  withFilterName,
+  withMapperSide,
+  withMapperTarget,
+  withModuleLimit,
+  withQualityFilter,
+  withSlot,
+  type FilterMode,
+  type MapperTarget,
+  type PlannerKind,
+  type QualityFilter,
+  type SetPlannerSettingsArgs
+} from './planners'

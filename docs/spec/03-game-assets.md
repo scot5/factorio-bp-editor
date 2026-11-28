@@ -163,6 +163,14 @@ Added in M5 plan step 4c for the request forms (05 § Inspector editing). Checke
 - **`EntityStats.maxLogisticSlots`** copies `max_logistic_slots` (the storage chest's 1 filter).
 - **`PlanetProto.order`** copies the planet's `order` (`a[nauvis]`, `b[vulcanus]`, …), for the hub's import-from picker.
 
+### Planner fields (DB format 17)
+
+Added in M5 plan step 8b for the planner forms (05 § Planners). Checked against the 2.1.25 dump.
+
+- **`EntityProto.fastReplaceableGroup`** copies `fast_replaceable_group`, and **`EntityProto.upgradable: false`** marks the `not-upgradable` flag. Upgrade targets share the source's group and size, which is the game's rule for `next_upgrade` (same bounding box and `fast_replaceable_group`).
+- **`PrototypeDb.filterEntities`** lists every entity a deconstruction filter can name, with its menu `subgroup` and `order` (from the item that places it, else its own): every visible prototype (not `hidden`) without the `not-deconstructable` flag that has a collision or selection box and is `minable`, plus cliffs (removed with cliff explosives), `entity-ghost` (which includes `depleted-mining-drill-proxy`), `tile-ghost`, `item-entity` (`item-on-ground`) and `item-request-proxy`. Resources are left out: they are mined, never deconstructed. This adds trees, rocks, plants, fish and cliffs, which `entities` skips because they cannot be in blueprints; their display names are in `names.entity` too. On 2.1.25 with Space Age there are about 200. Every entity filter in the corpus is in the list except the hidden `legacy-straight-rail` (the picker still shows a value it does not offer).
+- Tile filters need no new field: they offer the tiles some item places (`tileItems`), which includes landfill, in that item's menu order.
+
 ### Typed schemas
 
 `doc-html/prototype-api.json` describes every prototype type and property in machine-readable form. Use it at build time to generate TypeScript types for the parts of the dump the app reads. Do not hand-write them.
