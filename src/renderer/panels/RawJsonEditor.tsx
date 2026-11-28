@@ -24,7 +24,7 @@ export function RawJsonEditor({ entity, path, onResult }: Readonly<Props>): Reac
     return (
       <>
         <div className="panel-title mt-2 flex items-center justify-between">
-          Raw JSON
+          <span>Raw JSON</span>
           <button
             type="button"
             className="rounded px-1.5 text-[11px] font-normal normal-case hover:bg-white/10"

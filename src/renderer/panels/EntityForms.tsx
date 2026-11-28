@@ -274,7 +274,7 @@ function InserterRows({ ctx }: Readonly<{ ctx: FormContext }>): React.JSX.Elemen
             }
             data-testid="form-use-filters"
           />
-          Use filters
+          <span>Use filters</span>
         </label>
       </dd>
       {useFilters && (
