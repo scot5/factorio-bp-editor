@@ -58,4 +58,49 @@ export {
   type SetQualityArgs,
   type SetRecipeArgs
 } from './properties'
-export { itemChoices, moduleChoices, qualityChoices, recipeChoices, type Choice } from './choices'
+export {
+  itemChoices,
+  moduleChoices,
+  qualityChoices,
+  recipeChoices,
+  signalChoices,
+  signalKey,
+  signalOfKey,
+  type Choice,
+  type SignalType
+} from './choices'
+export {
+  COMPARATORS,
+  comparatorOf,
+  deciderParameters,
+  newDeciderCondition,
+  newSection,
+  OPERATIONS,
+  sectionsOf,
+  setControlBehavior,
+  signalId,
+  signalValue,
+  withArithmetic,
+  withCondition,
+  withItem,
+  withKey,
+  withOperand,
+  withOutput,
+  withSectionActive,
+  withSectionFilter,
+  withSections,
+  type ConditionPatch,
+  type OperandPatch,
+  type OutputPatch,
+  type SectionFilterPatch,
+  type SetControlBehaviorArgs,
+  type SignalValue
+} from './circuit'
+export {
+  circuitForm,
+  type CircuitFormSpec,
+  type ConditionField,
+  type ConditionSpec,
+  type SignalSpec,
+  type ToggleSpec
+} from './circuit-forms'

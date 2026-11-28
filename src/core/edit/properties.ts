@@ -64,17 +64,17 @@ export interface ReplaceEntityArgs {
   entity: unknown
 }
 
-const json = (v: unknown): string => JSON.stringify(v) ?? 'undefined'
+export const json = (v: unknown): string => JSON.stringify(v) ?? 'undefined'
 
 /**
  * A deep copy of a JSON value (drafts included), so entities never share objects.
  * Not `structuredClone`: core has only the ES2023 lib, and it throws on Immer
  * drafts (Proxies), which `JSON.stringify` reads like plain objects.
  */
-const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T // NOSONAR: see above
+export const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T // NOSONAR: see above
 
 /** Sets or removes one key; an existing key keeps its position. No-op when equal. */
-function setKey(obj: JsonObject, key: string, value: JsonValue | undefined): void {
+export function setKey(obj: JsonObject, key: string, value: JsonValue | undefined): void {
   if (value === undefined) {
     if (key in obj) delete obj[key]
   } else if (json(obj[key]) !== json(value)) {
@@ -88,7 +88,7 @@ function entitiesOf(draft: BlueprintEnvelope, path: BookPath): BlueprintEntity[]
   return (node.payload['entities'] ?? []) as BlueprintEntity[]
 }
 
-function selected(draft: BlueprintEnvelope, args: EntitiesArgs): BlueprintEntity[] {
+export function selected(draft: BlueprintEnvelope, args: EntitiesArgs): BlueprintEntity[] {
   const entities = entitiesOf(draft, args.path)
   return [...new Set(args.indexes)].map((i) => {
     const entity = entities[i]
@@ -97,13 +97,13 @@ function selected(draft: BlueprintEnvelope, args: EntitiesArgs): BlueprintEntity
   })
 }
 
-const indexKey = (args: EntitiesArgs): string =>
+export const indexKey = (args: EntitiesArgs): string =>
   `${args.path.join('/')}:${[...new Set(args.indexes)].sort((a, b) => a - b).join(',')}`
 
 const entityName = (db: PrototypeDb | null, name: string): string => displayName(db, 'entity', name)
 
 /** Unique, in first-seen order. */
-const unique = (list: string[]): string[] => [...new Set(list)]
+export const unique = (list: string[]): string[] => [...new Set(list)]
 
 export const setEntityProperty = defineCommand<SetPropertyArgs>({
   name: 'setEntityProperty',

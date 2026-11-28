@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { buildPrototypeDb } from '../prototypes'
-import { itemChoices, moduleChoices, qualityChoices, recipeChoices } from './choices'
+import {
+  itemChoices,
+  moduleChoices,
+  qualityChoices,
+  recipeChoices,
+  signalChoices,
+  signalKey,
+  signalOfKey
+} from './choices'
 
 const item = (name: string): Record<string, unknown> => ({ type: 'item', name, amount: 1 })
 
@@ -28,13 +36,25 @@ const db = buildPrototypeDb(
     },
     'item-group': {
       intermediate: { name: 'intermediate', order: 'c' },
-      logistics: { name: 'logistics', order: 'a' }
+      logistics: { name: 'logistics', order: 'a' },
+      signals: { name: 'signals', order: 'z' }
     },
     'item-subgroup': {
       plates: { name: 'plates', group: 'intermediate', order: 'a' },
       parts: { name: 'parts', group: 'intermediate', order: 'b' },
       belts: { name: 'belts', group: 'logistics', order: 'a' },
-      modules: { name: 'modules', group: 'intermediate', order: 'z' }
+      modules: { name: 'modules', group: 'intermediate', order: 'z' },
+      special: { name: 'special', group: 'signals', order: 'a' },
+      letters: { name: 'letters', group: 'signals', order: 'b' }
+    },
+    fluid: {
+      water: { name: 'water', subgroup: 'plates', order: 'b' },
+      'fluid-unknown': { name: 'fluid-unknown', hidden: true }
+    },
+    'virtual-signal': {
+      'signal-B': { name: 'signal-B', subgroup: 'letters', order: 'b' },
+      'signal-A': { name: 'signal-A', subgroup: 'letters', order: 'a' },
+      'signal-each': { name: 'signal-each', subgroup: 'special', order: 'a' }
     },
     item: {
       gear: { name: 'gear', subgroup: 'parts', order: 'a' },
@@ -137,5 +157,41 @@ describe('qualityChoices', () => {
       { name: 'uncommon', kind: 'quality', label: 'uncommon' },
       { name: 'rare', kind: 'quality', label: 'rare' }
     ])
+  })
+})
+
+describe('signalChoices', () => {
+  it('lists items, fluids and virtual signals in menu order, without hidden ones', () => {
+    expect(signalChoices(db).map((c) => c.key ?? c.name)).toEqual([
+      'belt',
+      'plate',
+      'fluid/water',
+      'gear',
+      'speed-module',
+      'quality-module',
+      'productivity-module',
+      'virtual/signal-each',
+      'virtual/signal-A',
+      'virtual/signal-B'
+    ])
+  })
+
+  it('gives fluids and virtual signals their icon kind', () => {
+    const byKey = new Map(signalChoices(db).map((c) => [c.key ?? c.name, c]))
+    expect(byKey.get('fluid/water')).toMatchObject({ name: 'water', kind: 'fluid' })
+    expect(byKey.get('virtual/signal-A')).toMatchObject({
+      name: 'signal-A',
+      kind: 'virtual-signal'
+    })
+  })
+
+  it('round-trips signal keys', () => {
+    expect(signalKey(undefined, 'coal')).toBe('coal')
+    expect(signalKey('item', 'coal')).toBe('coal')
+    expect(signalKey('virtual', 'signal-A')).toBe('virtual/signal-A')
+    expect(signalOfKey('virtual/signal-A')).toEqual({ type: 'virtual', name: 'signal-A' })
+    expect(signalOfKey('fluid/water')).toEqual({ type: 'fluid', name: 'water' })
+    expect(signalOfKey('coal')).toEqual({ type: 'item', name: 'coal' })
+    expect(signalOfKey('odd/name')).toEqual({ type: 'item', name: 'odd/name' })
   })
 })

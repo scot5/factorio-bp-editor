@@ -4,28 +4,25 @@ import {
   itemChoices,
   moduleChoices,
   modulesBySlot,
-  qualityChoices,
   recipeChoices,
+  setControlBehavior,
   setEntityProperty,
   setModules,
   setQuality,
   setRecipe,
   withFilter,
-  type Choice,
-  type Command,
-  type EntitiesArgs,
   type ItemFilter,
   type ModuleRef
 } from '@core/edit'
 import type { JsonValue } from '@core/codec'
-import type { BlueprintEntity, BookPath, EntityLayout } from '@core/model'
-import type { PrototypeDb } from '@core/prototypes'
+import type { BookPath, EntityLayout } from '@core/model'
 import { EditableText } from '../components/EditableText'
-import { Icon } from '../components/Icon'
 import { NumberField } from '../components/NumberField'
 import { Picker } from '../components/Picker'
 import { useAssets } from '../store/assets'
 import { useDocuments, type CommandResult } from '../store/documents'
+import { CircuitSection } from './CircuitForms'
+import { NameField, QualitySelect, type FormContext } from './FormParts'
 
 /**
  * Inspector forms per prototype type (docs/spec/05-editing.md § Inspector
@@ -38,14 +35,6 @@ interface Props {
   entities: readonly EntityLayout[]
   path: BookPath
   onResult(result: CommandResult): void
-}
-
-interface FormContext {
-  entity: BlueprintEntity
-  type: string | undefined
-  db: PrototypeDb | null
-  run<A extends EntitiesArgs>(command: Command<A>, extra: Omit<A, keyof EntitiesArgs>): void
-  set(key: string, value: JsonValue | undefined, label: string): void
 }
 
 const SPLITTER_TYPES: ReadonlySet<string> = new Set(['splitter', 'lane-splitter'])
@@ -68,82 +57,24 @@ export function EntityForms({ entities, path, onResult }: Readonly<Props>): Reac
     type: lookup(entity.name)?.type,
     db,
     run,
-    set: (key, value, label) => run(setEntityProperty, { key, value, label })
+    set: (key, value, label) => run(setEntityProperty, { key, value, label }),
+    setCb: (values, label) => run(setControlBehavior, { values, label })
   }
   const type = ctx.type ?? ''
 
   return (
-    <dl className="kv" data-testid="entity-forms">
-      <QualityRow ctx={ctx} />
-      {type === 'assembling-machine' && <RecipeRows ctx={ctx} />}
-      {MODULE_INVENTORY[type] !== undefined && <ModuleRows ctx={ctx} />}
-      {type === 'inserter' && <InserterRows ctx={ctx} />}
-      {SPLITTER_TYPES.has(type) && <SplitterRows ctx={ctx} />}
-      {CHEST_TYPES.has(type) && <ChestRows ctx={ctx} />}
-      {type === 'train-stop' && <TrainStopRows ctx={ctx} />}
-    </dl>
-  )
-}
-
-/** A quality dropdown; read-only text without game data. */
-function QualitySelect({
-  db,
-  value,
-  onChange,
-  testId
-}: Readonly<{
-  db: PrototypeDb | null
-  value: string | undefined
-  onChange(quality: string): void
-  testId: string
-}>): React.JSX.Element {
-  const choices = useMemo(() => (db ? qualityChoices(db) : []), [db])
-  const current = value ?? 'normal'
-  if (!db) return <span data-testid={testId}>{current}</span>
-  return (
-    <select
-      className="w-24 shrink-0 self-start rounded border border-edge bg-panel-2 px-1 py-0.5"
-      value={current}
-      onChange={(event) => onChange(event.target.value)}
-      aria-label="Quality"
-      data-testid={testId}
-    >
-      {!choices.some((c) => c.name === current) && <option value={current}>{current}</option>}
-      {choices.map((c) => (
-        <option key={c.name} value={c.name}>
-          {c.label}
-        </option>
-      ))}
-    </select>
-  )
-}
-
-/** A prototype name: a picker with game data, else the name and its icon. */
-function NameField({
-  db,
-  value,
-  quality,
-  choices,
-  onPick,
-  testId
-}: Readonly<{
-  db: PrototypeDb | null
-  value: string | undefined
-  quality?: string
-  choices: readonly Choice[]
-  onPick(name: string | undefined): void
-  testId: string
-}>): React.JSX.Element {
-  if (db)
-    return (
-      <Picker value={value} quality={quality} choices={choices} onPick={onPick} testId={testId} />
-    )
-  if (!value) return <span className="text-ink-muted">None</span>
-  return (
-    <span className="flex items-center gap-1.5" data-testid={testId}>
-      <Icon name={value} quality={quality} size={16} fallback="none" />
-      {value}
-    </span>
+    <>
+      <dl className="kv" data-testid="entity-forms">
+        <QualityRow ctx={ctx} />
+        {type === 'assembling-machine' && <RecipeRows ctx={ctx} />}
+        {MODULE_INVENTORY[type] !== undefined && <ModuleRows ctx={ctx} />}
+        {type === 'inserter' && <InserterRows ctx={ctx} />}
+        {SPLITTER_TYPES.has(type) && <SplitterRows ctx={ctx} />}
+        {CHEST_TYPES.has(type) && <ChestRows ctx={ctx} />}
+        {type === 'train-stop' && <TrainStopRows ctx={ctx} />}
+      </dl>
+      <CircuitSection ctx={ctx} />
+    </>
   )
 }
 

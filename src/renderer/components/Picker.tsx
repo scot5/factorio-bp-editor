@@ -9,7 +9,7 @@ interface Props {
   /** Shown on the value's icon. */
   quality?: string
   choices: readonly Choice[]
-  /** Called with the picked name, or `undefined` for "None". */
+  /** Called with the picked choice's key (its name unless set), or `undefined` for "None". */
   onPick(name: string | undefined): void
   /** Offers "None" to clear the value. */
   clearable?: boolean
@@ -33,7 +33,7 @@ export function Picker({
 }: Readonly<Props>): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
-  const current = choices.find((c) => c.name === value)
+  const current = choices.find((c) => keyOf(c) === value)
   const results = useMemo(
     () => (query.trim() ? searchByName(choices, query, (c) => [c.label, c.name]) : choices),
     [choices, query]
@@ -64,7 +64,7 @@ export function Picker({
         {value && (
           <Icon
             kind={current?.kind ?? 'item'}
-            name={value}
+            name={current?.name ?? value}
             quality={quality}
             size={16}
             fallback="none"
@@ -92,7 +92,7 @@ export function Picker({
                 close()
               } else if (event.key === 'Enter' && results[0]) {
                 event.preventDefault()
-                pick(results[0].name)
+                pick(keyOf(results[0]))
               }
             }}
             data-testid={`${testId}-search`}
@@ -103,11 +103,11 @@ export function Picker({
             )}
             {results.map((c) => (
               <ChoiceRow
-                key={c.name}
+                key={keyOf(c)}
                 choice={c}
                 label={c.label}
-                active={c.name === value}
-                onPick={() => pick(c.name)}
+                active={keyOf(c) === value}
+                onPick={() => pick(keyOf(c))}
               />
             ))}
             {results.length === 0 && <p className="px-1.5 text-ink-muted">No match.</p>}
@@ -117,6 +117,8 @@ export function Picker({
     </div>
   )
 }
+
+const keyOf = (c: Choice): string => c.key ?? c.name
 
 function ChoiceRow({
   choice,
@@ -138,7 +140,7 @@ function ChoiceRow({
         active ? 'bg-accent/20' : 'hover:bg-white/5'
       )}
       onClick={onPick}
-      data-choice={choice?.name ?? ''}
+      data-choice={choice ? keyOf(choice) : ''}
     >
       {choice && <Icon kind={choice.kind} name={choice.name} size={16} fallback="none" />}
       <span className={clsx('truncate', !choice && 'text-ink-muted')}>{label}</span>

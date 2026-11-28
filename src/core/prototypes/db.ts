@@ -28,7 +28,7 @@ import {
  * Bump DB_FORMAT_VERSION whenever the shape or contents change, so cached
  * databases are rebuilt.
  */
-export const DB_FORMAT_VERSION = 14
+export const DB_FORMAT_VERSION = 15
 
 /** Types whose prototype `color` tints their runtime-tint masks. */
 const TINTED_TYPES: ReadonlySet<string> = new Set([
@@ -98,6 +98,14 @@ export interface ItemGroupProto {
 export interface ItemSubgroupProto {
   group: string
   order: string
+}
+
+/** Menu position of a fluid or virtual signal, for the signal picker (format 15+). */
+export interface SignalProto {
+  subgroup?: string
+  order?: string
+  /** Hidden (`fluid-unknown`, `signal-unknown`): never offered in pickers. */
+  hidden?: true
 }
 
 export interface RecipeIngredient {
@@ -207,6 +215,8 @@ export interface PrototypeDb {
   recipes: Record<string, RecipeProto>
   fluids: string[]
   virtualSignals: string[]
+  /** Menu positions of fluids and virtual signals (format 15+). */
+  signals?: { fluid: Record<string, SignalProto>; virtual: Record<string, SignalProto> }
   qualities: Record<string, QualityProto>
   tiles: string[]
   /** Tile sprites by tile name (format 5+). */
@@ -559,6 +569,7 @@ export function buildPrototypeDb(
     recipes,
     fluids: names('fluid'),
     virtualSignals: names('virtual-signal'),
+    signals: { fluid: signalProtos(raw['fluid']), virtual: signalProtos(raw['virtual-signal']) },
     qualities,
     tiles: names('tile'),
     tileGraphics: Object.fromEntries(
@@ -579,6 +590,17 @@ export function buildPrototypeDb(
 
 const orderOf = (proto: Record<string, unknown>): string =>
   typeof proto['order'] === 'string' ? proto['order'] : ''
+
+function signalProtos(protos: Raw[string] | undefined): Record<string, SignalProto> {
+  const out: Record<string, SignalProto> = {}
+  for (const [name, proto] of Object.entries(protos ?? {}))
+    out[name] = {
+      ...(typeof proto['subgroup'] === 'string' ? { subgroup: proto['subgroup'] } : {}),
+      ...(typeof proto['order'] === 'string' ? { order: proto['order'] } : {}),
+      ...(proto['hidden'] === true ? { hidden: true as const } : {})
+    }
+  return out
+}
 
 function itemGroups(raw: Raw): Pick<PrototypeDb, 'itemGroups' | 'itemSubgroups'> {
   const itemGroups: Record<string, ItemGroupProto> = {}

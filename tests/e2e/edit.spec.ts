@@ -371,3 +371,134 @@ test('edits inserters, splitters and several chests at once', async () => {
   await page.getByTestId('form-input-priority').selectOption('')
   expect((await exportEntities())[0]).not.toHaveProperty('input_priority')
 })
+
+test('edits circuit conditions, combinators and constant sections, and undoes it all', async () => {
+  const canvas = page.getByTestId('blueprint-canvas')
+  const open = async (label: string, entity: JsonObject): Promise<string> => {
+    const text = encode({
+      blueprint: {
+        item: 'blueprint',
+        label,
+        entities: [{ entity_number: 1, ...entity }],
+        version: 562954250027018
+      }
+    })
+    await page.getByTestId('import-button').click()
+    await page.getByTestId('import-text').fill(text)
+    await page.getByTestId('import-submit').click()
+    await expect(page.getByTestId('entity-count')).toHaveText('1 entities')
+    await page.getByTestId('tab-inspector').click()
+    const box = (await canvas.boundingBox())!
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    await expect(page.getByTestId('circuit-forms')).toBeVisible()
+    return text
+  }
+  const exported = async (): Promise<string> => {
+    await page.getByTestId('export-button').click()
+    const value = await page.getByTestId('export-text').inputValue()
+    await page.keyboard.press('Escape')
+    return value
+  }
+  const behaviour = async (): Promise<unknown> =>
+    (rootPayload(decode(await exported()))['entities'] as JsonObject[])[0]!['control_behavior']
+  const undoAll = async (text: string): Promise<void> => {
+    await canvas.click({ position: { x: 5, y: 5 } })
+    while (await page.getByTestId('undo-button').isEnabled()) await page.keyboard.press('Control+z')
+    expect(await exported()).toBe(encode(decode(text)))
+  }
+
+  // An inserter: enable/disable with a condition, then a switch.
+  let text = await open('Inserter', { name: 'inserter', position: { x: 0.5, y: 0.5 } })
+  await expect(page.getByTestId('form-cond-circuit-condition')).toHaveCount(0)
+  await page.getByTestId('form-cb-circuit-enabled').check()
+  await page.getByTestId('form-cond-circuit-condition-comparator').selectOption('≥')
+  await page.getByTestId('form-cond-circuit-condition-constant').fill('10')
+  await page.getByTestId('form-cond-circuit-condition-constant').press('Enter')
+  await page.getByTestId('form-cb-circuit-read-hand-contents').check()
+  expect(await behaviour()).toEqual({
+    circuit_enabled: true,
+    circuit_condition: { constant: 10, comparator: '≥' },
+    circuit_read_hand_contents: true
+  })
+  await undoAll(text)
+
+  // A decider: add a second condition joined with or, change its comparator, remove the first.
+  text = await open('Decider', {
+    name: 'decider-combinator',
+    position: { x: 0.5, y: 1 },
+    control_behavior: {
+      decider_conditions: {
+        conditions: [{ first_signal: { type: 'virtual', name: 'signal-A' }, constant: 1 }],
+        outputs: [{ signal: { type: 'virtual', name: 'signal-B' } }],
+        else_outputs: []
+      }
+    }
+  })
+  await page.getByTestId('form-decider-add-condition').click()
+  await page.getByTestId('form-decider-cond-1-join').selectOption('or')
+  await page.getByTestId('form-decider-cond-1-comparator').selectOption('≠')
+  await page.getByTestId('form-decider-out-0-mode').selectOption('constant')
+  await page.getByTestId('form-decider-cond-0-remove').click()
+  expect(await behaviour()).toEqual({
+    decider_conditions: {
+      conditions: [{ constant: 0, comparator: '≠', compare_type: 'or' }],
+      outputs: [{ signal: { type: 'virtual', name: 'signal-B' }, copy_count_from_input: false }],
+      else_outputs: []
+    }
+  })
+  await undoAll(text)
+
+  // A constant combinator: switch it off, change a count, add and switch off a section.
+  text = await open('Constant', {
+    name: 'constant-combinator',
+    position: { x: 0.5, y: 0.5 },
+    control_behavior: {
+      sections: {
+        sections: [
+          {
+            index: 1,
+            filters: [
+              {
+                index: 1,
+                type: 'virtual',
+                name: 'signal-A',
+                quality: 'normal',
+                comparator: '=',
+                count: 20
+              }
+            ]
+          }
+        ]
+      }
+    }
+  })
+  await page.getByTestId('form-cc-on').uncheck()
+  await page.getByTestId('form-cc-section-0-filter-0-count').fill('-3')
+  await page.getByTestId('form-cc-section-0-filter-0-count').press('Enter')
+  await page.getByTestId('form-cc-add-section').click()
+  await page.getByTestId('form-cc-section-1-active').uncheck()
+  expect(await behaviour()).toEqual({
+    sections: {
+      sections: [
+        {
+          index: 1,
+          filters: [
+            {
+              index: 1,
+              type: 'virtual',
+              name: 'signal-A',
+              quality: 'normal',
+              comparator: '=',
+              count: -3
+            }
+          ]
+        },
+        { index: 2, active: false }
+      ]
+    },
+    is_on: false
+  })
+  await page.getByTestId('form-cc-section-0-filter-0-remove').click()
+  await expect(page.getByTestId('form-cc-section-0-filter-0-count')).toHaveCount(0)
+  await undoAll(text)
+})
