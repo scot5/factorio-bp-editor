@@ -44,7 +44,7 @@ describe('wagon inventory', () => {
 
 describe('infinity chest', () => {
   it('adds filters with a count, the default mode and the next index', () => {
-    let s = withInfinityFilter(undefined, 0, { item: { name: 'iron-plate' } }, { count: 100 })
+    let s = withInfinityFilter(undefined, 0, { item: { name: 'iron-plate' } }, 100)
     expect(s).toEqual({ filters: [{ name: 'iron-plate', count: 100, mode: 'at-least', index: 1 }] })
     s = withInfinityFilter(s, 1, { item: { name: 'coal', quality: 'rare' } })
     expect(infinityFiltersOf(s)[1]).toEqual({

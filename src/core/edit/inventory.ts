@@ -29,7 +29,7 @@ const INVENTORY_ORDER = ['filters', 'bar']
  */
 export function withInventory(
   inventory: JsonValue | undefined,
-  patch: { filters?: readonly ItemFilter[] | undefined; bar?: number | undefined }
+  patch: { filters?: readonly ItemFilter[]; bar?: number }
 ): JsonObject | null {
   let out: JsonObject = isJsonObject(inventory) ? inventory : {}
   if ('filters' in patch)
@@ -73,40 +73,46 @@ export interface InfinityFilterPatch {
   mode?: string
 }
 
+/** An infinity filter with `patch` applied (`index`: for a new filter). */
+function patchedInfinityFilter(
+  filter: JsonObject | undefined,
+  index: number,
+  patch: InfinityFilterPatch,
+  count: number
+): JsonObject {
+  let f: JsonObject = filter ?? { index }
+  const set = (key: string, value: JsonValue | undefined): void => {
+    f = withKey(f, key, value, INFINITY_FILTER_ORDER)
+  }
+  if (patch.item) {
+    const q = patch.item.quality
+    set('name', patch.item.name)
+    set('quality', q && q !== 'normal' ? q : undefined)
+    if (!('count' in f)) set('count', count)
+    if (!('mode' in f)) set('mode', 'at-least')
+  }
+  if (patch.count !== undefined) set('count', patch.count)
+  if (patch.mode !== undefined) set('mode', patch.mode)
+  return f
+}
+
 /**
  * `infinity_settings` with filter `i` changed (the list's length adds one) or
  * removed with `null`. New filters are `{ name, count, mode: 'at-least', index }`
- * with the next free `index`; `quality` is written when not normal. Undefined
- * when nothing is left.
+ * with the next free `index` and `count` (one stack); `quality` is written
+ * when not normal. Undefined when nothing is left.
  */
 export function withInfinityFilter(
   settings: JsonValue | undefined,
   i: number,
   patch: InfinityFilterPatch | null,
-  defaults: { count: number } = { count: 1 }
+  count = 1
 ): JsonObject | undefined {
-  const base = isJsonObject(settings) ? settings : {}
   const filters = infinityFiltersOf(settings)
-  let list: JsonObject[]
-  if (patch === null) list = withItem(filters, i, null)
-  else {
-    const next =
-      Math.max(0, ...filters.map((f) => (typeof f['index'] === 'number' ? f['index'] : 0))) + 1
-    let f: JsonObject = filters[i] ?? { index: next }
-    const set = (key: string, value: JsonValue | undefined): void => {
-      f = withKey(f, key, value, INFINITY_FILTER_ORDER)
-    }
-    if (patch.item) {
-      set('name', patch.item.name)
-      const q = patch.item.quality
-      set('quality', q && q !== 'normal' ? q : undefined)
-      if (!('count' in f)) set('count', defaults.count)
-      if (!('mode' in f)) set('mode', 'at-least')
-    }
-    if (patch.count !== undefined) set('count', patch.count)
-    if (patch.mode !== undefined) set('mode', patch.mode)
-    list = withItem(filters, i, f)
-  }
+  const next =
+    Math.max(0, ...filters.map((f) => (typeof f['index'] === 'number' ? f['index'] : 0))) + 1
+  const list = withItem(filters, i, patch && patchedInfinityFilter(filters[i], next, patch, count))
+  const base = isJsonObject(settings) ? settings : {}
   const out = withKey(base, 'filters', list.length ? list : undefined, SETTINGS_ORDER)
   return Object.keys(out).length ? out : undefined
 }

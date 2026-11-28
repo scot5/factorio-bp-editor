@@ -149,9 +149,9 @@ describe('request filters', () => {
     expect(withRequestFlag(undefined, 'trash_not_requested', true)).toEqual({
       trash_not_requested: true
     })
-    expect(withRequestFlag({ trash_not_requested: true }, 'trash_not_requested', false)).toBe(
-      undefined
-    )
+    expect(
+      withRequestFlag({ trash_not_requested: true }, 'trash_not_requested', false)
+    ).toBeUndefined()
     expect(nonEmpty(withSections(undefined, []))).toBeUndefined()
     expect(withSections(undefined, [newSection([])])).toEqual({ sections: [{ index: 1 }] })
   })

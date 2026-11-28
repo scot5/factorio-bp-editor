@@ -152,10 +152,7 @@ export function InfinityRows({ ctx }: Readonly<{ ctx: FormContext }>): React.JSX
     ctx.set('infinity_settings', value, label)
   const setFilter = (i: number, patch: InfinityFilterPatch | null, label: string): void => {
     const name = patch?.item?.name
-    set(
-      withInfinityFilter(raw, i, patch, { count: (name && db?.items[name]?.stackSize) || 1 }),
-      label
-    )
+    set(withInfinityFilter(raw, i, patch, (name && db?.items[name]?.stackSize) || 1), label)
   }
   return (
     <>
