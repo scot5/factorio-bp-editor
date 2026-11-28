@@ -109,6 +109,10 @@ export interface EntityStats {
   /** Beacons: `same_type` counts only beacons of this prototype for `profile` (default `total`; format 8+). */
   beaconCounter?: 'same_type'
   researchingSpeed?: number
+  /** Inserters: filter slots (`filter_count`; 5 for every 2.1.25 inserter; format 14+). */
+  filterCount?: number
+  /** Containers, wagons, hubs: `inventory_size` in slots, before quality (format 14+). */
+  inventorySize?: number
 }
 
 const SI: Readonly<Record<string, number>> = {
@@ -356,7 +360,8 @@ export function entityStats(
       ? proto['profile'].filter((x): x is number => typeof x === 'number')
       : undefined,
     beaconCounter: proto['beacon_counter'] === 'same_type' ? 'same_type' : undefined,
-    researchingSpeed: num(proto['researching_speed'])
+    researchingSpeed: num(proto['researching_speed']),
+    inventorySize: num(proto['inventory_size'])
   })
   return Object.keys(s).length ? s : undefined
 }
@@ -385,7 +390,8 @@ function inserterStats(proto: Record<string, unknown>): Partial<EntityStats> {
     stackSizeBonus: num(proto['stack_size_bonus']) || undefined,
     maxBeltStackSize: num(proto['max_belt_stack_size']),
     pickupPosition: vector(proto['pickup_position']),
-    insertPosition: vector(proto['insert_position'])
+    insertPosition: vector(proto['insert_position']),
+    filterCount: num(proto['filter_count']) || undefined
   }
 }
 

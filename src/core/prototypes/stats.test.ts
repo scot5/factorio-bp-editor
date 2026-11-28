@@ -86,7 +86,8 @@ describe('entityStats', () => {
         energy_per_movement: '20kJ',
         energy_per_rotation: '20kJ',
         energy_source: { type: 'electric', drain: '1kW' },
-        circuit_wire_max_distance: 9
+        circuit_wire_max_distance: 9,
+        filter_count: 5
       })
     ).toEqual({
       energySource: { type: 'electric', drain: 1000 },
@@ -99,8 +100,14 @@ describe('entityStats', () => {
       maxBeltStackSize: 4,
       pickupPosition: [0, -1],
       insertPosition: [0, 1.2],
+      filterCount: 5,
       circuitWireMaxDistance: 9
     })
+  })
+
+  it('reads inventory sizes (format 14)', () => {
+    expect(entityStats('container', { inventory_size: 48 })).toEqual({ inventorySize: 48 })
+    expect(entityStats('inserter', { filter_count: 0 })).toBeUndefined()
   })
 
   it('reads the pumping speed of pumps only', () => {

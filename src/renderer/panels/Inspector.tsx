@@ -1,8 +1,9 @@
 import { useMemo } from 'react'
-import { formatVersion, unpackVersion, type JsonObject } from '@core/codec'
+import { formatVersion, unpackVersion } from '@core/codec'
 import {
   formatIssuePath,
   type BlueprintLayout,
+  type BookPath,
   type EntityLayout,
   type EnvelopeNode
 } from '@core/model'
@@ -11,7 +12,10 @@ import { CATEGORY_LABELS } from '../canvas/colors'
 import { EditableText } from '../components/EditableText'
 import { Icon } from '../components/Icon'
 import { kindLabel } from '../components/kinds'
-import { useDocuments, type OpenDocument } from '../store/documents'
+import { useAssets } from '../store/assets'
+import { useDocuments, type CommandResult, type OpenDocument } from '../store/documents'
+import { EntityForms } from './EntityForms'
+import { RawJsonEditor } from './RawJsonEditor'
 
 const DIRECTION_NAMES = [
   'N',
@@ -37,24 +41,45 @@ interface Props {
   node: EnvelopeNode | undefined
   layout: BlueprintLayout | null
   selection: readonly number[]
+  /** Shows a rejected edit or its warnings. */
+  onResult(result: CommandResult): void
 }
 
 /** Inspector (docs/spec/04-visualization.md § Interaction, 05 § Inspector editing). */
-export function Inspector({ doc, node, layout, selection }: Props): React.JSX.Element {
+export function Inspector({
+  doc,
+  node,
+  layout,
+  selection,
+  onResult
+}: Readonly<Props>): React.JSX.Element {
   const selected = useMemo(
     () =>
       selection.map((i) => layout?.entities[i]).filter((e): e is EntityLayout => e !== undefined),
     [selection, layout]
   )
 
-  if (selected.length === 1) return <EntityDetails entity={selected[0]!} />
-  if (selected.length > 1) return <SelectionSummary entities={selected} />
+  const path = doc.activePath
+  if (selected.length === 1)
+    return <EntityDetails entity={selected[0]!} path={path} onResult={onResult} />
+  if (selected.length > 1)
+    return <SelectionSummary entities={selected} path={path} onResult={onResult} />
   if (!node) return <p className="p-3 text-ink-muted">Nothing selected.</p>
   return <NodeDetails doc={doc} node={node} layout={layout} />
 }
 
-function EntityDetails({ entity: e }: { entity: EntityLayout }): React.JSX.Element {
-  const raw = e.entity as JsonObject
+interface EditProps {
+  path: BookPath
+  onResult(result: CommandResult): void
+}
+
+function EntityDetails({
+  entity: e,
+  path,
+  onResult
+}: Readonly<{ entity: EntityLayout } & EditProps>): React.JSX.Element {
+  // Assembling machines show the recipe in the recipe form; others read-only here.
+  const recipeForm = useAssets((s) => s.lookup(e.entity.name)?.type === 'assembling-machine')
   return (
     <div data-testid="inspector-entity">
       <div className="panel-title">Entity</div>
@@ -91,45 +116,45 @@ function EntityDetails({ entity: e }: { entity: EntityLayout }): React.JSX.Eleme
             </dd>
           </>
         )}
-        {e.entity.quality && (
-          <>
-            <dt>Quality</dt>
-            <dd>{e.entity.quality}</dd>
-          </>
-        )}
-        {e.entity.recipe && (
-          <>
-            <dt>Recipe</dt>
-            <dd className="flex items-center gap-1.5">
-              <Icon kind="recipe" name={e.entity.recipe} size={16} fallback="none" />
-              {e.entity.recipe}
-              {e.entity.recipe_quality &&
-                e.entity.recipe_quality !== 'normal' &&
-                ` (${e.entity.recipe_quality})`}
-            </dd>
-          </>
-        )}
         {e.entity.mirror && (
           <>
             <dt>Mirrored</dt>
             <dd>yes</dd>
           </>
         )}
+        {e.entity.recipe && !recipeForm && (
+          <>
+            <dt>Recipe</dt>
+            <dd className="flex items-center gap-1.5">
+              <Icon kind="recipe" name={e.entity.recipe} size={16} fallback="none" />
+              {e.entity.recipe}
+            </dd>
+          </>
+        )}
       </dl>
-      <div className="panel-title mt-2">Raw JSON</div>
-      <pre className="mx-3 mb-3 max-h-[50vh] overflow-auto rounded bg-panel-2 p-2 font-mono text-[11px] leading-snug">
-        {JSON.stringify(raw, null, 2)}
-      </pre>
+      <div className="panel-title mt-2">Settings</div>
+      <EntityForms entities={[e]} path={path} onResult={onResult} />
+      <RawJsonEditor key={e.index} entity={e} path={path} onResult={onResult} />
     </div>
   )
 }
 
-function SelectionSummary({ entities }: { entities: EntityLayout[] }): React.JSX.Element {
+function SelectionSummary({
+  entities,
+  path,
+  onResult
+}: Readonly<{ entities: EntityLayout[] } & EditProps>): React.JSX.Element {
   const counts = useMemo(() => countBy(entities.map((e) => e.entity.name)), [entities])
   return (
     <div data-testid="inspector-selection">
       <div className="panel-title">{entities.length} entities selected</div>
       <CountList counts={counts} />
+      {counts.length === 1 && (
+        <>
+          <div className="panel-title mt-2">Settings (all {entities.length})</div>
+          <EntityForms entities={entities} path={path} onResult={onResult} />
+        </>
+      )}
     </div>
   )
 }

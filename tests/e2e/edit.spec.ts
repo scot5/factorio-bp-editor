@@ -2,7 +2,7 @@ import { readFileSync } from 'fs'
 import { join } from 'path'
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { launchApp } from './launch'
-import { decode, encode, rootPayload } from '../../src/core/codec'
+import { decode, encode, rootPayload, type JsonObject } from '../../src/core/codec'
 
 /** M5 PR 1: commands, undo/redo and the dirty marker (docs/spec/05-editing.md). */
 
@@ -242,4 +242,132 @@ test('places entities from the palette, drags a line, pipettes, and undoes it al
   await page.getByTestId('export-button').click()
   await expect(page.getByTestId('export-text')).toHaveValue(encode(decode(text)))
   await page.keyboard.press('Escape')
+})
+
+/** M5 PR 4: inspector forms per type and the Raw JSON editor (05 § Inspector editing). */
+test('edits entity settings in the inspector and the raw JSON, and undoes it all', async () => {
+  const text = encode({
+    blueprint: {
+      item: 'blueprint',
+      label: 'Forms',
+      entities: [
+        { entity_number: 1, name: 'train-stop', position: { x: 1, y: 1 }, station: 'Old' }
+      ],
+      version: 562954250027018
+    }
+  })
+  await page.getByTestId('import-button').click()
+  await page.getByTestId('import-text').fill(text)
+  await page.getByTestId('import-submit').click()
+  await expect(page.getByTestId('entity-count')).toHaveText('1 entities')
+  await page.getByTestId('tab-inspector').click()
+
+  const canvas = page.getByTestId('blueprint-canvas')
+  const box = (await canvas.boundingBox())!
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+  await expect(page.getByTestId('entity-forms')).toBeVisible()
+
+  // Station name (rich text, click to edit) and the train limit.
+  await page.getByTestId('form-station').click()
+  await page.keyboard.press('Control+a')
+  await page.keyboard.type('Iron [item=iron-plate]')
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('undo-button')).toHaveAttribute('title', /Undo set station name/)
+  await page.getByTestId('form-train-limit').fill('2')
+  await page.getByTestId('form-train-limit').press('Enter')
+  await expect(page.getByTestId('raw-json')).toContainText('"manual_trains_limit": 2')
+  await expect(page.getByTestId('raw-json')).toContainText('"station": "Iron [item=iron-plate]"')
+
+  // Raw JSON: invalid input shows an error and changes nothing; valid input applies.
+  await page.getByTestId('raw-json-edit').click()
+  await page.getByTestId('raw-json-input').fill('{ "entity_number": 1, "name": "train-stop" }')
+  await page.getByTestId('raw-json-apply').click()
+  await expect(page.getByTestId('raw-json-error')).toContainText('position')
+  await page
+    .getByTestId('raw-json-input')
+    .fill(
+      '{ "entity_number": 1, "name": "train-stop", "position": { "x": 1, "y": 1 }, "station": "New", "custom": [1] }'
+    )
+  await page.getByTestId('raw-json-apply').click()
+  await expect(page.getByTestId('raw-json')).toContainText('"custom": [')
+  await expect(page.getByTestId('undo-button')).toHaveAttribute('title', /^Undo edit entity /)
+
+  // Undo all three edits: back to the imported string.
+  await canvas.click({ position: { x: 5, y: 5 } })
+  for (let i = 0; i < 3; i++) await page.keyboard.press('Control+z')
+  await expect(page.getByTestId('undo-button')).toBeDisabled()
+  await page.getByTestId('export-button').click()
+  await expect(page.getByTestId('export-text')).toHaveValue(encode(decode(text)))
+  await page.keyboard.press('Escape')
+})
+
+test('edits inserters, splitters and several chests at once', async () => {
+  const canvas = page.getByTestId('blueprint-canvas')
+  const open = async (label: string, entities: JsonObject[]): Promise<void> => {
+    const text = encode({
+      blueprint: { item: 'blueprint', label, entities, version: 562954250027018 }
+    })
+    await page.getByTestId('import-button').click()
+    await page.getByTestId('import-text').fill(text)
+    await page.getByTestId('import-submit').click()
+    await expect(page.getByTestId('entity-count')).toHaveText(`${entities.length} entities`)
+    await page.getByTestId('tab-inspector').click()
+  }
+  const selectAll = async (): Promise<void> => {
+    const box = (await canvas.boundingBox())!
+    await page.mouse.move(box.x + 2, box.y + 2)
+    await page.mouse.down()
+    await page.mouse.move(box.x + box.width - 2, box.y + box.height - 2, { steps: 4 })
+    await page.mouse.up()
+  }
+  const exportEntities = async (): Promise<Record<string, unknown>[]> => {
+    await page.getByTestId('export-button').click()
+    const exported = await page.getByTestId('export-text').inputValue()
+    await page.keyboard.press('Escape')
+    return rootPayload(decode(exported))['entities'] as Record<string, unknown>[]
+  }
+
+  // Two chests: one slot limit for both, in one undo step.
+  await open('Chests', [
+    { entity_number: 1, name: 'iron-chest', position: { x: 0.5, y: 0.5 } },
+    { entity_number: 2, name: 'iron-chest', position: { x: 2.5, y: 0.5 }, bar: 9 }
+  ])
+  await selectAll()
+  await expect(page.getByTestId('selection-count')).toHaveText('2 selected')
+  await page.getByTestId('form-bar').fill('5')
+  await page.getByTestId('form-bar').press('Enter')
+  expect((await exportEntities()).map((e) => e['bar'])).toEqual([5, 5])
+  await page.getByTestId('form-bar').fill('')
+  await page.getByTestId('form-bar').press('Enter')
+  expect((await exportEntities()).map((e) => 'bar' in e)).toEqual([false, false])
+
+  // An inserter: stack size, use filters and blacklist mode.
+  await open('Inserter', [
+    { entity_number: 1, name: 'fast-inserter', position: { x: 0.5, y: 0.5 } }
+  ])
+  await selectAll()
+  await page.getByTestId('form-stack-size').fill('3')
+  await page.getByTestId('form-stack-size').press('Enter')
+  await page.getByTestId('form-use-filters').check()
+  await page.getByTestId('form-filter-mode').selectOption('blacklist')
+  expect((await exportEntities())[0]).toMatchObject({
+    override_stack_size: 3,
+    use_filters: true,
+    filter_mode: 'blacklist'
+  })
+  // Keys typed in a select do not reach the canvas shortcuts.
+  await page.getByTestId('form-filter-mode').press('r')
+  expect((await exportEntities())[0]).not.toHaveProperty('direction')
+
+  // A splitter: priorities.
+  await open('Splitter', [{ entity_number: 1, name: 'splitter', position: { x: 1, y: 0.5 } }])
+  await selectAll()
+  await page.getByTestId('form-input-priority').selectOption('left')
+  await page.getByTestId('form-output-priority').selectOption('right')
+  expect((await exportEntities())[0]).toMatchObject({
+    input_priority: 'left',
+    output_priority: 'right'
+  })
+  await page.getByTestId('form-input-priority').selectOption('')
+  expect((await exportEntities())[0]).not.toHaveProperty('input_priority')
 })

@@ -37,8 +37,10 @@ const compare = (a: string, b: string): number => {
 }
 
 /** The game sorts by `order` string, then by name (both compared bytewise). */
-const byOrder = (a: { order: string; name: string }, b: { order: string; name: string }): number =>
-  compare(a.order, b.order) || compare(a.name, b.name)
+export const byOrder = (
+  a: { order: string; name: string },
+  b: { order: string; name: string }
+): number => compare(a.order, b.order) || compare(a.name, b.name)
 
 /** Items that place an entity in the DB, grouped and sorted as in the crafting menu. */
 export function paletteFromDb(db: PrototypeDb): PaletteGroup[] {
@@ -122,15 +124,32 @@ export function searchPalette(
   query: string,
   nameOf: (entry: PaletteEntry) => string
 ): PaletteEntry[] {
+  return searchByName(
+    groups.flatMap((g) => g.subgroups.flatMap((row) => row.entries)),
+    query,
+    (entry) => [nameOf(entry), entry.item, entry.entity]
+  )
+}
+
+/**
+ * The values whose names hold every word of `query` (case-insensitive, `-`
+ * as a space), ranked: a name equal to the query first, then names starting
+ * with it, then the rest; each group in input order. Empty for an empty query.
+ */
+export function searchByName<T>(
+  values: readonly T[],
+  query: string,
+  namesOf: (value: T) => string[]
+): T[] {
   const words = normalize(query).split(/\s+/).filter(Boolean)
   if (!words.length) return []
   const phrase = words.join(' ')
-  const ranked: { entry: PaletteEntry; rank: number }[] = []
-  for (const entry of groups.flatMap((g) => g.subgroups.flatMap((row) => row.entries))) {
-    const rank = searchRank([nameOf(entry), entry.item, entry.entity].map(normalize), words, phrase)
-    if (rank !== undefined) ranked.push({ entry, rank })
+  const ranked: { value: T; rank: number }[] = []
+  for (const value of values) {
+    const rank = searchRank(namesOf(value).map(normalize), words, phrase)
+    if (rank !== undefined) ranked.push({ value, rank })
   }
-  return ranked.toSorted((a, b) => a.rank - b.rank).map((r) => r.entry)
+  return ranked.toSorted((a, b) => a.rank - b.rank).map((r) => r.value)
 }
 
 const normalize = (text: string): string => text.toLowerCase().replaceAll('-', ' ')

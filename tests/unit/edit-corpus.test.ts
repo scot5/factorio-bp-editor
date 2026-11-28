@@ -10,9 +10,14 @@ import {
   moveEntities,
   placeEntity,
   railGridOrigin,
+  replaceEntity,
   rotateEntities,
   setDescription,
+  setEntityProperty,
   setLabel,
+  setModules,
+  setQuality,
+  setRecipe,
   undo,
   type Command,
   type History
@@ -46,7 +51,40 @@ describe.each(loadCorpus())('$name', ({ text }) => {
     const count = bp?.kind === 'blueprint' ? ((bp.payload as Blueprint).entities?.length ?? 0) : 0
     if (count > 0) {
       const sel = { path: [...defaultPath(start)], indexes: [...Array(count).keys()], lookup }
+      const entities = (bp!.payload as Blueprint).entities!
+      const first = entities[0]!
+      const at = (types: string[]): number[] => {
+        const i = entities.findIndex((e) => types.includes(lookup(e.name)?.type ?? ''))
+        return i < 0 ? [] : [i]
+      }
+      // Inspector edits: a key removed from the middle and re-added on undo, quality, recipe, modules, raw JSON.
+      const middleKey = Object.keys(first).find(
+        (k) => !['entity_number', 'name', 'position'].includes(k)
+      )
+      const inspector: [Command<never>, object][] = [
+        [setEntityProperty as Command<never>, { ...sel, key: 'bar', value: 3 }],
+        [setQuality as Command<never>, { ...sel, quality: 'legendary', db: null }],
+        [replaceEntity as Command<never>, { path: sel.path, index: 0, entity: { ...first, x: 1 } }]
+      ]
+      if (middleKey)
+        inspector.push([
+          setEntityProperty as Command<never>,
+          { ...sel, indexes: [0], key: middleKey, value: undefined }
+        ])
+      const machines = at(['assembling-machine'])
+      if (machines.length)
+        inspector.push([
+          setRecipe as Command<never>,
+          { ...sel, indexes: machines, recipe: undefined, db: null }
+        ])
+      const receivers = at(['assembling-machine', 'beacon', 'lab', 'mining-drill'])
+      if (receivers.length)
+        inspector.push([
+          setModules as Command<never>,
+          { ...sel, indexes: receivers, modules: [{ name: 'speed-module' }, null], db: null }
+        ])
       const edits: [Command<never>, object][] = [
+        ...inspector,
         [rotateEntities as Command<never>, { ...sel, turn: 'cw' }],
         [mirrorEntities as Command<never>, { ...sel, axis: 'horizontal' }],
         [moveEntities as Command<never>, { ...sel, dx: 2, dy: -2 }],

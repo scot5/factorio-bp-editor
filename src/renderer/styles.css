@@ -49,13 +49,13 @@ body,
     @apply px-3 pt-3 pb-1.5 text-[11px] font-semibold tracking-wide text-ink-muted uppercase;
   }
   .kv {
-    @apply grid grid-cols-[minmax(84px,auto)_1fr] gap-x-3 gap-y-1 px-3 text-[12px];
+    @apply grid grid-cols-[minmax(84px,auto)_minmax(0,1fr)] gap-x-3 gap-y-1 px-3 text-[12px];
   }
   .kv > dt {
     @apply text-ink-muted;
   }
   .kv > dd {
-    @apply m-0 break-words;
+    @apply m-0 min-w-0 break-words;
   }
   .icon-chip {
     @apply mx-px inline-block rounded-sm bg-white/10 px-1 font-mono text-[0.85em] leading-tight;

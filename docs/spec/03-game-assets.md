@@ -140,6 +140,14 @@ Added in M5 plan step 3 for the place tool's palette (05 § Place). Checked agai
 - **Display names** of item groups (`item-group-name.<name>`, the `item-group` name category).
 - Every entity is placed by at most one item in 2.1.25 (the `rail` and `rail-ramp` rail planners place `straight-rail` and `rail-ramp`); curved, half-diagonal and elevated rails have no item of their own: the game builds them with the rail planner.
 
+### Inspector fields (DB format 14)
+
+Added in M5 plan step 4 for the inspector forms (05 § Inspector editing). Checked against the 2.1.25 dump.
+
+- **`EntityStats.filterCount`** copies an inserter's `filter_count` (default 0, then omitted). Every 2.1.25 inserter has 5, the burner and long-handed ones included: in 2.x any inserter can filter.
+- **`EntityStats.inventorySize`** copies `inventory_size` (chests 16 / 32 / 48, logistic chests 48, cargo wagon 40, hub 59, landing pad 80). It is the size at normal quality; the inspector shows it as the slot limit's maximum.
+- **`QualityProto.hidden: true`** copies `hidden` (only `quality-unknown` in 2.1.25), so pickers skip it.
+
 ### Typed schemas
 
 `doc-html/prototype-api.json` describes every prototype type and property in machine-readable form. Use it at build time to generate TypeScript types for the parts of the dump the app reads. Do not hand-write them.

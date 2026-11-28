@@ -41,3 +41,21 @@ export {
   type Placement,
   type PlacementQuery
 } from './place'
+export {
+  replaceEntity,
+  setEntityProperty,
+  setModules,
+  setQuality,
+  setRecipe,
+  withFilter,
+  withModules,
+  modulesBySlot,
+  type ItemFilter,
+  type ModuleRef,
+  type ReplaceEntityArgs,
+  type SetModulesArgs,
+  type SetPropertyArgs,
+  type SetQualityArgs,
+  type SetRecipeArgs
+} from './properties'
+export { itemChoices, moduleChoices, qualityChoices, recipeChoices, type Choice } from './choices'
