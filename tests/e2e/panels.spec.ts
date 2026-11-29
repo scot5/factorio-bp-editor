@@ -62,19 +62,20 @@ test('side panels resize, keep the canvas in step and remember their width', asy
     const canvasBefore = await canvasWidth(page)
 
     // Dragging the right panel's handle to the left widens it; the canvas narrows with it.
-    await dragBy(page, 'panel-resizer-right', -100)
-    expect(await width(page, 'side-panel-right')).toBe(420)
-    await expect.poll(() => canvasWidth(page)).toBe(canvasBefore - 100)
-    await expect.poll(() => savedWidths(userData)).toEqual({ right: 420 })
+    // (40 px: CI's window leaves the right panel only about 48 px to grow.)
+    await dragBy(page, 'panel-resizer-right', -40)
+    expect(await width(page, 'side-panel-right')).toBe(360)
+    await expect.poll(() => canvasWidth(page)).toBe(canvasBefore - 40)
+    await expect.poll(() => savedWidths(userData)).toEqual({ right: 360 })
 
     // Arrow keys step it, in the arrow's direction (Shift: large steps).
     const handle = page.getByTestId('panel-resizer-right')
     await handle.focus()
     await page.keyboard.press('Shift+ArrowRight')
-    await expect(handle).toHaveAttribute('data-width', '356')
-    await expect(handle).toHaveAccessibleName('Resize the right panel (356 px)')
+    await expect(handle).toHaveAttribute('data-width', '296')
+    await expect(handle).toHaveAccessibleName('Resize the right panel (296 px)')
     await page.keyboard.press('ArrowLeft')
-    expect(await width(page, 'side-panel-right')).toBe(372)
+    expect(await width(page, 'side-panel-right')).toBe(312)
 
     // The canvas keeps its minimum: a huge drag stops short of the left panel.
     await dragBy(page, 'panel-resizer-right', -3000)
@@ -84,9 +85,10 @@ test('side panels resize, keep the canvas in step and remember their width', asy
     await handle.dblclick()
     expect(await width(page, 'side-panel-right')).toBe(320)
     await dragBy(page, 'panel-resizer-left', 80)
-    expect(await width(page, 'side-panel-left')).toBe(336)
+    const left = Math.min(336, windowWidth - STRIPES - 320 - CANVAS_MIN)
+    expect(await width(page, 'side-panel-left')).toBe(left)
     await dragBy(page, 'panel-resizer-right', -150)
-    expected = { left: 336, right: Math.min(470, windowWidth - STRIPES - 336 - CANVAS_MIN) }
+    expected = { left, right: Math.min(470, windowWidth - STRIPES - left - CANVAS_MIN) }
     expect(await width(page, 'side-panel-right')).toBe(expected.right)
     await expect.poll(() => savedWidths(userData)).toEqual(expected)
   })

@@ -956,7 +956,7 @@ function EmptyState({ onImport, onOpen }: { onImport(): void; onOpen(): void }):
   )
 }
 
-function HoverTooltip({ hover }: { hover: CanvasHover }): React.JSX.Element {
+function HoverTooltip({ hover }: Readonly<{ hover: CanvasHover }>): React.JSX.Element {
   const e = hover.entity
   return (
     <div
