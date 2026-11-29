@@ -10,6 +10,8 @@ import { handleAssetProtocol, registerAssetScheme } from './assets/protocol'
 import { AssetService } from './assets/service'
 import { AGENT_INSTRUCTIONS, WEB_TOOLS } from '@core/agent'
 import { agentPreferences, registerIpcHandlers } from './ipc'
+import { registerLibraryHandlers } from './library/ipc'
+import { LibraryStore } from './library/store'
 import { secureWebPreferences } from './security'
 import { SettingsStore } from './settings'
 import icon from '../../resources/icon.png?asset'
@@ -115,6 +117,7 @@ void app.whenReady().then(() => {
     void toolServer.close()
   })
   registerIpcHandlers(assets, settings, agent, tools)
+  registerLibraryHandlers(new LibraryStore(join(app.getPath('userData'), 'library')))
   createWindow()
   void assets.detect() // reads files only; the game is never started without a click
 

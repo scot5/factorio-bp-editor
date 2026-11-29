@@ -52,9 +52,10 @@ export function ExportDialog({
       ? node.payload['label']
       : doc.title
 
-  // Exporting the whole document counts as saving it (05 § Undo history).
+  // Exporting the whole document counts as saving it (05 § Undo history), unless
+  // it belongs to the library, where saving means saving to its entry (08).
   const exported = (): void => {
-    if (effectiveScope === 'document') useDocuments.getState().markSaved(doc.id)
+    if (effectiveScope === 'document' && !doc.libraryId) useDocuments.getState().markSaved(doc.id)
   }
 
   const copy = async (): Promise<void> => {

@@ -9,6 +9,11 @@ function errorMessage(error: unknown): string {
   return 'The tool call failed.'
 }
 
+/** A library call over its one channel (docs/spec/08-library.md). */
+function libraryCall<T>(op: string, ...args: unknown[]): Promise<T> {
+  return ipcRenderer.invoke(IpcChannel.LibraryCall, op, ...args) as Promise<T>
+}
+
 // The only surface the renderer gets. Each method maps to one IPC channel;
 // raw ipcRenderer is never exposed.
 const api: BridgeApi = {
@@ -42,6 +47,19 @@ const api: BridgeApi = {
     setSections: (state) => ipcRenderer.invoke(IpcChannel.UiSetSections, state),
     getPanels: () => ipcRenderer.invoke(IpcChannel.UiGetPanels),
     setPanels: (panels) => ipcRenderer.invoke(IpcChannel.UiSetPanels, panels)
+  },
+  library: {
+    list: () => libraryCall('list'),
+    read: (id) => libraryCall('read', id),
+    create: (entry) => libraryCall('create', entry),
+    update: (id, entry) => libraryCall('update', id, entry),
+    renameEntry: (id, title) => libraryCall('renameEntry', id, title),
+    moveEntry: (id, folder) => libraryCall('moveEntry', id, folder),
+    removeEntry: (id) => libraryCall('removeEntry', id),
+    createFolder: (name, parent) => libraryCall('createFolder', name, parent),
+    renameFolder: (id, name) => libraryCall('renameFolder', id, name),
+    moveFolder: (id, parent) => libraryCall('moveFolder', id, parent),
+    removeFolder: (id) => libraryCall('removeFolder', id)
   },
   agent: {
     getStatus: () => ipcRenderer.invoke(IpcChannel.AgentGetStatus),

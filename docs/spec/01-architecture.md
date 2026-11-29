@@ -117,4 +117,4 @@ Channel names and payloads live in `src/core/ipc.ts` so both sides share the typ
 
 - `settings.json`: game path, agent settings (`agent: { command, args }`, a custom ACP agent command, plus the preferences of 07 § Permissions and § Model and reasoning), the open/closed state of panel sections (`sections`: section id → open; main keeps only string ids up to 64 characters with boolean values, at most 200), and the side panels (`panels: { left?, right?, open? }`: widths in CSS pixels, which main keeps as finite numbers, rounded and clamped to the panel's minimum and 4,000; `open` is the tool window per side, a known tool id or null for collapsed; 04 § Side panels).
 - `prototype-cache/<factorio-version>-<mods-hash>/`: the processed prototype DB and the extracted icon atlas.
-- `library.json` (later): saved blueprints and history.
+- `library/`: the blueprint library (index, entry strings, undo histories, agent chats; [08](08-library.md#storage)).
