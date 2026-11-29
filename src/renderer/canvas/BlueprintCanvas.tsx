@@ -60,12 +60,15 @@ export interface CanvasHover {
   screen: Position
 }
 
+/** How a click or box changes the selection: replace it, add to it (Shift) or toggle (Ctrl). */
+type SelectMode = 'replace' | 'add' | 'toggle'
+
 interface Props {
   layout: BlueprintLayout | null
   selection: readonly number[]
   /** Changes when a different blueprint is shown; the view is re-fitted. */
   viewKey: string
-  onSelect(indexes: number[], mode: 'replace' | 'add' | 'toggle'): void
+  onSelect(indexes: number[], mode: SelectMode): void
   /** Dragging the selection: whole-tile offset, a multiple of `moveStep`. */
   onMove(dx: number, dy: number): void
   /** Tiles per move step (2 with rail-grid entities selected). */
@@ -258,7 +261,7 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
         kind: 'pending' | 'box'
         start: Position
         startWorld: Position
-        mode: 'replace' | 'add' | 'toggle'
+        mode: SelectMode
       }
     | { kind: 'pan'; last: Position }
     | (MoveDrag & { kind: 'pending-move' })
@@ -587,7 +590,7 @@ function selectMode(event: {
   shiftKey: boolean
   ctrlKey: boolean
   metaKey: boolean
-}): 'replace' | 'add' | 'toggle' {
+}): SelectMode {
   if (event.shiftKey) return 'add'
   if (event.ctrlKey || event.metaKey) return 'toggle'
   return 'replace'
