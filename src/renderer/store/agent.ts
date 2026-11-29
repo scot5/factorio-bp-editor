@@ -10,6 +10,7 @@ import {
   endTurn,
   failTurn,
   DEFAULT_AGENT_PREFERENCES,
+  type AgentConfigOption,
   type AgentEvent,
   type AgentPreferences,
   type AgentStatus,
@@ -23,6 +24,19 @@ import { useAssets } from './assets'
 import { useDocuments } from './documents'
 import { useProposals } from './proposals'
 
+/** A chat put aside with New chat (07 § New chat and history). */
+export interface ArchivedChat {
+  id: number
+  /** The first message the user sent, shortened. */
+  title: string
+  /** When New chat was pressed (ms since the epoch). */
+  endedAt: number
+  transcript: Transcript
+}
+
+/** Longest archived chat title. */
+const MAX_CHAT_TITLE = 80
+
 /**
  * Agent chat state (docs/spec/07-agent-acp.md § UI): the agent status and one
  * transcript per document. Events from the main process update it; the panel
@@ -31,6 +45,12 @@ import { useProposals } from './proposals'
 interface AgentState {
   status: AgentStatus
   transcripts: Record<string, Transcript>
+  /** Earlier chats of each document, newest first (in memory only). */
+  history: Record<string, ArchivedChat[]>
+  /** The config options (model, effort) each document's session reported. */
+  sessions: Record<string, AgentConfigOption[]>
+  /** The options any session reported last: what the pickers offer while a document has no session. */
+  lastOptions: AgentConfigOption[] | undefined
   /** The agent panel is on screen; permission requests are denied while it is not. */
   panelOpen: boolean
   /** Screenshots, web search, privacy notice (from settings.json). */
@@ -42,6 +62,8 @@ interface AgentState {
   /** Sends `text` in the document's session, with the context block. */
   send(docId: string, text: string): Promise<void>
   cancel(docId: string): Promise<void>
+  /** Puts the current chat into the history and starts a fresh session on the next message. */
+  newChat(docId: string): Promise<void>
   respond(requestId: string, optionId: string | null): Promise<void>
   /** Stops and starts the agent process again. */
   restart(): Promise<void>
@@ -50,6 +72,22 @@ interface AgentState {
 export function transcriptOf(state: Pick<AgentState, 'transcripts'>, docId: string): Transcript {
   return state.transcripts[docId] ?? EMPTY_TRANSCRIPT
 }
+
+const NO_CHATS: ArchivedChat[] = []
+
+export function historyOf(state: Pick<AgentState, 'history'>, docId: string): ArchivedChat[] {
+  return state.history[docId] ?? NO_CHATS
+}
+
+/** The title of an archived chat: its first user message, on one line. */
+export function chatTitle(t: Transcript): string {
+  const first = t.items.find((i) => i.kind === 'user')
+  if (!first) return 'Chat without messages'
+  const line = first.text.replaceAll(/\s+/g, ' ').trim()
+  return line.length <= MAX_CHAT_TITLE ? line : `${line.slice(0, MAX_CHAT_TITLE - 1)}…`
+}
+
+let nextChatId = 1
 
 function update(docId: string, change: (t: Transcript) => Transcript): void {
   useAgent.setState((s) => ({
@@ -67,10 +105,17 @@ function onEvent(event: AgentEvent): void {
   switch (event.type) {
     case 'status':
       useAgent.setState({ status: event.status })
-      // The process is gone: no turn runs, no session exists (the next prompt sends the instructions again).
+      // The process is gone: no turn runs and no session exists.
       if (event.status.state === 'error' || event.status.state === 'stopped') {
-        updateAll((t) => ({ ...abandon(t), prompts: 0 }))
+        updateAll(abandon)
+        useAgent.setState({ sessions: {} })
       }
+      break
+    case 'session':
+      useAgent.setState((s) => ({
+        sessions: { ...s.sessions, [event.docId]: event.options },
+        lastOptions: event.options
+      }))
       break
     case 'update':
       update(event.docId, (t) => applyUpdate(t, event.update))
@@ -97,6 +142,9 @@ function onEvent(event: AgentEvent): void {
 export const useAgent = create<AgentState>()((set, get) => ({
   status: { state: 'stopped' },
   transcripts: {},
+  history: {},
+  sessions: {},
+  lastOptions: undefined,
   panelOpen: false,
   preferences: DEFAULT_AGENT_PREFERENCES,
 
@@ -120,14 +168,13 @@ export const useAgent = create<AgentState>()((set, get) => ({
     const context = promptContext(docId)
     const outcome = useProposals.getState().takeOutcome(docId)
     if (context && outcome) context.notes = [...(context.notes ?? []), outcome]
-    const first = transcriptOf(get(), docId).prompts === 0
     update(docId, (t) => addUserMessage(t, text))
     if (!context) {
       update(docId, (t) => failTurn(t, 'The document is no longer open.'))
       return
     }
     try {
-      await window.api.agent.prompt(docId, buildPrompt(text, context, first))
+      await window.api.agent.prompt(docId, buildPrompt(text, context))
     } catch (error) {
       // Main reports agent failures as turn-error events; this catches the rest (IPC, invalid input).
       const message = error instanceof Error ? error.message : String(error)
@@ -137,6 +184,30 @@ export const useAgent = create<AgentState>()((set, get) => ({
 
   async cancel(docId) {
     await window.api.agent.cancel(docId)
+  },
+
+  async newChat(docId) {
+    const current = transcriptOf(get(), docId)
+    set((s) => {
+      const sessions = Object.fromEntries(Object.entries(s.sessions).filter(([id]) => id !== docId))
+      const history =
+        current.items.length > 0
+          ? {
+              ...s.history,
+              [docId]: [
+                {
+                  id: nextChatId++,
+                  title: chatTitle(current),
+                  endedAt: Date.now(),
+                  transcript: abandon(current)
+                },
+                ...historyOf(s, docId)
+              ]
+            }
+          : s.history
+      return { transcripts: { ...s.transcripts, [docId]: EMPTY_TRANSCRIPT }, sessions, history }
+    })
+    await window.api.agent.newChat(docId)
   },
 
   async respond(requestId, optionId) {

@@ -1,8 +1,8 @@
 import type { RootKind } from '../codec'
 
 /**
- * The context block placed before each user prompt, and the instructions sent
- * with the first one (docs/spec/07-agent-acp.md § Context sent with each prompt).
+ * The context block placed before each user prompt, and the session instructions
+ * (docs/spec/07-agent-acp.md § Context sent with each prompt).
  */
 
 export interface PromptContext {
@@ -79,7 +79,10 @@ export function contextBlock(ctx: PromptContext): string {
   return lines.join('\n')
 }
 
-/** Factorio basics for tool use, sent once per session with the first prompt. */
+/**
+ * Factorio basics for tool use, sent once per session: as the session's
+ * system prompt when the agent takes one, else before the first prompt.
+ */
 export const AGENT_INSTRUCTIONS = [
   'You are helping the user with a Factorio blueprint in a desktop blueprint editor.',
   'Read the blueprint only through the factorio-blueprint MCP tools; never guess entity data.',
@@ -91,8 +94,12 @@ export const AGENT_INSTRUCTIONS = [
   'You cannot change the blueprint directly. Edits are proposals that the user reviews and accepts in the app.'
 ].join('\n')
 
-/** The text sent as one ACP prompt: instructions (first prompt only), context block, the user's text. */
-export function buildPrompt(text: string, ctx: PromptContext, first: boolean): string {
-  const parts = first ? [AGENT_INSTRUCTIONS, contextBlock(ctx)] : [contextBlock(ctx)]
-  return `${parts.join('\n\n')}\n\n${text}`
+/** The text the user's message becomes: the context block, then the user's text. */
+export function buildPrompt(text: string, ctx: PromptContext): string {
+  return `${contextBlock(ctx)}\n\n${text}`
+}
+
+/** The first prompt of a session whose agent took no system prompt: the instructions go first. */
+export function withInstructions(prompt: string, instructions = AGENT_INSTRUCTIONS): string {
+  return `${instructions}\n\n${prompt}`
 }

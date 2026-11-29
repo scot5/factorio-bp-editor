@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_AGENT_PREFERENCES,
+  MAX_AGENT_CHOICE_LENGTH,
   MAX_AGENT_DOC_ID_LENGTH,
   sanitizeAgentPreferences,
   MAX_AGENT_PROMPT_LENGTH,
@@ -48,7 +49,9 @@ describe('agent preferences', () => {
     expect(DEFAULT_AGENT_PREFERENCES).toEqual({
       allowScreenshots: false,
       allowWebSearch: false,
-      noticeAccepted: false
+      noticeAccepted: false,
+      model: null,
+      effort: null
     })
   })
 
@@ -57,5 +60,22 @@ describe('agent preferences', () => {
     expect(
       sanitizeAgentPreferences({ allowScreenshots: true, allowWebSearch: 'yes', command: 'x' })
     ).toEqual({ allowScreenshots: true })
+  })
+
+  it('keep model and effort as short strings or null', () => {
+    expect(sanitizeAgentPreferences({ model: 'opus', effort: null })).toEqual({
+      model: 'opus',
+      effort: null
+    })
+    expect(
+      sanitizeAgentPreferences({
+        model: '',
+        effort: 'x'.repeat(MAX_AGENT_CHOICE_LENGTH + 1)
+      })
+    ).toEqual({})
+    expect(sanitizeAgentPreferences({ model: 3, effort: true })).toEqual({})
+    expect(sanitizeAgentPreferences({ effort: 'x'.repeat(MAX_AGENT_CHOICE_LENGTH) })).toEqual({
+      effort: 'x'.repeat(MAX_AGENT_CHOICE_LENGTH)
+    })
   })
 })

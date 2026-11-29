@@ -18,6 +18,17 @@ export class ScratchDirs {
     return dir
   }
 
+  /**
+   * Removes one session's directory (New chat), if it can. On Windows the
+   * agent may still hold it as its working directory (EBUSY); `clear` removes
+   * it on the next stop or start.
+   */
+  async remove(dir: string): Promise<void> {
+    const target = resolve(dir)
+    if (target === resolve(this.root) || !within(resolve(this.root), target)) return
+    await rm(target, { recursive: true, force: true }).catch(() => undefined)
+  }
+
   /** Removes every scratch directory (on stop, and stale ones from a crash). */
   async clear(): Promise<void> {
     await rm(this.root, { recursive: true, force: true })

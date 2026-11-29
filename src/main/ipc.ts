@@ -13,6 +13,7 @@ import {
 import { sanitizePanelWidths, type PanelWidths } from '@core/panels'
 import type { PrototypeDb } from '@core/prototypes'
 import {
+  CHOICE_PREFERENCES,
   DEFAULT_AGENT_PREFERENCES,
   isAgentDocId,
   isAgentPromptText,
@@ -117,7 +118,10 @@ export function registerIpcHandlers(
   ipcMain.handle(IpcChannel.AgentGetPreferences, (): AgentPreferences => agentPreferences(settings))
   ipcMain.handle(IpcChannel.AgentSetPreferences, (_event, patch: unknown): AgentPreferences => {
     const agentSettings = settings.get().agent ?? {}
-    settings.update({ agent: { ...agentSettings, ...sanitizeAgentPreferences(patch) } })
+    const clean = sanitizeAgentPreferences(patch)
+    settings.update({ agent: { ...agentSettings, ...clean } })
+    // A new model or reasoning level applies to the open chats too (07 § Model and reasoning).
+    if (CHOICE_PREFERENCES.some((key) => key in clean)) void agent.applyChoices()
     return agentPreferences(settings)
   })
   ipcMain.handle(IpcChannel.AgentToolResult, (_event, callId: unknown, result: unknown): void => {
@@ -156,6 +160,10 @@ function registerAgentHandlers(agent: AgentService): void {
   ipcMain.handle(IpcChannel.AgentCancel, (_event, docId: unknown): Promise<void> => {
     if (!isAgentDocId(docId)) throw new TypeError('Invalid arguments')
     return agent.cancel(docId)
+  })
+  ipcMain.handle(IpcChannel.AgentNewChat, (_event, docId: unknown): Promise<void> => {
+    if (!isAgentDocId(docId)) throw new TypeError('Invalid arguments')
+    return agent.newChat(docId)
   })
   ipcMain.handle(
     IpcChannel.AgentRespondPermission,

@@ -28,6 +28,10 @@ export interface FakeScript {
   /** Written to stderr at start-up (for the stderr tail). */
   stderr?: string
   turns?: FakeTurn[]
+  /** `configOptions` of every new session (model, effort, …); `session/set_config_option` changes a copy. */
+  configOptions?: acp.SessionConfigOption[]
+  /** Session capabilities to advertise in `initialize`. */
+  sessionCapabilities?: { systemPrompt?: boolean; close?: boolean }
 }
 
 export interface FakeTurn {
@@ -52,8 +56,14 @@ export type FakeStep =
   | { readFile: string }
   /** Reports `write: ok` or `write error: <message>`. `{cwd}` in the path is the session cwd. */
   | { writeFile: { path: string; content: string } }
-  /** Reports the `session/new` request as `session: <json>` (cwd, mcpServers). */
+  /** Reports the `session/new` request as `session: <json>` (cwd, mcpServers, systemPrompt, _meta). */
   | { reportSession: true }
+  /** Reports `config: <json>`: the `session/set_config_option` calls so far and the current values. */
+  | { reportConfig: true }
+  /** Reports the ids of the sessions closed with `session/close` as `closed: a,b`. */
+  | { reportClosed: true }
+  /** Changes a config option as the agent itself would, and sends `config_option_update`. */
+  | { setConfig: { configId: string; value: string } }
   /** Reports the prompt text of this turn as `prompt: <text>`. */
   | { reportPrompt: true }
   /** Calls a tool on the session's first HTTP MCP server; reports `mcp: <text>` or `mcp error: <text>`. */
@@ -73,6 +83,9 @@ function loadScript(): FakeScript {
 
 interface SessionState {
   request: acp.NewSessionRequest
+  options: acp.SessionConfigOption[]
+  /** `configId=value` of each `session/set_config_option`. */
+  configCalls: string[]
   /** Text of the prompt being played. */
   prompt: string
   turn: number
@@ -82,6 +95,7 @@ interface SessionState {
 
 const script = loadScript()
 const sessions = new Map<string, SessionState>()
+const closed: string[] = []
 let nextSession = 1
 
 if (script.stderr) process.stderr.write(script.stderr)
@@ -146,10 +160,33 @@ async function clientStep(
   }
   if ('reportPrompt' in step) return `prompt: ${session.prompt}`
   if ('reportSession' in step) {
-    const { mcpServers, _meta } = session.request
-    return `session: ${JSON.stringify({ cwd, mcpServers, ...(_meta ? { _meta } : {}) })}`
+    const { mcpServers, _meta, systemPrompt } = session.request
+    return `session: ${JSON.stringify({
+      cwd,
+      mcpServers,
+      ...(systemPrompt ? { systemPrompt } : {}),
+      ...(_meta ? { _meta } : {})
+    })}`
   }
+  if ('reportConfig' in step) {
+    const current = Object.fromEntries(session.options.map((o) => [o.id, o.currentValue]))
+    return `config: ${JSON.stringify({ calls: session.configCalls, current })}`
+  }
+  if ('reportClosed' in step) return `closed: ${closed.join(',')}`
   return null
+}
+
+/** Sets a select option's value; throws invalid params for an unknown option or value. */
+function setOption(session: SessionState, configId: string, value: unknown): void {
+  const option = session.options.find((o) => o.id === configId)
+  if (option?.type !== 'select' || typeof value !== 'string') {
+    throw acp.RequestError.invalidParams(undefined, `No option ${configId}`)
+  }
+  const values = option.options.flatMap((o) => ('group' in o ? o.options : [o]))
+  if (!values.some((v) => v.value === value)) {
+    throw acp.RequestError.invalidParams(undefined, `No value ${value} for ${configId}`)
+  }
+  option.currentValue = value
 }
 
 /** An MCP client for the first HTTP server of a session, with its headers. */
@@ -206,6 +243,13 @@ async function playStep(
   session: SessionState,
   client: acp.AgentContext
 ): Promise<void> {
+  if ('setConfig' in step) {
+    setOption(session, step.setConfig.configId, step.setConfig.value)
+    return client.notify('session/update', {
+      sessionId,
+      update: { sessionUpdate: 'config_option_update', configOptions: session.options }
+    })
+  }
   const update = updateOf(step)
   if (update) return client.notify('session/update', { sessionId, update })
   const text = await clientStep(step, sessionId, session, client)
@@ -224,7 +268,14 @@ const app = acp
     }
     return {
       protocolVersion: acp.PROTOCOL_VERSION,
-      agentCapabilities: { loadSession: false, mcpCapabilities: { http: true } },
+      agentCapabilities: {
+        loadSession: false,
+        mcpCapabilities: { http: true },
+        sessionCapabilities: {
+          ...(script.sessionCapabilities?.systemPrompt ? { systemPrompt: {} } : {}),
+          ...(script.sessionCapabilities?.close ? { close: {} } : {})
+        }
+      },
       agentInfo: script.agentInfo ?? { name: 'fake-acp-agent', version: '1.0.0' },
       authMethods: []
     }
@@ -232,14 +283,31 @@ const app = acp
   .onRequest('session/new', ({ params }) => {
     if (script.authRequired) throw acp.RequestError.authRequired(undefined, 'Please log in')
     const sessionId = `fake-session-${nextSession++}`
+    const options = structuredClone(script.configOptions ?? [])
     sessions.set(sessionId, {
       request: params,
+      options,
+      configCalls: [],
       prompt: '',
       turn: 0,
       cancelled: false,
       onCancel: undefined
     })
-    return { sessionId }
+    return { sessionId, ...(script.configOptions ? { configOptions: options } : {}) }
+  })
+  .onRequest('session/set_config_option', ({ params }) => {
+    const session = sessions.get(params.sessionId)
+    if (!session) throw acp.RequestError.sessionNotFound(params.sessionId)
+    session.configCalls.push(`${params.configId}=${String(params.value)}`)
+    setOption(session, params.configId, params.value)
+    return { configOptions: session.options }
+  })
+  .onRequest('session/close', ({ params }) => {
+    if (!sessions.delete(params.sessionId)) {
+      throw acp.RequestError.sessionNotFound(params.sessionId)
+    }
+    closed.push(params.sessionId)
+    return {}
   })
   .onRequest('session/prompt', async ({ params, client }) => {
     const session = sessions.get(params.sessionId)

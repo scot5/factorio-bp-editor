@@ -18,15 +18,33 @@ Renderer (chat UI) ⇄ IPC ⇄ Main: AgentService (ACP client) ⇄ stdio ⇄ Cla
 ### Lifecycle
 
 1. `initialize`: the client advertises its capabilities. **fs**: read and write text files limited to a per-session scratch dir only (see Permissions). **terminal**: not advertised.
-2. `session/new` with `cwd` = a per-session scratch directory and `mcpServers` = `[BlueprintToolServer]`.
-3. `session/prompt` with the user message plus a **context block** (see below).
-4. Stream `session/update` notifications into the chat UI: agent message chunks, thoughts (collapsible), tool calls with their status, and plans.
-5. `session/request_permission` → a modal or inline prompt in the chat → the user's answer goes back.
-6. `session/cancel` when the user presses Stop.
+2. `session/new` with `cwd` = a per-session scratch directory, `mcpServers` = `[BlueprintToolServer]` and, when the agent advertises `sessionCapabilities.systemPrompt`, the Factorio instructions as `systemPrompt` (append mode, see § Context).
+3. `session/set_config_option` for the user's model and reasoning choice, when the session reports those options (see § Model and reasoning).
+4. `session/prompt` with the user message plus a **context block** (see below).
+5. Stream `session/update` notifications into the chat UI: agent message chunks, thoughts (collapsible), tool calls with their status, and plans. `config_option_update` replaces the session's options.
+6. `session/request_permission` → a modal or inline prompt in the chat → the user's answer goes back.
+7. `session/cancel` when the user presses Stop.
+8. `session/close` (when the agent advertises `sessionCapabilities.close`) when the user starts a new chat (see § New chat and history).
 
 Sessions are per document. Switching document tabs switches the active session. Sessions do not persist across restarts in v1.
 
 The process starts on the first `start` or `prompt` call, not at app start. One process serves every session. Each `session/new` gets a fresh scratch directory under `<userData>/agent-scratch/`; the whole folder is removed when the agent stops and before it starts again (stale folders after a crash). The app stops the agent when it quits. If the process exits, the status becomes `error` with the exit code and the last 4 KB of stderr, every session and pending permission request is dropped, and the next `start` or `prompt` spawns a new process.
+
+### Model and reasoning
+
+The user picks the model and the reasoning level in the agent settings (⚙). Both are ACP session config options, not agent-specific `_meta`: the agent reports them in the `session/new` response (`configOptions`), and the app sets them with `session/set_config_option`. The app finds them by category (`model`, `thought_level`), else by the Claude Code ids (`model`, `effort`), and handles only `select` options (groups flattened).
+
+- **Stored** in `settings.json` → `agent.model` / `agent.effort`: a value id string (at most 200 characters) or `null` for "Agent default" (send nothing). Default `null`.
+- **Applied** right after `session/new`: first the model, then the effort from the options the model change returned (effort levels depend on the model). A value is sent only when the option exists, lists that value and has another current value. When the agent refuses, the session keeps its own value; the panel always shows what the agent reports.
+- **Changing** either setting applies it to every open session at once (`session/set_config_option`), and to new ones.
+- **Offered values** are the ones the agent reported for this document's session, else the last list any session reported, else the fallback: the Claude Code family aliases `haiku`, `sonnet`, `opus` and the levels `low`, `medium`, `high`. A saved value the list lacks is still shown. When a session reported options but not this one, the picker is disabled.
+- The Claude adapter (0.113) reports `model` (values such as `default`, `opus`, `sonnet`, `fable`, `haiku` and full model ids, with display names like "Opus 5.5") and `effort` (`default`, `low` … `max`), plus `mode` and `fast`, which the app leaves alone. It accepts the aliases.
+
+### New chat and history
+
+**New chat** (Agent tab, above the transcript) starts over with a fresh session; the agent forgets the conversation. Main cancels the document's running turn, answers its pending permission requests `cancelled`, revokes the session's MCP token, sends `session/close` when supported, and removes the scratch directory if it can (on Windows the agent may still hold it as its working directory; the whole folder goes on the next stop or start). The old session's late `turn-end` is not reported. The next prompt creates a new session, which gets the instructions and the model and reasoning choice again.
+
+The renderer moves the old transcript into the document's **history** (newest first, in memory only, like transcripts) and shows an empty chat. **History (n)** lists the earlier chats with their first message, the time New chat was pressed and the message count; one opens read-only (permission cards closed), with **All chats** to go back and **Back to chat** to return. Sending a message returns to the current chat. An open proposal stays: it belongs to the document, not to the chat. Earlier chats cannot be continued.
 
 ## Authentication
 
@@ -104,14 +122,14 @@ Warnings: 3 (2 unpowered, 1 invalid-module)
 Use the factorio-blueprint tools to inspect and edit. Do not guess entity data.
 ```
 
-A short system-style instruction (sent through the first prompt) describes Factorio basics that matter for tool use: tile coordinates, entity centres, 16-way directions, and that edits are proposals.
+A short system-style instruction describes Factorio basics that matter for tool use: tile coordinates, entity centres, 16-way directions, and that edits are proposals. It is the session's `systemPrompt` (append mode, so the agent keeps its own instructions) when the agent supports it, which the Claude adapter does.
 
 How the block is built (`src/core/agent/context.ts`, filled from the stores by `src/renderer/store/agent.ts`):
 
 - The title is the document title, JSON-quoted. The facts are the root kind, the open blueprint's entity count, the blueprint's own game version, and the loaded mods without `base` ("no game data loaded" when there is no DB).
 - Selection lists at most five names with counts, most frequent first, then "…". It is "none" when nothing is selected or the document is not the active one.
 - The Warnings line appears only when the Analysis panel's result is for the open blueprint, so the block never waits for an analysis. It totals the warning occurrences per code.
-- The instructions go before the context block of the first prompt of each session. When the agent stops or exits, every transcript's prompt count resets, so the next session gets them again. The transcript shows only what the user typed, not the block.
+- The renderer sends the context block and the user's text. The main process adds the instructions: as `systemPrompt` in `session/new`, or, for an agent without that capability, before the first prompt of each session. The transcript shows only what the user typed, not the block.
 
 ## Permissions
 
@@ -121,7 +139,7 @@ How the block is built (`src/core/agent/context.ts`, filled from the stores by `
 - Any other agent tool that the adapter routes through `session/request_permission` (for example web fetch or shell): shown to the user with the options the agent offers (typically **Allow once / Always for this session / Deny**). Defaults to deny when the panel is closed. The main process answers `cancelled` without asking when no window listens for agent events, when the user dismisses the prompt, and for every pending request of a session on `session/cancel`, stop or process exit.
 - Global setting "Agent may use web search" (off by default).
 
-As built (M6 step 5): the agent settings are in `settings.json` → `agent` next to the custom command: `allowScreenshots`, `allowWebSearch` and `noticeAccepted` (booleans, all `false` by default; anything else is ignored). The renderer reads and changes them through `agent.getPreferences()` / `setPreferences(patch)`; the ⚙ button on the Agent tab's status line shows the two switches.
+As built (M6 step 5): the agent settings are in `settings.json` → `agent` next to the custom command: `allowScreenshots`, `allowWebSearch` and `noticeAccepted` (booleans, all `false` by default), and `model` / `effort` (§ Model and reasoning); anything else is ignored. The renderer reads and changes them through `agent.getPreferences()` / `setPreferences(patch)`; the ⚙ button on the Agent tab's status line shows the Model and Reasoning pickers and the two switches.
 
 - **Web search:** while it is off, every `session/new` carries `_meta: { claudeCode: { options: { disallowedTools: ['WebSearch', 'WebFetch'] } } }`, which the Claude Code adapter merges into the tools it disallows (`NewSessionMeta` in the adapter; other ACP agents ignore `_meta`). The setting applies to new sessions, so the switch says to restart the agent.
 - **Screenshots:** `render_snapshot` works only while `allowScreenshots` is on, and only for the item the user has on screen: it returns the canvas as it is (view, zoom, overlays) as an MCP image block after the JSON text. `area` is not supported. Otherwise it fails with `disabled` and suggests `get_ascii_map`.
@@ -137,7 +155,7 @@ As built: the Agent tab shows the notice instead of the input until the user pre
 
 - Chat transcript with streamed markdown, collapsible tool-call cards (name, args, result preview) and a thinking indicator.
 - Input box with quick actions: "Explain this blueprint", "Find bottlenecks", "Suggest improvements", "Explain selection".
-- Status line: agent connected / starting / error, model name if reported, and Stop button.
+- Status line: agent connected / starting / error, model name if reported, and Stop button. As built: the name of the session's current model value (for example "Opus 5.5"), right of the status, once the document has a session.
 
 As built (M6 step 3):
 
@@ -162,7 +180,8 @@ The renderer reaches the agent through `BridgeApi.agent` (`src/core/ipc.ts`); th
 - `prompt(docId, text)` resolves to the ACP stop reason when the turn ends, and rejects when the prompt fails. `cancel(docId)`.
 - `respondPermission(requestId, optionId | null)`; `null` means dismissed (`cancelled`).
 - `onToolCall(handler)`: the renderer's tool host (see § Blueprint tools); the handler's `ToolResult` goes back to main.
-- `onEvent(listener)`: `status`, `update` (`message`, `user-message`, `thought`, `tool-call`, `tool-call-update`, `plan`; tool input and output are previews of at most 2,000 characters), `permission`, `permission-closed`, `turn-end` and `turn-error`. Other ACP updates (modes, commands, usage) are ignored for now.
+- `newChat(docId)`: see § New chat and history.
+- `onEvent(listener)`: `status`, `update` (`message`, `user-message`, `thought`, `tool-call`, `tool-call-update`, `plan`; tool input and output are previews of at most 2,000 characters), `permission`, `permission-closed`, `turn-end`, `turn-error` and `session` (`{ docId, options }`: the session's select config options, after `session/new` and the choices are applied, after a settings change and on `config_option_update`). Other ACP updates (modes, commands, usage) are ignored for now.
 
 Main checks every renderer argument: a document id is a non-empty string of at most 64 characters, a prompt at most 100,000 characters.
 
@@ -170,5 +189,6 @@ An ACP `auth_required` error from `session/new` sets the status to `error` with 
 
 ## Testing
 
-- A fake ACP agent (scripted JSON-RPC over stdio, `tests/fake-agent/fake-acp-agent.mts`) for deterministic end-to-end tests of the chat, permission and proposal flows. It runs with Node 24 or Electron's Node (TypeScript type stripping) and takes its script as JSON text in the first argument (inline, so it never reads a file it is pointed at): one list of steps per prompt turn (message and thought chunks, tool calls and updates, plans, permission requests, file reads and writes, delays, waiting for cancel, exit). It can also act as an MCP client of the session's HTTP server (list tools, call a tool). It reports the results of client and tool calls back as message chunks, and echoes the prompt once the script runs out. E2E tests point `settings.json` → `agent.command` at it.
+- A fake ACP agent (scripted JSON-RPC over stdio, `tests/fake-agent/fake-acp-agent.mts`) for deterministic end-to-end tests of the chat, permission and proposal flows. It runs with Node 24 or Electron's Node (TypeScript type stripping) and takes its script as JSON text in the first argument (inline, so it never reads a file it is pointed at): one list of steps per prompt turn (message and thought chunks, tool calls and updates, plans, permission requests, file reads and writes, delays, waiting for cancel, exit). It can also act as an MCP client of the session's HTTP server (list tools, call a tool). It reports the results of client and tool calls back as message chunks, and echoes the prompt once the script runs out. The script can also give every session `configOptions` (it answers `session/set_config_option` and records each call), advertise `sessionCapabilities.systemPrompt` and `close`, change an option itself (`config_option_update`), and report the session request, the config calls and the closed sessions. Turns count per session, so a new chat starts at the first turn again.
+ E2E tests point `settings.json` → `agent.command` at it.
 - Contract tests for every MCP tool's input and output schema.
