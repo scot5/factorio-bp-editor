@@ -1,0 +1,322 @@
+import clsx from 'clsx'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { AgentStatus, TranscriptItem } from '@core/agent'
+import { Markdown } from '../components/Markdown'
+import { transcriptOf, useAgent } from '../store/agent'
+import { SMALL_BUTTON } from './form-styles'
+
+/** Quick prompts under the input (07 § UI). */
+const QUICK_ACTIONS = [
+  'Explain this blueprint',
+  'Find bottlenecks',
+  'Suggest improvements',
+  'Explain selection'
+] as const
+
+const STATUS_DOT: Record<AgentStatus['state'], string> = {
+  stopped: 'bg-ink-muted',
+  starting: 'bg-accent',
+  ready: 'bg-ok',
+  error: 'bg-danger'
+}
+
+function statusText(status: AgentStatus, busy: boolean): string {
+  switch (status.state) {
+    case 'stopped':
+      return 'Not started: sending a message starts the agent'
+    case 'starting':
+      return 'Starting the agent…'
+    case 'ready': {
+      const name = status.agent?.title ?? status.agent?.name ?? 'Agent'
+      return `${busy ? 'Working' : 'Connected'}: ${name}${status.agent?.version ? ` ${status.agent.version}` : ''}`
+    }
+    case 'error':
+      return status.authRequired ? 'Not logged in' : 'Agent error'
+  }
+}
+
+/** The agent chat for one document (docs/spec/07-agent-acp.md § UI). */
+export function AgentPanel({ docId }: Readonly<{ docId: string }>): React.JSX.Element {
+  const status = useAgent((s) => s.status)
+  const transcript = useAgent((s) => transcriptOf(s, docId))
+  const [text, setText] = useState('')
+  const scroller = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    useAgent.getState().setPanelOpen(true)
+    return () => useAgent.getState().setPanelOpen(false)
+  }, [])
+
+  // Keep the newest message in view while it streams.
+  const last = transcript.items.at(-1)
+  const lastSize = last && 'text' in last ? last.text.length : 0
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [transcript.items.length, lastSize])
+
+  const send = (message: string): void => {
+    const trimmed = message.trim()
+    if (!trimmed || transcript.busy) return
+    setText('')
+    void useAgent.getState().send(docId, trimmed)
+  }
+
+  return (
+    <div className="flex h-full flex-col" data-testid="agent-panel">
+      <StatusLine status={status} busy={transcript.busy} />
+      <div
+        ref={scroller}
+        className="min-h-0 flex-1 space-y-2 overflow-y-auto p-2"
+        data-testid="agent-transcript"
+      >
+        {transcript.items.length === 0 && (
+          <p className="text-ink-muted">
+            Ask about this blueprint. The agent reads it through tools and can only propose changes;
+            you decide what is applied.
+          </p>
+        )}
+        {transcript.items.map((item) => (
+          <ItemView key={item.id} item={item} />
+        ))}
+        {transcript.busy && last?.kind !== 'agent' && (
+          <p className="animate-pulse text-ink-muted" data-testid="agent-thinking">
+            Thinking…
+          </p>
+        )}
+      </div>
+      <div className="shrink-0 space-y-1.5 border-t border-edge p-2">
+        {!transcript.busy && (
+          <div className="flex flex-wrap gap-1">
+            {QUICK_ACTIONS.map((action, i) => (
+              <button
+                key={action}
+                className={SMALL_BUTTON}
+                onClick={() => send(action)}
+                data-testid={`agent-quick-${i}`}
+              >
+                {action}
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="flex gap-1">
+          <textarea
+            className="min-h-[3.5rem] flex-1 resize-none rounded border border-edge bg-panel-2 p-1 outline-none focus:border-accent/60"
+            placeholder="Message the agent (Enter sends, Shift+Enter for a new line)"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault()
+                send(text)
+              }
+            }}
+            data-testid="agent-input"
+          />
+          {transcript.busy ? (
+            <button
+              className="rounded border border-danger/60 px-2 text-danger hover:bg-danger/10"
+              onClick={() => void useAgent.getState().cancel(docId)}
+              data-testid="agent-stop"
+            >
+              Stop
+            </button>
+          ) : (
+            <button
+              className="rounded bg-accent px-2 font-medium text-accent-ink disabled:opacity-40"
+              disabled={!text.trim()}
+              onClick={() => send(text)}
+              data-testid="agent-send"
+            >
+              Send
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function StatusLine({
+  status,
+  busy
+}: Readonly<{ status: AgentStatus; busy: boolean }>): React.JSX.Element {
+  return (
+    <div className="shrink-0 space-y-1 border-b border-edge px-2 py-1.5">
+      <div className="flex items-center gap-1.5">
+        <span className={clsx('h-2 w-2 shrink-0 rounded-full', STATUS_DOT[status.state])} />
+        <span className="min-w-0 flex-1 truncate" data-testid="agent-status">
+          {statusText(status, busy)}
+        </span>
+        {status.state === 'error' && (
+          <button
+            className={SMALL_BUTTON}
+            onClick={() => void useAgent.getState().restart()}
+            data-testid="agent-restart"
+          >
+            {status.authRequired ? 'Retry' : 'Restart agent'}
+          </button>
+        )}
+      </div>
+      {status.state === 'error' && (
+        <div className="space-y-1 text-[11px]" data-testid="agent-error">
+          {status.authRequired ? (
+            <p>
+              Claude Code is not logged in. Run <code className="font-mono">claude</code> in a
+              terminal, log in, then press Retry. The app never sees your credentials.
+            </p>
+          ) : (
+            <p className="text-danger">{status.message}</p>
+          )}
+          {status.stderrTail && (
+            <details>
+              <summary className="cursor-pointer text-ink-muted">Agent output</summary>
+              <pre className="max-h-32 overflow-auto font-mono text-[10px] whitespace-pre-wrap">
+                {status.stderrTail}
+              </pre>
+            </details>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+const TOOL_STATUS: Record<string, string> = {
+  pending: 'text-ink-muted',
+  in_progress: 'text-accent',
+  completed: 'text-ok',
+  failed: 'text-danger'
+}
+
+function ItemView({ item }: Readonly<{ item: TranscriptItem }>): React.JSX.Element {
+  switch (item.kind) {
+    case 'user':
+      return (
+        <div
+          className="ml-6 rounded bg-panel-3 px-2 py-1 whitespace-pre-wrap"
+          data-testid="agent-user"
+        >
+          {item.text}
+        </div>
+      )
+    case 'agent':
+      return (
+        <div data-testid="agent-message">
+          <Markdown text={item.text} />
+        </div>
+      )
+    case 'thought':
+      return (
+        <details className="text-ink-muted">
+          <summary className="cursor-pointer select-none">Thinking</summary>
+          <p className="mt-1 whitespace-pre-wrap">{item.text}</p>
+        </details>
+      )
+    case 'tool':
+      return (
+        <details className="rounded border border-edge/60 px-1.5 py-1" data-testid="tool-card">
+          <summary className="flex cursor-pointer items-center gap-1.5 select-none">
+            <span className="min-w-0 flex-1 truncate">{item.title}</span>
+            <span className={clsx('text-[10px]', TOOL_STATUS[item.status])}>
+              {item.status.replace('_', ' ')}
+            </span>
+          </summary>
+          {item.input && <Preview label="Input" text={item.input} />}
+          {item.output && <Preview label="Result" text={item.output} />}
+        </details>
+      )
+    case 'plan':
+      return (
+        <ul className="space-y-0.5 rounded border border-edge/60 p-1.5" data-testid="agent-plan">
+          {item.entries.map((entry, i) => (
+            <li
+              key={i}
+              className={clsx(entry.status === 'completed' && 'text-ink-muted line-through')}
+            >
+              {entry.status === 'in_progress' ? '▸ ' : '• '}
+              {entry.content}
+            </li>
+          ))}
+        </ul>
+      )
+    case 'permission':
+      return <PermissionCard item={item} />
+    case 'error':
+      return (
+        <p className="text-danger" data-testid="agent-turn-error">
+          {item.text}
+        </p>
+      )
+    case 'stop':
+      return (
+        <p className="text-ink-muted" data-testid="agent-stopped">
+          {item.reason === 'cancelled'
+            ? 'Stopped.'
+            : `Stopped: ${item.reason.replaceAll('_', ' ')}.`}
+        </p>
+      )
+  }
+}
+
+function Preview({ label, text }: Readonly<{ label: string; text: string }>): React.JSX.Element {
+  return (
+    <div className="mt-1">
+      <div className="text-[10px] text-ink-muted">{label}</div>
+      <pre className="max-h-40 overflow-auto rounded bg-panel-2 p-1 font-mono text-[10px] whitespace-pre-wrap">
+        {text}
+      </pre>
+    </div>
+  )
+}
+
+function answerText(chosen: string | undefined, answer: string | null | undefined): string {
+  if (chosen) return chosen
+  return answer === null ? 'Dismissed' : 'No longer needed'
+}
+
+function PermissionCard({
+  item
+}: Readonly<{ item: Extract<TranscriptItem, { kind: 'permission' }> }>): React.JSX.Element {
+  const { request } = item
+  const chosen = request.options.find((o) => o.id === item.answer)
+  return (
+    <div className="space-y-1 rounded border border-accent/60 p-1.5" data-testid="permission-card">
+      <p className="font-medium">{request.title}</p>
+      {request.input && (
+        <pre className="max-h-24 overflow-auto rounded bg-panel-2 p-1 font-mono text-[10px] whitespace-pre-wrap">
+          {request.input}
+        </pre>
+      )}
+      {item.closed ? (
+        <p className="text-ink-muted" data-testid="permission-answer">
+          {answerText(chosen?.name, item.answer)}
+        </p>
+      ) : (
+        <div className="flex flex-wrap gap-1">
+          {request.options.map((option) => (
+            <button
+              key={option.id}
+              className={clsx(
+                SMALL_BUTTON,
+                option.kind.startsWith('allow') ? 'text-ink' : 'text-danger'
+              )}
+              onClick={() => void useAgent.getState().respond(request.requestId, option.id)}
+              data-testid={`permission-option-${option.id}`}
+            >
+              {option.name}
+            </button>
+          ))}
+          <button
+            className={SMALL_BUTTON}
+            onClick={() => void useAgent.getState().respond(request.requestId, null)}
+            data-testid="permission-dismiss"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
