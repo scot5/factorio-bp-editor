@@ -21,13 +21,13 @@ export interface AgentApp {
 /**
  * Launches the app with `settings.json` pointing the agent at the fake agent
  * (run by this Node, script inline). `agent` adds agent settings such as
- * `noticeAccepted`.
+ * `noticeAccepted`. Pass `userData` to relaunch on the same settings and library.
  */
 export async function launchWithFakeAgent(
   script: FakeScript,
-  agent: Record<string, unknown> = {}
+  agent: Record<string, unknown> = {},
+  userData = mkdtempSync(join(tmpdir(), 'fbe-e2e-'))
 ): Promise<AgentApp> {
-  const userData = mkdtempSync(join(tmpdir(), 'fbe-e2e-'))
   writeFileSync(
     join(userData, 'settings.json'),
     JSON.stringify({

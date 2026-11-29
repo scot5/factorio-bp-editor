@@ -163,6 +163,11 @@ function registerAgentHandlers(agent: AgentService): void {
     if (!isAgentDocId(docId)) throw new TypeError('Invalid arguments')
     return agent.newChat(docId)
   })
+  ipcMain.handle(IpcChannel.AgentSetResume, (_event, docId: unknown, sessionId: unknown): void => {
+    const validId = sessionId === null || (typeof sessionId === 'string' && sessionId.length <= 200)
+    if (!isAgentDocId(docId) || !validId) throw new TypeError('Invalid arguments')
+    agent.setResume(docId, sessionId)
+  })
   ipcMain.handle(
     IpcChannel.AgentRespondPermission,
     (_event, requestId: unknown, optionId: unknown): void => {

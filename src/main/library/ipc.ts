@@ -55,6 +55,10 @@ export function callLibrary(store: LibraryStore, op: unknown, args: unknown[]): 
         history: input['history'] as NewLibraryEntry['history'] // checked by the store
       })
     }
+    case 'readChat':
+      return store.readChat(id(a))
+    case 'writeChat':
+      return store.writeChat(id(a), b)
     case 'renameEntry':
       return store.renameEntry(id(a), text(b))
     case 'moveEntry':

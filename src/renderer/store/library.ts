@@ -3,6 +3,7 @@ import { encode, rootPayload } from '@core/codec'
 import { historyFile } from '@core/edit'
 import { emptyLibrary, type LibraryIndex, type LibraryResult } from '@core/library'
 import { richTextToPlain } from '@core/richtext'
+import { persistChat, restoreChat } from './agent'
 import { useDocuments, type OpenDocument } from './documents'
 
 /**
@@ -100,6 +101,8 @@ export async function saveDocument(
   if (!result.ok) return result
   useDocuments.getState().setLibraryId(docId, result.value.id)
   useDocuments.getState().markSaved(docId, savedStep)
+  // From now on the chat persists with the entry (08 § Agent chat).
+  await persistChat(docId)
   return { ok: true }
 }
 
@@ -112,5 +115,12 @@ export async function openEntry(id: string): Promise<LibraryOutcome> {
   }
   const result = await window.api.library.read(id)
   if (!result.ok) return result
-  return useDocuments.getState().openLibraryEntry(id, result.value.string, result.value.history)
+  const opened = useDocuments
+    .getState()
+    .openLibraryEntry(id, result.value.string, result.value.history)
+  if (!opened.ok) return opened
+  const doc = useDocuments.getState().documents.find((d) => d.libraryId === id)
+  const chat = await window.api.library.readChat(id)
+  if (doc && chat.ok && chat.value) await restoreChat(doc.id, chat.value)
+  return opened
 }

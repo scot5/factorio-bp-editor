@@ -6,6 +6,7 @@ import {
   addUserMessage,
   applyUpdate,
   buildPrompt,
+  chatFile,
   closePermission,
   endTurn,
   failTurn,
@@ -14,6 +15,7 @@ import {
   type AgentEvent,
   type AgentPreferences,
   type AgentStatus,
+  type ChatFile,
   type PromptContext,
   type Transcript
 } from '@core/agent'
@@ -49,6 +51,8 @@ interface AgentState {
   history: Record<string, ArchivedChat[]>
   /** The config options (model, effort) each document's session reported. */
   sessions: Record<string, AgentConfigOption[]>
+  /** Each document's ACP session id, kept for resuming a library chat (08 § Agent chat). */
+  sessionIds: Record<string, string>
   /** The options any session reported last: what the pickers offer while a document has no session. */
   lastOptions: AgentConfigOption[] | undefined
   /** The agent panel is on screen; permission requests are denied while it is not. */
@@ -114,6 +118,7 @@ function onEvent(event: AgentEvent): void {
     case 'session':
       useAgent.setState((s) => ({
         sessions: { ...s.sessions, [event.docId]: event.options },
+        sessionIds: { ...s.sessionIds, [event.docId]: event.sessionId },
         lastOptions: event.options
       }))
       break
@@ -132,9 +137,11 @@ function onEvent(event: AgentEvent): void {
       break
     case 'turn-end':
       update(event.docId, (t) => endTurn(t, event.stopReason))
+      void persistChat(event.docId)
       break
     case 'turn-error':
       update(event.docId, (t) => (t.busy ? failTurn(t, event.message) : t))
+      void persistChat(event.docId)
       break
   }
 }
@@ -144,6 +151,7 @@ export const useAgent = create<AgentState>()((set, get) => ({
   transcripts: {},
   history: {},
   sessions: {},
+  sessionIds: {},
   lastOptions: undefined,
   panelOpen: false,
   preferences: DEFAULT_AGENT_PREFERENCES,
@@ -190,6 +198,9 @@ export const useAgent = create<AgentState>()((set, get) => ({
     const current = transcriptOf(get(), docId)
     set((s) => {
       const sessions = Object.fromEntries(Object.entries(s.sessions).filter(([id]) => id !== docId))
+      const sessionIds = Object.fromEntries(
+        Object.entries(s.sessionIds).filter(([id]) => id !== docId)
+      )
       const history =
         current.items.length > 0
           ? {
@@ -205,9 +216,16 @@ export const useAgent = create<AgentState>()((set, get) => ({
               ]
             }
           : s.history
-      return { transcripts: { ...s.transcripts, [docId]: EMPTY_TRANSCRIPT }, sessions, history }
+      return {
+        transcripts: { ...s.transcripts, [docId]: EMPTY_TRANSCRIPT },
+        sessions,
+        sessionIds,
+        history
+      }
     })
+    await window.api.agent.setResume(docId, null)
     await window.api.agent.newChat(docId)
+    await persistChat(docId)
   },
 
   async respond(requestId, optionId) {
@@ -220,6 +238,30 @@ export const useAgent = create<AgentState>()((set, get) => ({
     set({ status: await window.api.agent.start() })
   }
 }))
+
+/**
+ * Saves a library document's chat with its entry (08 § Agent chat): when a
+ * turn ends, on New chat, and when the document is saved. Other documents'
+ * chats stay in memory only.
+ */
+export async function persistChat(docId: string): Promise<void> {
+  const doc = useDocuments.getState().documents.find((d) => d.id === docId)
+  if (!doc?.libraryId) return
+  const s = useAgent.getState()
+  const file = chatFile(transcriptOf(s, docId), historyOf(s, docId), s.sessionIds[docId])
+  await window.api.library.writeChat(doc.libraryId, file)
+}
+
+/** Shows a library entry's saved chat for a document just opened from it, resuming its session. */
+export async function restoreChat(docId: string, file: ChatFile): Promise<void> {
+  nextChatId = Math.max(nextChatId, ...file.history.map((c) => c.id + 1))
+  useAgent.setState((s) => ({
+    transcripts: { ...s.transcripts, [docId]: file.transcript },
+    history: { ...s.history, [docId]: file.history },
+    ...(file.sessionId ? { sessionIds: { ...s.sessionIds, [docId]: file.sessionId } } : {})
+  }))
+  if (file.sessionId) await window.api.agent.setResume(docId, file.sessionId)
+}
 
 /** The context block facts for a document, from the live stores (07 § Context sent with each prompt). */
 export function promptContext(docId: string): PromptContext | null {

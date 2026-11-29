@@ -31,7 +31,7 @@ export interface FakeScript {
   /** `configOptions` of every new session (model, effort, …); `session/set_config_option` changes a copy. */
   configOptions?: acp.SessionConfigOption[]
   /** Session capabilities to advertise in `initialize`. */
-  sessionCapabilities?: { systemPrompt?: boolean; close?: boolean }
+  sessionCapabilities?: { systemPrompt?: boolean; close?: boolean; resume?: boolean }
 }
 
 export interface FakeTurn {
@@ -62,6 +62,8 @@ export type FakeStep =
   | { reportConfig: true }
   /** Reports the ids of the sessions closed with `session/close` as `closed: a,b`. */
   | { reportClosed: true }
+  /** Reports `resumed: <session id>` for a session made by `session/resume`, else `resumed: none`. */
+  | { reportResumed: true }
   /** Changes a config option as the agent itself would, and sends `config_option_update`. */
   | { setConfig: { configId: string; value: string } }
   /** Reports the prompt text of this turn as `prompt: <text>`. */
@@ -91,6 +93,8 @@ interface SessionState {
   turn: number
   cancelled: boolean
   onCancel: (() => void) | undefined
+  /** Made by `session/resume`. */
+  resumed?: boolean
 }
 
 const script = loadScript()
@@ -158,6 +162,12 @@ async function clientStep(
       (error: unknown) => `mcp failed: ${errorMessage(error)}`
     )
   }
+  return reportStep(step, sessionId, session)
+}
+
+/** Steps that report the fake's own state; resolves to the text reported back. */
+function reportStep(step: FakeStep, sessionId: string, session: SessionState): string | null {
+  const cwd = session.request.cwd
   if ('reportPrompt' in step) return `prompt: ${session.prompt}`
   if ('reportSession' in step) {
     const { mcpServers, _meta, systemPrompt } = session.request
@@ -173,6 +183,7 @@ async function clientStep(
     return `config: ${JSON.stringify({ calls: session.configCalls, current })}`
   }
   if ('reportClosed' in step) return `closed: ${closed.join(',')}`
+  if ('reportResumed' in step) return `resumed: ${session.resumed ? sessionId : 'none'}`
   return null
 }
 
@@ -273,7 +284,8 @@ const app = acp
         mcpCapabilities: { http: true },
         sessionCapabilities: {
           ...(script.sessionCapabilities?.systemPrompt ? { systemPrompt: {} } : {}),
-          ...(script.sessionCapabilities?.close ? { close: {} } : {})
+          ...(script.sessionCapabilities?.close ? { close: {} } : {}),
+          ...(script.sessionCapabilities?.resume ? { resume: {} } : {})
         }
       },
       agentInfo: script.agentInfo ?? { name: 'fake-acp-agent', version: '1.0.0' },
@@ -294,6 +306,22 @@ const app = acp
       onCancel: undefined
     })
     return { sessionId, ...(script.configOptions ? { configOptions: options } : {}) }
+  })
+  // Any id resumes: the fake keeps no transcripts, so a session from an earlier run is accepted as is.
+  .onRequest('session/resume', ({ params }) => {
+    if (!script.sessionCapabilities?.resume) throw acp.RequestError.methodNotFound('session/resume')
+    const options = structuredClone(script.configOptions ?? [])
+    sessions.set(params.sessionId, {
+      request: { ...params, mcpServers: params.mcpServers ?? [] },
+      options,
+      configCalls: [],
+      prompt: '',
+      turn: 0,
+      cancelled: false,
+      onCancel: undefined,
+      resumed: true
+    })
+    return script.configOptions ? { configOptions: options } : {}
   })
   .onRequest('session/set_config_option', ({ params }) => {
     const session = sessions.get(params.sessionId)

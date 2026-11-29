@@ -6,6 +6,7 @@
  * one definition. Grow `BridgeApi` as features land; never expose raw
  * `ipcRenderer` to the renderer.
  */
+import type { ChatFile } from './agent/chat-file'
 import type { ToolResult } from './agent/tools'
 import type {
   AgentEvent,
@@ -48,6 +49,7 @@ export const IpcChannel = {
   AgentPrompt: 'agent:prompt',
   AgentCancel: 'agent:cancel',
   AgentNewChat: 'agent:new-chat',
+  AgentSetResume: 'agent:set-resume',
   AgentRespondPermission: 'agent:respond-permission',
   AgentToolResult: 'agent:tool-result',
   AgentGetPreferences: 'agent:get-preferences',
@@ -161,6 +163,9 @@ export interface BridgeApi {
     create(entry: NewLibraryEntry): Promise<LibraryResult<LibraryEntry>>
     /** Overwrites an entry's string (Save). */
     update(id: string, entry: LibraryEntryUpdate): Promise<LibraryResult<LibraryEntry>>
+    /** The entry's saved agent chat, or null (08 § Agent chat). */
+    readChat(id: string): Promise<LibraryResult<ChatFile | null>>
+    writeChat(id: string, chat: ChatFile): Promise<LibraryResult<void>>
     renameEntry(id: string, title: string): Promise<LibraryResult<void>>
     moveEntry(id: string, folder: string | null): Promise<LibraryResult<void>>
     removeEntry(id: string): Promise<LibraryResult<void>>
@@ -186,6 +191,8 @@ export interface BridgeApi {
     cancel(docId: string): Promise<void>
     /** Closes the document's session; the next prompt starts a fresh one (New chat). */
     newChat(docId: string): Promise<void>
+    /** The saved session a document's next session resumes (a library chat, 08 § Agent chat); null for none. */
+    setResume(docId: string, sessionId: string | null): Promise<void>
     /** Answers a permission request; `null` dismisses it (cancelled). */
     respondPermission(requestId: string, optionId: string | null): Promise<void>
     onEvent(listener: (event: AgentEvent) => void): () => void

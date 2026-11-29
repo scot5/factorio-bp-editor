@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { HISTORY_FILE_VERSION, emptyHistory, type HistoryFile } from '@core/edit'
+import { EMPTY_TRANSCRIPT, chatFile } from '@core/agent'
 import { LibraryStore } from './store'
 
 let dir: string
@@ -108,6 +109,18 @@ describe('LibraryStore', () => {
     await store.update(entry.id, { ...blueprint, history: bad as HistoryFile })
     expect((await store.read(entry.id)).history).toBeNull()
     expect(files()).toEqual([`${entry.id}.txt`])
+  })
+
+  it('keeps an entry’s agent chat, refuses a malformed one, and deletes it with the entry', async () => {
+    const entry = await store.create({ ...blueprint, title: 'Mall', folder: null })
+    expect(await store.readChat(entry.id)).toBeNull()
+    const chat = chatFile(EMPTY_TRANSCRIPT, [], 'sess-1')
+    await store.writeChat(entry.id, chat)
+    expect(await store.readChat(entry.id)).toEqual(chat)
+    await expect(store.writeChat(entry.id, { version: 9 })).rejects.toThrow('could not be saved')
+    await store.removeEntry(entry.id)
+    expect(files()).toEqual([])
+    await expect(store.readChat(entry.id)).rejects.toThrow('no longer exists')
   })
 
   it('reads a corrupt or hostile index safely', async () => {
