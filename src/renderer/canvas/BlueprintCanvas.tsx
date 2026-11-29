@@ -313,7 +313,7 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
       if (ghost) tool.place(ghost, stroke, true)
       return
     }
-    const mode = event.shiftKey ? 'add' : event.ctrlKey || event.metaKey ? 'toggle' : 'replace'
+    const mode = selectMode(event)
     const startWorld = screenToWorld(cameraRef.current, p.x, p.y)
     const hit = sceneRef.current?.hitTest(startWorld)
     if (mode === 'replace' && hit && propsRef.current.selection.includes(hit.index)) {
@@ -580,6 +580,17 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
       onContextMenu={(e) => e.preventDefault()}
     />
   )
+}
+
+/** Shift adds to the selection, Ctrl (Cmd) toggles, a plain click replaces it. */
+function selectMode(event: {
+  shiftKey: boolean
+  ctrlKey: boolean
+  metaKey: boolean
+}): 'replace' | 'add' | 'toggle' {
+  if (event.shiftKey) return 'add'
+  if (event.ctrlKey || event.metaKey) return 'toggle'
+  return 'replace'
 }
 
 /** A press with the tile brush paints its square and starts a stroke. */
