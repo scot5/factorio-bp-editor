@@ -2,6 +2,7 @@ import { mkdtempSync, readdirSync, readFileSync, writeFileSync, mkdirSync } from
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
+import { HISTORY_FILE_VERSION, emptyHistory, type HistoryFile } from '@core/edit'
 import { LibraryStore } from './store'
 
 let dir: string
@@ -33,7 +34,7 @@ describe('LibraryStore', () => {
       folder: null,
       description: 'Iron'
     })
-    expect(await store.read(entry.id)).toBe(blueprint.string)
+    expect((await store.read(entry.id)).string).toBe(blueprint.string)
     expect(files()).toEqual([`${entry.id}.txt`])
 
     // A fresh store reads the same index from disk.
@@ -47,7 +48,7 @@ describe('LibraryStore', () => {
     expect(updated).toMatchObject({ id: entry.id, title: 'Mall', kind: 'blueprint_book' })
     expect(updated.createdAt).toBe(entry.createdAt)
     expect(updated).not.toHaveProperty('description')
-    expect(await store.read(entry.id)).toBe('xyz')
+    expect((await store.read(entry.id)).string).toBe('xyz')
   })
 
   it('renames, moves and deletes entries and folders', async () => {
@@ -79,6 +80,34 @@ describe('LibraryStore', () => {
       store.create({ ...blueprint, string: ' ', title: 'X', folder: null })
     ).rejects.toThrow('Nothing to save')
     expect((await store.list()).entries).toEqual([entry])
+  })
+
+  it('keeps a valid undo history with the entry, and drops a missing or malformed one', async () => {
+    const step = {
+      id: 1,
+      label: 'Set label',
+      patches: [{ op: 'add', path: ['blueprint', 'label'], value: 'A' }],
+      inverse: [{ op: 'remove', path: ['blueprint', 'label'] }],
+      activePath: [],
+      time: 0,
+      orderBefore: [],
+      orderAfter: []
+    }
+    const history = {
+      ...emptyHistory(),
+      undo: [step],
+      cleanId: 1,
+      nextId: 2
+    } as HistoryFile['history']
+    const file: HistoryFile = { version: HISTORY_FILE_VERSION, history }
+    const entry = await store.create({ ...blueprint, title: 'Mall', folder: null, history: file })
+    expect((await store.read(entry.id)).history).toEqual(history)
+    expect(files()).toEqual([`${entry.id}.history.json`, `${entry.id}.txt`])
+
+    const bad = { version: HISTORY_FILE_VERSION, history: { ...history, nextId: 0 } }
+    await store.update(entry.id, { ...blueprint, history: bad as HistoryFile })
+    expect((await store.read(entry.id)).history).toBeNull()
+    expect(files()).toEqual([`${entry.id}.txt`])
   })
 
   it('reads a corrupt or hostile index safely', async () => {

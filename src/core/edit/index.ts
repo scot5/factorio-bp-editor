@@ -14,6 +14,13 @@ export {
   type HistoryEntry,
   type StepResult
 } from './history'
+export {
+  HISTORY_FILE_VERSION,
+  MAX_HISTORY_FILE_CHARS,
+  historyFile,
+  readHistoryFile,
+  type HistoryFile
+} from './history-file'
 export { newInvariantProblem } from './invariants'
 export { setDescription, setLabel, type SetTextArgs } from './blueprint'
 export {

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { RootKind } from '../codec'
+import type { History, HistoryFile } from '../edit'
 
 /**
  * The blueprint library's index (docs/spec/08-library.md § Storage): folders
@@ -189,6 +190,8 @@ export interface NewLibraryEntry {
   folder: string | null
   string: string
   description?: string
+  /** The undo history to keep with it (08 § Undo history). */
+  history?: HistoryFile
 }
 
 /** What Save writes over an entry. */
@@ -196,6 +199,13 @@ export interface LibraryEntryUpdate {
   kind: RootKind
   string: string
   description?: string
+  history?: HistoryFile
+}
+
+/** An entry as read back: its string, and its undo history when one was saved and parses. */
+export interface LibraryEntryData {
+  string: string
+  history: History | null
 }
 
 /** The answer of a library call: a value, or a message for the user. */

@@ -1,7 +1,7 @@
 import { ipcMain } from 'electron'
 import type { RootKind } from '@core/codec'
 import { IpcChannel } from '@core/ipc'
-import { isLibraryId, isRootKind, type LibraryResult } from '@core/library'
+import { isLibraryId, isRootKind, type LibraryResult, type NewLibraryEntry } from '@core/library'
 import { LibraryError, type LibraryStore } from './store'
 
 /** Arguments from the renderer are untrusted: each call checks its own. */
@@ -42,7 +42,8 @@ export function callLibrary(store: LibraryStore, op: unknown, args: unknown[]): 
         kind: rootKind(input['kind']),
         folder: folderId(input['folder']),
         string: text(input['string']),
-        description: optionalText(input['description'])
+        description: optionalText(input['description']),
+        history: input['history'] as NewLibraryEntry['history'] // checked by the store
       })
     }
     case 'update': {
@@ -50,7 +51,8 @@ export function callLibrary(store: LibraryStore, op: unknown, args: unknown[]): 
       return store.update(id(a), {
         kind: rootKind(input['kind']),
         string: text(input['string']),
-        description: optionalText(input['description'])
+        description: optionalText(input['description']),
+        history: input['history'] as NewLibraryEntry['history'] // checked by the store
       })
     }
     case 'renameEntry':

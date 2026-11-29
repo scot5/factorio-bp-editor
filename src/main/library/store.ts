@@ -12,11 +12,13 @@ import {
   sanitizeLibraryIndex,
   searchDescription,
   type LibraryEntry,
+  type LibraryEntryData,
   type LibraryEntryUpdate,
   type LibraryFolder,
   type LibraryIndex,
   type NewLibraryEntry
 } from '@core/library'
+import { HISTORY_FILE_VERSION, readHistoryFile } from '@core/edit'
 
 /** The largest blueprint string an entry may hold (the decode limit of 02). */
 export const MAX_ENTRY_BYTES = 64 * 1024 * 1024
@@ -43,15 +45,17 @@ export class LibraryStore {
     return structuredClone(await this.load())
   }
 
-  /** The blueprint string of an entry. */
-  async read(id: string): Promise<string> {
+  /** The blueprint string of an entry, and its undo history when one was saved and parses. */
+  async read(id: string): Promise<LibraryEntryData> {
     const entry = (await this.load()).entries.find((e) => e.id === id)
     if (!entry) throw new LibraryError('That library entry no longer exists.')
+    let string: string
     try {
-      return await readFile(this.file(id, 'txt'), 'utf8')
+      string = await readFile(this.file(id, 'txt'), 'utf8')
     } catch {
       throw new LibraryError(`The library file of "${entry.title}" could not be read.`)
     }
+    return { string, history: await this.readHistory(id) }
   }
 
   create(input: NewLibraryEntry): Promise<LibraryEntry> {
@@ -72,6 +76,7 @@ export class LibraryStore {
         ...describe(input.description)
       }
       await this.write(this.file(entry.id, 'txt'), input.string)
+      await this.writeHistory(entry.id, input.history)
       index.entries.push(entry)
       return entry
     })
@@ -83,6 +88,7 @@ export class LibraryStore {
       const entry = this.entry(index, id)
       checkString(input.string)
       await this.write(this.file(id, 'txt'), input.string)
+      await this.writeHistory(id, input.history)
       entry.kind = input.kind
       entry.updatedAt = new Date().toISOString()
       delete entry.description
@@ -184,6 +190,25 @@ export class LibraryStore {
     const temp = `${file}.${randomUUID()}.tmp`
     await writeFile(temp, text, 'utf8')
     await rename(temp, file)
+  }
+
+  /** Writes the history next to the string; none (or a malformed one) removes the old file. */
+  private async writeHistory(id: string, value: unknown): Promise<void> {
+    const history = value === undefined ? null : readHistoryFile(value)
+    if (history) {
+      const file = { version: HISTORY_FILE_VERSION, history }
+      await this.write(this.file(id, 'history.json'), JSON.stringify(file))
+    } else {
+      await rm(this.file(id, 'history.json'), { force: true })
+    }
+  }
+
+  private async readHistory(id: string): Promise<LibraryEntryData['history']> {
+    try {
+      return readHistoryFile(JSON.parse(await readFile(this.file(id, 'history.json'), 'utf8')))
+    } catch {
+      return null // none saved, or unreadable: open with an empty history
+    }
   }
 
   private async removeFiles(ids: readonly string[]): Promise<void> {

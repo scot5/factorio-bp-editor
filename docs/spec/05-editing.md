@@ -24,6 +24,8 @@ The tab title follows the root label (plain text), falling back to the file name
 
 ## Undo history
 
+For documents in the blueprint library, the history is saved with the entry and restored when it is opened ([08](08-library.md#undo-history)).
+
 Implemented in `src/core/edit` (`command.ts`, `history.ts`, `invariants.ts`). Everything is immutable: `execute`, `undo` and `redo` take an envelope and a `History` and return new ones.
 
 - **Commands** are `{ name, label(args), mergeKey?(args), run(draft, args) }`. `run` changes a draft of the *whole envelope* (so book commands and entity commands share one shape) and may return `{ warnings }`. Commands address their target by book path in their arguments. A command throws `CommandRejected` to refuse an edit; any other error is a bug and propagates.
