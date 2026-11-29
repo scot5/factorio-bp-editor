@@ -188,7 +188,7 @@ What the game does on import:
 
 **Still unverified** (reported as migration notes): inventory ids for entities with item requests that are not in the legacy corpus (mining drills, burner entities, turrets); inserter modes 2 (read hand contents, dropped) and 4 (set stack size → `circuit_set_stack_size: true`); roboport `read_logistics: true` (→ `read_items_mode: 1`); offshore pump circuit conditions; `enable_logistics_while_moving` on fluid and artillery wagons. Inserters are recognised by name (`inserter` or `*-inserter`), because migration runs without prototype data.
 
-After migration, the blueprint is stamped with the current game version. The UI SHOULD show a "migrated from 1.1" notice.
+After migration, the blueprint is stamped with the current game version. As built: the version of the detected install (or of the loaded game data), with build part 0 (`targetVersionFor`), so 2.1.25 stamps 2.1.25.0; without an install it is 2.0.0.0. This applies to imports, pasted 1.1 strings and 1.1 strings added to a book. The UI SHOULD show a "migrated from 1.1" notice.
 
 ## Round-trip guarantee
 
