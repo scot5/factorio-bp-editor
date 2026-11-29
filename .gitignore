@@ -24,3 +24,4 @@ docs/plan/
 
 # TypeScript incremental build info (from running tsc without --composite false)
 *.tsbuildinfo
+.idea

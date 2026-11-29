@@ -330,6 +330,11 @@ describe('AgentService', () => {
     })
   })
 
+  it('keeps the details of a bare internal error', async () => {
+    const { service } = startService({ turns: [{ steps: [], crash: 'spawn claude ENOENT' }] })
+    await expect(service.prompt('doc', 'hi')).rejects.toThrow('Internal error: spawn claude ENOENT')
+  })
+
   it('stops the process and goes back to stopped', async () => {
     const { service } = startService({})
     await service.start()

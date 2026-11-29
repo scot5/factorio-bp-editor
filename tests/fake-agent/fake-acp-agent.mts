@@ -36,6 +36,8 @@ export interface FakeTurn {
   stopReason?: acp.StopReason
   /** Fail the prompt with this JSON-RPC error message instead of stopping. */
   error?: string
+  /** Throw a plain Error with this message: the SDK answers a bare "Internal error" with it in `data.details`. */
+  crash?: string
 }
 
 export type FakeStep =
@@ -252,6 +254,7 @@ const app = acp
       if (session.cancelled) return { stopReason: 'cancelled' }
     }
     if (turn.error) throw acp.RequestError.internalError(undefined, turn.error)
+    if (turn.crash) throw new Error(turn.crash)
     return { stopReason: turn.stopReason ?? 'end_turn' }
   })
   .onNotification('session/cancel', ({ params }) => {

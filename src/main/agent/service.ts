@@ -336,10 +336,9 @@ export class AgentService {
   }
 
   private describe(error: unknown): string {
-    if (error instanceof Error) return error.message
     if (error && typeof error === 'object' && 'message' in error) {
-      const { message } = error as { message: unknown }
-      if (typeof message === 'string') return message
+      const { message, data } = error as { message: unknown; data?: unknown }
+      if (typeof message === 'string') return withDetails(message, data)
     }
     return typeof error === 'string' ? error : JSON.stringify(error)
   }
@@ -364,6 +363,17 @@ async function fileRequest<T>(run: () => Promise<T>): Promise<T> {
     const message = error instanceof Error ? error.message : String(error)
     throw new acp.RequestError(-32602, message)
   }
+}
+
+/**
+ * A JSON-RPC error's message plus its `data.details`: an agent's uncaught
+ * exception arrives as a bare "Internal error" with the real cause only there.
+ */
+function withDetails(message: string, data: unknown): string {
+  if (!data || typeof data !== 'object' || !('details' in data)) return message
+  const { details } = data as { details: unknown }
+  if (typeof details !== 'string' || !details || message.includes(details)) return message
+  return `${message}: ${details}`
 }
 
 function isAuthRequired(error: unknown): boolean {
