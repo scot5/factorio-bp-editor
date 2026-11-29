@@ -1,78 +1,59 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'fs'
-import { tmpdir } from 'os'
-import { join, resolve } from 'path'
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
-import type { FakeScript } from '../fake-agent/fake-acp-agent.mts'
-import { launchApp } from './launch'
+import { corpus, importCorpus, launchWithFakeAgent } from './fake-agent'
 
 /**
  * M6 step 3: the agent chat panel with the fake scripted agent: streaming,
  * markdown, tool cards, the permission prompt, quick actions and Stop.
  */
 
-const FAKE_AGENT = resolve(__dirname, '..', 'fake-agent', 'fake-acp-agent.mts')
-const corpus = (name: string): string => readFileSync(join(__dirname, '..', 'corpus', name), 'utf8')
-
 let app: ElectronApplication
 let page: Page
 
 test.beforeAll(async () => {
-  const userData = mkdtempSync(join(tmpdir(), 'fbe-e2e-'))
-  const script: FakeScript = {
-    agentInfo: { name: 'fake-acp-agent', version: '1.0.0', title: 'Fake Agent' },
-    turns: [
-      {
-        steps: [
-          { reportPrompt: true },
-          { thought: 'Looking at the roboports' },
-          { message: '**Nine** roboports in a `3×3` grid:\n\n- even spacing\n- no poles' },
-          {
-            toolCall: {
-              toolCallId: 't1',
-              title: 'get_blueprint_summary',
-              kind: 'read',
-              status: 'in_progress',
-              rawInput: { path: [] }
+  ;({ app, page } = await launchWithFakeAgent(
+    {
+      agentInfo: { name: 'fake-acp-agent', version: '1.0.0', title: 'Fake Agent' },
+      turns: [
+        {
+          steps: [
+            { reportPrompt: true },
+            { thought: 'Looking at the roboports' },
+            { message: '**Nine** roboports in a `3×3` grid:\n\n- even spacing\n- no poles' },
+            {
+              toolCall: {
+                toolCallId: 't1',
+                title: 'get_blueprint_summary',
+                kind: 'read',
+                status: 'in_progress',
+                rawInput: { path: [] }
+              }
+            },
+            {
+              toolCallUpdate: {
+                toolCallId: 't1',
+                status: 'completed',
+                content: [
+                  { type: 'content', content: { type: 'text', text: '{"entity_count":9}' } }
+                ]
+              }
+            },
+            {
+              permission: {
+                toolCall: { toolCallId: 'p1', title: 'Fetch the Factorio wiki', kind: 'fetch' },
+                options: [
+                  { optionId: 'allow', name: 'Allow once', kind: 'allow_once' },
+                  { optionId: 'deny', name: 'Deny', kind: 'reject_once' }
+                ]
+              }
             }
-          },
-          {
-            toolCallUpdate: {
-              toolCallId: 't1',
-              status: 'completed',
-              content: [{ type: 'content', content: { type: 'text', text: '{"entity_count":9}' } }]
-            }
-          },
-          {
-            permission: {
-              toolCall: { toolCallId: 'p1', title: 'Fetch the Factorio wiki', kind: 'fetch' },
-              options: [
-                { optionId: 'allow', name: 'Allow once', kind: 'allow_once' },
-                { optionId: 'deny', name: 'Deny', kind: 'reject_once' }
-              ]
-            }
-          }
-        ]
-      },
-      { steps: [{ reportPrompt: true }, { waitForCancel: true }] }
-    ]
-  }
-  writeFileSync(
-    join(userData, 'settings.json'),
-    JSON.stringify({
-      agent: {
-        command: process.execPath,
-        args: [FAKE_AGENT, JSON.stringify(script)],
-        noticeAccepted: true
-      }
-    })
-  )
-  app = await launchApp(userData)
-  page = await app.firstWindow()
-  await page.waitForSelector('[data-testid="blueprint-canvas"] canvas')
-  await page.getByTestId('import-button').click()
-  await page.getByTestId('import-text').fill(corpus('roboport.txt'))
-  await page.getByTestId('import-submit').click()
-  await expect(page.getByTestId('entity-count')).toHaveText('9 entities')
+          ]
+        },
+        { steps: [{ reportPrompt: true }, { waitForCancel: true }] }
+      ]
+    },
+    { noticeAccepted: true }
+  ))
+  await importCorpus(page, 'roboport.txt', '9 entities')
 })
 
 test.afterAll(async () => {
