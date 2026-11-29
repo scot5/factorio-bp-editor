@@ -162,6 +162,12 @@ async function clientStep(
       (error: unknown) => `mcp failed: ${errorMessage(error)}`
     )
   }
+  return reportStep(step, sessionId, session)
+}
+
+/** Steps that report the fake's own state; resolves to the text reported back. */
+function reportStep(step: FakeStep, sessionId: string, session: SessionState): string | null {
+  const cwd = session.request.cwd
   if ('reportPrompt' in step) return `prompt: ${session.prompt}`
   if ('reportSession' in step) {
     const { mcpServers, _meta, systemPrompt } = session.request
