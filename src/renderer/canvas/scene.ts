@@ -391,10 +391,11 @@ export class Scene {
         .fill({ color, alpha: 0.2 })
         .stroke({ color, width: 0.08, alignment: 1 })
     }
-    if (this.ready)
-      this.app.canvas.dataset['tileBrush'] = box
-        ? `${box.left},${box.top} ${box.right - box.left} ${erase ? 'erase' : 'paint'}`
-        : ''
+    if (this.ready) {
+      const mode = erase ? 'erase' : 'paint'
+      const state = box ? `${box.left},${box.top} ${box.right - box.left} ${mode}` : ''
+      this.app.canvas.dataset['tileBrush'] = state
+    }
     this.invalidate()
   }
 

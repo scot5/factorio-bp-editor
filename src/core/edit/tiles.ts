@@ -1,4 +1,4 @@
-import type { JsonValue } from '../codec/json'
+import type { JsonObject, JsonValue } from '../codec/json'
 import type { Box, Position } from '../geometry'
 import { getNode, type Blueprint, type BlueprintTile, type BookPath } from '../model'
 import { CommandRejected, defineCommand } from './command'
@@ -49,32 +49,40 @@ export const setTiles = defineCommand<SetTilesArgs>({
     if (name === '') throw new CommandRejected('Pick a tile first.')
     const node = getNode(draft, path)
     if (node?.kind !== 'blueprint') throw new CommandRejected('That blueprint no longer exists.')
-    const blueprint = node.payload
-    const existing = blueprint['tiles']
-    const list = (Array.isArray(existing) ? existing : []) as BlueprintTile[]
     const wanted = new Map(cells.map((c) => [cellKey(c), c]))
-
-    if (name === null) {
-      if (!list.length) return
-      const kept = list.filter((t) => !wanted.has(cellKey(t.position)))
-      if (kept.length === list.length) return
-      if (kept.length) blueprint['tiles'] = kept as unknown as JsonValue[]
-      else delete blueprint['tiles']
-      return
-    }
-
-    const at = new Map(list.map((t) => [cellKey(t.position), t]))
-    const added: JsonValue[] = []
-    for (const [key, cell] of wanted) {
-      const tile = at.get(key)
-      if (!tile) added.push({ position: { x: cell.x, y: cell.y }, name })
-      else if (tile.name !== name) tile.name = name
-    }
-    if (!added.length) return
-    if (Array.isArray(existing)) existing.push(...added)
-    else insertKey(blueprint, 'tiles', added, BLUEPRINT_ORDER)
+    if (name === null) removeTiles(node.payload, wanted)
+    else layTiles(node.payload, wanted, name)
   }
 })
+
+function tileList(blueprint: JsonObject): BlueprintTile[] {
+  const existing = blueprint['tiles']
+  return (Array.isArray(existing) ? existing : []) as BlueprintTile[]
+}
+
+/** Removes the tiles on `cells`, and the list once it is empty. */
+function removeTiles(blueprint: JsonObject, cells: ReadonlyMap<string, Position>): void {
+  const list = tileList(blueprint)
+  const kept = list.filter((t) => !cells.has(cellKey(t.position)))
+  if (kept.length === list.length) return
+  if (kept.length) blueprint['tiles'] = kept as unknown as JsonValue[]
+  else delete blueprint['tiles']
+}
+
+/** Renames the tiles on `cells` and appends new ones where there is none. */
+function layTiles(blueprint: JsonObject, cells: ReadonlyMap<string, Position>, name: string): void {
+  const at = new Map(tileList(blueprint).map((t) => [cellKey(t.position), t]))
+  const added: JsonValue[] = []
+  for (const [key, cell] of cells) {
+    const tile = at.get(key)
+    if (!tile) added.push({ position: { x: cell.x, y: cell.y }, name })
+    else if (tile.name !== name) tile.name = name
+  }
+  if (!added.length) return
+  const existing = blueprint['tiles']
+  if (Array.isArray(existing)) existing.push(...added)
+  else insertKey(blueprint, 'tiles', added, BLUEPRINT_ORDER)
+}
 
 /**
  * The cells of the rectangle with corners `a` and `b` (any two opposite

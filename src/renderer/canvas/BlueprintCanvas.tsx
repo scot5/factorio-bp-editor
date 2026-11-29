@@ -296,17 +296,13 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     }
     const tiles = propsRef.current.tileTool
     if (tiles) {
-      const world = screenToWorld(cameraRef.current, p.x, p.y)
-      const d: TileDrag = {
-        kind: 'tiles',
-        stroke: Date.now(),
-        erase: event.shiftKey,
-        last: world,
-        done: new Set()
-      }
-      drag.current = d
-      sceneRef.current?.setTileBrush(tiles.brushAt(world), d.erase)
-      tiles.paint(newCells(d, [tiles.brushAt(world)]), d.erase, d.stroke, true)
+      drag.current = pressTileTool(
+        sceneRef.current,
+        tiles,
+        screenToWorld(cameraRef.current, p.x, p.y),
+        event.shiftKey,
+        Date.now()
+      )
       return
     }
     const tool = propsRef.current.placeTool
@@ -461,12 +457,12 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     drag.current = null
     if (!scene || !d || d.kind === 'pan' || d.kind === 'place') return
     if (d.kind === 'tiles') {
-      // Back to the brush colour for the Shift key now held.
-      if (propsRef.current.tileTool)
-        scene.setTileBrush(
-          propsRef.current.tileTool.brushAt(cursorWorld.current ?? d.last),
-          event.shiftKey
-        )
+      releaseTileTool(
+        scene,
+        propsRef.current.tileTool,
+        cursorWorld.current ?? d.last,
+        event.shiftKey
+      )
       return
     }
     const p = local(event)
@@ -584,6 +580,25 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
       onContextMenu={(e) => e.preventDefault()}
     />
   )
+}
+
+/** A press with the tile brush paints its square and starts a stroke. */
+function pressTileTool(
+  scene: Scene | null,
+  tool: TileTool,
+  world: Position,
+  erase: boolean,
+  stroke: number
+): TileDrag {
+  const d: TileDrag = { kind: 'tiles', stroke, erase, last: world, done: new Set() }
+  scene?.setTileBrush(tool.brushAt(world), erase)
+  tool.paint(newCells(d, [tool.brushAt(world)]), erase, d.stroke, true)
+  return d
+}
+
+/** On release, the brush takes the colour for the Shift key now held. */
+function releaseTileTool(scene: Scene, tool: TileTool | null, at: Position, shift: boolean): void {
+  if (tool) scene.setTileBrush(tool.brushAt(at), shift)
 }
 
 /** The cells of `boxes` that the drag has not painted yet; marks them painted. */

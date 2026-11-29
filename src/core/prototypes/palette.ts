@@ -53,13 +53,7 @@ export function paletteFromDb(db: PrototypeDb): PaletteGroup[] {
   const subgroups = db.itemSubgroups ?? {}
   const rows = new Map<string, { order: string; name: string; entry: PaletteEntry }[]>()
   const placed = new Set<string>()
-  // An item places its own `place_as_tile` tile; other tiles may name it in
-  // `placeable_by` too (Space Age frozen concrete), so those come second.
-  const tileOf = new Map<string, string>()
-  for (const [name, item] of Object.entries(db.items))
-    if (item.placeAsTile && db.tileItems?.[item.placeAsTile]) tileOf.set(name, item.placeAsTile)
-  for (const [tile, items] of Object.entries(db.tileItems ?? {}))
-    for (const { item } of items) if (!tileOf.has(item)) tileOf.set(item, tile)
+  const tileOf = tilesByItem(db)
   const placesEntity = (item: { placeResult?: string }): boolean =>
     item.placeResult !== undefined && db.entities[item.placeResult] !== undefined
   const items = Object.entries(db.items)
@@ -94,6 +88,20 @@ export function paletteFromDb(db: PrototypeDb): PaletteGroup[] {
     itemGroup: groups[tab.name] !== undefined,
     subgroups: tab.rows
   }))
+}
+
+/**
+ * The tile each item lays. An item places its own `place_as_tile` tile; other
+ * tiles may name it in `placeable_by` too (Space Age frozen concrete), so
+ * those come second.
+ */
+function tilesByItem(db: PrototypeDb): Map<string, string> {
+  const tileOf = new Map<string, string>()
+  for (const [name, item] of Object.entries(db.items))
+    if (item.placeAsTile && db.tileItems?.[item.placeAsTile]) tileOf.set(name, item.placeAsTile)
+  for (const [tile, items] of Object.entries(db.tileItems ?? {}))
+    for (const { item } of items) if (!tileOf.has(item)) tileOf.set(item, tile)
+  return tileOf
 }
 
 /** Category order of the fallback palette, close to the game's tabs. */
