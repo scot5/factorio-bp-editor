@@ -60,7 +60,7 @@ tests/
 | ACP | `@agentclientprotocol/sdk` (TypeScript ACP library, 2.x) | The client side of the protocol. The agent is `@agentclientprotocol/claude-agent-acp` (07). |
 | MCP | `@modelcontextprotocol/sdk` | Blueprint tool server. |
 | Tests | Vitest, Playwright (`_electron`) | |
-| Packaging | electron-builder | NSIS on Windows first. |
+| Packaging | electron-builder, electron-updater | All platforms, unsigned, auto-update from GitHub Releases (§ Packaging and updates). |
 
 ### Why React + Vite instead of Next.js
 
@@ -118,3 +118,17 @@ Channel names and payloads live in `src/core/ipc.ts` so both sides share the typ
 - `settings.json`: game path, mod-dump options, theme, agent settings (`agent: { command, args }`, a custom ACP agent command, plus the preferences of 07 § Permissions and § Model and reasoning), the open/closed state of panel sections (`sections`: section id → open; main keeps only string ids up to 64 characters with boolean values, at most 200), and the side panel widths (`panels: { left?, right? }` in CSS pixels; main keeps finite numbers, rounded and clamped to the panel's minimum and 4,000; 04 § Side panel widths).
 - `prototype-cache/<factorio-version>-<mods-hash>/`: the processed prototype DB and the extracted icon atlas.
 - `library.json` (later): saved blueprints and history.
+
+## Packaging and updates
+
+User decisions (2026-11-29): all platforms, no code signing (no certificates), auto-update wanted.
+
+- **Targets** (`electron-builder.yml`): Windows NSIS installer (x64); macOS dmg and zip (the architecture of the build machine: Apple silicon on GitHub's `macos-latest`); Linux AppImage and .deb (x64). Each platform is built on its own CI runner, because the bundled Claude Code binary (07) is a per-platform package that pnpm installs for the host only.
+- **Unsigned:** Windows SmartScreen warns on first start ("More info → Run anyway"); macOS needs right-click → Open the first time (Gatekeeper). `CSC_IDENTITY_AUTO_DISCOVERY=false` and `mac.identity: null` keep electron-builder from looking for certificates.
+- **Icon:** `build/icon.svg` is the source (an original design: a blueprint sheet with a gear and a pencil; no Factorio art); `build/icon.png` (1024 px) and `resources/icon.png` (512 px, the Linux window icon) are rendered from it. electron-builder derives the .ico and .icns from `build/icon.png`.
+- **Releases** (`.github/workflows/release.yml`): pushing a tag `vX.Y.Z` that matches `package.json`'s version builds all three platforms and uploads the installers and the update metadata (`latest.yml`, `latest-mac.yml`, `latest-linux.yml`) to a **draft** GitHub release. Publishing the draft is the release; installed apps only see published releases.
+- **Updates** (`src/main/updater.ts`, `src/core/updates/`): electron-updater reads the public repository's releases (no token). It runs only in a packaged app, never in development, in tests (`FBE_USER_DATA` set) or with `FBE_NO_UPDATES` set. The first check is 10 s after start-up, then every 6 hours.
+  - **auto** (Windows, Linux AppImage): the update downloads in the background (the status bar shows "Downloading version X (n %)") and installs on quit; "Version X is ready · Restart to update" restarts into it at once.
+  - **notify** (macOS, where Squirrel.Mac only updates signed apps; Linux .deb): the status bar shows "Version X is available · Download", which opens that version's release page (`releaseUrl`; only a well-formed version makes a tag link, anything else opens the release list).
+  - Errors (offline, no release yet) are kept as status but not shown.
+- **Bridge:** `updates.getStatus()`, `install()`, `openDownload()`, `onStatus(listener)`; status `disabled | idle | checking | available { version, mode, percent? } | ready { version } | error`.

@@ -24,6 +24,7 @@ import { KindBadge } from './components/KindBadge'
 import { AgentPanel } from './panels/AgentPanel'
 import { AnalysisPanel } from './panels/AnalysisPanel'
 import { PanelResizer } from './components/PanelResizer'
+import { UpdateNotice } from './components/UpdateNotice'
 import { loadPanels, usePanelLayout } from './store/panels'
 import { loadSections } from './store/sections'
 import { BookTree } from './panels/BookTree'
@@ -651,7 +652,10 @@ export function App(): React.JSX.Element {
               : `${capitalize(wire.color)} wire · click an entity · Shift+click removes its wires · W changes colour · Esc stops`}
           </span>
         )}
-        <span className="ml-auto">{Math.round((scale / PX_PER_TILE) * 100)}%</span>
+        <span className="ml-auto">
+          <UpdateNotice />
+        </span>
+        <span>{Math.round((scale / PX_PER_TILE) * 100)}%</span>
         <GameDataStatus />
       </footer>
 

@@ -10,6 +10,7 @@ import { handleAssetProtocol, registerAssetScheme } from './assets/protocol'
 import { AssetService } from './assets/service'
 import { AGENT_INSTRUCTIONS, WEB_TOOLS } from '@core/agent'
 import { agentPreferences, registerIpcHandlers } from './ipc'
+import { Updater, registerUpdateHandlers, updatesEnabled } from './updater'
 import { secureWebPreferences } from './security'
 import { SettingsStore } from './settings'
 import icon from '../../resources/icon.png?asset'
@@ -115,7 +116,10 @@ void app.whenReady().then(() => {
     void toolServer.close()
   })
   registerIpcHandlers(assets, settings, agent, tools)
+  const updater = new Updater(updatesEnabled())
+  registerUpdateHandlers(updater)
   createWindow()
+  updater.start() // packaged builds only
   void assets.detect() // reads files only; the game is never started without a click
 
   app.on('activate', () => {
