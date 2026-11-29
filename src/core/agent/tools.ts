@@ -209,13 +209,13 @@ function documentInfo(ctx: ToolContext): unknown {
       return
     }
     const entities = node.payload['entities']
+    const entityCount = Array.isArray(entities) ? entities.length : 0
     tree.push(
       compact({
         path: node.path,
         kind: node.kind,
         label: plain(node.payload['label']),
-        entity_count:
-          node.kind === 'blueprint' ? (Array.isArray(entities) ? entities.length : 0) : undefined
+        entity_count: node.kind === 'blueprint' ? entityCount : undefined
       })
     )
     if (node.kind !== 'blueprint_book') return
@@ -465,7 +465,7 @@ function asciiMap(ctx: ToolContext, args: Input<'get_ascii_map'>): unknown {
       `The area is ${width}×${height} tiles; at most ${MAX_MAP_SIDE}×${MAX_MAP_SIDE}. Pass a smaller area (the bounding box is in get_blueprint_summary).`
     )
   }
-  const grid = Array.from({ length: height }, () => Array<string>(width).fill(MAP_EMPTY))
+  const grid = Array.from({ length: height }, () => new Array<string>(width).fill(MAP_EMPTY))
   const set = (x: number, y: number, char: string): void => {
     const row = grid[y - top]
     if (row && x >= left && x < left + width) row[x - left] = char
