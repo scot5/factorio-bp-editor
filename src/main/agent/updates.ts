@@ -1,5 +1,10 @@
 import type * as acp from '@agentclientprotocol/sdk'
-import { truncatePreview, type AgentPermissionOption, type AgentUpdate } from '@core/agent'
+import {
+  truncatePreview,
+  type AgentConfigOption,
+  type AgentPermissionOption,
+  type AgentUpdate
+} from '@core/agent'
 
 /** Converts an ACP `session/update` into the app's compact shape; `null` for updates the app ignores. */
 export function toAgentUpdate(update: acp.SessionUpdate): AgentUpdate | null {
@@ -46,6 +51,27 @@ export function toAgentUpdate(update: acp.SessionUpdate): AgentUpdate | null {
 /** The permission choices of an ACP request in the app's shape. */
 export function toPermissionOptions(options: acp.PermissionOption[]): AgentPermissionOption[] {
   return options.map(({ optionId, name, kind }) => ({ id: optionId, name, kind }))
+}
+
+/** The select-type session config options in the app's shape (groups flattened, booleans dropped). */
+export function toConfigOptions(
+  options: readonly acp.SessionConfigOption[] | null | undefined
+): AgentConfigOption[] {
+  return (options ?? []).flatMap((option) => {
+    if (option.type !== 'select') return []
+    const choices = option.options.flatMap((entry) => ('group' in entry ? entry.options : [entry]))
+    return [
+      withoutUndefined({
+        id: option.id,
+        name: option.name,
+        category: option.category ?? undefined,
+        currentValue: option.currentValue,
+        choices: choices.map(({ value, name, description }) =>
+          withoutUndefined({ value, name, description: description ?? undefined })
+        )
+      })
+    ]
+  })
 }
 
 /** Text of one content block; non-text blocks become a short placeholder. */

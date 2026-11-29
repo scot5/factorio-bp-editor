@@ -1,10 +1,10 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join, resolve } from 'path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { AgentEvent, AgentUpdate } from '@core/agent'
 import type { FakeScript } from '../../../tests/fake-agent/fake-acp-agent.mts'
-import { AgentService } from './service'
+import { AgentService, type AgentServiceOptions } from './service'
 
 const FAKE_AGENT = resolve(__dirname, '../../../tests/fake-agent/fake-acp-agent.mts')
 
@@ -22,12 +22,16 @@ afterEach(async () => {
 })
 
 /** An AgentService that runs the fake agent with `script`, recording every event. */
-function startService(script: FakeScript): { service: AgentService; events: AgentEvent[] } {
+function startService(
+  script: FakeScript,
+  extra: Partial<AgentServiceOptions> = {}
+): { service: AgentService; events: AgentEvent[] } {
   const events: AgentEvent[] = []
   service = new AgentService({
     scratchRoot: join(dir, 'scratch'),
     command: () => ({ command: process.execPath, args: [FAKE_AGENT, JSON.stringify(script)] }),
-    initializeTimeoutMs: 10_000
+    initializeTimeoutMs: 10_000,
+    ...extra
   })
   service.onEvent((event) => events.push(event))
   return { service, events }
@@ -340,5 +344,202 @@ describe('AgentService', () => {
     await service.start()
     await service.stop()
     expect(service.status()).toEqual({ state: 'stopped' })
+  })
+})
+
+const MODEL_OPTION = {
+  type: 'select',
+  id: 'model',
+  name: 'Model',
+  category: 'model',
+  currentValue: 'default',
+  options: [
+    { value: 'default', name: 'Default' },
+    { value: 'sonnet', name: 'Sonnet' },
+    { value: 'opus', name: 'Opus' }
+  ]
+} as const
+
+const EFFORT_OPTION = {
+  type: 'select',
+  id: 'effort',
+  name: 'Effort',
+  category: 'thought_level',
+  currentValue: 'medium',
+  options: [
+    { value: 'low', name: 'Low' },
+    { value: 'medium', name: 'Medium' },
+    { value: 'high', name: 'High' }
+  ]
+} as const
+
+const CONFIG_SCRIPT: FakeScript = {
+  configOptions: [
+    { ...MODEL_OPTION, options: [...MODEL_OPTION.options] },
+    { ...EFFORT_OPTION, options: [...EFFORT_OPTION.options] }
+  ],
+  turns: [{ steps: [{ reportConfig: true }] }, { steps: [{ reportConfig: true }] }]
+}
+
+function sessionEvents(events: AgentEvent[], docId = 'doc'): Record<string, string>[] {
+  return events.flatMap((e) =>
+    e.type === 'session' && e.docId === docId
+      ? [Object.fromEntries(e.options.map((o) => [o.id, o.currentValue]))]
+      : []
+  )
+}
+
+describe('AgentService session config', () => {
+  it('reports the options and applies the model, then the effort', async () => {
+    const { service, events } = startService(CONFIG_SCRIPT, {
+      choices: () => ({ model: 'opus', effort: 'high' })
+    })
+    await service.prompt('doc', 'hi')
+    expect(messages(events)).toEqual([
+      'config: {"calls":["model=opus","effort=high"],"current":{"model":"opus","effort":"high"}}'
+    ])
+    // One event, after the choices are applied.
+    expect(sessionEvents(events)).toEqual([{ model: 'opus', effort: 'high' }])
+    const event = events.find((e) => e.type === 'session')
+    expect(event?.type === 'session' && event.options[0]).toEqual({
+      id: 'model',
+      name: 'Model',
+      category: 'model',
+      currentValue: 'opus',
+      choices: [
+        { value: 'default', name: 'Default' },
+        { value: 'sonnet', name: 'Sonnet' },
+        { value: 'opus', name: 'Opus' }
+      ]
+    })
+  })
+
+  it('sends nothing for the agent default, the current value or an unlisted one', async () => {
+    const { service, events } = startService(CONFIG_SCRIPT, {
+      choices: () => ({ model: 'gpt-4', effort: 'medium' })
+    })
+    await service.prompt('doc', 'hi')
+    expect(messages(events)).toEqual([
+      'config: {"calls":[],"current":{"model":"default","effort":"medium"}}'
+    ])
+    expect(sessionEvents(events)).toEqual([{ model: 'default', effort: 'medium' }])
+  })
+
+  it('applies a changed choice to the open sessions', async () => {
+    let model: string | null = null
+    const { service, events } = startService(CONFIG_SCRIPT, {
+      choices: () => ({ model, effort: null })
+    })
+    await service.prompt('doc', 'hi')
+    model = 'sonnet'
+    await service.applyChoices()
+    expect(sessionEvents(events)).toEqual([
+      { model: 'default', effort: 'medium' },
+      { model: 'sonnet', effort: 'medium' }
+    ])
+    await service.prompt('doc', 'again')
+    expect(messages(events).at(-1)).toBe(
+      'config: {"calls":["model=sonnet"],"current":{"model":"sonnet","effort":"medium"}}'
+    )
+  })
+
+  it('follows config_option_update from the agent', async () => {
+    const { service, events } = startService({
+      ...CONFIG_SCRIPT,
+      turns: [{ steps: [{ setConfig: { configId: 'effort', value: 'low' } }] }]
+    })
+    await service.prompt('doc', 'hi')
+    expect(sessionEvents(events)).toEqual([
+      { model: 'default', effort: 'medium' },
+      { model: 'default', effort: 'low' }
+    ])
+  })
+})
+
+describe('AgentService instructions', () => {
+  it('sends them as the system prompt when the agent supports it', async () => {
+    const { service, events } = startService(
+      {
+        sessionCapabilities: { systemPrompt: true },
+        turns: [{ steps: [{ reportSession: true }, { reportPrompt: true }] }]
+      },
+      { instructions: 'Be helpful.' }
+    )
+    await service.prompt('doc', 'hi')
+    const [session, prompt] = messages(events)
+    expect(JSON.parse(session!.replace('session: ', ''))).toMatchObject({
+      systemPrompt: { mode: 'append', content: [{ type: 'text', text: 'Be helpful.' }] }
+    })
+    expect(prompt).toBe('prompt: hi')
+  })
+
+  it('puts them before the first prompt of a session otherwise', async () => {
+    const { service, events } = startService(
+      {
+        turns: [
+          { steps: [{ reportSession: true }, { reportPrompt: true }] },
+          { steps: [{ reportPrompt: true }] }
+        ]
+      },
+      { instructions: 'Be helpful.' }
+    )
+    await service.prompt('doc', 'hi')
+    await service.prompt('doc', 'again')
+    const [session, first, second] = messages(events)
+    expect(session).not.toContain('systemPrompt')
+    expect(first).toBe('prompt: Be helpful.\n\nhi')
+    expect(second).toBe('prompt: again')
+  })
+})
+
+describe('AgentService new chat', () => {
+  it('closes the session; the next prompt starts a fresh one with the instructions', async () => {
+    const closedDocs: string[] = []
+    const { service, events } = startService(
+      {
+        sessionCapabilities: { close: true },
+        turns: [
+          { steps: [{ reportSession: true }, { reportPrompt: true }, { reportClosed: true }] }
+        ]
+      },
+      { instructions: 'Rules.', onSessionClosed: (docId) => closedDocs.push(docId) }
+    )
+    await service.prompt('doc', 'one')
+    const [firstSession] = messages(events)
+    const { cwd } = JSON.parse(firstSession!.replace('session: ', '')) as { cwd: string }
+    await service.newChat('doc')
+    expect(closedDocs).toEqual(['doc'])
+    expect(existsSync(cwd)).toBe(false)
+    await service.prompt('doc', 'two')
+    const [, , , secondSession, prompt, closed] = messages(events)
+    expect(secondSession).not.toBe(firstSession)
+    expect(prompt).toBe('prompt: Rules.\n\ntwo')
+    expect(closed).toBe('closed: fake-session-1')
+  })
+
+  it('cancels a running turn quietly and drops its pending permission requests', async () => {
+    const { service, events } = startService({
+      turns: [
+        {
+          steps: [
+            { message: 'working' },
+            { permission: { toolCall: { toolCallId: 'p' }, options: [] } },
+            { message: 'late' }
+          ]
+        }
+      ]
+    })
+    const turn = service.prompt('doc', 'go')
+    await until(() => events.some((e) => e.type === 'permission'))
+    await service.newChat('doc')
+    await expect(turn).resolves.toBe('cancelled')
+    expect(events.some((e) => e.type === 'permission-closed')).toBe(true)
+    expect(events.some((e) => e.type === 'turn-end')).toBe(false)
+    expect(messages(events)).toEqual(['working'])
+  })
+
+  it('does nothing for a document without a session', async () => {
+    const { service } = startService({})
+    await expect(service.newChat('none')).resolves.toBeUndefined()
   })
 })

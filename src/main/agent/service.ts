@@ -1,9 +1,18 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { Readable, Writable } from 'node:stream'
 import * as acp from '@agentclientprotocol/sdk'
-import type { AgentEvent, AgentPermissionRequest, AgentStatus, AgentStopReason } from '@core/agent'
+import {
+  configChange,
+  withInstructions,
+  type AgentChoice,
+  type AgentConfigOption,
+  type AgentEvent,
+  type AgentPermissionRequest,
+  type AgentStatus,
+  type AgentStopReason
+} from '@core/agent'
 import { readScratchFile, ScratchDirs, writeScratchFile } from './scratch'
-import { jsonPreview, toAgentUpdate, toPermissionOptions } from './updates'
+import { jsonPreview, toAgentUpdate, toConfigOptions, toPermissionOptions } from './updates'
 
 /** How to start the agent process. */
 export interface AgentCommand {
@@ -26,6 +35,15 @@ export interface AgentServiceOptions {
   onTeardown?: () => void
   /** `_meta` for `session/new` (agent-specific options, such as tools Claude Code may not use). */
   sessionMeta?: () => Record<string, unknown> | undefined
+  /**
+   * Instructions for every session: the ACP `systemPrompt` (append mode) when
+   * the agent supports it, else put before the session's first prompt.
+   */
+  instructions?: string
+  /** The user's model and reasoning choice (`null` = the agent's default), read for each change. */
+  choices?: () => Record<AgentChoice, string | null>
+  /** A document's session was closed (New chat): revoke what was issued for it. */
+  onSessionClosed?: (docId: string) => void
 }
 
 /** Keep this much of the agent's stderr for error reports. */
@@ -35,7 +53,12 @@ const ACP_AUTH_REQUIRED = -32000
 
 interface Session {
   id: string
+  docId: string
   cwd: string
+  /** The agent's select config options (model, effort, …), as last reported. */
+  options: AgentConfigOption[]
+  /** The instructions still have to go before the next prompt (no system prompt support). */
+  instructionsPending: boolean
 }
 
 interface PendingPermission {
@@ -55,14 +78,17 @@ export class AgentService {
   private current: AgentStatus = { state: 'stopped' }
   private stderr = ''
   private readonly listeners = new Set<(event: AgentEvent) => void>()
+  /** Each document's session, by document id (pending while `session/new` runs). */
   private readonly sessions = new Map<string, Promise<Session>>()
-  private readonly docOfSession = new Map<string, string>()
-  private readonly sessionCwd = new Map<string, string>()
+  /** Live sessions by ACP session id. */
+  private readonly byId = new Map<string, Session>()
   private readonly permissions = new Map<string, PendingPermission>()
   private readonly scratch: ScratchDirs
   private nextRequest = 1
   private starting: Promise<AgentStatus> | undefined
   private mcpHttp = false
+  private systemPrompt = false
+  private canClose = false
 
   constructor(private readonly options: AgentServiceOptions) {
     this.scratch = new ScratchDirs(options.scratchRoot)
@@ -92,19 +118,65 @@ export class AgentService {
     const connection = this.connection
     if (status.state !== 'ready' || !connection)
       throw new Error(status.message ?? 'Agent not running')
+    let session: Session | undefined
     try {
-      const session = await this.session(docId, connection)
+      session = await this.session(docId, connection)
+      const { instructions } = this.options
+      const prompt =
+        session.instructionsPending && instructions ? withInstructions(text, instructions) : text
+      session.instructionsPending = false
       const response = await connection.agent.request('session/prompt', {
         sessionId: session.id,
-        prompt: [{ type: 'text', text }]
+        prompt: [{ type: 'text', text: prompt }]
       })
-      this.emit({ type: 'turn-end', docId, stopReason: response.stopReason })
+      // After New chat the old session's turn ends quietly: the chat it belonged to is archived.
+      if (this.byId.has(session.id)) {
+        this.emit({ type: 'turn-end', docId, stopReason: response.stopReason })
+      }
       return response.stopReason
     } catch (error) {
       const message = this.describe(error)
-      this.emit({ type: 'turn-error', docId, message })
+      if (!session || this.byId.has(session.id)) this.emit({ type: 'turn-error', docId, message })
       throw new Error(message, { cause: error })
     }
+  }
+
+  /**
+   * New chat: cancels the document's running turn and closes its session
+   * (`session/close` when the agent supports it). The next prompt starts a
+   * fresh session, with the instructions again.
+   */
+  async newChat(docId: string): Promise<void> {
+    const pending = this.sessions.get(docId)
+    if (pending === undefined) return
+    this.sessions.delete(docId)
+    const session = await pending.catch(() => undefined)
+    if (!session) return
+    this.byId.delete(session.id)
+    this.closePermissions((p) => p.sessionId === session.id)
+    this.options.onSessionClosed?.(docId)
+    const connection = this.connection
+    if (connection) {
+      await connection.agent.notify('session/cancel', { sessionId: session.id }).catch(() => {})
+      if (this.canClose) {
+        await connection.agent
+          .request('session/close', { sessionId: session.id })
+          .catch(() => undefined)
+      }
+    }
+    await this.scratch.remove(session.cwd)
+  }
+
+  /** Applies the user's model and reasoning choice to every live session (after a settings change). */
+  async applyChoices(): Promise<void> {
+    const connection = this.connection
+    if (!connection) return
+    await Promise.all(
+      [...this.byId.values()].map(async (session) => {
+        const changed = await this.applySessionChoices(session, connection)
+        if (changed && this.byId.get(session.id) === session) this.emitSession(session)
+      })
+    )
   }
 
   /** ACP `session/cancel` for the document's running turn; pending permissions answer `cancelled`. */
@@ -183,6 +255,9 @@ export class AgentService {
       )
       if (this.child !== child) return this.current // exited meanwhile
       this.mcpHttp = response.agentCapabilities?.mcpCapabilities?.http === true
+      const sessionCapabilities = response.agentCapabilities?.sessionCapabilities
+      this.systemPrompt = !!sessionCapabilities?.systemPrompt
+      this.canClose = !!sessionCapabilities?.close
       const info = response.agentInfo
       this.setStatus({
         state: 'ready',
@@ -209,9 +284,15 @@ export class AgentService {
     return acp
       .client({ name: 'factorio-bp-editor' })
       .onNotification('session/update', ({ params }) => {
-        const docId = this.docOfSession.get(params.sessionId)
+        const session = this.byId.get(params.sessionId)
+        if (!session) return
+        if (params.update.sessionUpdate === 'config_option_update') {
+          session.options = toConfigOptions(params.update.configOptions)
+          this.emitSession(session)
+          return
+        }
         const update = toAgentUpdate(params.update)
-        if (docId && update) this.emit({ type: 'update', docId, update })
+        if (update) this.emit({ type: 'update', docId: session.docId, update })
       })
       .onRequest('session/request_permission', ({ params }) => this.askPermission(params))
       .onRequest('fs/read_text_file', ({ params }) =>
@@ -235,7 +316,7 @@ export class AgentService {
   private askPermission(
     params: acp.RequestPermissionRequest
   ): Promise<acp.RequestPermissionResponse> {
-    const docId = this.docOfSession.get(params.sessionId)
+    const docId = this.byId.get(params.sessionId)?.docId
     // Nobody to ask (no window listening, unknown session): deny.
     if (!docId || this.listeners.size === 0) {
       return Promise.resolve({ outcome: { outcome: 'cancelled' } })
@@ -257,7 +338,7 @@ export class AgentService {
   }
 
   private cwdOf(sessionId: string): string {
-    const cwd = this.sessionCwd.get(sessionId)
+    const cwd = this.byId.get(sessionId)?.cwd
     if (!cwd) throw new Error('Unknown session')
     return cwd
   }
@@ -281,14 +362,27 @@ export class AgentService {
       const mcpServers =
         this.mcpHttp && this.options.mcpServers ? await this.options.mcpServers(docId) : []
       const meta = this.options.sessionMeta?.()
-      const { sessionId } = await connection.agent.request('session/new', {
+      const instructions = this.options.instructions
+      const asSystemPrompt = !!instructions && this.systemPrompt
+      const response = await connection.agent.request('session/new', {
         cwd,
         mcpServers,
+        ...(asSystemPrompt
+          ? { systemPrompt: { mode: 'append', content: [{ type: 'text', text: instructions }] } }
+          : {}),
         ...(meta ? { _meta: meta } : {})
       })
-      this.docOfSession.set(sessionId, docId)
-      this.sessionCwd.set(sessionId, cwd)
-      return { id: sessionId, cwd }
+      const session: Session = {
+        id: response.sessionId,
+        docId,
+        cwd,
+        options: toConfigOptions(response.configOptions),
+        instructionsPending: !!instructions && !asSystemPrompt
+      }
+      this.byId.set(session.id, session)
+      await this.applySessionChoices(session, connection)
+      this.emitSession(session)
+      return session
     } catch (error) {
       if (isAuthRequired(error)) {
         this.setStatus({
@@ -300,6 +394,51 @@ export class AgentService {
       }
       throw error
     }
+  }
+
+  /**
+   * Sets the model, then the reasoning level, to the user's choice when the
+   * session offers it (`session/set_config_option`). The effort levels can
+   * depend on the model, so effort is decided from the options the model
+   * change returned. A refused change keeps what the agent reported.
+   * Resolves to whether the options changed.
+   */
+  private async applySessionChoices(
+    session: Session,
+    connection: acp.ClientConnection
+  ): Promise<boolean> {
+    const wanted = this.options.choices?.()
+    if (!wanted) return false
+    // In this order, one after the other: the effort change needs the model's options.
+    const model = await this.applySessionChoice(session, connection, 'model', wanted.model)
+    const effort = await this.applySessionChoice(session, connection, 'effort', wanted.effort)
+    return model || effort
+  }
+
+  /** One `session/set_config_option`, when needed; resolves to whether the options changed. */
+  private async applySessionChoice(
+    session: Session,
+    connection: acp.ClientConnection,
+    choice: AgentChoice,
+    value: string | null
+  ): Promise<boolean> {
+    const change = configChange(session.options, choice, value)
+    if (!change) return false
+    try {
+      const response = await connection.agent.request('session/set_config_option', {
+        sessionId: session.id,
+        ...change
+      })
+      session.options = toConfigOptions(response.configOptions)
+      return true
+    } catch {
+      // The agent refused the value: the session keeps its own, and the panel shows that one.
+      return false
+    }
+  }
+
+  private emitSession(session: Session): void {
+    this.emit({ type: 'session', docId: session.docId, options: session.options })
   }
 
   private onExit(child: ChildProcess, code: number | null, signal: NodeJS.Signals | null): void {
@@ -315,8 +454,7 @@ export class AgentService {
     this.connection?.close()
     this.connection = undefined
     this.sessions.clear()
-    this.docOfSession.clear()
-    this.sessionCwd.clear()
+    this.byId.clear()
     this.closePermissions(() => true)
     this.options.onTeardown?.()
   }

@@ -91,6 +91,11 @@ export class BlueprintToolServer {
     }
   }
 
+  /** Forgets the document's tokens (its session was closed for a new chat). */
+  revoke(docId: string): void {
+    for (const [token, owner] of this.tokens) if (owner === docId) this.tokens.delete(token)
+  }
+
   /** Forgets every token (the agent stopped: its sessions are gone). */
   revokeAll(): void {
     this.tokens.clear()

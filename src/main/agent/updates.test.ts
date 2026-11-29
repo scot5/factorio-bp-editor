@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { MAX_AGENT_PREVIEW_LENGTH } from '@core/agent'
-import { contentText, jsonPreview, toAgentUpdate, toPermissionOptions } from './updates'
+import {
+  contentText,
+  jsonPreview,
+  toAgentUpdate,
+  toConfigOptions,
+  toPermissionOptions
+} from './updates'
 
 describe('toAgentUpdate', () => {
   it('converts message, user message and thought chunks', () => {
@@ -94,5 +100,55 @@ describe('toPermissionOptions', () => {
     expect(
       toPermissionOptions([{ optionId: 'o', name: 'Allow', kind: 'allow_always', _meta: null }])
     ).toEqual([{ id: 'o', name: 'Allow', kind: 'allow_always' }])
+  })
+})
+
+describe('toConfigOptions', () => {
+  it('keeps select options, flattens groups and drops booleans', () => {
+    expect(
+      toConfigOptions([
+        {
+          type: 'select',
+          id: 'model',
+          name: 'Model',
+          category: 'model',
+          currentValue: 'sonnet',
+          options: [
+            { value: 'sonnet', name: 'Sonnet', description: 'Fast' },
+            { value: 'opus', name: 'Opus', description: null }
+          ]
+        },
+        {
+          type: 'select',
+          id: 'effort',
+          name: 'Effort',
+          currentValue: 'low',
+          options: [{ group: 'g', name: 'Levels', options: [{ value: 'low', name: 'Low' }] }]
+        },
+        { type: 'boolean', id: 'fast', name: 'Fast mode', currentValue: false }
+      ])
+    ).toEqual([
+      {
+        id: 'model',
+        name: 'Model',
+        category: 'model',
+        currentValue: 'sonnet',
+        choices: [
+          { value: 'sonnet', name: 'Sonnet', description: 'Fast' },
+          { value: 'opus', name: 'Opus' }
+        ]
+      },
+      {
+        id: 'effort',
+        name: 'Effort',
+        currentValue: 'low',
+        choices: [{ value: 'low', name: 'Low' }]
+      }
+    ])
+  })
+
+  it('treats missing options as none', () => {
+    expect(toConfigOptions(undefined)).toEqual([])
+    expect(toConfigOptions(null)).toEqual([])
   })
 })

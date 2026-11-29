@@ -36,6 +36,7 @@ export const IpcChannel = {
   AgentStop: 'agent:stop',
   AgentPrompt: 'agent:prompt',
   AgentCancel: 'agent:cancel',
+  AgentNewChat: 'agent:new-chat',
   AgentRespondPermission: 'agent:respond-permission',
   AgentToolResult: 'agent:tool-result',
   AgentGetPreferences: 'agent:get-preferences',
@@ -155,6 +156,8 @@ export interface BridgeApi {
     prompt(docId: string, text: string): Promise<AgentStopReason>
     /** Cancels the document's running turn. */
     cancel(docId: string): Promise<void>
+    /** Closes the document's session; the next prompt starts a fresh one (New chat). */
+    newChat(docId: string): Promise<void>
     /** Answers a permission request; `null` dismisses it (cancelled). */
     respondPermission(requestId: string, optionId: string | null): Promise<void>
     onEvent(listener: (event: AgentEvent) => void): () => void
@@ -165,7 +168,10 @@ export interface BridgeApi {
     onToolCall(handler: (call: AgentToolCall) => Promise<ToolResult>): () => void
     /** Screenshots, web search and the privacy notice (07 § Permissions, § Privacy). */
     getPreferences(): Promise<AgentPreferences>
-    /** Changes some preferences; resolves to all of them. Web search applies to new sessions. */
+    /**
+     * Changes some preferences; resolves to all of them. Web search applies to
+     * new sessions; model and reasoning also to the open ones.
+     */
     setPreferences(patch: Partial<AgentPreferences>): Promise<AgentPreferences>
   }
 }

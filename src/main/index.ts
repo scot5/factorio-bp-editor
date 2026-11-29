@@ -8,7 +8,7 @@ import { ToolBridge } from './agent/tool-bridge'
 import { BlueprintToolServer } from './agent/tool-server'
 import { handleAssetProtocol, registerAssetScheme } from './assets/protocol'
 import { AssetService } from './assets/service'
-import { WEB_TOOLS } from '@core/agent'
+import { AGENT_INSTRUCTIONS, WEB_TOOLS } from '@core/agent'
 import { agentPreferences, registerIpcHandlers } from './ipc'
 import { secureWebPreferences } from './security'
 import { SettingsStore } from './settings'
@@ -97,6 +97,13 @@ void app.whenReady().then(() => {
     clientInfo: { name: 'factorio-bp-editor', version: app.getVersion() },
     mcpServers: async (docId) => [await toolServer.serverFor(docId)],
     onTeardown: () => toolServer.revokeAll(),
+    onSessionClosed: (docId) => toolServer.revoke(docId),
+    instructions: AGENT_INSTRUCTIONS,
+    choices: () => {
+      const { model, effort } = agentPreferences(settings)
+      return { model, effort }
+    },
+
     // Web search is off unless the user allows it (07 § Permissions); Claude Code reads this option.
     sessionMeta: () =>
       agentPreferences(settings).allowWebSearch

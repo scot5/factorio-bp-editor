@@ -91,6 +91,8 @@ export type AgentEvent =
   | { type: 'turn-end'; docId: string; stopReason: AgentStopReason }
   /** The prompt failed (agent error, process exit). */
   | { type: 'turn-error'; docId: string; message: string }
+  /** The document's session started or its config options changed (model, effort). */
+  | { type: 'session'; docId: string; options: AgentConfigOption[] }
 
 /** A blueprint tool call forwarded from the MCP server to the renderer (07 § Blueprint tools). */
 export interface AgentToolCall {
@@ -108,23 +110,66 @@ export interface AgentPreferences {
   allowWebSearch: boolean
   /** The user has read the privacy notice; the chat stays closed until then. */
   noticeAccepted: boolean
+  /** The model to use (a value of the agent's model option, or an alias); `null` = the agent's default. */
+  model: string | null
+  /** The reasoning level (a value of the agent's effort option); `null` = the agent's default. */
+  effort: string | null
 }
 
 export const DEFAULT_AGENT_PREFERENCES: AgentPreferences = {
   allowScreenshots: false,
   allowWebSearch: false,
-  noticeAccepted: false
+  noticeAccepted: false,
+  model: null,
+  effort: null
 }
 
-/** Keeps the boolean fields of untrusted preferences (settings file or renderer). */
+const BOOLEAN_PREFERENCES = ['allowScreenshots', 'allowWebSearch', 'noticeAccepted'] as const
+/** Preferences that name a session config value. */
+export const CHOICE_PREFERENCES = ['model', 'effort'] as const
+export type AgentChoice = (typeof CHOICE_PREFERENCES)[number]
+
+/** Longest config value id kept from untrusted input. */
+export const MAX_AGENT_CHOICE_LENGTH = 200
+
+/** Keeps the well-formed fields of untrusted preferences (settings file or renderer). */
 export function sanitizeAgentPreferences(value: unknown): Partial<AgentPreferences> {
   if (!value || typeof value !== 'object') return {}
+  const record = value as Record<string, unknown>
   const out: Partial<AgentPreferences> = {}
-  for (const key of Object.keys(DEFAULT_AGENT_PREFERENCES) as (keyof AgentPreferences)[]) {
-    const v = (value as Record<string, unknown>)[key]
+  for (const key of BOOLEAN_PREFERENCES) {
+    const v = record[key]
     if (typeof v === 'boolean') out[key] = v
   }
+  for (const key of CHOICE_PREFERENCES) {
+    const v = record[key]
+    if (v === null) out[key] = null
+    else if (typeof v === 'string' && v.length > 0 && v.length <= MAX_AGENT_CHOICE_LENGTH) {
+      out[key] = v
+    }
+  }
   return out
+}
+
+/** One value of a session config option. */
+export interface AgentConfigChoice {
+  value: string
+  name: string
+  description?: string
+}
+
+/**
+ * A select-type ACP session config option (`configOptions` of `session/new`),
+ * such as the model or the reasoning effort. Groups are flattened; boolean
+ * options are left out.
+ */
+export interface AgentConfigOption {
+  id: string
+  name: string
+  /** ACP category: `model`, `thought_level`, `mode`, … */
+  category?: string
+  currentValue: string
+  choices: AgentConfigChoice[]
 }
 
 /** Claude Code tools that reach the web; disallowed unless the user allows web search. */

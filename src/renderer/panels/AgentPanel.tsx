@@ -1,9 +1,17 @@
 import clsx from 'clsx'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { AgentStatus, TranscriptItem } from '@core/agent'
+import {
+  choicesFor,
+  currentChoiceName,
+  findChoiceOption,
+  type AgentChoice,
+  type AgentConfigOption,
+  type AgentStatus,
+  type TranscriptItem
+} from '@core/agent'
 import { Markdown } from '../components/Markdown'
-import { transcriptOf, useAgent } from '../store/agent'
-import { SMALL_BUTTON } from './form-styles'
+import { historyOf, transcriptOf, useAgent, type ArchivedChat } from '../store/agent'
+import { SELECT, SMALL_BUTTON } from './form-styles'
 import { ProposalCard } from './ProposalCard'
 
 /** Quick prompts under the input (07 § UI). */
@@ -37,14 +45,22 @@ function statusText(status: AgentStatus, busy: boolean): string {
   }
 }
 
+/** What the transcript area shows: the current chat, the history list, or one earlier chat. */
+type View = { mode: 'chat' } | { mode: 'history' } | { mode: 'archived'; chatId: number }
+
 /** The agent chat for one document (docs/spec/07-agent-acp.md § UI). */
 export function AgentPanel({ docId }: Readonly<{ docId: string }>): React.JSX.Element {
   const status = useAgent((s) => s.status)
   const preferences = useAgent((s) => s.preferences)
+  const options = useAgent((s) => s.sessions[docId])
+  const history = useAgent((s) => historyOf(s, docId))
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [view, setView] = useState<View>({ mode: 'chat' })
   const transcript = useAgent((s) => transcriptOf(s, docId))
   const [text, setText] = useState('')
   const scroller = useRef<HTMLDivElement>(null)
+  const archived = view.mode === 'archived' ? history.find((c) => c.id === view.chatId) : undefined
+  const showChat = view.mode === 'chat' || (view.mode === 'archived' && !archived)
 
   useEffect(() => {
     useAgent.getState().setPanelOpen(true)
@@ -63,7 +79,13 @@ export function AgentPanel({ docId }: Readonly<{ docId: string }>): React.JSX.El
     const trimmed = message.trim()
     if (!trimmed || transcript.busy) return
     setText('')
+    setView({ mode: 'chat' })
     void useAgent.getState().send(docId, trimmed)
+  }
+
+  const newChat = (): void => {
+    setView({ mode: 'chat' })
+    void useAgent.getState().newChat(docId)
   }
 
   return (
@@ -71,25 +93,39 @@ export function AgentPanel({ docId }: Readonly<{ docId: string }>): React.JSX.El
       <StatusLine
         status={status}
         busy={transcript.busy}
+        model={options && findChoiceOption(options, 'model')}
         onSettings={() => setSettingsOpen((open) => !open)}
       />
-      {settingsOpen && <AgentSettings />}
+      {settingsOpen && <AgentSettings options={options} />}
+      {preferences.noticeAccepted && (
+        <ChatBar
+          canStartNew={transcript.items.length > 0 || options !== undefined}
+          chats={history.length}
+          historyShown={view.mode !== 'chat'}
+          onNewChat={newChat}
+          onHistory={() => setView(view.mode === 'chat' ? { mode: 'history' } : { mode: 'chat' })}
+        />
+      )}
       <div
         ref={scroller}
         className="min-h-0 flex-1 space-y-2 overflow-y-auto p-2"
         data-testid="agent-transcript"
       >
         {!preferences.noticeAccepted && <PrivacyNotice />}
-        {preferences.noticeAccepted && transcript.items.length === 0 && (
+        {view.mode === 'history' && (
+          <HistoryList chats={history} onOpen={(chatId) => setView({ mode: 'archived', chatId })} />
+        )}
+        {archived && (
+          <ArchivedChatView chat={archived} onBack={() => setView({ mode: 'history' })} />
+        )}
+        {showChat && preferences.noticeAccepted && transcript.items.length === 0 && (
           <p className="text-ink-muted">
             Ask about this blueprint. The agent reads it through tools and can only propose changes;
             you decide what is applied.
           </p>
         )}
-        {transcript.items.map((item) => (
-          <ItemView key={item.id} item={item} />
-        ))}
-        {transcript.busy && last?.kind !== 'agent' && (
+        {showChat && transcript.items.map((item) => <ItemView key={item.id} item={item} />)}
+        {showChat && transcript.busy && last?.kind !== 'agent' && (
           <p className="animate-pulse text-ink-muted" data-testid="agent-thinking">
             Thinking…
           </p>
@@ -157,8 +193,15 @@ export function AgentPanel({ docId }: Readonly<{ docId: string }>): React.JSX.El
 function StatusLine({
   status,
   busy,
+  model,
   onSettings
-}: Readonly<{ status: AgentStatus; busy: boolean; onSettings(): void }>): React.JSX.Element {
+}: Readonly<{
+  status: AgentStatus
+  busy: boolean
+  /** The session's model option, when the agent reported one. */
+  model: AgentConfigOption | undefined
+  onSettings(): void
+}>): React.JSX.Element {
   return (
     <div className="shrink-0 space-y-1 border-b border-edge px-2 py-1.5">
       <div className="flex items-center gap-1.5">
@@ -166,6 +209,15 @@ function StatusLine({
         <span className="min-w-0 flex-1 truncate" data-testid="agent-status">
           {statusText(status, busy)}
         </span>
+        {status.state === 'ready' && model && (
+          <span
+            className="max-w-[40%] shrink-0 truncate text-ink-muted"
+            title={`Model: ${currentChoiceName(model)}`}
+            data-testid="agent-model"
+          >
+            {currentChoiceName(model)}
+          </span>
+        )}
         {status.state === 'error' && (
           <button
             className={SMALL_BUTTON}
@@ -234,8 +286,150 @@ function PrivacyNotice(): React.JSX.Element {
   )
 }
 
-/** Agent settings (07 § Permissions, § Privacy). */
-function AgentSettings(): React.JSX.Element {
+/** New chat and History, above the transcript (07 § New chat and history). */
+function ChatBar({
+  canStartNew,
+  chats,
+  historyShown,
+  onNewChat,
+  onHistory
+}: Readonly<{
+  canStartNew: boolean
+  chats: number
+  historyShown: boolean
+  onNewChat(): void
+  onHistory(): void
+}>): React.JSX.Element {
+  return (
+    <div className="flex shrink-0 items-center gap-1 border-b border-edge px-2 py-1">
+      <button
+        className={SMALL_BUTTON}
+        disabled={!canStartNew}
+        title="Start a new chat; this one moves to the history"
+        onClick={onNewChat}
+        data-testid="agent-new-chat"
+      >
+        New chat
+      </button>
+      <button
+        className={clsx(SMALL_BUTTON, historyShown && 'border-accent/60')}
+        disabled={chats === 0 && !historyShown}
+        aria-pressed={historyShown}
+        onClick={onHistory}
+        data-testid="agent-history-button"
+      >
+        {historyShown ? 'Back to chat' : `History (${chats})`}
+      </button>
+    </div>
+  )
+}
+
+function chatTime(chat: ArchivedChat): string {
+  return new Date(chat.endedAt).toLocaleString(undefined, {
+    dateStyle: 'short',
+    timeStyle: 'short'
+  })
+}
+
+function messageCount(chat: ArchivedChat): string {
+  const n = chat.transcript.items.filter((i) => i.kind === 'user').length
+  return `${n} ${n === 1 ? 'message' : 'messages'}`
+}
+
+/** The document's earlier chats, newest first. */
+function HistoryList({
+  chats,
+  onOpen
+}: Readonly<{ chats: ArchivedChat[]; onOpen(chatId: number): void }>): React.JSX.Element {
+  if (chats.length === 0) {
+    return <p className="text-ink-muted">No earlier chats for this blueprint.</p>
+  }
+  return (
+    <ul className="space-y-1" data-testid="agent-history">
+      {chats.map((chat) => (
+        <li key={chat.id}>
+          <button
+            className="w-full rounded border border-edge/60 px-1.5 py-1 text-left hover:border-accent/60"
+            onClick={() => onOpen(chat.id)}
+            data-testid="agent-history-item"
+          >
+            <span className="block truncate">{chat.title}</span>
+            <span className="block text-[10px] text-ink-muted">
+              {chatTime(chat)} · {messageCount(chat)}
+            </span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** One earlier chat, read only. */
+function ArchivedChatView({
+  chat,
+  onBack
+}: Readonly<{ chat: ArchivedChat; onBack(): void }>): React.JSX.Element {
+  return (
+    <div className="space-y-2" data-testid="agent-archived-chat">
+      <div className="flex items-center gap-1.5 text-ink-muted">
+        <span className="min-w-0 flex-1 truncate">Earlier chat · {chatTime(chat)}</span>
+        <button className={SMALL_BUTTON} onClick={onBack} data-testid="agent-history-back">
+          All chats
+        </button>
+      </div>
+      {chat.transcript.items.map((item) => (
+        <ItemView key={item.id} item={item} />
+      ))}
+    </div>
+  )
+}
+
+const CHOICE_LABELS: Record<AgentChoice, string> = { model: 'Model', effort: 'Reasoning' }
+
+/**
+ * A model or reasoning picker (07 § Model and reasoning). It lists what the
+ * agent reported for this document's session (or the last one), else the
+ * fallback aliases.
+ */
+function ChoiceSelect({
+  choice,
+  options
+}: Readonly<{ choice: AgentChoice; options: AgentConfigOption[] | undefined }>): React.JSX.Element {
+  const value = useAgent((s) => s.preferences[choice])
+  const lastOptions = useAgent((s) => s.lastOptions)
+  const reported = options ?? lastOptions
+  const unsupported = reported !== undefined && findChoiceOption(reported, choice) === undefined
+  const choices = choicesFor(reported, choice)
+  const listed = value === null || choices.some((c) => c.value === value)
+  return (
+    <label className="flex items-center gap-1.5">
+      <span className="w-20 shrink-0">{CHOICE_LABELS[choice]}</span>
+      <select
+        className={clsx(SELECT, 'min-w-0 flex-1')}
+        value={value ?? ''}
+        disabled={unsupported}
+        title={unsupported ? 'This agent offers no such choice' : undefined}
+        onChange={(e) =>
+          void useAgent.getState().setPreferences({ [choice]: e.target.value || null })
+        }
+        data-testid={`agent-choice-${choice}`}
+      >
+        <option value="">Agent default</option>
+        {choices.map((c) => (
+          <option key={c.value} value={c.value} title={c.description}>
+            {c.name}
+          </option>
+        ))}
+        {!listed && <option value={value}>{value}</option>}
+      </select>
+    </label>
+  )
+}
+
+/** Agent settings (07 § Permissions, § Privacy, § Model and reasoning). */
+function AgentSettings({
+  options
+}: Readonly<{ options: AgentConfigOption[] | undefined }>): React.JSX.Element {
   const preferences = useAgent((s) => s.preferences)
   const set = (
     patch: Parameters<ReturnType<typeof useAgent.getState>['setPreferences']>[0]
@@ -245,6 +439,11 @@ function AgentSettings(): React.JSX.Element {
       className="shrink-0 space-y-1 border-b border-edge bg-panel-2 px-2 py-1.5"
       data-testid="agent-settings"
     >
+      <ChoiceSelect choice="model" options={options} />
+      <ChoiceSelect choice="effort" options={options} />
+      <p className="text-[10px] text-ink-muted">
+        Model and reasoning apply to open chats right away and to new ones.
+      </p>
       <label className="flex items-start gap-1.5">
         <input
           type="checkbox"

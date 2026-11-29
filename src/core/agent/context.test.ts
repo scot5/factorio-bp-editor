@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { AGENT_INSTRUCTIONS, buildPrompt, contextBlock, nameCounts } from './context'
+import {
+  AGENT_INSTRUCTIONS,
+  buildPrompt,
+  contextBlock,
+  nameCounts,
+  withInstructions
+} from './context'
 
 describe('contextBlock', () => {
   it('matches the spec example', () => {
@@ -69,13 +75,16 @@ describe('nameCounts', () => {
 describe('buildPrompt', () => {
   const ctx = { title: 't', kind: 'blueprint' as const, selection: [] }
 
-  it('puts the instructions before the first prompt only', () => {
-    const first = buildPrompt('Explain', ctx, true)
-    expect(first.startsWith(AGENT_INSTRUCTIONS)).toBe(true)
-    expect(first.endsWith('\n\nExplain')).toBe(true)
-    const later = buildPrompt('Again', ctx, false)
-    expect(later).not.toContain(AGENT_INSTRUCTIONS)
-    expect(later.startsWith('Document: "t"')).toBe(true)
+  it('puts the context block before the text, without the instructions', () => {
+    const prompt = buildPrompt('Explain', ctx)
+    expect(prompt.startsWith('Document: "t"')).toBe(true)
+    expect(prompt.endsWith('\n\nExplain')).toBe(true)
+    expect(prompt).not.toContain(AGENT_INSTRUCTIONS)
+  })
+
+  it('puts the instructions first for an agent without a system prompt', () => {
+    const first = withInstructions(buildPrompt('Explain', ctx))
+    expect(first.startsWith(`${AGENT_INSTRUCTIONS}\n\nDocument: "t"`)).toBe(true)
   })
 
   it('explains coordinates and directions', () => {

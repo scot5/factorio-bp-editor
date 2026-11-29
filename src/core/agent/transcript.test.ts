@@ -25,11 +25,10 @@ function kinds(t: Transcript): string[] {
 }
 
 describe('transcript', () => {
-  it('starts a turn on a user message and counts prompts', () => {
+  it('starts a turn on a user message', () => {
     const t = addUserMessage(EMPTY_TRANSCRIPT, 'hi')
     expect(t.items).toEqual([{ kind: 'user', id: 1, text: 'hi' }])
     expect(t.busy).toBe(true)
-    expect(t.prompts).toBe(1)
     expect(EMPTY_TRANSCRIPT.items).toEqual([]) // immutable
   })
 

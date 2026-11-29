@@ -44,12 +44,10 @@ export interface Transcript {
   items: TranscriptItem[]
   /** A prompt turn is running. */
   busy: boolean
-  /** Prompts sent so far (the first one carries the instructions). */
-  prompts: number
   nextId: number
 }
 
-export const EMPTY_TRANSCRIPT: Transcript = { items: [], busy: false, prompts: 0, nextId: 1 }
+export const EMPTY_TRANSCRIPT: Transcript = { items: [], busy: false, nextId: 1 }
 
 type NewItem = TranscriptItem extends infer T
   ? T extends { id: number }
@@ -73,7 +71,7 @@ function replaceAt(t: Transcript, index: number, item: TranscriptItem): Transcri
 
 /** The user sent a prompt: a turn starts. */
 export function addUserMessage(t: Transcript, text: string): Transcript {
-  return { ...push(t, { kind: 'user', text }), busy: true, prompts: t.prompts + 1 }
+  return { ...push(t, { kind: 'user', text }), busy: true }
 }
 
 /** Applies one streamed update; consecutive message or thought chunks join one item. */

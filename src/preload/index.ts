@@ -49,6 +49,7 @@ const api: BridgeApi = {
     stop: () => ipcRenderer.invoke(IpcChannel.AgentStop),
     prompt: (docId, text) => ipcRenderer.invoke(IpcChannel.AgentPrompt, docId, text),
     cancel: (docId) => ipcRenderer.invoke(IpcChannel.AgentCancel, docId),
+    newChat: (docId) => ipcRenderer.invoke(IpcChannel.AgentNewChat, docId),
     respondPermission: (requestId, optionId) =>
       ipcRenderer.invoke(IpcChannel.AgentRespondPermission, requestId, optionId),
     onEvent: (listener) => {

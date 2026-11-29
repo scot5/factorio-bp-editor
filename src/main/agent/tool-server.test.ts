@@ -149,4 +149,17 @@ describe('BlueprintToolServer', () => {
     expect(await rawPost(entry.url, { ...json, Authorization: auth })).toBe(401)
     expect(calls).toEqual([])
   })
+
+  it('revokes only the tokens of one document', async () => {
+    start()
+    const a = await httpEntry('a')
+    const b = await httpEntry('b')
+    const json = {
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/event-stream'
+    }
+    server!.revoke('a')
+    expect(await rawPost(a.url, { ...json, Authorization: a.headers[0]!.value })).toBe(401)
+    expect(await rawPost(b.url, { ...json, Authorization: b.headers[0]!.value })).not.toBe(401)
+  })
 })

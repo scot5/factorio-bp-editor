@@ -88,4 +88,17 @@ describe('ScratchDirs', () => {
     expect(existsSync(a)).toBe(false)
     expect(existsSync(b)).toBe(false)
   })
+
+  it('removes one directory, and nothing outside its root', async () => {
+    const dirs = new ScratchDirs(join(root, 'all'))
+    const a = await dirs.create()
+    const b = await dirs.create()
+    await dirs.remove(a)
+    expect(existsSync(a)).toBe(false)
+    expect(existsSync(b)).toBe(true)
+    await dirs.remove(join(root, 'all'))
+    await dirs.remove(scratch)
+    expect(existsSync(b)).toBe(true)
+    expect(existsSync(scratch)).toBe(true)
+  })
 })
