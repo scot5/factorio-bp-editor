@@ -35,6 +35,17 @@ The right sidebar has **Inspector** and **Analysis** tabs (the agent tab joins t
 - **Persistence:** the open/closed choice is saved per section id (`inventory`, `inventory.entities`, `production.under`, `power.consumers`, …) in `settings.json` (01 § Persistence), one set for the whole app, not per blueprint. Sections never toggled follow their default, so new sections pick up their default after an update. Renaming a section id resets that section to its default.
 - The Inspector keeps plain headers: its sections are short and change with the selection.
 
+## Side panel widths
+
+Both side panels can be resized, mainly so the agent chat and the inspector forms get room (`src/core/panels.ts`, `store/panels.ts`, `components/PanelResizer.tsx`).
+
+- **Handle:** a 4 px strip just inside the panel's inner edge (`role="separator"`, focusable). It never covers the canvas, so box-selects and pans that start at the canvas edge still work. Drag it to resize. With the handle focused, the arrow keys move it 16 px (Shift: 64 px) in the arrow's direction. Double-click resets the default.
+- **Defaults and limits:** left 256 px (minimum 200), right 320 px (minimum 280). The canvas keeps at least 320 px, so a panel can grow only up to the window width minus the other panel and 320 px.
+- **Narrow windows:** when the window becomes too narrow for the saved widths, the panel with more room above its minimum shrinks first, then the other, down to both minimums. The saved widths stay as they are, so widening the window brings them back.
+- **Persistence:** the widths are saved in `settings.json` (01 § Persistence) when a drag ends or a key is pressed, not on every pointer move. A side never resized keeps following the default.
+- **Canvas:** the Pixi renderer follows its host element's size (a `ResizeObserver`), not only window resizes. The camera keeps its world position at the top-left, so the view does not jump while dragging.
+- Panels resize; they do not collapse. A collapse to a thin strip can be added later if needed.
+
 ## Canvas
 
 - World unit = 1 tile. Render at 64 px per tile × zoom, to match high-resolution sprites.

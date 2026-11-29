@@ -96,6 +96,8 @@ interface BridgeApi {
   ui: {
     getSections(): Promise<SectionState>;         // collapsible panel sections (04 § Side panel)
     setSections(state: SectionState): Promise<void>;
+    getPanels(): Promise<PanelWidths>;            // side panel widths (04 § Side panel widths)
+    setPanels(widths: PanelWidths): Promise<void>;
   };
 }
 ```
@@ -113,6 +115,6 @@ Channel names and payloads live in `src/core/ipc.ts` so both sides share the typ
 
 ## Persistence
 
-- `settings.json`: game path, mod-dump options, theme, agent settings (`agent: { command, args }`, a custom ACP agent command), and the open/closed state of panel sections (`sections`: section id → open; main keeps only string ids up to 64 characters with boolean values, at most 200).
+- `settings.json`: game path, mod-dump options, theme, agent settings (`agent: { command, args }`, a custom ACP agent command), the open/closed state of panel sections (`sections`: section id → open; main keeps only string ids up to 64 characters with boolean values, at most 200), and the side panel widths (`panels: { left?, right? }` in CSS pixels; main keeps finite numbers, rounded and clamped to the panel's minimum and 4,000; 04 § Side panel widths).
 - `prototype-cache/<factorio-version>-<mods-hash>/`: the processed prototype DB and the extracted icon atlas.
 - `library.json` (later): saved blueprints and history.

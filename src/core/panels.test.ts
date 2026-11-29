@@ -1,0 +1,70 @@
+import { describe, expect, it } from 'vitest'
+import {
+  CANVAS_MIN_WIDTH,
+  MAX_PANEL_WIDTH,
+  PANEL_DEFAULT_WIDTH,
+  PANEL_MIN_WIDTH,
+  clampPanelWidth,
+  panelWidths,
+  sanitizePanelWidths
+} from './panels'
+
+describe('sanitizePanelWidths', () => {
+  it('keeps finite widths, rounded and within limits', () => {
+    expect(sanitizePanelWidths({ left: 300.4, right: 640 })).toEqual({ left: 300, right: 640 })
+    expect(sanitizePanelWidths({ left: 10, right: 1e9 })).toEqual({
+      left: PANEL_MIN_WIDTH.left,
+      right: MAX_PANEL_WIDTH
+    })
+  })
+
+  it('drops anything else', () => {
+    expect(sanitizePanelWidths(null)).toEqual({})
+    expect(sanitizePanelWidths([300])).toEqual({})
+    expect(sanitizePanelWidths('wide')).toEqual({})
+    expect(sanitizePanelWidths({ left: '300', right: Number.NaN, middle: 400 })).toEqual({})
+    expect(sanitizePanelWidths({ right: Infinity })).toEqual({})
+  })
+})
+
+describe('clampPanelWidth', () => {
+  it('passes widths that fit', () => {
+    expect(clampPanelWidth('right', 600, 1400, 256)).toBe(600)
+  })
+
+  it('keeps the minimum width', () => {
+    expect(clampPanelWidth('right', 50, 1400, 256)).toBe(PANEL_MIN_WIDTH.right)
+    expect(clampPanelWidth('left', 50, 1400, 320)).toBe(PANEL_MIN_WIDTH.left)
+  })
+
+  it('leaves the canvas its minimum next to the other panel', () => {
+    expect(clampPanelWidth('right', 5000, 1400, 256)).toBe(1400 - 256 - CANVAS_MIN_WIDTH)
+    expect(clampPanelWidth('left', 5000, 1400, 500)).toBe(1400 - 500 - CANVAS_MIN_WIDTH)
+  })
+
+  it('never goes below the minimum, even when nothing fits', () => {
+    expect(clampPanelWidth('right', 600, 500, 400)).toBe(PANEL_MIN_WIDTH.right)
+  })
+})
+
+describe('panelWidths', () => {
+  it('uses the defaults when nothing is saved', () => {
+    expect(panelWidths({}, 1400)).toEqual(PANEL_DEFAULT_WIDTH)
+  })
+
+  it('uses saved widths that fit', () => {
+    expect(panelWidths({ left: 300, right: 700 }, 1400)).toEqual({ left: 300, right: 700 })
+  })
+
+  it('shrinks the panel with more room first on a narrow window', () => {
+    // 256 + 700 + 320 = 1276 > 1000: the right panel gives up 276 px.
+    expect(panelWidths({ right: 700 }, 1000)).toEqual({ left: 256, right: 424 })
+    expect(panelWidths({ left: 700 }, 1000)).toEqual({ left: 360, right: 320 })
+  })
+
+  it('then shrinks the other panel, down to both minimums', () => {
+    // Over by 220: the left panel has 200 px to give, the right the last 20.
+    expect(panelWidths({ left: 400, right: 400 }, 900)).toEqual({ left: 200, right: 380 })
+    expect(panelWidths({ left: 400, right: 400 }, 600)).toEqual(PANEL_MIN_WIDTH)
+  })
+})

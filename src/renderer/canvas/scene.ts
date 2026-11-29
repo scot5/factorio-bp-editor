@@ -214,6 +214,7 @@ export class Scene {
   private frame = 0
   private ready = false
   private destroyed = false
+  private resizeObserver: ResizeObserver | null = null
 
   async init(host: HTMLElement): Promise<void> {
     await this.app.init({
@@ -252,12 +253,16 @@ export class Scene {
     this.pools.get('shadow')!.container.filters = [new AlphaFilter({ alpha: SHADOW_ALPHA })]
     host.appendChild(this.app.canvas)
     this.app.renderer.on('resize', () => this.invalidate())
+    // `resizeTo` only follows window resizes; side panels change the host's width too.
+    this.resizeObserver = new ResizeObserver(() => this.app.resize())
+    this.resizeObserver.observe(host)
     this.ready = true
     this.invalidate()
   }
 
   destroy(): void {
     this.destroyed = true
+    this.resizeObserver?.disconnect()
     cancelAnimationFrame(this.frame)
     for (const pool of [...this.pools.values(), this.tilePool])
       for (const sprite of pool.sprites) sprite.texture = Texture.EMPTY
