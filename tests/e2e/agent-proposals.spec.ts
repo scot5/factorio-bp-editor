@@ -88,6 +88,15 @@ test('the agent proposes edits; the user previews and accepts some as one undo s
   const canvas = page.locator('[data-testid="blueprint-canvas"] canvas')
   await expect(canvas).toHaveAttribute('data-diff', '1,1,1') // added, changed, removed
   await expect(page.getByTestId('entity-count')).toHaveText('9 entities')
+  // Pointing at an op highlights its entities in the preview (none for a delete).
+  await page.getByTestId('proposal-op-1').hover()
+  await expect(canvas).toHaveAttribute('data-selected', '1')
+  await page.getByTestId('proposal-op-0').hover()
+  await expect(canvas).toHaveAttribute('data-selected', '0')
+  await page.getByTestId('proposal-op-1').hover()
+  await expect(canvas).toHaveAttribute('data-selected', '1')
+  await page.getByTestId('proposal-counts').hover()
+  await expect(canvas).toHaveAttribute('data-selected', '0')
   await page.getByTestId('proposal-preview').uncheck()
   await expect(page.getByTestId('proposal-banner')).toBeHidden()
   await expect(canvas).toHaveAttribute('data-diff', '')

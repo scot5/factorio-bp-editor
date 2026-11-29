@@ -236,7 +236,7 @@ export function App(): React.JSX.Element {
   const canvasView = preview
     ? {
         layout: preview.layout,
-        selection: NO_SELECTION,
+        selection: preview.selection,
         spriteSource: preview.spriteSource,
         wires: preview.wires,
         wireHighlight: NO_SELECTION,

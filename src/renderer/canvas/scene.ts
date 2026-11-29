@@ -347,6 +347,7 @@ export class Scene {
 
   setSelection(indexes: readonly number[]): void {
     this.selection = new Set(indexes)
+    if (this.ready) this.app.canvas.dataset['selected'] = String(this.selection.size)
     this.drawSelection()
     this.invalidate()
   }
