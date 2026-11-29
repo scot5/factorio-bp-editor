@@ -1,6 +1,7 @@
 export {
   migrate1to2,
   needsMigration,
+  targetVersionFor,
   type MigrateOptions,
   type MigrationNote,
   type MigrationResult

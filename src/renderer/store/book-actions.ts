@@ -17,6 +17,7 @@ import {
   setActiveIndex,
   type MoveItemArgs
 } from '@core/edit'
+import { migrateOptions } from './assets'
 import { migrate1to2 } from '@core/migrate'
 import { getNode, type BookPath } from '@core/model'
 import { useDocuments, type CommandResult, type OpenDocument } from './documents'
@@ -80,7 +81,7 @@ export function addNewItem(kind: RootKind): CommandResult {
 export function addFromText(text: string): CommandResult {
   let envelope
   try {
-    envelope = migrate1to2(decode(text)).envelope
+    envelope = migrate1to2(decode(text), migrateOptions()).envelope
   } catch (error) {
     return {
       ok: false,

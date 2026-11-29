@@ -20,6 +20,7 @@ import {
   type History,
   type StepResult
 } from '@core/edit'
+import { migrateOptions } from './assets'
 import { migrate1to2, type MigrationNote } from '@core/migrate'
 import {
   defaultPath,
@@ -102,7 +103,7 @@ export const useDocuments = create<DocumentState>()(
           message: error instanceof DecodeError ? error.userMessage : String(error)
         }
       }
-      const result = migrate1to2(decoded)
+      const result = migrate1to2(decoded, migrateOptions())
       const migration = result.migrated
         ? {
             fromVersion: result.fromVersion,
