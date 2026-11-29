@@ -56,7 +56,8 @@ function warningsLine(warnings: Record<string, number>): string {
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
   const total = entries.reduce((n, [, count]) => n + count, 0)
   if (total === 0) return 'Warnings: none'
-  return `Warnings: ${total} (${entries.map(([code, n]) => `${n} ${code}`).join(', ')})`
+  const counts = entries.map(([code, n]) => `${n} ${code}`).join(', ')
+  return `Warnings: ${total} (${counts})`
 }
 
 export function contextBlock(ctx: PromptContext): string {

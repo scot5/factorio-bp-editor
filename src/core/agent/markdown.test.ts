@@ -28,6 +28,18 @@ describe('parseMarkdown', () => {
     expect(parseMarkdown('```\npartial')).toEqual([{ type: 'code', lang: '', text: 'partial' }])
   })
 
+  it('trims extra spaces after heading and list markers, and stays fast on long runs', () => {
+    expect(parseMarkdown('#   Title\n-    a\n3.\t\tb')).toEqual([
+      { type: 'heading', level: 1, children: [text('Title')] },
+      { type: 'list', ordered: false, items: [[text('a')]] },
+      { type: 'list', ordered: true, items: [[text('b')]] }
+    ])
+    const spaces = ' '.repeat(50_000)
+    const started = performance.now()
+    parseMarkdown(`#${spaces}x\n-${spaces}\n1.${spaces}!`)
+    expect(performance.now() - started).toBeLessThan(1000)
+  })
+
   it('handles CRLF and empty text', () => {
     expect(parseMarkdown('a\r\nb')).toEqual([{ type: 'paragraph', children: [text('a\nb')] }])
     expect(parseMarkdown('')).toEqual([])

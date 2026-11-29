@@ -23,10 +23,15 @@ export type Block =
   | { type: 'quote'; children: Inline[] }
 
 const FENCE = /^\s*```(.*)$/
-const HEADING = /^(#{1,6})\s+(.*)$/
-const BULLET = /^\s*[-*+]\s+(.*)$/
-const NUMBERED = /^\s*\d+[.)]\s+(.*)$/
+// One whitespace character, then the rest; callers trim the captured text.
+// (`\s+(.*)` would backtrack super-linearly on long runs of spaces.)
+const HEADING = /^(#{1,6})\s(.*)$/
+const BULLET = /^\s*[-*+]\s(.*)$/
+const NUMBERED = /^\s*\d+[.)]\s(.*)$/
 const QUOTE = /^\s*>\s?(.*)$/
+
+/** A block read from `lines` at `start`, and the index of the line after it. */
+type BlockRead = { block: Block; next: number }
 
 export function parseMarkdown(text: string): Block[] {
   const lines = text.replace(/\r\n?/g, '\n').split('\n')
@@ -38,59 +43,92 @@ export function parseMarkdown(text: string): Block[] {
     paragraph = []
   }
 
-  for (let i = 0; i < lines.length; i++) {
+  let i = 0
+  while (i < lines.length) {
+    const read = readBlock(lines, i)
+    if (read) {
+      flush()
+      blocks.push(read.block)
+      i = read.next
+      continue
+    }
     const line = lines[i]!
-    const fence = FENCE.exec(line)
-    if (fence) {
-      flush()
-      const body: string[] = []
-      while (++i < lines.length && !FENCE.test(lines[i]!)) body.push(lines[i]!)
-      blocks.push({ type: 'code', lang: (fence[1] ?? '').trim(), text: body.join('\n') })
-      continue
-    }
-    const heading = HEADING.exec(line)
-    if (heading) {
-      flush()
-      blocks.push({
-        type: 'heading',
-        level: heading[1]!.length,
-        children: parseInline(heading[2]!)
-      })
-      continue
-    }
-    const listStart = BULLET.exec(line) ?? NUMBERED.exec(line)
-    if (listStart) {
-      flush()
-      const ordered = NUMBERED.test(line)
-      const pattern = ordered ? NUMBERED : BULLET
-      const items: Inline[][] = []
-      for (; i < lines.length; i++) {
-        const item = pattern.exec(lines[i]!)
-        if (!item) break
-        items.push(parseInline(item[1]!))
-      }
-      i--
-      blocks.push({ type: 'list', ordered, items })
-      continue
-    }
-    const quote = QUOTE.exec(line)
-    if (quote) {
-      flush()
-      const body: string[] = []
-      for (; i < lines.length; i++) {
-        const q = QUOTE.exec(lines[i]!)
-        if (!q) break
-        body.push(q[1]!)
-      }
-      i--
-      blocks.push({ type: 'quote', children: parseInline(body.join('\n')) })
-      continue
-    }
     if (line.trim() === '') flush()
     else paragraph.push(line)
+    i++
   }
   flush()
   return blocks
+}
+
+function readBlock(lines: string[], start: number): BlockRead | null {
+  return (
+    readFence(lines, start) ??
+    readHeading(lines, start) ??
+    readList(lines, start) ??
+    readQuote(lines, start)
+  )
+}
+
+/** A fenced code block; an unclosed fence runs to the end. */
+function readFence(lines: string[], start: number): BlockRead | null {
+  const fence = FENCE.exec(lines[start]!)
+  if (!fence) return null
+  let end = start + 1
+  while (end < lines.length && !FENCE.test(lines[end]!)) end++
+  const block: Block = {
+    type: 'code',
+    lang: (fence[1] ?? '').trim(),
+    text: lines.slice(start + 1, end).join('\n')
+  }
+  return { block, next: end + 1 }
+}
+
+function readHeading(lines: string[], start: number): BlockRead | null {
+  const heading = HEADING.exec(lines[start]!)
+  if (!heading) return null
+  const block: Block = {
+    type: 'heading',
+    level: heading[1]!.length,
+    children: parseInline(heading[2]!.trimStart())
+  }
+  return { block, next: start + 1 }
+}
+
+/** Consecutive bullet or numbered items (a list does not mix the two). */
+function readList(lines: string[], start: number): BlockRead | null {
+  const line = lines[start]!
+  const ordered = NUMBERED.test(line)
+  if (!ordered && !BULLET.test(line)) return null
+  const run = captureRun(lines, start, ordered ? NUMBERED : BULLET)
+  const items = run.captures.map((item) => parseInline(item.trimStart()))
+  return { block: { type: 'list', ordered, items }, next: run.next }
+}
+
+function readQuote(lines: string[], start: number): BlockRead | null {
+  if (!QUOTE.test(lines[start]!)) return null
+  const run = captureRun(lines, start, QUOTE)
+  return {
+    block: { type: 'quote', children: parseInline(run.captures.join('\n')) },
+    next: run.next
+  }
+}
+
+/** The first capture of each consecutive line from `start` that matches `pattern`. */
+function captureRun(
+  lines: string[],
+  start: number,
+  pattern: RegExp
+): { captures: string[]; next: number } {
+  const captures: string[] = []
+  let next = start
+  while (next < lines.length) {
+    const match = pattern.exec(lines[next]!)
+    if (!match) break
+    captures.push(match[1]!)
+    next++
+  }
+  return { captures, next }
 }
 
 /** Inline spans; unmatched markers stay text. */
