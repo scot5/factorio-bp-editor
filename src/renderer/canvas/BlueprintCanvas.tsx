@@ -586,11 +586,7 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
 }
 
 /** Shift adds to the selection, Ctrl (Cmd) toggles, a plain click replaces it. */
-function selectMode(event: {
-  shiftKey: boolean
-  ctrlKey: boolean
-  metaKey: boolean
-}): SelectMode {
+function selectMode(event: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }): SelectMode {
   if (event.shiftKey) return 'add'
   if (event.ctrlKey || event.metaKey) return 'toggle'
   return 'replace'
