@@ -24,7 +24,10 @@ import { KindBadge } from './components/KindBadge'
 import { AgentPanel } from './panels/AgentPanel'
 import { AnalysisPanel } from './panels/AnalysisPanel'
 import { PanelResizer } from './components/PanelResizer'
-import { loadPanels, usePanelLayout } from './store/panels'
+import { AgentIcon, AnalysisIcon, BlueprintIcon, InspectorIcon } from './components/ToolIcons'
+import { ToolStripe, type StripeTool } from './components/ToolStripe'
+import { loadPanels, useOpenTools, usePanelLayout, usePanels } from './store/panels'
+import type { LeftTool, RightTool } from '@core/panels'
 import { loadSections } from './store/sections'
 import { BookTree } from './panels/BookTree'
 import { Inspector } from './panels/Inspector'
@@ -98,7 +101,8 @@ export function App(): React.JSX.Element {
   const [scale, setScale] = useState(PX_PER_TILE)
   const [fitRequest, setFitRequest] = useState(0)
   const [dragging, setDragging] = useState(false)
-  const [sideTab, setSideTab] = useState<'inspector' | 'analysis' | 'agent'>('inspector')
+  const tools = useOpenTools()
+  const sideTab = tools.right
 
   const lookup = useAssets((s) => s.lookup)
   const icon = useAssets((s) => s.icon)
@@ -479,33 +483,41 @@ export function App(): React.JSX.Element {
       </header>
 
       <div className="flex min-h-0 flex-1">
+        <ToolStripe
+          side="left"
+          tools={LEFT_TOOLS}
+          open={tools.left}
+          onToggle={(tool) => usePanels.getState().toggle('left', tool)}
+        />
         {/* Left: book tree, and the palette while a blueprint is shown */}
-        <aside
-          className="relative z-10 flex shrink-0 flex-col border-r border-edge bg-panel"
-          style={{ width: panels.left }}
-          data-testid="side-panel-left"
-        >
-          <PanelResizer
-            side="left"
-            width={panels.left}
-            otherWidth={panels.right}
-            windowWidth={panels.windowWidth}
-          />
-          <div className={clsx('overflow-y-auto', layout ? 'max-h-[40%] shrink-0' : 'flex-1')}>
-            <div className="panel-title">Contents</div>
-            {doc ? (
-              <BookTree doc={doc} onResult={report} />
-            ) : (
-              <p className="px-3 text-ink-muted">No document open.</p>
-            )}
-          </div>
-          {layout && (
-            <div className="flex min-h-0 flex-1 flex-col border-t border-edge">
-              <div className="panel-title">Palette</div>
-              <Palette searchRef={paletteSearch} />
+        {tools.left === 'blueprint' && (
+          <aside
+            className="relative z-10 flex shrink-0 flex-col border-r border-edge bg-panel"
+            style={{ width: panels.left }}
+            data-testid="side-panel-left"
+          >
+            <PanelResizer
+              side="left"
+              width={panels.left}
+              otherWidth={panels.right}
+              windowWidth={panels.windowWidth}
+            />
+            <div className={clsx('overflow-y-auto', layout ? 'max-h-[40%] shrink-0' : 'flex-1')}>
+              <div className="panel-title">Contents</div>
+              {doc ? (
+                <BookTree doc={doc} onResult={report} />
+              ) : (
+                <p className="px-3 text-ink-muted">No document open.</p>
+              )}
             </div>
-          )}
-        </aside>
+            {layout && (
+              <div className="flex min-h-0 flex-1 flex-col border-t border-edge">
+                <div className="panel-title">Palette</div>
+                <Palette searchRef={paletteSearch} />
+              </div>
+            )}
+          </aside>
+        )}
 
         {/* Centre: canvas */}
         <main className="relative min-w-0 flex-1">
@@ -561,63 +573,52 @@ export function App(): React.JSX.Element {
           )}
         </main>
 
-        {/* Right: inspector */}
-        <aside
-          className="relative z-10 flex shrink-0 flex-col border-l border-edge bg-panel"
-          style={{ width: panels.right }}
-          data-testid="side-panel-right"
-        >
-          <PanelResizer
-            side="right"
-            width={panels.right}
-            otherWidth={panels.left}
-            windowWidth={panels.windowWidth}
-          />
-          <div className="flex shrink-0 border-b border-edge" role="tablist">
-            {(['inspector', 'analysis', 'agent'] as const).map((tab) => (
-              <button
-                key={tab}
-                role="tab"
-                aria-selected={sideTab === tab}
-                className={clsx(
-                  'flex-1 border-b-2 px-3 py-1.5 capitalize',
-                  sideTab === tab
-                    ? 'border-accent text-ink'
-                    : 'border-transparent text-ink-muted hover:text-ink'
-                )}
-                onClick={() => setSideTab(tab)}
-                data-testid={`tab-${tab}`}
-              >
-                {tab}
-              </button>
-            ))}
-          </div>
-          <div
-            className={clsx(
-              'min-h-0 flex-1',
-              sideTab === 'agent' ? 'overflow-hidden' : 'overflow-y-auto'
-            )}
+        {/* Right: inspector, analysis or agent */}
+        {sideTab && (
+          <aside
+            className="relative z-10 flex shrink-0 flex-col border-l border-edge bg-panel"
+            style={{ width: panels.right }}
+            data-testid="side-panel-right"
           >
-            {!doc && <p className="p-3 text-ink-muted">Import a blueprint to inspect it.</p>}
-            {doc && sideTab === 'inspector' && (
-              <Inspector
-                doc={doc}
-                node={node}
-                layout={layout}
-                selection={selection}
-                onResult={report}
-              />
-            )}
-            {doc && sideTab === 'agent' && <AgentPanel key={doc.id} docId={doc.id} />}
-            {doc && sideTab === 'analysis' && (
-              <AnalysisPanel
-                current={blueprint !== null && analysedBlueprint === blueprint}
-                onSelect={(indexes) => select(indexes)}
-                onSelectNetwork={selectNetwork}
-              />
-            )}
-          </div>
-        </aside>
+            <PanelResizer
+              side="right"
+              width={panels.right}
+              otherWidth={panels.left}
+              windowWidth={panels.windowWidth}
+            />
+            <div
+              className={clsx(
+                'min-h-0 flex-1',
+                sideTab === 'agent' ? 'overflow-hidden' : 'overflow-y-auto'
+              )}
+            >
+              {!doc && <p className="p-3 text-ink-muted">Import a blueprint to inspect it.</p>}
+              {doc && sideTab === 'inspector' && (
+                <Inspector
+                  doc={doc}
+                  node={node}
+                  layout={layout}
+                  selection={selection}
+                  onResult={report}
+                />
+              )}
+              {doc && sideTab === 'agent' && <AgentPanel key={doc.id} docId={doc.id} />}
+              {doc && sideTab === 'analysis' && (
+                <AnalysisPanel
+                  current={blueprint !== null && analysedBlueprint === blueprint}
+                  onSelect={(indexes) => select(indexes)}
+                  onSelectNetwork={selectNetwork}
+                />
+              )}
+            </div>
+          </aside>
+        )}
+        <ToolStripe
+          side="right"
+          tools={RIGHT_TOOLS}
+          open={tools.right}
+          onToggle={(tool) => usePanels.getState().toggle('right', tool)}
+        />
       </div>
 
       {/* Status bar */}
@@ -660,6 +661,16 @@ export function App(): React.JSX.Element {
     </div>
   )
 }
+
+/** The tool windows of each side's stripe (04 § Side panels). */
+const LEFT_TOOLS: readonly StripeTool<LeftTool>[] = [
+  { id: 'blueprint', label: 'Blueprint: contents and palette', icon: <BlueprintIcon /> }
+]
+const RIGHT_TOOLS: readonly StripeTool<RightTool>[] = [
+  { id: 'inspector', label: 'Inspector', icon: <InspectorIcon /> },
+  { id: 'analysis', label: 'Analysis', icon: <AnalysisIcon /> },
+  { id: 'agent', label: 'Agent', icon: <AgentIcon /> }
+]
 
 /**
  * Tool keys (05 § Tools): B searches the palette, Q picks the hovered entity

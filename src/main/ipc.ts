@@ -10,7 +10,7 @@ import {
   type SectionState,
   sanitizeSectionState
 } from '@core/ipc'
-import { sanitizePanelWidths, type PanelWidths } from '@core/panels'
+import { sanitizePanels, type SavedPanels } from '@core/panels'
 import type { PrototypeDb } from '@core/prototypes'
 import {
   CHOICE_PREFERENCES,
@@ -107,11 +107,9 @@ export function registerIpcHandlers(
   ipcMain.handle(IpcChannel.UiSetSections, (_event, state: unknown): void => {
     settings.update({ sections: sanitizeSectionState(state) })
   })
-  ipcMain.handle(IpcChannel.UiGetPanels, (): PanelWidths =>
-    sanitizePanelWidths(settings.get().panels)
-  )
-  ipcMain.handle(IpcChannel.UiSetPanels, (_event, widths: unknown): void => {
-    settings.update({ panels: sanitizePanelWidths(widths) })
+  ipcMain.handle(IpcChannel.UiGetPanels, (): SavedPanels => sanitizePanels(settings.get().panels))
+  ipcMain.handle(IpcChannel.UiSetPanels, (_event, panels: unknown): void => {
+    settings.update({ panels: sanitizePanels(panels) })
   })
 
   registerAgentHandlers(agent)

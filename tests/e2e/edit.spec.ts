@@ -1,7 +1,7 @@
 import { readFileSync } from 'fs'
 import { join } from 'path'
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
-import { launchApp } from './launch'
+import { launchApp, openPanel } from './launch'
 import { decode, encode, rootPayload, type JsonObject } from '../../src/core/codec'
 
 /** M5 PR 1: commands, undo/redo and the dirty marker (docs/spec/05-editing.md). */
@@ -278,7 +278,7 @@ test('edits entity settings in the inspector and the raw JSON, and undoes it all
   await page.getByTestId('import-text').fill(text)
   await page.getByTestId('import-submit').click()
   await expect(page.getByTestId('entity-count')).toHaveText('1 entities')
-  await page.getByTestId('tab-inspector').click()
+  await openPanel(page, 'inspector')
 
   const canvas = page.getByTestId('blueprint-canvas')
   const box = (await canvas.boundingBox())!
@@ -329,7 +329,7 @@ test('edits inserters, splitters and several chests at once', async () => {
     await page.getByTestId('import-text').fill(text)
     await page.getByTestId('import-submit').click()
     await expect(page.getByTestId('entity-count')).toHaveText(`${entities.length} entities`)
-    await page.getByTestId('tab-inspector').click()
+    await openPanel(page, 'inspector')
   }
   const selectAll = async (): Promise<void> => {
     const box = (await canvas.boundingBox())!
@@ -405,7 +405,7 @@ test('edits circuit conditions, combinators and constant sections, and undoes it
     await page.getByTestId('import-text').fill(text)
     await page.getByTestId('import-submit').click()
     await expect(page.getByTestId('entity-count')).toHaveText('1 entities')
-    await page.getByTestId('tab-inspector').click()
+    await openPanel(page, 'inspector')
     const box = (await canvas.boundingBox())!
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
     await expect(page.getByTestId('circuit-forms')).toBeVisible()
@@ -536,7 +536,7 @@ test('edits requests, display panels, selectors, wagon and infinity settings, an
     await page.getByTestId('import-text').fill(text)
     await page.getByTestId('import-submit').click()
     await expect(page.getByTestId('entity-count')).toHaveText('1 entities')
-    await page.getByTestId('tab-inspector').click()
+    await openPanel(page, 'inspector')
     const box = (await canvas.boundingBox())!
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
     await expect(page.getByTestId('entity-forms')).toBeVisible()
