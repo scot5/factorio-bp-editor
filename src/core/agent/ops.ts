@@ -1,0 +1,300 @@
+import { z } from 'zod'
+import type { BlueprintEnvelope, JsonObject, JsonValue } from '../codec'
+import {
+  CommandRejected,
+  connectWire,
+  defineCommand,
+  deleteEntities,
+  disconnectWire,
+  emptyHistory,
+  execute,
+  mirrorEntities,
+  moveEntities,
+  placeEntity,
+  rotateEntities,
+  setEntityProperty,
+  setModules,
+  setQuality,
+  setRecipe,
+  type Command
+} from '../edit'
+import { copy } from '../edit/properties'
+import { getNode, type BlueprintEntity, type BookPath } from '../model'
+import type { PrototypeDb, PrototypeLookup } from '../prototypes'
+
+/**
+ * Edit operations the agent proposes (docs/spec/07-agent-acp.md § Write tools).
+ * Each op maps onto the M5 edit commands, so a proposal applies exactly like
+ * the user's own edits: entity_numbers instead of indexes, and the same
+ * rejections and warnings.
+ */
+
+const entities = z
+  .array(z.int().positive())
+  .min(1)
+  .max(10_000)
+  .describe('entity_numbers of the entities to change')
+const position = z.object({ x: z.number(), y: z.number() })
+const wireEnd = z.object({
+  entity: z.int().positive().describe('entity_number'),
+  connector: z
+    .int()
+    .positive()
+    .describe(
+      'Wire connector id: 1 red, 2 green (input side of combinators), 3 red, 4 green output, 5 copper'
+    )
+})
+
+export const AGENT_OP = z.discriminatedUnion('op', [
+  z.object({
+    op: z.literal('place'),
+    name: z.string().min(1).describe('Entity prototype name'),
+    position: position.describe('Where the entity centre goes, in tiles; snapped to the grid'),
+    direction: z
+      .int()
+      .min(0)
+      .max(15)
+      .optional()
+      .describe('16-way: 0 north, 4 east, 8 south, 12 west'),
+    quality: z.string().optional(),
+    recipe: z.string().optional()
+  }),
+  z.object({ op: z.literal('delete'), entities }),
+  z.object({ op: z.literal('move'), entities, dx: z.int(), dy: z.int() }),
+  z.object({ op: z.literal('rotate'), entities, turn: z.enum(['cw', 'ccw']) }),
+  z.object({ op: z.literal('mirror'), entities, axis: z.enum(['horizontal', 'vertical']) }),
+  z.object({
+    op: z.literal('set_recipe'),
+    entities,
+    recipe: z.string().nullable().describe('null clears the recipe'),
+    quality: z.string().optional()
+  }),
+  z.object({ op: z.literal('set_quality'), entities, quality: z.string() }),
+  z.object({
+    op: z.literal('set_modules'),
+    entities,
+    modules: z
+      .array(z.object({ name: z.string(), quality: z.string().optional() }).nullable())
+      .max(16)
+      .describe('One entry per module slot; null leaves a slot empty')
+  }),
+  z.object({
+    op: z.literal('set_property'),
+    entities,
+    key: z
+      .string()
+      .min(1)
+      .describe('A top-level entity key, e.g. "bar", "filters", "control_behavior"'),
+    value: z.json().nullable().describe('The new value; null removes the key')
+  }),
+  z.object({ op: z.literal('connect_wire'), from: wireEnd, to: wireEnd }),
+  z.object({ op: z.literal('disconnect_wire'), from: wireEnd, to: wireEnd })
+])
+
+export type AgentOp = z.infer<typeof AGENT_OP>
+
+export interface OpContext {
+  /** Book path of the blueprint the ops change. */
+  path: BookPath
+  db: PrototypeDb | null
+  lookup: PrototypeLookup
+}
+
+/** One op as command calls; `place` with a recipe or quality is a place plus setters. */
+type Step = [Command<never>, unknown]
+
+function blueprintEntities(envelope: BlueprintEnvelope, path: BookPath): BlueprintEntity[] {
+  const node = getNode(envelope, path)
+  if (node?.kind !== 'blueprint') throw new CommandRejected('That blueprint no longer exists.')
+  const list = node.payload['entities']
+  return Array.isArray(list) ? (list as unknown as BlueprintEntity[]) : []
+}
+
+/** entity_numbers → indexes; an unknown number rejects the op (the agent re-queries). */
+function indexesOf(list: BlueprintEntity[], numbers: readonly number[]): number[] {
+  return numbers.map((n) => {
+    const index = list.findIndex((e) => e.entity_number === n)
+    if (index < 0) {
+      throw new CommandRejected(
+        `No entity with entity_number ${n}. The blueprint may have changed; query again.`
+      )
+    }
+    return index
+  })
+}
+
+function stepsOf(envelope: BlueprintEnvelope, op: AgentOp, ctx: OpContext): Step[] {
+  const list = blueprintEntities(envelope, ctx.path)
+  const { path, db, lookup } = ctx
+  const step = <A>(command: Command<A>, args: A): Step => [command as Command<never>, args]
+  const targets = (
+    numbers: readonly number[]
+  ): { path: BookPath; lookup: PrototypeLookup; indexes: number[] } => ({
+    path,
+    lookup,
+    indexes: indexesOf(list, numbers)
+  })
+  switch (op.op) {
+    case 'place': {
+      const steps = [
+        step(placeEntity, {
+          path,
+          lookup,
+          name: op.name,
+          point: op.position,
+          direction: op.direction ?? 0
+        })
+      ]
+      const placed = { path, lookup, indexes: [list.length] }
+      if (op.quality) steps.push(step(setQuality, { ...placed, quality: op.quality, db }))
+      if (op.recipe) steps.push(step(setRecipe, { ...placed, recipe: op.recipe, db }))
+      return steps
+    }
+    case 'delete':
+      return [step(deleteEntities, targets(op.entities))]
+    case 'move':
+      return [step(moveEntities, { ...targets(op.entities), dx: op.dx, dy: op.dy })]
+    case 'rotate':
+      return [step(rotateEntities, { ...targets(op.entities), turn: op.turn })]
+    case 'mirror':
+      return [step(mirrorEntities, { ...targets(op.entities), axis: op.axis })]
+    case 'set_recipe':
+      return [
+        step(setRecipe, {
+          ...targets(op.entities),
+          recipe: op.recipe ?? undefined,
+          ...(op.quality ? { quality: op.quality } : {}),
+          db
+        })
+      ]
+    case 'set_quality':
+      return [step(setQuality, { ...targets(op.entities), quality: op.quality, db })]
+    case 'set_modules':
+      return [
+        step(setModules, {
+          ...targets(op.entities),
+          modules: op.modules.map((m) =>
+            m ? { name: m.name, ...(m.quality ? { quality: m.quality } : {}) } : null
+          ),
+          db
+        })
+      ]
+    case 'set_property':
+      return [
+        step(setEntityProperty, {
+          ...targets(op.entities),
+          key: op.key,
+          value: (op.value ?? undefined) as JsonValue | undefined
+        })
+      ]
+    case 'connect_wire':
+    case 'disconnect_wire': {
+      indexesOf(list, [op.from.entity, op.to.entity])
+      const ends = { path, a: op.from, b: op.to }
+      return op.op === 'connect_wire'
+        ? [step(connectWire, { ...ends, db, lookup })]
+        : [step(disconnectWire, ends)]
+    }
+  }
+}
+
+export interface ApplyOpsArgs extends OpContext {
+  ops: readonly AgentOp[]
+  /** Undo menu text. */
+  label: string
+}
+
+/** All ops as one command, so accepting a proposal is one undo step (05 § Undo history). */
+export const applyAgentOps = defineCommand<ApplyOpsArgs>({
+  name: 'applyAgentOps',
+  label: (args) => args.label,
+  run(draft, args) {
+    const warnings: string[] = []
+    for (const op of args.ops) {
+      for (const [command, stepArgs] of stepsOf(draft, op, args)) {
+        warnings.push(...(command.run(draft, stepArgs as never)?.warnings ?? []))
+      }
+    }
+    return { warnings }
+  }
+})
+
+export interface OpResult {
+  ok: boolean
+  /** Why the op was refused (it is left out of the draft). */
+  error?: string
+  warnings?: string[]
+  /** entity_number of the entity a `place` op created. */
+  created?: number
+}
+
+/**
+ * Applies the ops one by one: refused ops are skipped and reported, the rest
+ * build the draft. Never throws for a refused op.
+ */
+export function runOps(
+  envelope: BlueprintEnvelope,
+  ops: readonly AgentOp[],
+  ctx: OpContext
+): { envelope: BlueprintEnvelope; results: OpResult[] } {
+  let current = envelope
+  const results = ops.map((op): OpResult => {
+    const result = execute(current, emptyHistory(), applyAgentOps, { ...ctx, ops: [op], label: '' })
+    if (!result.ok) return { ok: false, error: result.message }
+    current = result.envelope
+    const out: OpResult = { ok: true }
+    if (result.warnings.length > 0) out.warnings = result.warnings
+    if (op.op === 'place') {
+      const last = blueprintEntities(current, ctx.path).at(-1)
+      if (last) out.created = last.entity_number
+    }
+    return out
+  })
+  return { envelope: current, results }
+}
+
+/** A short description of an op for the proposal list. */
+export function describeOp(op: AgentOp): string {
+  const n = (list: readonly number[]): string =>
+    list.length === 1 ? `entity ${list[0]}` : `${list.length} entities`
+  switch (op.op) {
+    case 'place': {
+      const recipe = op.recipe ? ` (${op.recipe})` : ''
+      return `Place ${op.name} at ${op.position.x}, ${op.position.y}${recipe}`
+    }
+    case 'delete':
+      return `Delete ${n(op.entities)}`
+    case 'move':
+      return `Move ${n(op.entities)} by ${op.dx}, ${op.dy}`
+    case 'rotate':
+      return `Rotate ${n(op.entities)} ${op.turn === 'cw' ? 'clockwise' : 'anticlockwise'}`
+    case 'mirror':
+      return `Mirror ${n(op.entities)} ${op.axis}ly`
+    case 'set_recipe':
+      return op.recipe
+        ? `Set recipe ${op.recipe} on ${n(op.entities)}`
+        : `Clear recipe of ${n(op.entities)}`
+    case 'set_quality':
+      return `Set quality ${op.quality} on ${n(op.entities)}`
+    case 'set_modules':
+      return `Set modules of ${n(op.entities)}`
+    case 'set_property':
+      return `Set ${op.key} on ${n(op.entities)}`
+    case 'connect_wire':
+      return `Connect entity ${op.from.entity} to ${op.to.entity}`
+    case 'disconnect_wire':
+      return `Disconnect entity ${op.from.entity} from ${op.to.entity}`
+  }
+}
+
+/** Replaces the item at `path` with another of the same kind (`propose_import`). */
+export const replaceItem = defineCommand<{ path: BookPath; item: JsonObject; label: string }>({
+  name: 'replaceItem',
+  label: (args) => args.label,
+  run(draft, args) {
+    const node = getNode(draft, args.path)
+    if (!node) throw new CommandRejected('That book slot no longer exists.')
+    for (const key of Object.keys(node.payload)) delete node.payload[key]
+    Object.assign(node.payload, copy(args.item))
+  }
+})

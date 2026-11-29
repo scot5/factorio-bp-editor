@@ -19,6 +19,7 @@ import { getNode } from '@core/model'
 import { useAnalysis } from './analysis'
 import { useAssets } from './assets'
 import { useDocuments } from './documents'
+import { useProposals } from './proposals'
 
 /**
  * Agent chat state (docs/spec/07-agent-acp.md § UI): the agent status and one
@@ -105,6 +106,8 @@ export const useAgent = create<AgentState>()((set, get) => ({
 
   async send(docId, text) {
     const context = promptContext(docId)
+    const outcome = useProposals.getState().takeOutcome(docId)
+    if (context && outcome) context.notes = [...(context.notes ?? []), outcome]
     const first = transcriptOf(get(), docId).prompts === 0
     update(docId, (t) => addUserMessage(t, text))
     if (!context) {
@@ -164,7 +167,16 @@ export function promptContext(docId: string): PromptContext | null {
   for (const w of current?.validation.warnings ?? []) {
     warnings[w.code] = (warnings[w.code] ?? 0) + w.count
   }
+  const proposal = useProposals.getState().proposals[docId]
+  const notes = proposal
+    ? [
+        proposal.kind === 'import'
+          ? 'Proposal: a replacement blueprint is waiting for the user to review (nothing applied yet).'
+          : `Proposal: ${proposal.ops.length} edits are waiting for the user to review (nothing applied yet).`
+      ]
+    : []
   return {
+    notes,
     title: doc.title,
     kind: rootKind(doc.envelope),
     ...(entities ? { entityCount: entities.length } : {}),

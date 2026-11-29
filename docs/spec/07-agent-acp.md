@@ -72,6 +72,13 @@ Write tools **never change the document directly**. They append to a **proposal*
 
 The command schema is the same JSON used internally (`{ op: 'place', name, position, direction, … }`), described in the tool's input schema so the model can produce it directly.
 
+As built (M6 step 4, `src/core/agent/ops.ts`):
+
+- **Ops** (zod `AGENT_OP`, one per M5 command, entities named by `entity_number`): `place { name, position, direction?, quality?, recipe? }`, `delete`, `move { dx, dy }`, `rotate { turn: cw | ccw }`, `mirror { axis }`, `set_recipe { recipe | null, quality? }`, `set_quality`, `set_modules { modules: ({ name, quality? } | null)[] }`, `set_property { key, value | null }` (null removes the key; `entity_number`, `name` and `position` stay refused, as in the inspector), `connect_wire` / `disconnect_wire { from, to: { entity, connector } }`. An unknown `entity_number` refuses the op with "query again".
+- **Draft:** a proposal stores ops, not a copy. The draft is always *the document as it is now* plus the ops, applied one by one; a refused op is skipped and reported, the rest still apply. So the user can keep editing while a proposal is open, and an op that no longer fits shows as refused. A proposal belongs to one blueprint (`path`, default the open item); `propose_edits` on the same blueprint appends ops and summaries, on another blueprint (or after `propose_import`) it replaces the proposal.
+- **Tool result** of `propose_edits` / `propose_import`: `{ proposal: { path, kind, ops }, results: [{ op, ok, error?, warnings?, created? }], diff: { added, removed, changed, wires_added, wires_removed, tiles_changed }, warnings_before, warnings_after, note }`. `created` is the new `entity_number` of a `place`, so later ops can name it. Warnings are validation counts by code, from the analysis worker. `propose_import` takes a blueprint string only (not a book or planner) and replaces the item at `path`. `discard_proposal` answers `{ discarded }`.
+- **Accept** runs `applyAgentOps` (all accepted ops in one command, so one undo step named "Agent: N edits") or `replaceItem` ("Agent: replace blueprint") through the document store, like any edit. Accept selected applies only the ticked ops that still apply. The document must be the active one.
+
 ### Proposal review
 
 When a proposal exists, the UI shows:
@@ -81,6 +88,10 @@ When a proposal exists, the UI shows:
 - **Accept** (applies all commands as one undoable step), **Reject**, or **Accept selected** (pick individual commands).
 
 The agent learns the outcome from the next tool result or prompt context ("user accepted 5/7 edits").
+
+As built: while a proposal is open, the context block says so ("Proposal: 7 edits are waiting for the user to review (nothing applied yet)."). After Accept or Reject, the next prompt's context block carries one line with the outcome ("The user accepted 1 of 3 proposed edits. The proposal is closed." or "The user rejected the proposal (…). Nothing was applied."), once.
+
+**Review UI:** the proposal card sits in the Agent tab between the transcript and the input: the diff counts, the summary (markdown), each op with a checkbox, its refusal reason or warnings, and **Accept**, **Accept selected (n)** (when some op is unticked) and **Reject**. **Show on canvas** (on by default) draws the draft instead of the document while the proposal's blueprint is the one shown, with the diff overlay (green added, yellow changed, red outlines where entities were removed) and a banner. The canvas is read-only while it previews: no selection, no place, wire or paste tool. The diff is `proposalDiff` (`src/core/agent/proposal.ts`, built on `diffBlueprints`, no analysis); the production and power deltas of 06 § 7 are not shown in the card yet.
 
 ## Context sent with each prompt
 

@@ -11,6 +11,7 @@ import {
   type PlaceTool,
   type WireTool
 } from './canvas/BlueprintCanvas'
+import { useProposalPreview } from './agent/proposal-preview'
 import { installToolHost } from './agent/tool-host'
 import type { DiffOverlay, IconSource } from './canvas/scene'
 import { spriteResolverFor, spriteSourceFor } from './canvas/sprite-source'
@@ -72,6 +73,10 @@ const DIRECTIONS = [
   'NW',
   'NNW'
 ]
+
+/** The canvas while it previews a proposal: nothing selectable. */
+const NO_SELECTION: number[] = []
+const ignoreSelect = (): void => {}
 
 export function App(): React.JSX.Element {
   const doc = useActiveDocument()
@@ -220,6 +225,34 @@ export function App(): React.JSX.Element {
         : null,
     [before, diffOverlayOn, diffReport, blueprint, diffAfter]
   )
+
+  // An agent proposal for the blueprint on screen is previewed on the canvas, read-only (07 § Proposal review).
+  const preview = useProposalPreview(doc, db, lookup, spriteResolver)
+  const canvasView = preview
+    ? {
+        layout: preview.layout,
+        selection: NO_SELECTION,
+        spriteSource: preview.spriteSource,
+        wires: preview.wires,
+        wireHighlight: NO_SELECTION,
+        diff: preview.diff,
+        placeTool: null,
+        wireTool: null,
+        pasteTool: null,
+        onSelect: ignoreSelect
+      }
+    : {
+        layout,
+        selection,
+        spriteSource,
+        wires,
+        wireHighlight,
+        diff: diffOverlay,
+        placeTool,
+        wireTool,
+        pasteTool,
+        onSelect: select
+      }
 
   const doImport = (text: string, fileName?: string): void => {
     const result = useDocuments.getState().importString(text, fileName)
@@ -463,20 +496,13 @@ export function App(): React.JSX.Element {
         {/* Centre: canvas */}
         <main className="relative min-w-0 flex-1">
           <BlueprintCanvas
-            layout={layout}
-            selection={selection}
+            {...canvasView}
             viewKey={viewKey}
             fitRequest={fitRequest}
             iconSource={iconSource}
-            spriteSource={spriteSource}
-            wires={wires}
-            wireHighlight={wireHighlight}
-            diff={diffOverlay}
-            placeTool={placeTool}
-            wireTool={wireTool}
-            pasteTool={pasteTool}
-            onSelect={select}
-            onMove={(dx, dy) => report(moveSelection(dx, dy))}
+            onMove={(dx, dy) => {
+              if (!preview) report(moveSelection(dx, dy))
+            }}
             moveStep={moveStep(blueprint, selection)}
             onHover={setHover}
             onCursor={setCursor}
@@ -490,6 +516,15 @@ export function App(): React.JSX.Element {
               {node.kind === 'blueprint_book'
                 ? 'Select a blueprint in the book.'
                 : 'Planners have no layout to show; see the inspector.'}
+            </div>
+          )}
+          {preview && (
+            <div
+              className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 rounded border border-accent/60 bg-panel/90 px-2 py-1 text-[11px]"
+              data-testid="proposal-banner"
+            >
+              Previewing the agent’s proposal: green added, yellow changed, red removed. Review it
+              in the Agent tab.
             </div>
           )}
           {hover && <HoverTooltip hover={hover} />}

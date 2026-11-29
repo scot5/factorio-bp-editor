@@ -39,6 +39,19 @@ describe('contextBlock', () => {
     ).toContain('(blueprint, 1 entity, no mods)')
   })
 
+  it('adds notes before the closing line', () => {
+    const block = contextBlock({
+      title: 't',
+      kind: 'blueprint',
+      selection: [],
+      notes: ['Proposal: 3 edits waiting for the user.']
+    })
+    expect(block.split('\n').slice(-2)).toEqual([
+      'Proposal: 3 edits waiting for the user.',
+      'Use the factorio-blueprint tools to inspect and edit. Do not guess entity data.'
+    ])
+  })
+
   it('quotes titles safely', () => {
     expect(contextBlock({ title: 'say "hi"', kind: 'blueprint', selection: [] })).toMatch(
       /^Document: "say \\"hi\\""/

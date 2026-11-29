@@ -62,7 +62,9 @@ describe('toolList', () => {
     expect(tools.map((t) => t.name)).toEqual(TOOL_NAMES)
     for (const tool of tools) {
       expect(tool.inputSchema.type).toBe('object')
-      expect(tool.annotations?.readOnlyHint).toBe(true)
+      expect(tool.annotations?.readOnlyHint).toBe(
+        !tool.name.startsWith('propose_') && tool.name !== 'discard_proposal'
+      )
     }
     const query = tools.find((t) => t.name === 'query_entities')!
     expect(Object.keys(query.inputSchema.properties ?? {})).toContain('has_warning')

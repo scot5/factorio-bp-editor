@@ -27,6 +27,7 @@ import {
   type PrototypeLookup
 } from '../prototypes'
 import { richTextToPlain } from '../richtext'
+import { AGENT_OP, type AgentOp } from './ops'
 
 /**
  * The read tools of the blueprint MCP server (docs/spec/07-agent-acp.md § Blueprint tools).
@@ -45,6 +46,17 @@ export interface ToolContext {
   db: PrototypeDb | null
   /** Runs the analysis (in the renderer: the Web Worker). */
   analyse(blueprint: Blueprint): Promise<AnalysisResult>
+  /** The document's proposal (write tools); absent where proposals are not supported. */
+  proposals?: ProposalHost
+}
+
+/** Builds the proposal the user reviews (07 § Write tools); nothing changes the document. */
+export interface ProposalHost {
+  /** Adds ops to the proposal; resolves to the tool result (per-op results, diff, warnings). */
+  edits(ops: AgentOp[], summary: string, path: BookPath | undefined): Promise<unknown>
+  /** Replaces the proposal with a whole new item from a blueprint string. */
+  importString(text: string, summary: string, path: BookPath | undefined): Promise<unknown>
+  discard(): unknown
 }
 
 export type ToolErrorCode =
@@ -82,6 +94,8 @@ export const MAX_REPORT_LIST = 200
 export const MAX_MAP_SIDE = 150
 /** Most book nodes `get_document_info` lists. */
 export const MAX_TREE_NODES = 500
+/** Longest blueprint string `propose_import` takes. */
+export const MAX_IMPORT_LENGTH = 8 * 1024 * 1024
 
 const path = z
   .array(z.int().nonnegative())
@@ -117,8 +131,26 @@ export const TOOL_INPUTS = {
   lookup_prototype: z.object({ name: z.string().min(1) }),
   get_selection: z.object({}),
   render_snapshot: z.object({ path, area: area.optional() }),
-  export_string: z.object({})
+  export_string: z.object({}),
+  propose_edits: z.object({
+    path,
+    ops: z.array(AGENT_OP).min(1).max(1000),
+    summary: z.string().min(1).max(4000).describe('What the edits do and why, for the user')
+  }),
+  propose_import: z.object({
+    path,
+    string: z.string().min(1).max(MAX_IMPORT_LENGTH).describe('A blueprint string (0eN…)'),
+    summary: z.string().min(1).max(4000)
+  }),
+  discard_proposal: z.object({})
 } as const
+
+/** Tools that build proposals; all others only read. */
+export const WRITE_TOOLS: ReadonlySet<string> = new Set([
+  'propose_edits',
+  'propose_import',
+  'discard_proposal'
+])
 
 export type ToolName = keyof typeof TOOL_INPUTS
 export const TOOL_NAMES = Object.keys(TOOL_INPUTS) as ToolName[]
@@ -140,7 +172,12 @@ export const TOOL_DESCRIPTIONS: Readonly<Record<ToolName, string>> = {
     'Prototype facts from the loaded game data: entity size and stats, item, recipe ingredients and results.',
   get_selection: 'entity_numbers the user has selected right now.',
   render_snapshot: 'A PNG of the canvas. Only available when the user allows screenshots.',
-  export_string: 'The blueprint string of the whole document.'
+  export_string: 'The blueprint string of the whole document.',
+  propose_edits:
+    'Propose edits to one blueprint as a list of ops (place, delete, move, rotate, mirror, set_recipe, set_quality, set_modules, set_property, connect_wire, disconnect_wire). Entities are named by entity_number. Nothing changes until the user accepts. Calls add to the open proposal; each op is checked and the result lists refused ops, created entity_numbers, the diff and warnings before and after.',
+  propose_import:
+    'Propose replacing one blueprint with a whole new one from a blueprint string (for redesigns). Replaces any open proposal. Nothing changes until the user accepts.',
+  discard_proposal: 'Withdraw the open proposal.'
 }
 
 /** Validates `args` and runs the tool; never throws. */
@@ -185,7 +222,16 @@ const RUNNERS: { [N in ToolName]: Runner<N> } = {
       'Screenshots to the agent are turned off. Use get_ascii_map instead.'
     )
   },
-  export_string: (ctx) => ({ string: encode(ctx.envelope) })
+  export_string: (ctx) => ({ string: encode(ctx.envelope) }),
+  propose_edits: (ctx, args) => proposalHost(ctx).edits(args.ops, args.summary, args.path),
+  propose_import: (ctx, args) =>
+    proposalHost(ctx).importString(args.string, args.summary, args.path),
+  discard_proposal: (ctx) => proposalHost(ctx).discard()
+}
+
+function proposalHost(ctx: ToolContext): ProposalHost {
+  if (!ctx.proposals) throw new ToolError('disabled', 'Proposals are not available here.')
+  return ctx.proposals
 }
 
 // ---------------------------------------------------------------------------

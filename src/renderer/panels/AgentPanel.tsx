@@ -4,6 +4,7 @@ import type { AgentStatus, TranscriptItem } from '@core/agent'
 import { Markdown } from '../components/Markdown'
 import { transcriptOf, useAgent } from '../store/agent'
 import { SMALL_BUTTON } from './form-styles'
+import { ProposalCard } from './ProposalCard'
 
 /** Quick prompts under the input (07 § UI). */
 const QUICK_ACTIONS = [
@@ -86,6 +87,7 @@ export function AgentPanel({ docId }: Readonly<{ docId: string }>): React.JSX.El
           </p>
         )}
       </div>
+      <ProposalCard docId={docId} />
       <div className="shrink-0 space-y-1.5 border-t border-edge p-2">
         {!transcript.busy && (
           <div className="flex flex-wrap gap-1">

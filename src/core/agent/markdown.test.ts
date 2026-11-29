@@ -68,6 +68,17 @@ describe('parseInline', () => {
     ])
   })
 
+  it('keeps underscores inside words', () => {
+    expect(parseInline('{"entity_number":3,"wires_added":0} snake_case_name')).toEqual([
+      text('{"entity_number":3,"wires_added":0} snake_case_name')
+    ])
+    expect(parseInline('an _emphasised_ word')).toEqual([
+      text('an '),
+      { type: 'italic', children: [text('emphasised')] },
+      text(' word')
+    ])
+  })
+
   it('nests inline styles', () => {
     expect(parseInline('**a `b`**')).toEqual([
       { type: 'bold', children: [text('a '), { type: 'code', text: 'b' }] }
