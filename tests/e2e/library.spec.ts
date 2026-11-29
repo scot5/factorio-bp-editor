@@ -7,7 +7,8 @@ import { launchApp, openPanel } from './launch'
 
 /**
  * The blueprint library (docs/spec/08-library.md): save to a folder, overwrite
- * with Ctrl+S, reopen after a relaunch, search, rename and delete.
+ * with Ctrl+S, reopen after a relaunch with the undo history, search, rename
+ * and delete.
  */
 
 async function withApp(userData: string, run: (page: Page) => Promise<void>): Promise<void> {
@@ -74,6 +75,14 @@ test('saves to a library folder, overwrites, and reopens after a relaunch', asyn
     await page.getByTestId('library-folder').click()
     await page.getByTestId('library-entry').dblclick()
     await expect(page.getByTestId('entity-count')).toHaveText('0 entities')
+    await expect(page.getByTestId('dirty')).toBeHidden()
+
+    // The undo history came back with it: Ctrl+Z undoes the last session's deletion.
+    await page.getByTestId('blueprint-canvas').click({ position: { x: 5, y: 5 } })
+    await page.keyboard.press('Control+z')
+    await expect(page.getByTestId('entity-count')).toHaveText('9 entities')
+    await expect(page.getByTestId('dirty')).toBeVisible()
+    await page.keyboard.press('Control+y')
     await expect(page.getByTestId('dirty')).toBeHidden()
 
     // Search finds it through its folder name too, with the path shown.

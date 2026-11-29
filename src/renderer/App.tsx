@@ -344,8 +344,8 @@ export function App(): React.JSX.Element {
       const key = event.key.toLowerCase()
       const store = useDocuments.getState()
       if (key === 's') saveRef.current(event.shiftKey)
-      else if (key === 'z' && !event.shiftKey) store.undo()
-      else if (key === 'y' || (key === 'z' && event.shiftKey)) store.redo()
+      else if (key === 'z' && !event.shiftKey) reportRef.current(store.undo())
+      else if (key === 'y' || (key === 'z' && event.shiftKey)) reportRef.current(store.redo())
       else if (clipboardKey(key, target, store.selection.length)) {
         const run = key === 'c' ? copyToClipboard : cutToClipboard
         void run().then((result) => reportRef.current(result))
@@ -471,7 +471,7 @@ export function App(): React.JSX.Element {
           </button>
         </div>
         <ToolGroup>
-          <UndoRedo history={doc?.history} />
+          <UndoRedo history={doc?.history} onResult={report} />
         </ToolGroup>
         <ToolGroup>
           <button
@@ -863,7 +863,13 @@ function ToolGroup({ children }: Readonly<{ children: React.ReactNode }>): React
   )
 }
 
-function UndoRedo({ history }: Readonly<{ history: History | undefined }>): React.JSX.Element {
+function UndoRedo({
+  history,
+  onResult
+}: Readonly<{
+  history: History | undefined
+  onResult(result: CommandResult): void
+}>): React.JSX.Element {
   const undoStep = history?.undo.at(-1)
   const redoStep = history?.redo.at(-1)
   return (
@@ -871,7 +877,7 @@ function UndoRedo({ history }: Readonly<{ history: History | undefined }>): Reac
       <button
         className="btn"
         disabled={!undoStep}
-        onClick={() => useDocuments.getState().undo()}
+        onClick={() => onResult(useDocuments.getState().undo())}
         title={undoStep ? `Undo ${undoStep.label.toLowerCase()} (Ctrl+Z)` : 'Nothing to undo'}
         data-testid="undo-button"
       >
@@ -880,7 +886,7 @@ function UndoRedo({ history }: Readonly<{ history: History | undefined }>): Reac
       <button
         className="btn"
         disabled={!redoStep}
-        onClick={() => useDocuments.getState().redo()}
+        onClick={() => onResult(useDocuments.getState().redo())}
         title={redoStep ? `Redo ${redoStep.label.toLowerCase()} (Ctrl+Y)` : 'Nothing to redo'}
         data-testid="redo-button"
       >

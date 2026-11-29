@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { encode, rootPayload } from '@core/codec'
+import { historyFile } from '@core/edit'
 import { emptyLibrary, type LibraryIndex, type LibraryResult } from '@core/library'
 import { richTextToPlain } from '@core/richtext'
 import { useDocuments, type OpenDocument } from './documents'
@@ -86,7 +87,7 @@ export async function saveDocument(
   const doc = find(docId)
   if (!doc) return { ok: false, message: 'The document was closed.' }
   const savedStep = doc.history.undo.at(-1)?.id ?? 0
-  const data = snapshot(doc)
+  const data = { ...snapshot(doc), history: historyFile(doc.history, savedStep) }
   let result: LibraryResult<{ id: string }>
   if (asNew) {
     result = await window.api.library.create({ ...data, ...asNew })
@@ -111,5 +112,5 @@ export async function openEntry(id: string): Promise<LibraryOutcome> {
   }
   const result = await window.api.library.read(id)
   if (!result.ok) return result
-  return useDocuments.getState().openLibraryEntry(id, result.value)
+  return useDocuments.getState().openLibraryEntry(id, result.value.string, result.value.history)
 }

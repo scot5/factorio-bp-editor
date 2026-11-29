@@ -2,7 +2,7 @@
 
 A local library of the user's blueprints, books and planners, kept between sessions. Decided by the user on 2026-11-29 ([00](00-overview.md#decisions-formerly-open-questions)): saving a document saves it to the library; the Library sits in the left side panel above Contents and Palette; saving an entry again overwrites it, and its undo history and agent chat persist with it; entries are organised in folders, with search.
 
-**Status:** storage, saving, opening and the panel are built (`src/core/library/`, `src/main/library/`, `store/library.ts`, `panels/LibraryPanel.tsx`, `components/SaveDialog.tsx`). The persistent undo history and agent chat (the last two sections) come next.
+**Status:** storage, saving, opening, the panel and the persistent undo history are built (`src/core/library/`, `src/core/edit/history-file.ts`, `src/main/library/`, `store/library.ts`, `panels/LibraryPanel.tsx`, `components/SaveDialog.tsx`). The persistent agent chat (the last section) comes next.
 
 ## Principles
 
@@ -51,8 +51,9 @@ The **Library** tool window is the first entry of the left stripe (04 § Side pa
 
 The undo history (05 § Undo history) of a library entry is saved with it, so after reopening the app Ctrl+Z still steps back through earlier sessions.
 
-- Saved at every Save, next to the string: `{ version: 1, history }`, where `history` is the document's `History` (undo and redo entries with their Immer patches, inverse patches, key orders, labels, active paths and times; `cleanId` the saved entry; `nextId`). The history limit (200 steps) applies as in a session.
-- Read back with a Zod schema. A history that fails to parse, or whose steps do not apply (its inverse patches must undo back from the saved string, checked lazily when the user undoes: a failing step drops the rest of the undo stack with a notice), is dropped and the entry opens with an empty history.
+- Saved at every Save, next to the string: `{ version: 1, history }` (`historyFile`), where `history` is the document's `History` (undo and redo entries with their Immer patches, inverse patches, key orders, labels, active paths and times; `cleanId` the step that was saved; `nextId`). The history limit (200 steps) applies as in a session. When the JSON would pass 32 MB (a few huge pastes), redo steps go first, then the oldest undo steps.
+- Main validates the history it is given and the file it reads (`readHistoryFile`: Zod, plus unique step ids below `nextId`); an invalid one is not written, or reads as none, and the entry opens with an empty history. A save without a history removes the old file.
+- Restored steps are applied lazily, when the user undoes or redoes. A step whose patches no longer apply to the document clears the undo and redo stacks with the notice "The saved undo history no longer fits this blueprint, so it was cleared." rather than half-applying it.
 - Not saved: the selection, the camera, and steps made after the last Save (an unsaved document is not written anywhere).
 
 ## Agent chat

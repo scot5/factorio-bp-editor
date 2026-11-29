@@ -16,6 +16,7 @@ import type {
 } from './agent/types'
 import type {
   LibraryEntry,
+  LibraryEntryData,
   LibraryEntryUpdate,
   LibraryFolder,
   LibraryIndex,
@@ -155,8 +156,8 @@ export interface BridgeApi {
   /** The blueprint library (docs/spec/08-library.md); failures come back as `{ ok: false, message }`. */
   library: {
     list(): Promise<LibraryResult<LibraryIndex>>
-    /** The blueprint string of an entry. */
-    read(id: string): Promise<LibraryResult<string>>
+    /** An entry's blueprint string and saved undo history. */
+    read(id: string): Promise<LibraryResult<LibraryEntryData>>
     create(entry: NewLibraryEntry): Promise<LibraryResult<LibraryEntry>>
     /** Overwrites an entry's string (Save). */
     update(id: string, entry: LibraryEntryUpdate): Promise<LibraryResult<LibraryEntry>>
