@@ -326,6 +326,13 @@ export class Scene {
     this.invalidate()
   }
 
+  /** Renders now and returns the canvas as a PNG data URL (the agent's `render_snapshot`). */
+  snapshot(): string | null {
+    if (!this.ready || this.destroyed) return null
+    this.app.render() // the drawing buffer is only readable right after a render
+    return this.app.canvas.toDataURL('image/png')
+  }
+
   /** Diff overlay over the current layout, or null to hide it. */
   setDiff(diff: DiffOverlay | null): void {
     this.diff = diff

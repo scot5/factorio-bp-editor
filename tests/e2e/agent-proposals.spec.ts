@@ -1,9 +1,5 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'fs'
-import { tmpdir } from 'os'
-import { join, resolve } from 'path'
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
-import type { FakeScript } from '../fake-agent/fake-acp-agent.mts'
-import { launchApp } from './launch'
+import { corpus, importCorpus, launchWithFakeAgent, sendMessage } from './fake-agent'
 
 /**
  * M6 step 4: agent proposals. The fake agent calls propose_edits and
@@ -11,64 +7,51 @@ import { launchApp } from './launch'
  * rejects, and the agent hears the outcome with the next prompt.
  */
 
-const FAKE_AGENT = resolve(__dirname, '..', 'fake-agent', 'fake-acp-agent.mts')
-const corpus = (name: string): string => readFileSync(join(__dirname, '..', 'corpus', name), 'utf8')
-
 let app: ElectronApplication
 let page: Page
 
 test.beforeAll(async () => {
-  const userData = mkdtempSync(join(tmpdir(), 'fbe-e2e-'))
-  const script: FakeScript = {
-    turns: [
-      {
-        steps: [
-          {
-            mcpCall: {
-              tool: 'propose_edits',
-              args: {
-                summary: 'Remove one roboport and add a **pole**.',
-                ops: [
-                  { op: 'delete', entities: [1] },
-                  { op: 'place', name: 'small-electric-pole', position: { x: 30.5, y: 30.5 } },
-                  { op: 'delete', entities: [999] }
-                ]
+  ;({ app, page } = await launchWithFakeAgent(
+    {
+      turns: [
+        {
+          steps: [
+            {
+              mcpCall: {
+                tool: 'propose_edits',
+                args: {
+                  summary: 'Remove one roboport and add a **pole**.',
+                  ops: [
+                    { op: 'delete', entities: [1] },
+                    { op: 'place', name: 'small-electric-pole', position: { x: 30.5, y: 30.5 } },
+                    { op: 'delete', entities: [999] }
+                  ]
+                }
+              }
+            },
+            { message: 'Proposed.' }
+          ]
+        },
+        { steps: [{ reportPrompt: true }] },
+        {
+          steps: [
+            {
+              mcpCall: {
+                tool: 'propose_import',
+                args: {
+                  summary: 'A different design.',
+                  string: corpus('quality_assembler.txt').trim()
+                }
               }
             }
-          },
-          { message: 'Proposed.' }
-        ]
-      },
-      { steps: [{ reportPrompt: true }] },
-      {
-        steps: [
-          {
-            mcpCall: {
-              tool: 'propose_import',
-              args: {
-                summary: 'A different design.',
-                string: corpus('quality_assembler.txt').trim()
-              }
-            }
-          }
-        ]
-      },
-      { steps: [{ reportPrompt: true }] }
-    ]
-  }
-  writeFileSync(
-    join(userData, 'settings.json'),
-    JSON.stringify({
-      agent: { command: process.execPath, args: [FAKE_AGENT, JSON.stringify(script)] }
-    })
-  )
-  app = await launchApp(userData)
-  page = await app.firstWindow()
-  await page.waitForSelector('[data-testid="blueprint-canvas"] canvas')
-  await page.getByTestId('import-button').click()
-  await page.getByTestId('import-text').fill(corpus('roboport.txt'))
-  await page.getByTestId('import-submit').click()
-  await expect(page.getByTestId('entity-count')).toHaveText('9 entities')
+          ]
+        },
+        { steps: [{ reportPrompt: true }] }
+      ]
+    },
+    { noticeAccepted: true }
+  ))
+  await importCorpus(page, 'roboport.txt', '9 entities')
   await page.getByTestId('tab-agent').click()
 })
 
@@ -76,11 +59,7 @@ test.afterAll(async () => {
   await app?.close()
 })
 
-async function send(text: string): Promise<void> {
-  await page.getByTestId('agent-input').fill(text)
-  await page.getByTestId('agent-input').press('Enter')
-  await expect(page.getByTestId('agent-send')).toBeVisible() // the turn ended
-}
+const send = (text: string): Promise<void> => sendMessage(page, text)
 
 test('the agent proposes edits; the user previews and accepts some as one undo step', async () => {
   await send('Improve it')

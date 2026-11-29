@@ -56,6 +56,8 @@ const api: BridgeApi = {
         ipcRenderer.removeListener(IpcChannel.AgentEvent, handler)
       }
     },
+    getPreferences: () => ipcRenderer.invoke(IpcChannel.AgentGetPreferences),
+    setPreferences: (patch) => ipcRenderer.invoke(IpcChannel.AgentSetPreferences, patch),
     onToolCall: (run) => {
       const handler = (_event: unknown, call: AgentToolCall): void => {
         void run(call)

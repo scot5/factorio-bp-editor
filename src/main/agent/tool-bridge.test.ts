@@ -39,6 +39,12 @@ describe('isToolResult', () => {
   it('checks the shape', () => {
     expect(isToolResult({ ok: true, data: null })).toBe(true)
     expect(isToolResult({ ok: true })).toBe(false)
+    expect(isToolResult({ ok: true, data: 1, image: { data: 'AA', mimeType: 'image/png' } })).toBe(
+      true
+    )
+    expect(isToolResult({ ok: true, data: 1, image: { data: 'AA', mimeType: 'text/html' } })).toBe(
+      false
+    )
     expect(isToolResult({ ok: false, code: 'x', message: 'y' })).toBe(true)
     expect(isToolResult({ ok: false, code: 1, message: 'y' })).toBe(false)
     expect(isToolResult(null)).toBe(false)

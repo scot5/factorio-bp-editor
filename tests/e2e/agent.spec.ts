@@ -1,11 +1,7 @@
-import { mkdtempSync, writeFileSync } from 'fs'
-import { tmpdir } from 'os'
-import { join, resolve } from 'path'
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import type { AgentEvent } from '../../src/core/agent'
 import type { BridgeApi } from '../../src/core/ipc'
-import type { FakeScript } from '../fake-agent/fake-acp-agent.mts'
-import { launchApp } from './launch'
+import { launchWithFakeAgent } from './fake-agent'
 
 /**
  * M6 step 1: the agent bridge end to end, with the fake scripted ACP agent
@@ -18,14 +14,11 @@ declare global {
   }
 }
 
-const FAKE_AGENT = resolve(__dirname, '..', 'fake-agent', 'fake-acp-agent.mts')
-
 let app: ElectronApplication
 let page: Page
 
 test.beforeAll(async () => {
-  const userData = mkdtempSync(join(tmpdir(), 'fbe-e2e-'))
-  const script: FakeScript = {
+  ;({ app, page } = await launchWithFakeAgent({
     agentInfo: { name: 'fake-acp-agent', version: '1.0.0' },
     turns: [
       {
@@ -43,17 +36,7 @@ test.beforeAll(async () => {
         ]
       }
     ]
-  }
-  // A custom agent command in settings: this Node runs the fake agent with the script inline.
-  writeFileSync(
-    join(userData, 'settings.json'),
-    JSON.stringify({
-      agent: { command: process.execPath, args: [FAKE_AGENT, JSON.stringify(script)] }
-    })
-  )
-  app = await launchApp(userData)
-  page = await app.firstWindow()
-  await page.waitForSelector('[data-testid="blueprint-canvas"] canvas')
+  }))
   await page.evaluate(() => {
     const w = window as unknown as { agentEvents: AgentEvent[] }
     w.agentEvents = []

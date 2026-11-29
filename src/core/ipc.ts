@@ -7,7 +7,13 @@
  * `ipcRenderer` to the renderer.
  */
 import type { ToolResult } from './agent/tools'
-import type { AgentEvent, AgentStatus, AgentStopReason, AgentToolCall } from './agent/types'
+import type {
+  AgentEvent,
+  AgentPreferences,
+  AgentStatus,
+  AgentStopReason,
+  AgentToolCall
+} from './agent/types'
 import type { PrototypeDb } from './prototypes/db'
 
 export const IpcChannel = {
@@ -29,6 +35,8 @@ export const IpcChannel = {
   AgentCancel: 'agent:cancel',
   AgentRespondPermission: 'agent:respond-permission',
   AgentToolResult: 'agent:tool-result',
+  AgentGetPreferences: 'agent:get-preferences',
+  AgentSetPreferences: 'agent:set-preferences',
   /** main → renderer event */
   AssetsStatusChanged: 'assets:status-changed',
   /** main → renderer event (docs/spec/07-agent-acp.md) */
@@ -148,5 +156,9 @@ export interface BridgeApi {
      * renderer registers one handler; its result goes back to the agent.
      */
     onToolCall(handler: (call: AgentToolCall) => Promise<ToolResult>): () => void
+    /** Screenshots, web search and the privacy notice (07 § Permissions, § Privacy). */
+    getPreferences(): Promise<AgentPreferences>
+    /** Changes some preferences; resolves to all of them. Web search applies to new sessions. */
+    setPreferences(patch: Partial<AgentPreferences>): Promise<AgentPreferences>
   }
 }

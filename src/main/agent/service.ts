@@ -24,6 +24,8 @@ export interface AgentServiceOptions {
   mcpServers?: (docId: string) => Promise<acp.McpServer[]>
   /** Called when the process and its sessions are gone (stop or exit). */
   onTeardown?: () => void
+  /** `_meta` for `session/new` (agent-specific options, such as tools Claude Code may not use). */
+  sessionMeta?: () => Record<string, unknown> | undefined
 }
 
 /** Keep this much of the agent's stderr for error reports. */
@@ -278,7 +280,12 @@ export class AgentService {
     try {
       const mcpServers =
         this.mcpHttp && this.options.mcpServers ? await this.options.mcpServers(docId) : []
-      const { sessionId } = await connection.agent.request('session/new', { cwd, mcpServers })
+      const meta = this.options.sessionMeta?.()
+      const { sessionId } = await connection.agent.request('session/new', {
+        cwd,
+        mcpServers,
+        ...(meta ? { _meta: meta } : {})
+      })
       this.docOfSession.set(sessionId, docId)
       this.sessionCwd.set(sessionId, cwd)
       return { id: sessionId, cwd }

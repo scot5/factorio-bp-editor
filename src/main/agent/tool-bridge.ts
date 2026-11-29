@@ -56,6 +56,13 @@ export class ToolBridge {
 export function isToolResult(value: unknown): value is ToolResult {
   if (!value || typeof value !== 'object') return false
   const r = value as Record<string, unknown>
-  if (r['ok'] === true) return 'data' in r
+  if (r['ok'] === true) return 'data' in r && isImage(r['image'])
   return r['ok'] === false && typeof r['code'] === 'string' && typeof r['message'] === 'string'
+}
+
+function isImage(value: unknown): boolean {
+  if (value === undefined) return true
+  if (!value || typeof value !== 'object') return false
+  const image = value as Record<string, unknown>
+  return typeof image['data'] === 'string' && image['mimeType'] === 'image/png'
 }

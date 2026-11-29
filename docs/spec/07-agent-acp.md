@@ -30,7 +30,7 @@ The process starts on the first `start` or `prompt` call, not at app start. One 
 
 ## Authentication
 
-The Claude Code ACP adapter uses the user's existing Claude Code login (subscription or API key in its own config). The app does **not** handle or store Claude credentials. If the adapter reports that it is not logged in, the panel shows instructions and a "Retry" button. (Open question: also offer an API-key field that is passed to the adapter through an environment variable.)
+The Claude Code ACP adapter uses the user's existing Claude Code login (subscription or API key in its own config). The app does **not** handle or store Claude credentials. If the adapter reports that it is not logged in, the panel shows instructions and a "Retry" button (as built: an ACP `auth_required` error from `session/new`; the hint says to run `claude` in a terminal and log in; Retry restarts the agent). (Open question: also offer an API-key field that is passed to the adapter through an environment variable.)
 
 ## Blueprint tools (MCP)
 
@@ -121,10 +121,17 @@ How the block is built (`src/core/agent/context.ts`, filled from the stores by `
 - Any other agent tool that the adapter routes through `session/request_permission` (for example web fetch or shell): shown to the user with the options the agent offers (typically **Allow once / Always for this session / Deny**). Defaults to deny when the panel is closed. The main process answers `cancelled` without asking when no window listens for agent events, when the user dismisses the prompt, and for every pending request of a session on `session/cancel`, stop or process exit.
 - Global setting "Agent may use web search" (off by default).
 
+As built (M6 step 5): the agent settings are in `settings.json` → `agent` next to the custom command: `allowScreenshots`, `allowWebSearch` and `noticeAccepted` (booleans, all `false` by default; anything else is ignored). The renderer reads and changes them through `agent.getPreferences()` / `setPreferences(patch)`; the ⚙ button on the Agent tab's status line shows the two switches.
+
+- **Web search:** while it is off, every `session/new` carries `_meta: { claudeCode: { options: { disallowedTools: ['WebSearch', 'WebFetch'] } } }`, which the Claude Code adapter merges into the tools it disallows (`NewSessionMeta` in the adapter; other ACP agents ignore `_meta`). The setting applies to new sessions, so the switch says to restart the agent.
+- **Screenshots:** `render_snapshot` works only while `allowScreenshots` is on, and only for the item the user has on screen: it returns the canvas as it is (view, zoom, overlays) as an MCP image block after the JSON text. `area` is not supported. Otherwise it fails with `disabled` and suggests `get_ascii_map`.
+
 ## Privacy
 
 - Data sent to Claude: the context block, tool results (names, numbers, small JSON), and the user's messages. No game assets, except optional snapshots of the user's own blueprint when enabled (see [03](03-game-assets.md#licensing-note)).
 - The panel shows a one-time notice explaining this before the first session starts.
+
+As built: the Agent tab shows the notice instead of the input until the user presses **Continue** (`noticeAccepted`). It says what is sent (messages, a summary of the document, tool results), that the app never sees Claude credentials, that no game files are sent, that screenshots are sent only when allowed, and that the agent can only propose changes.
 
 ## UI
 

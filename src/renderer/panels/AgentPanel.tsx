@@ -40,6 +40,8 @@ function statusText(status: AgentStatus, busy: boolean): string {
 /** The agent chat for one document (docs/spec/07-agent-acp.md § UI). */
 export function AgentPanel({ docId }: Readonly<{ docId: string }>): React.JSX.Element {
   const status = useAgent((s) => s.status)
+  const preferences = useAgent((s) => s.preferences)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const transcript = useAgent((s) => transcriptOf(s, docId))
   const [text, setText] = useState('')
   const scroller = useRef<HTMLDivElement>(null)
@@ -66,13 +68,19 @@ export function AgentPanel({ docId }: Readonly<{ docId: string }>): React.JSX.El
 
   return (
     <div className="flex h-full flex-col" data-testid="agent-panel">
-      <StatusLine status={status} busy={transcript.busy} />
+      <StatusLine
+        status={status}
+        busy={transcript.busy}
+        onSettings={() => setSettingsOpen((open) => !open)}
+      />
+      {settingsOpen && <AgentSettings />}
       <div
         ref={scroller}
         className="min-h-0 flex-1 space-y-2 overflow-y-auto p-2"
         data-testid="agent-transcript"
       >
-        {transcript.items.length === 0 && (
+        {!preferences.noticeAccepted && <PrivacyNotice />}
+        {preferences.noticeAccepted && transcript.items.length === 0 && (
           <p className="text-ink-muted">
             Ask about this blueprint. The agent reads it through tools and can only propose changes;
             you decide what is applied.
@@ -88,7 +96,12 @@ export function AgentPanel({ docId }: Readonly<{ docId: string }>): React.JSX.El
         )}
       </div>
       <ProposalCard docId={docId} />
-      <div className="shrink-0 space-y-1.5 border-t border-edge p-2">
+      <div
+        className={clsx(
+          'shrink-0 space-y-1.5 border-t border-edge p-2',
+          !preferences.noticeAccepted && 'hidden'
+        )}
+      >
         {!transcript.busy && (
           <div className="flex flex-wrap gap-1">
             {QUICK_ACTIONS.map((action, i) => (
@@ -143,8 +156,9 @@ export function AgentPanel({ docId }: Readonly<{ docId: string }>): React.JSX.El
 
 function StatusLine({
   status,
-  busy
-}: Readonly<{ status: AgentStatus; busy: boolean }>): React.JSX.Element {
+  busy,
+  onSettings
+}: Readonly<{ status: AgentStatus; busy: boolean; onSettings(): void }>): React.JSX.Element {
   return (
     <div className="shrink-0 space-y-1 border-b border-edge px-2 py-1.5">
       <div className="flex items-center gap-1.5">
@@ -161,6 +175,15 @@ function StatusLine({
             {status.authRequired ? 'Retry' : 'Restart agent'}
           </button>
         )}
+        <button
+          className={SMALL_BUTTON}
+          title="Agent settings"
+          aria-label="Agent settings"
+          onClick={onSettings}
+          data-testid="agent-settings-button"
+        >
+          ⚙
+        </button>
       </div>
       {status.state === 'error' && (
         <div className="space-y-1 text-[11px]" data-testid="agent-error">
@@ -182,6 +205,69 @@ function StatusLine({
           )}
         </div>
       )}
+    </div>
+  )
+}
+
+/** Shown until the user accepts it (07 § Privacy). */
+function PrivacyNotice(): React.JSX.Element {
+  return (
+    <div className="space-y-2 rounded border border-accent/60 p-2" data-testid="agent-notice">
+      <p className="font-medium">Before you start</p>
+      <p>
+        The agent is Claude, running through your own Claude Code login. To answer, it receives your
+        messages, a short summary of the open document and the results of the blueprint tools it
+        calls (names, numbers, small JSON). The app never sees or stores your Claude credentials.
+      </p>
+      <p>
+        No game files are sent. Screenshots of your blueprint are sent only if you allow them in the
+        agent settings (⚙). The agent can only propose changes; you review and accept them.
+      </p>
+      <button
+        className="rounded bg-accent px-2 py-0.5 font-medium text-accent-ink"
+        onClick={() => void useAgent.getState().setPreferences({ noticeAccepted: true })}
+        data-testid="agent-notice-accept"
+      >
+        Continue
+      </button>
+    </div>
+  )
+}
+
+/** Agent settings (07 § Permissions, § Privacy). */
+function AgentSettings(): React.JSX.Element {
+  const preferences = useAgent((s) => s.preferences)
+  const set = (
+    patch: Parameters<ReturnType<typeof useAgent.getState>['setPreferences']>[0]
+  ): void => void useAgent.getState().setPreferences(patch)
+  return (
+    <div
+      className="shrink-0 space-y-1 border-b border-edge bg-panel-2 px-2 py-1.5"
+      data-testid="agent-settings"
+    >
+      <label className="flex items-start gap-1.5">
+        <input
+          type="checkbox"
+          className="mt-0.5"
+          checked={preferences.allowScreenshots}
+          onChange={(e) => set({ allowScreenshots: e.target.checked })}
+          data-testid="agent-allow-screenshots"
+        />
+        <span>Allow screenshots to the agent (a picture of the canvas, when it asks)</span>
+      </label>
+      <label className="flex items-start gap-1.5">
+        <input
+          type="checkbox"
+          className="mt-0.5"
+          checked={preferences.allowWebSearch}
+          onChange={(e) => set({ allowWebSearch: e.target.checked })}
+          data-testid="agent-allow-web"
+        />
+        <span>
+          Agent may search the web{' '}
+          <span className="text-ink-muted">(applies to new chats; restart the agent)</span>
+        </span>
+      </label>
     </div>
   )
 }

@@ -8,7 +8,8 @@ import { ToolBridge } from './agent/tool-bridge'
 import { BlueprintToolServer } from './agent/tool-server'
 import { handleAssetProtocol, registerAssetScheme } from './assets/protocol'
 import { AssetService } from './assets/service'
-import { registerIpcHandlers } from './ipc'
+import { WEB_TOOLS } from '@core/agent'
+import { agentPreferences, registerIpcHandlers } from './ipc'
 import { secureWebPreferences } from './security'
 import { SettingsStore } from './settings'
 import icon from '../../resources/icon.png?asset'
@@ -95,7 +96,12 @@ void app.whenReady().then(() => {
     command: () => agentCommand(settings.get()),
     clientInfo: { name: 'factorio-bp-editor', version: app.getVersion() },
     mcpServers: async (docId) => [await toolServer.serverFor(docId)],
-    onTeardown: () => toolServer.revokeAll()
+    onTeardown: () => toolServer.revokeAll(),
+    // Web search is off unless the user allows it (07 § Permissions); Claude Code reads this option.
+    sessionMeta: () =>
+      agentPreferences(settings).allowWebSearch
+        ? undefined
+        : { claudeCode: { options: { disallowedTools: [...WEB_TOOLS] } } }
   })
   app.on('will-quit', () => {
     void agent.stop()

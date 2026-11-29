@@ -144,7 +144,8 @@ async function clientStep(
   }
   if ('reportPrompt' in step) return `prompt: ${session.prompt}`
   if ('reportSession' in step) {
-    return `session: ${JSON.stringify({ cwd, mcpServers: session.request.mcpServers })}`
+    const { mcpServers, _meta } = session.request
+    return `session: ${JSON.stringify({ cwd, mcpServers, ...(_meta ? { _meta } : {}) })}`
   }
   return null
 }

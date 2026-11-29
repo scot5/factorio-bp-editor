@@ -1,11 +1,7 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'fs'
-import { tmpdir } from 'os'
-import { join, resolve } from 'path'
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import type { AgentEvent } from '../../src/core/agent'
 import type { BridgeApi } from '../../src/core/ipc'
-import type { FakeScript } from '../fake-agent/fake-acp-agent.mts'
-import { launchApp } from './launch'
+import { importCorpus, launchWithFakeAgent } from './fake-agent'
 
 /**
  * M6 step 2: the fake agent calls the blueprint MCP tools; main forwards each
@@ -18,15 +14,11 @@ declare global {
   }
 }
 
-const FAKE_AGENT = resolve(__dirname, '..', 'fake-agent', 'fake-acp-agent.mts')
-const corpus = (name: string): string => readFileSync(join(__dirname, '..', 'corpus', name), 'utf8')
-
 let app: ElectronApplication
 let page: Page
 
 test.beforeAll(async () => {
-  const userData = mkdtempSync(join(tmpdir(), 'fbe-e2e-'))
-  const script: FakeScript = {
+  ;({ app, page } = await launchWithFakeAgent({
     turns: [
       {
         steps: [
@@ -39,16 +31,7 @@ test.beforeAll(async () => {
         ]
       }
     ]
-  }
-  writeFileSync(
-    join(userData, 'settings.json'),
-    JSON.stringify({
-      agent: { command: process.execPath, args: [FAKE_AGENT, JSON.stringify(script)] }
-    })
-  )
-  app = await launchApp(userData)
-  page = await app.firstWindow()
-  await page.waitForSelector('[data-testid="blueprint-canvas"] canvas')
+  }))
 })
 
 test.afterAll(async () => {
@@ -56,10 +39,7 @@ test.afterAll(async () => {
 })
 
 test('the agent reads the open blueprint through the MCP tools', async () => {
-  await page.getByTestId('import-button').click()
-  await page.getByTestId('import-text').fill(corpus('roboport.txt'))
-  await page.getByTestId('import-submit').click()
-  await expect(page.getByTestId('entity-count')).toHaveText('9 entities')
+  await importCorpus(page, 'roboport.txt', '9 entities')
 
   const messages = await page.evaluate(async () => {
     const events: AgentEvent[] = []

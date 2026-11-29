@@ -72,6 +72,17 @@ describe('toolList', () => {
 })
 
 describe('toCallToolResult', () => {
+  it('adds an image after the text', () => {
+    expect(
+      toCallToolResult({ ok: true, data: {}, image: { data: 'AAAA', mimeType: 'image/png' } })
+    ).toEqual({
+      content: [
+        { type: 'text', text: '{}' },
+        { type: 'image', data: 'AAAA', mimeType: 'image/png' }
+      ]
+    })
+  })
+
   it('sends data as JSON text and errors as isError text', () => {
     expect(toCallToolResult({ ok: true, data: { a: 1 } })).toEqual({
       content: [{ type: 'text', text: '{"a":1}' }]
