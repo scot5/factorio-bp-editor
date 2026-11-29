@@ -1,8 +1,11 @@
 import { app, shell, screen, BrowserWindow } from 'electron'
+import { IpcChannel } from '@core/ipc'
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { agentCommand } from './agent/command'
 import { AgentService } from './agent/service'
+import { ToolBridge } from './agent/tool-bridge'
+import { BlueprintToolServer } from './agent/tool-server'
 import { handleAssetProtocol, registerAssetScheme } from './assets/protocol'
 import { AssetService } from './assets/service'
 import { registerIpcHandlers } from './ipc'
@@ -80,13 +83,25 @@ void app.whenReady().then(() => {
   const assets = new AssetService(join(app.getPath('userData'), 'prototype-cache'), settings)
   handleAssetProtocol(() => assets.roots())
   // The agent is optional: nothing is spawned until the renderer asks (docs/spec/07-agent-acp.md).
+  // Its blueprint tool calls go to the renderer, which owns the documents.
+  const tools = new ToolBridge((call) => {
+    const window = BrowserWindow.getAllWindows()[0]
+    window?.webContents.send(IpcChannel.AgentToolCall, call)
+    return window !== undefined
+  })
+  const toolServer = new BlueprintToolServer((docId, tool, args) => tools.call(docId, tool, args))
   const agent = new AgentService({
     scratchRoot: join(app.getPath('userData'), 'agent-scratch'),
     command: () => agentCommand(settings.get()),
-    clientInfo: { name: 'factorio-bp-editor', version: app.getVersion() }
+    clientInfo: { name: 'factorio-bp-editor', version: app.getVersion() },
+    mcpServers: async (docId) => [await toolServer.serverFor(docId)],
+    onTeardown: () => toolServer.revokeAll()
   })
-  app.on('will-quit', () => void agent.stop())
-  registerIpcHandlers(assets, settings, agent)
+  app.on('will-quit', () => {
+    void agent.stop()
+    void toolServer.close()
+  })
+  registerIpcHandlers(assets, settings, agent, tools)
   createWindow()
   void assets.detect() // reads files only; the game is never started without a click
 

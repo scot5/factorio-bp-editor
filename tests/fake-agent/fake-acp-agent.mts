@@ -11,11 +11,13 @@
  * reads a file it was pointed at. Each `session/prompt` plays the next
  * turn of its session in order; once the turns run out, the agent echoes the
  * prompt text. Results of client calls (permission answers, file reads and
- * writes) are reported back as agent message chunks, so tests can assert on
+ * writes) and of MCP tool calls are reported back as agent message chunks, so tests can assert on
  * them through the normal update stream.
  */
 import { Readable, Writable } from 'node:stream'
 import * as acp from '@agentclientprotocol/sdk'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 
 export interface FakeScript {
   agentInfo?: { name: string; version: string; title?: string }
@@ -50,6 +52,10 @@ export type FakeStep =
   | { writeFile: { path: string; content: string } }
   /** Reports the `session/new` request as `session: <json>` (cwd, mcpServers). */
   | { reportSession: true }
+  /** Calls a tool on the session's first HTTP MCP server; reports `mcp: <text>` or `mcp error: <text>`. */
+  | { mcpCall: { tool: string; args?: Record<string, unknown> } }
+  /** Reports the session's MCP tool names as `tools: a,b,c`. */
+  | { mcpListTools: true }
   | { delay: number }
   /** Waits until the client sends `session/cancel`. */
   | { waitForCancel: true }
@@ -127,10 +133,49 @@ async function clientStep(
         (error: unknown) => `write error: ${errorMessage(error)}`
       )
   }
+  if ('mcpCall' in step || 'mcpListTools' in step) {
+    return mcpStep(step, session.request).catch(
+      (error: unknown) => `mcp failed: ${errorMessage(error)}`
+    )
+  }
   if ('reportSession' in step) {
     return `session: ${JSON.stringify({ cwd, mcpServers: session.request.mcpServers })}`
   }
   return null
+}
+
+/** An MCP client for the first HTTP server of a session, with its headers. */
+async function mcpClient(request: acp.NewSessionRequest): Promise<Client> {
+  const server = request.mcpServers.find((m) => 'type' in m && m.type === 'http')
+  if (!server || !('url' in server)) throw new Error('no HTTP MCP server in session/new')
+  const headers = Object.fromEntries(server.headers.map((h) => [h.name, h.value]))
+  const client = new Client({ name: 'fake-acp-agent', version: '1.0.0' })
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(server.url), { requestInit: { headers } })
+  )
+  return client
+}
+
+async function mcpStep(
+  step: { mcpCall: { tool: string; args?: Record<string, unknown> } } | { mcpListTools: true },
+  request: acp.NewSessionRequest
+): Promise<string> {
+  const mcp = await mcpClient(request)
+  try {
+    if ('mcpListTools' in step) {
+      const { tools } = await mcp.listTools()
+      return `tools: ${tools.map((t) => t.name).join(',')}`
+    }
+    const result = await mcp.callTool({
+      name: step.mcpCall.tool,
+      arguments: step.mcpCall.args ?? {}
+    })
+    const content = result.content as { type: string; text?: string }[]
+    const text = content.map((c) => c.text ?? `[${c.type}]`).join('')
+    return `${result.isError ? 'mcp error' : 'mcp'}: ${text}`
+  } finally {
+    await mcp.close()
+  }
 }
 
 /** Steps that only wait or exit. */
@@ -171,7 +216,7 @@ const app = acp
     }
     return {
       protocolVersion: acp.PROTOCOL_VERSION,
-      agentCapabilities: { loadSession: false },
+      agentCapabilities: { loadSession: false, mcpCapabilities: { http: true } },
       agentInfo: script.agentInfo ?? { name: 'fake-acp-agent', version: '1.0.0' },
       authMethods: []
     }

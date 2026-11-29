@@ -34,7 +34,14 @@ The Claude Code ACP adapter uses the user's existing Claude Code login (subscrip
 
 ## Blueprint tools (MCP)
 
-The agent works on blueprints **only through tools**. It never receives the raw string unless it asks for it. The `BlueprintToolServer` is an MCP server run by the main process (stdio sub-server or local streamable HTTP on `127.0.0.1` with a random token). Each call is forwarded to the renderer, which runs it against the live document store.
+The agent works on blueprints **only through tools**. It never receives the raw string unless it asks for it. The `BlueprintToolServer` is an MCP server run by the main process. Each call is forwarded to the renderer, which runs it against the live document store.
+
+- **Transport:** local streamable HTTP on `127.0.0.1` (random port, stateless, JSON responses), named `factorio-blueprint`, so the model sees `mcp__factorio-blueprint__<tool>`. A stdio sub-server was rejected: it would need its own process and a channel back into main. The server is passed in `session/new` only when the agent's `initialize` reports `mcpCapabilities.http`.
+- **Auth:** each `session/new` gets its own random 256-bit bearer token, sent as an `Authorization` header in the `McpServer` entry. The token says which document the session belongs to. Requests with another `Host` than `127.0.0.1:<port>` (DNS rebinding), another path than `/mcp`, a missing or unknown token, or a body over 1 MB are refused. All tokens are revoked when the agent stops or exits.
+- **Forwarding:** main sends `{ callId, docId, tool, args }` to the window (`agent:tool-call`); the renderer's tool host answers with `agent:tool-result`. A call fails with `no-document` when no window is open or the document was closed, and with `timeout` after 30 s.
+- **Implementation:** the tools are pure functions in `src/core/agent/tools.ts` with zod inputs; the MCP tool list's JSON Schemas are generated from them, and input is validated in `runTool`. `get_analysis`, `get_blueprint_summary`, `get_entity` and `has_warning` queries use the Analysis panel's result when it is for the same blueprint and game data, else one analysis run in the worker (cached per blueprint object).
+- **Results:** success is the data as compact JSON text (snake_case keys). Failure is an MCP `isError` result with the text `<code>: <message>`. Codes: `invalid-input`, `unknown-tool`, `no-document`, `bad-path`, `not-a-blueprint`, `stale-entity`, `unknown-prototype`, `no-game-data`, `too-large`, `disabled`, `timeout`, `internal`. Messages say what to do next (query again, pass a smaller area, load game data).
+- **Paths:** every blueprint tool takes an optional `path` (book slot indexes from the root); the default is the item the user has open. Labels and descriptions are sent as plain text (rich text tags reduced by the parser).
 
 ### Read tools (no approval needed)
 
@@ -48,8 +55,10 @@ The agent works on blueprints **only through tools**. It never receives the raw 
 | `get_ascii_map(area?, legend?)` | A text grid of the area (one char per tile, with legend), so the model can reason about layout cheaply |
 | `lookup_prototype(name)` | Prototype facts from the PrototypeDb (recipes, speeds, sizes) |
 | `get_selection` | Entity numbers the user has selected right now |
-| `render_snapshot(area?)` | PNG of the canvas. **Only if the user enabled "Allow screenshots to the agent".** |
+| `render_snapshot(area?)` | PNG of the canvas. **Only if the user enabled "Allow screenshots to the agent".** Until that setting exists (M6 step 5) it always fails with `disabled`. |
 | `export_string` | The encoded string of the current document |
+
+Limits: `query_entities` pages hold at most 500 entities (default 100; `next_offset` when more match). `get_analysis` cuts every list over 200 entries and sets `truncated`. `get_ascii_map` covers at most 150 × 150 tiles (`too-large` otherwise); characters are `A`–`Z`, `a`–`z`, digits and a few symbols per entity name, most frequent first, `#` for names beyond those, `.` empty and `,` tile only; rows run top to bottom from `origin`. `get_document_info` lists at most 500 book nodes (`tree_truncated`). `query_entities` with `type` needs game data.
 
 ### Write tools (create proposals)
 
@@ -118,6 +127,7 @@ The renderer reaches the agent through `BridgeApi.agent` (`src/core/ipc.ts`); th
 - `getStatus()`, `start()`, `stop()`. `AgentStatus` is `{ state: 'stopped' | 'starting' | 'ready' | 'error', agent?: { name, version?, title? }, message?, stderrTail?, authRequired? }`.
 - `prompt(docId, text)` resolves to the ACP stop reason when the turn ends, and rejects when the prompt fails. `cancel(docId)`.
 - `respondPermission(requestId, optionId | null)`; `null` means dismissed (`cancelled`).
+- `onToolCall(handler)`: the renderer's tool host (see § Blueprint tools); the handler's `ToolResult` goes back to main.
 - `onEvent(listener)`: `status`, `update` (`message`, `user-message`, `thought`, `tool-call`, `tool-call-update`, `plan`; tool input and output are previews of at most 2,000 characters), `permission`, `permission-closed`, `turn-end` and `turn-error`. Other ACP updates (modes, commands, usage) are ignored for now.
 
 Main checks every renderer argument: a document id is a non-empty string of at most 64 characters, a prompt at most 100,000 characters.
@@ -126,5 +136,5 @@ An ACP `auth_required` error from `session/new` sets the status to `error` with 
 
 ## Testing
 
-- A fake ACP agent (scripted JSON-RPC over stdio, `tests/fake-agent/fake-acp-agent.mts`) for deterministic end-to-end tests of the chat, permission and proposal flows. It runs with Node 24 or Electron's Node (TypeScript type stripping) and takes its script as JSON text in the first argument (inline, so it never reads a file it is pointed at): one list of steps per prompt turn (message and thought chunks, tool calls and updates, plans, permission requests, file reads and writes, delays, waiting for cancel, exit). It reports the results of client calls back as message chunks, and echoes the prompt once the script runs out. E2E tests point `settings.json` → `agent.command` at it.
+- A fake ACP agent (scripted JSON-RPC over stdio, `tests/fake-agent/fake-acp-agent.mts`) for deterministic end-to-end tests of the chat, permission and proposal flows. It runs with Node 24 or Electron's Node (TypeScript type stripping) and takes its script as JSON text in the first argument (inline, so it never reads a file it is pointed at): one list of steps per prompt turn (message and thought chunks, tool calls and updates, plans, permission requests, file reads and writes, delays, waiting for cancel, exit). It can also act as an MCP client of the session's HTTP server (list tools, call a tool). It reports the results of client and tool calls back as message chunks, and echoes the prompt once the script runs out. E2E tests point `settings.json` → `agent.command` at it.
 - Contract tests for every MCP tool's input and output schema.

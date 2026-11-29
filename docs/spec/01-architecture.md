@@ -90,14 +90,12 @@ interface BridgeApi {
     cancel(docId: string): Promise<void>;
     respondPermission(requestId: string, optionId: string | null): Promise<void>;
     onEvent(cb: (e: AgentEvent) => void): Unsubscribe;
+    // main → renderer: the agent called a blueprint tool (07 § Blueprint tools)
+    onToolCall(cb: (call: AgentToolCall) => Promise<ToolResult>): Unsubscribe;
   };
   ui: {
     getSections(): Promise<SectionState>;         // collapsible panel sections (04 § Side panel)
     setSections(state: SectionState): Promise<void>;
-  };
-  toolBridge: {
-    // main → renderer: the agent called a blueprint tool
-    onToolCall(cb: (call: ToolCall) => Promise<ToolResult>): Unsubscribe;
   };
 }
 ```

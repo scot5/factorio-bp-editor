@@ -6,7 +6,8 @@
  * one definition. Grow `BridgeApi` as features land; never expose raw
  * `ipcRenderer` to the renderer.
  */
-import type { AgentEvent, AgentStatus, AgentStopReason } from './agent/types'
+import type { ToolResult } from './agent/tools'
+import type { AgentEvent, AgentStatus, AgentStopReason, AgentToolCall } from './agent/types'
 import type { PrototypeDb } from './prototypes/db'
 
 export const IpcChannel = {
@@ -27,10 +28,13 @@ export const IpcChannel = {
   AgentPrompt: 'agent:prompt',
   AgentCancel: 'agent:cancel',
   AgentRespondPermission: 'agent:respond-permission',
+  AgentToolResult: 'agent:tool-result',
   /** main → renderer event */
   AssetsStatusChanged: 'assets:status-changed',
   /** main → renderer event (docs/spec/07-agent-acp.md) */
-  AgentEvent: 'agent:event'
+  AgentEvent: 'agent:event',
+  /** main → renderer: the agent called a blueprint tool; answered with AgentToolResult */
+  AgentToolCall: 'agent:tool-call'
 } as const
 
 export type IpcChannel = (typeof IpcChannel)[keyof typeof IpcChannel]
@@ -139,5 +143,10 @@ export interface BridgeApi {
     /** Answers a permission request; `null` dismisses it (cancelled). */
     respondPermission(requestId: string, optionId: string | null): Promise<void>
     onEvent(listener: (event: AgentEvent) => void): () => void
+    /**
+     * Answers the agent's blueprint tool calls (07 § Blueprint tools). The
+     * renderer registers one handler; its result goes back to the agent.
+     */
+    onToolCall(handler: (call: AgentToolCall) => Promise<ToolResult>): () => void
   }
 }

@@ -11,6 +11,7 @@ import {
   type PlaceTool,
   type WireTool
 } from './canvas/BlueprintCanvas'
+import { installToolHost } from './agent/tool-host'
 import type { DiffOverlay, IconSource } from './canvas/scene'
 import { spriteResolverFor, spriteSourceFor } from './canvas/sprite-source'
 import { GameDataStatus } from './components/GameDataStatus'
@@ -97,6 +98,7 @@ export function App(): React.JSX.Element {
   const spriteResolver = useMemo(() => (db ? spriteResolverFor(db) : null), [db])
   useEffect(() => useAssets.getState().init(), [])
   useEffect(() => void loadSections(), [])
+  useEffect(() => installToolHost(), [])
   const iconSource = useMemo<IconSource | null>(
     () => (hasGameData ? (e) => (e.known ? icon('entity', e.entity.name) : null) : null),
     [hasGameData, icon]

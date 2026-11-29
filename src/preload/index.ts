@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { AgentEvent } from '@core/agent'
+import type { AgentEvent, AgentToolCall, ToolResult } from '@core/agent'
 import { IpcChannel, type AssetStatus, type BridgeApi } from '@core/ipc'
 
 // The only surface the renderer gets. Each method maps to one IPC channel;
@@ -47,6 +47,21 @@ const api: BridgeApi = {
       ipcRenderer.on(IpcChannel.AgentEvent, handler)
       return () => {
         ipcRenderer.removeListener(IpcChannel.AgentEvent, handler)
+      }
+    },
+    onToolCall: (run) => {
+      const handler = (_event: unknown, call: AgentToolCall): void => {
+        void run(call)
+          .catch((error: unknown): ToolResult => ({
+            ok: false,
+            code: 'internal',
+            message: error instanceof Error ? error.message : String(error)
+          }))
+          .then((result) => ipcRenderer.invoke(IpcChannel.AgentToolResult, call.callId, result))
+      }
+      ipcRenderer.on(IpcChannel.AgentToolCall, handler)
+      return () => {
+        ipcRenderer.removeListener(IpcChannel.AgentToolCall, handler)
       }
     }
   }

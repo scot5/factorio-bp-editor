@@ -18,6 +18,7 @@ import {
   type AgentStopReason
 } from '@core/agent'
 import type { AgentService } from './agent/service'
+import type { ToolBridge } from './agent/tool-bridge'
 import type { AssetService } from './assets/service'
 import type { SettingsStore } from './settings'
 
@@ -29,7 +30,8 @@ const TEXT_FILTERS = [
 export function registerIpcHandlers(
   assets: AssetService,
   settings: SettingsStore,
-  agent: AgentService
+  agent: AgentService,
+  tools: ToolBridge
 ): void {
   ipcMain.handle(IpcChannel.AppGetInfo, (): AppInfo => ({
     appVersion: app.getVersion(),
@@ -102,6 +104,10 @@ export function registerIpcHandlers(
   })
 
   registerAgentHandlers(agent)
+  ipcMain.handle(IpcChannel.AgentToolResult, (_event, callId: unknown, result: unknown): void => {
+    if (typeof callId !== 'string') throw new TypeError('Invalid arguments')
+    tools.resolve(callId, result)
+  })
 
   ipcMain.handle(
     IpcChannel.ClipboardReadText,
