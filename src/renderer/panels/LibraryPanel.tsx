@@ -87,9 +87,9 @@ export function LibraryPanel(): React.JSX.Element {
     }
     const name = index.folders.find((f) => f.id === item.id)?.name ?? 'this folder'
     const n = folderEntryCount(index, item.id)
-    return n
-      ? `Delete the folder “${name}” and the ${n === 1 ? 'entry' : `${n} entries`} in it?`
-      : `Delete the folder “${name}”?`
+    if (n === 0) return `Delete the folder “${name}”?`
+    const what = n === 1 ? 'entry' : String(n) + ' entries'
+    return `Delete the folder “${name}” and the ${what} in it?`
   }
 
   const remove = (item: Item): void => {
@@ -166,10 +166,15 @@ export function LibraryPanel(): React.JSX.Element {
         className="min-h-0 flex-1 overflow-y-auto px-1 pb-2"
         role="tree"
         aria-label="Library"
+        tabIndex={-1}
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => actions.drop(null, e)}
+        // A click on the empty area below the tree, or Escape, selects the root.
         onClick={(e) => {
           if (e.target === e.currentTarget) useLibrary.getState().selectFolder(null)
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') useLibrary.getState().selectFolder(null)
         }}
       >
         {empty && (
@@ -177,9 +182,7 @@ export function LibraryPanel(): React.JSX.Element {
             Nothing saved yet. Save a blueprint (Ctrl+S) to keep it here.
           </p>
         )}
-        {results && results.length === 0 && (
-          <p className="m-0 px-2 text-ink-muted">Nothing matches.</p>
-        )}
+        {results?.length === 0 && <p className="m-0 px-2 text-ink-muted">Nothing matches.</p>}
         {results?.map((entry) => (
           <EntryRow key={entry.id} entry={entry} depth={0} actions={actions} showPath />
         ))}
@@ -217,11 +220,12 @@ function FolderNode({
   const selected = useLibrary((s) => s.folder === folder.id)
   const item: Item = { kind: 'folder', id: folder.id }
   return (
-    <div role="treeitem" aria-expanded={open} aria-selected={selected}>
+    <>
       <Row
         item={item}
         depth={depth}
         selected={selected}
+        expanded={open}
         actions={actions}
         name={folder.name}
         testId="library-folder"
@@ -235,8 +239,12 @@ function FolderNode({
           {open ? '▾' : '▸'}
         </span>
       </Row>
-      {open && <FolderContents parent={folder.id} depth={depth + 1} actions={actions} />}
-    </div>
+      {open && (
+        <div role="group">
+          <FolderContents parent={folder.id} depth={depth + 1} actions={actions} />
+        </div>
+      )}
+    </>
   )
 }
 
@@ -257,20 +265,18 @@ function EntryRow({
   )
   const path = showPath ? folderPath(index, entry.folder) : ''
   return (
-    <div role="treeitem" aria-selected={isOpen}>
-      <Row
-        item={{ kind: 'entry', id: entry.id }}
-        depth={depth}
-        selected={isOpen}
-        actions={actions}
-        name={entry.title}
-        testId="library-entry"
-        onActivate={() => actions.open(entry.id)}
-        detail={path || savedAgo(entry.updatedAt)}
-      >
-        <KindBadge kind={entry.kind} />
-      </Row>
-    </div>
+    <Row
+      item={{ kind: 'entry', id: entry.id }}
+      depth={depth}
+      selected={isOpen}
+      actions={actions}
+      name={entry.title}
+      testId="library-entry"
+      onActivate={() => actions.open(entry.id)}
+      detail={path || savedAgo(entry.updatedAt)}
+    >
+      <KindBadge kind={entry.kind} />
+    </Row>
   )
 }
 
@@ -279,6 +285,7 @@ function Row({
   item,
   depth,
   selected,
+  expanded,
   actions,
   name,
   testId,
@@ -290,6 +297,8 @@ function Row({
   item: Item
   depth: number
   selected: boolean
+  /** Folders: whether they are open. */
+  expanded?: boolean
   actions: PanelActions
   name: string
   testId: string
@@ -313,6 +322,9 @@ function Row({
         selected ? 'bg-accent/15 text-ink' : 'hover:bg-white/5'
       )}
       style={{ paddingLeft: 6 + depth * 14 }}
+      role="treeitem"
+      aria-selected={selected}
+      aria-expanded={expanded}
       tabIndex={0}
       draggable={!renaming}
       onDragStart={(e) => e.dataTransfer.setData(DRAG_TYPE, JSON.stringify(item))}
@@ -371,6 +383,11 @@ function RenameField({
   onDone
 }: Readonly<{ name: string; onDone(value: string | null): void }>): React.JSX.Element {
   const [value, setValue] = useState(name)
+  const field = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    field.current?.focus()
+    field.current?.select()
+  }, [])
   // Enter or Escape ends the edit; the blur that follows must not end it again.
   const done = useRef(false)
   const finish = (result: string | null): void => {
@@ -381,10 +398,9 @@ function RenameField({
   const commit = (): void => finish(value.trim() && value !== name ? value : null)
   return (
     <input
-      autoFocus
+      ref={field}
       value={value}
       maxLength={100}
-      onFocus={(e) => e.currentTarget.select()}
       onChange={(e) => setValue(e.target.value)}
       onClick={(e) => e.stopPropagation()}
       onKeyDown={(e) => {

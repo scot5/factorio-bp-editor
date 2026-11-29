@@ -187,9 +187,10 @@ export class LibraryStore {
   }
 
   private async removeFiles(ids: readonly string[]): Promise<void> {
-    for (const id of ids)
-      for (const ext of ['txt', 'history.json', 'chat.json'])
-        await rm(this.file(id, ext), { force: true })
+    const files = ids.flatMap((id) =>
+      ['txt', 'history.json', 'chat.json'].map((ext) => this.file(id, ext))
+    )
+    await Promise.all(files.map((file) => rm(file, { force: true })))
   }
 
   private file(id: string, ext: string): string {

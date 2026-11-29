@@ -28,11 +28,7 @@ function rootKind(value: unknown): RootKind {
 }
 
 /** Runs one library call by name (docs/spec/08-library.md). */
-export function callLibrary(
-  store: LibraryStore,
-  op: unknown,
-  args: unknown[]
-): Promise<unknown> | unknown {
+export function callLibrary(store: LibraryStore, op: unknown, args: unknown[]): unknown {
   const [a, b] = args
   switch (op) {
     case 'list':

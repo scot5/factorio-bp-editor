@@ -51,7 +51,6 @@ export function SaveDialog({
           <label className="flex flex-col gap-1">
             <span className="text-ink-muted">Title</span>
             <input
-              autoFocus
               value={name}
               maxLength={100}
               onChange={(e) => setName(e.target.value)}
