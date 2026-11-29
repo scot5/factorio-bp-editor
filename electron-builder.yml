@@ -11,6 +11,8 @@ files:
   - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
 asarUnpack:
   - resources/**
+  # The Claude Code binary: no process can run a file inside app.asar (src/main/agent/command.ts).
+  - node_modules/@anthropic-ai/claude-agent-sdk-*/**
 win:
   executableName: factorio-bp-editor
 nsis:

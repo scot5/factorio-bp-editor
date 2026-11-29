@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import type { Settings } from '../settings'
@@ -17,18 +18,59 @@ export function claudeAdapterEntry(): string {
 }
 
 /**
+ * The Claude Code binary unpacked next to `app.asar` in a packaged app, or
+ * undefined when not packaged (or not found). The adapter would resolve the
+ * SDK's platform package to a path inside `app.asar`, and no process can run a
+ * file from inside the archive, so the prompt fails with "Internal error".
+ * electron-builder unpacks the package (`asarUnpack`) to the flat
+ * `app.asar.unpacked/node_modules`.
+ */
+export function unpackedClaudeCli(
+  appDir = __dirname,
+  resourcesPath: string | undefined = process.resourcesPath,
+  exists: (path: string) => boolean = existsSync
+): string | undefined {
+  if (!resourcesPath || !/[\\/]app\.asar([\\/]|$)/.test(appDir)) return undefined
+  const binary = process.platform === 'win32' ? 'claude.exe' : 'claude'
+  const target = `${process.platform}-${process.arch}`
+  const packages = process.platform === 'linux' ? [target, `${target}-musl`] : [target]
+  return packages
+    .map((p) =>
+      join(
+        resourcesPath,
+        'app.asar.unpacked',
+        'node_modules',
+        '@anthropic-ai',
+        `claude-agent-sdk-${p}`,
+        binary
+      )
+    )
+    .find(exists)
+}
+
+/**
  * The command to start the agent: the user's custom command from settings, or
  * the bundled adapter run with Electron's own Node (`ELECTRON_RUN_AS_NODE`), so
- * users need no Node install.
+ * users need no Node install. In a packaged app the adapter gets the unpacked
+ * Claude Code binary in `CLAUDE_CODE_EXECUTABLE`.
  */
 export function agentCommand(
   settings: Settings,
   execPath = process.execPath,
-  entry = claudeAdapterEntry
+  entry = claudeAdapterEntry,
+  cli = unpackedClaudeCli
 ): AgentCommand {
   const custom = sanitizeAgentSettings(settings.agent)
   if (custom.command) return { command: custom.command, args: custom.args ?? [] }
-  return { command: execPath, args: [entry()], env: { ELECTRON_RUN_AS_NODE: '1' } }
+  const executable = cli()
+  return {
+    command: execPath,
+    args: [entry()],
+    env: {
+      ELECTRON_RUN_AS_NODE: '1',
+      ...(executable ? { CLAUDE_CODE_EXECUTABLE: executable } : {})
+    }
+  }
 }
 
 /** Keeps a well-formed custom command from untrusted settings JSON. */
