@@ -69,11 +69,11 @@ describe('unpackedClaudeCli', () => {
   })
 
   it('returns undefined when not packaged or not unpacked', () => {
-    expect(unpackedClaudeCli(join('C:', 'dev', 'out', 'main'), resources, () => true)).toBe(
-      undefined
-    )
-    expect(unpackedClaudeCli(join(resources, 'app.asar'), undefined, () => true)).toBe(undefined)
-    expect(unpackedClaudeCli(join(resources, 'app.asar'), resources, () => false)).toBe(undefined)
+    expect(
+      unpackedClaudeCli(join('C:', 'dev', 'out', 'main'), resources, () => true)
+    ).toBeUndefined()
+    expect(unpackedClaudeCli(join(resources, 'app.asar'), undefined, () => true)).toBeUndefined()
+    expect(unpackedClaudeCli(join(resources, 'app.asar'), resources, () => false)).toBeUndefined()
   })
 })
 
