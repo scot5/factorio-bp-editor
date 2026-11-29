@@ -95,6 +95,13 @@ Use the factorio-blueprint tools to inspect and edit. Do not guess entity data.
 
 A short system-style instruction (sent through the first prompt) describes Factorio basics that matter for tool use: tile coordinates, entity centres, 16-way directions, and that edits are proposals.
 
+How the block is built (`src/core/agent/context.ts`, filled from the stores by `src/renderer/store/agent.ts`):
+
+- The title is the document title, JSON-quoted. The facts are the root kind, the open blueprint's entity count, the blueprint's own game version, and the loaded mods without `base` ("no game data loaded" when there is no DB).
+- Selection lists at most five names with counts, most frequent first, then "…". It is "none" when nothing is selected or the document is not the active one.
+- The Warnings line appears only when the Analysis panel's result is for the open blueprint, so the block never waits for an analysis. It totals the warning occurrences per code.
+- The instructions go before the context block of the first prompt of each session. When the agent stops or exits, every transcript's prompt count resets, so the next session gets them again. The transcript shows only what the user typed, not the block.
+
 ## Permissions
 
 - MCP read tools: allowed automatically.
@@ -113,6 +120,15 @@ A short system-style instruction (sent through the first prompt) describes Facto
 - Chat transcript with streamed markdown, collapsible tool-call cards (name, args, result preview) and a thinking indicator.
 - Input box with quick actions: "Explain this blueprint", "Find bottlenecks", "Suggest improvements", "Explain selection".
 - Status line: agent connected / starting / error, model name if reported, and Stop button.
+
+As built (M6 step 3):
+
+- The chat is the **Agent** tab of the right side panel, next to Inspector and Analysis. It shows the active document's transcript; each document keeps its own transcript in memory (not saved).
+- The transcript (`src/core/agent/transcript.ts`) joins consecutive message and thought chunks, updates tool cards in place by tool call id, and keeps one plan, replaced on each update. Thoughts are a collapsed "Thinking" item. A turn that ends other than `end_turn` adds a "Stopped" line; a failed prompt adds the error in red.
+- **Markdown:** a small subset parsed in core (`markdown.ts`): paragraphs, headings, fenced code (an unclosed fence runs to the end while streaming), bullet and numbered lists, quotes, inline code, bold, italic and links. It renders as React elements, never HTML. Only `https:` links are clickable, and they open in the browser through the window-open handler.
+- **Input:** Enter sends, Shift+Enter adds a line. While a turn runs, Send becomes **Stop** (`session/cancel`) and the quick actions hide. The agent starts on the first message, not when the tab opens.
+- **Permission prompt:** an inline card with the agent's options and **Dismiss** (answers `cancelled`). After an answer, the card shows the chosen option. A request that arrives while the Agent tab is not shown is denied at once.
+- **Status line:** "Not started", "Starting the agent…", "Connected: <title or name> <version>" ("Working" during a turn), or the error. On an error it offers **Restart agent**, the message and a collapsible stderr tail. When the agent reports `auth_required` it explains how to log in to Claude Code instead, with **Retry**.
 
 ## Failure handling
 

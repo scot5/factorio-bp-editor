@@ -20,11 +20,13 @@ import { PX_PER_TILE } from './canvas/camera'
 import { ExportDialog } from './components/ExportDialog'
 import { ImportDialog } from './components/ImportDialog'
 import { KindBadge } from './components/KindBadge'
+import { AgentPanel } from './panels/AgentPanel'
 import { AnalysisPanel } from './panels/AnalysisPanel'
 import { loadSections } from './store/sections'
 import { BookTree } from './panels/BookTree'
 import { Inspector } from './panels/Inspector'
 import { Palette } from './panels/Palette'
+import { useAgent } from './store/agent'
 import { useAnalysis } from './store/analysis'
 import { useAssets } from './store/assets'
 import { useDiff } from './store/diff'
@@ -89,7 +91,7 @@ export function App(): React.JSX.Element {
   const [scale, setScale] = useState(PX_PER_TILE)
   const [fitRequest, setFitRequest] = useState(0)
   const [dragging, setDragging] = useState(false)
-  const [sideTab, setSideTab] = useState<'inspector' | 'analysis'>('inspector')
+  const [sideTab, setSideTab] = useState<'inspector' | 'analysis' | 'agent'>('inspector')
 
   const lookup = useAssets((s) => s.lookup)
   const icon = useAssets((s) => s.icon)
@@ -99,6 +101,7 @@ export function App(): React.JSX.Element {
   useEffect(() => useAssets.getState().init(), [])
   useEffect(() => void loadSections(), [])
   useEffect(() => installToolHost(), [])
+  useEffect(() => useAgent.getState().init(), [])
   const iconSource = useMemo<IconSource | null>(
     () => (hasGameData ? (e) => (e.known ? icon('entity', e.entity.name) : null) : null),
     [hasGameData, icon]
@@ -512,7 +515,7 @@ export function App(): React.JSX.Element {
         {/* Right: inspector */}
         <aside className="flex w-80 shrink-0 flex-col border-l border-edge bg-panel">
           <div className="flex shrink-0 border-b border-edge" role="tablist">
-            {(['inspector', 'analysis'] as const).map((tab) => (
+            {(['inspector', 'analysis', 'agent'] as const).map((tab) => (
               <button
                 key={tab}
                 role="tab"
@@ -530,7 +533,12 @@ export function App(): React.JSX.Element {
               </button>
             ))}
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto">
+          <div
+            className={clsx(
+              'min-h-0 flex-1',
+              sideTab === 'agent' ? 'overflow-hidden' : 'overflow-y-auto'
+            )}
+          >
             {!doc && <p className="p-3 text-ink-muted">Import a blueprint to inspect it.</p>}
             {doc && sideTab === 'inspector' && (
               <Inspector
@@ -541,6 +549,7 @@ export function App(): React.JSX.Element {
                 onResult={report}
               />
             )}
+            {doc && sideTab === 'agent' && <AgentPanel key={doc.id} docId={doc.id} />}
             {doc && sideTab === 'analysis' && (
               <AnalysisPanel
                 current={blueprint !== null && analysedBlueprint === blueprint}
