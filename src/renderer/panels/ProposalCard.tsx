@@ -32,6 +32,7 @@ export function ProposalCard({ docId }: Readonly<{ docId: string }>): React.JSX.
   const counts = draft?.diff.counts
   const okCount = draft?.results.filter((r) => r.ok).length ?? 0
   const selectedCount = proposal.selected.filter(Boolean).length
+  const focusOp = (index: number | null): void => useProposals.getState().setFocus(index)
   const accept = (onlySelected: boolean): void => {
     const result = useProposals.getState().accept(docId, onlySelected)
     setError(result.ok ? null : result.message)
@@ -76,7 +77,15 @@ export function ProposalCard({ docId }: Readonly<{ docId: string }>): React.JSX.
           {proposal.ops.map((op, i) => {
             const result = draft?.results[i]
             return (
-              <li key={i} className="flex items-start gap-1.5" data-testid={`proposal-op-${i}`}>
+              <li
+                key={i}
+                className="flex items-start gap-1.5"
+                onMouseEnter={() => focusOp(i)}
+                onMouseLeave={() => focusOp(null)}
+                onFocus={() => focusOp(i)}
+                onBlur={() => focusOp(null)}
+                data-testid={`proposal-op-${i}`}
+              >
                 <input
                   type="checkbox"
                   className="mt-0.5"

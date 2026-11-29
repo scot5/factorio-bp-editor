@@ -253,6 +253,27 @@ export function runOps(
   return { envelope: current, results }
 }
 
+/**
+ * The entity_numbers an op touches in the draft, for highlighting it on the
+ * canvas (07 § Proposal review): the entity a `place` created, both ends of a
+ * wire, the listed entities otherwise. Nothing for a refused op or a delete
+ * (deleted entities are not in the draft).
+ */
+export function opEntities(op: AgentOp, result: OpResult | undefined): number[] {
+  if (!result?.ok) return []
+  switch (op.op) {
+    case 'place':
+      return result.created === undefined ? [] : [result.created]
+    case 'delete':
+      return []
+    case 'connect_wire':
+    case 'disconnect_wire':
+      return [op.from.entity, op.to.entity]
+    default:
+      return op.entities
+  }
+}
+
 /** A short description of an op for the proposal list. */
 export function describeOp(op: AgentOp): string {
   const n = (list: readonly number[]): string =>

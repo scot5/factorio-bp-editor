@@ -8,6 +8,7 @@ import {
   AGENT_OP,
   applyAgentOps,
   describeOp,
+  opEntities,
   replaceItem,
   runOps,
   type AgentOp,
@@ -189,6 +190,33 @@ describe('replaceItem', () => {
       label: 'x'
     })
     expect(result.ok).toBe(false)
+  })
+})
+
+describe('opEntities', () => {
+  const ok = { ok: true }
+  it('names the entities an applied op touches in the draft', () => {
+    expect(
+      opEntities(
+        { op: 'place', name: 'inserter', position: { x: 0, y: 0 } },
+        { ok: true, created: 7 }
+      )
+    ).toEqual([7])
+    expect(opEntities({ op: 'place', name: 'inserter', position: { x: 0, y: 0 } }, ok)).toEqual([])
+    expect(opEntities({ op: 'rotate', entities: [1, 2], turn: 'cw' }, ok)).toEqual([1, 2])
+    expect(opEntities({ op: 'delete', entities: [3] }, ok)).toEqual([])
+    expect(
+      opEntities(
+        { op: 'connect_wire', from: { entity: 1, connector: 1 }, to: { entity: 4, connector: 1 } },
+        ok
+      )
+    ).toEqual([1, 4])
+  })
+
+  it('names nothing for a refused or unknown result', () => {
+    const op: AgentOp = { op: 'move', entities: [1], dx: 1, dy: 0 }
+    expect(opEntities(op, { ok: false, error: 'no' })).toEqual([])
+    expect(opEntities(op, undefined)).toEqual([])
   })
 })
 
