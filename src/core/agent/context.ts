@@ -1,0 +1,92 @@
+import type { RootKind } from '../codec'
+
+/**
+ * The context block placed before each user prompt, and the instructions sent
+ * with the first one (docs/spec/07-agent-acp.md § Context sent with each prompt).
+ */
+
+export interface PromptContext {
+  /** Document title (plain text). */
+  title: string
+  kind: RootKind
+  /** Entities of the open blueprint, when the open item is one. */
+  entityCount?: number
+  /** Game version the blueprint was saved with. */
+  gameVersion?: string
+  /** Loaded mods (without `base`), when game data is loaded. */
+  mods?: string[]
+  /** Names of the selected entities (one per entity). */
+  selection: string[]
+  /** Validation warnings by code, when the analysis of the open blueprint is current. */
+  warnings?: Record<string, number>
+}
+
+const KIND_NAMES: Record<RootKind, string> = {
+  blueprint: 'blueprint',
+  blueprint_book: 'blueprint book',
+  deconstruction_planner: 'deconstruction planner',
+  upgrade_planner: 'upgrade planner'
+}
+
+/** How many names `nameCounts` lists before "…". */
+const MAX_LISTED = 5
+
+/** "a ×3, b ×1", most frequent first. */
+export function nameCounts(names: readonly string[], max = MAX_LISTED): string {
+  const counts = new Map<string, number>()
+  for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1)
+  const sorted = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+  const shown = sorted.slice(0, max).map(([name, n]) => `${name} ×${n}`)
+  if (sorted.length > max) shown.push('…')
+  return shown.join(', ')
+}
+
+const entities = (n: number): string => `${n} ${n === 1 ? 'entity' : 'entities'}`
+
+function modsFact(mods: string[] | undefined): string {
+  if (!mods) return 'no game data loaded'
+  return mods.length > 0 ? `mods: ${mods.join(', ')}` : 'no mods'
+}
+
+function warningsLine(warnings: Record<string, number>): string {
+  const entries = Object.entries(warnings)
+    .filter(([, n]) => n > 0)
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+  const total = entries.reduce((n, [, count]) => n + count, 0)
+  if (total === 0) return 'Warnings: none'
+  return `Warnings: ${total} (${entries.map(([code, n]) => `${n} ${code}`).join(', ')})`
+}
+
+export function contextBlock(ctx: PromptContext): string {
+  const facts = [KIND_NAMES[ctx.kind]]
+  if (ctx.entityCount !== undefined) facts.push(entities(ctx.entityCount))
+  if (ctx.gameVersion) facts.push(`game ${ctx.gameVersion}`)
+  facts.push(modsFact(ctx.mods))
+  const lines = [
+    `Document: ${JSON.stringify(ctx.title)} (${facts.join(', ')})`,
+    ctx.selection.length > 0
+      ? `Selection: ${entities(ctx.selection.length)} (${nameCounts(ctx.selection)})`
+      : 'Selection: none'
+  ]
+  if (ctx.warnings) lines.push(warningsLine(ctx.warnings))
+  lines.push('Use the factorio-blueprint tools to inspect and edit. Do not guess entity data.')
+  return lines.join('\n')
+}
+
+/** Factorio basics for tool use, sent once per session with the first prompt. */
+export const AGENT_INSTRUCTIONS = [
+  'You are helping the user with a Factorio blueprint in a desktop blueprint editor.',
+  'Read the blueprint only through the factorio-blueprint MCP tools; never guess entity data.',
+  'Coordinates are in tiles. An entity position is its centre: a 1×1 entity sits at x.5, y.5; a 3×3 at x.5 too; a 2×2 at whole numbers.',
+  'x grows to the east (right), y grows to the south (down).',
+  'Directions have 16 steps: 0 north, 4 east, 8 south, 12 west.',
+  'entity_number identifies an entity in tool calls. If a tool says an entity is stale, query again: the user may have edited the blueprint.',
+  'Rates in analysis reports are per second.',
+  'You cannot change the blueprint directly. Edits are proposals that the user reviews and accepts in the app.'
+].join('\n')
+
+/** The text sent as one ACP prompt: instructions (first prompt only), context block, the user's text. */
+export function buildPrompt(text: string, ctx: PromptContext, first: boolean): string {
+  const parts = first ? [AGENT_INSTRUCTIONS, contextBlock(ctx)] : [contextBlock(ctx)]
+  return `${parts.join('\n\n')}\n\n${text}`
+}

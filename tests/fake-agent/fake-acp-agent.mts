@@ -52,6 +52,8 @@ export type FakeStep =
   | { writeFile: { path: string; content: string } }
   /** Reports the `session/new` request as `session: <json>` (cwd, mcpServers). */
   | { reportSession: true }
+  /** Reports the prompt text of this turn as `prompt: <text>`. */
+  | { reportPrompt: true }
   /** Calls a tool on the session's first HTTP MCP server; reports `mcp: <text>` or `mcp error: <text>`. */
   | { mcpCall: { tool: string; args?: Record<string, unknown> } }
   /** Reports the session's MCP tool names as `tools: a,b,c`. */
@@ -69,6 +71,8 @@ function loadScript(): FakeScript {
 
 interface SessionState {
   request: acp.NewSessionRequest
+  /** Text of the prompt being played. */
+  prompt: string
   turn: number
   cancelled: boolean
   onCancel: (() => void) | undefined
@@ -138,6 +142,7 @@ async function clientStep(
       (error: unknown) => `mcp failed: ${errorMessage(error)}`
     )
   }
+  if ('reportPrompt' in step) return `prompt: ${session.prompt}`
   if ('reportSession' in step) {
     return `session: ${JSON.stringify({ cwd, mcpServers: session.request.mcpServers })}`
   }
@@ -224,13 +229,20 @@ const app = acp
   .onRequest('session/new', ({ params }) => {
     if (script.authRequired) throw acp.RequestError.authRequired(undefined, 'Please log in')
     const sessionId = `fake-session-${nextSession++}`
-    sessions.set(sessionId, { request: params, turn: 0, cancelled: false, onCancel: undefined })
+    sessions.set(sessionId, {
+      request: params,
+      prompt: '',
+      turn: 0,
+      cancelled: false,
+      onCancel: undefined
+    })
     return { sessionId }
   })
   .onRequest('session/prompt', async ({ params, client }) => {
     const session = sessions.get(params.sessionId)
     if (!session) throw acp.RequestError.sessionNotFound(params.sessionId)
     session.cancelled = false
+    session.prompt = textOf(params.prompt)
     const turn = script.turns?.[session.turn++] ?? {
       steps: [{ message: `echo: ${textOf(params.prompt)}` }]
     }

@@ -74,6 +74,7 @@ test('the agent does not start until asked', async () => {
 })
 
 test('prompts stream updates and permission requests through the bridge', async () => {
+  // The Agent tab is closed, so the app's agent store denies the request itself (07 § Permissions).
   const turn = page.evaluate(() => window.api.agent.prompt('doc-1', 'hello'))
   await expect.poll(async () => (await events()).find((e) => e.type === 'permission')).toBeTruthy()
   const permission = (await events()).find((e) => e.type === 'permission')
@@ -86,17 +87,17 @@ test('prompts stream updates and permission requests through the bridge', async 
       { id: 'deny', kind: 'reject_once' }
     ]
   })
-  await page.evaluate(
-    (id) => window.api.agent.respondPermission(id, 'deny'),
-    permission.request.requestId
-  )
   expect(await turn).toBe('end_turn')
 
   const all = await events()
   const texts = all.flatMap((e) =>
     e.type === 'update' && e.update.kind === 'message' ? [e.update.text] : []
   )
-  expect(texts).toEqual(['Looking', 'permission: deny'])
+  expect(texts).toEqual(['Looking', 'permission: cancelled'])
+  expect(all).toContainEqual({
+    type: 'permission-closed',
+    requestId: permission.request.requestId
+  })
   expect(all.find((e) => e.type === 'status' && e.status.state === 'ready')).toMatchObject({
     status: { agent: { name: 'fake-acp-agent', version: '1.0.0' } }
   })
