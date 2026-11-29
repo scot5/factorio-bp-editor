@@ -1,6 +1,6 @@
 import clsx from 'clsx'
 import { useEffect, useState } from 'react'
-import { describeOp } from '@core/agent'
+import { describeOp, type AgentOp } from '@core/agent'
 import { Markdown } from '../components/Markdown'
 import { useAnalysis } from '../store/analysis'
 import { useAssets } from '../store/assets'
@@ -32,6 +32,7 @@ export function ProposalCard({ docId }: Readonly<{ docId: string }>): React.JSX.
   const counts = draft?.diff.counts
   const okCount = draft?.results.filter((r) => r.ok).length ?? 0
   const selectedCount = proposal.selected.filter(Boolean).length
+  const keys = opKeys(proposal.ops)
   const focusOp = (index: number | null): void => useProposals.getState().setFocus(index)
   const accept = (onlySelected: boolean): void => {
     const result = useProposals.getState().accept(docId, onlySelected)
@@ -78,7 +79,7 @@ export function ProposalCard({ docId }: Readonly<{ docId: string }>): React.JSX.
             const result = draft?.results[i]
             return (
               <li
-                key={i}
+                key={keys[i]}
                 className="flex items-start gap-1.5"
                 onMouseEnter={() => focusOp(i)}
                 onMouseLeave={() => focusOp(null)}
@@ -150,4 +151,18 @@ export function ProposalCard({ docId }: Readonly<{ docId: string }>): React.JSX.
       </div>
     </div>
   )
+}
+
+/**
+ * React keys for the ops: the op itself, numbered when it repeats. Ops are
+ * only ever appended, so an op keeps its key while the proposal grows.
+ */
+function opKeys(ops: readonly AgentOp[]): string[] {
+  const seen = new Map<string, number>()
+  return ops.map((op) => {
+    const text = JSON.stringify(op)
+    const n = (seen.get(text) ?? 0) + 1
+    seen.set(text, n)
+    return `${text}#${n}`
+  })
 }
