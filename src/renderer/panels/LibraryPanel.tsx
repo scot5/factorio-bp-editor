@@ -239,11 +239,7 @@ function FolderNode({
           {open ? '▾' : '▸'}
         </span>
       </Row>
-      {open && (
-        <div role="group">
-          <FolderContents parent={folder.id} depth={depth + 1} actions={actions} />
-        </div>
-      )}
+      {open && <FolderContents parent={folder.id} depth={depth + 1} actions={actions} />}
     </>
   )
 }
