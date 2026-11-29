@@ -22,7 +22,7 @@ The toolbar's button groups (file, undo/redo, view, selection, clipboard, wires)
 
 ## Side panel
 
-The right sidebar has **Inspector** and **Analysis** tabs (the agent tab joins them in M6).
+The right side shows the **Inspector**, **Analysis** or **Agent** tool window, chosen in its stripe (§ Side panels).
 
 **Collapsible sections** (Analysis tab; `src/renderer/panels/Section.tsx`, `store/sections.ts`):
 
@@ -35,16 +35,22 @@ The right sidebar has **Inspector** and **Analysis** tabs (the agent tab joins t
 - **Persistence:** the open/closed choice is saved per section id (`inventory`, `inventory.entities`, `production.under`, `power.consumers`, …) in `settings.json` (01 § Persistence), one set for the whole app, not per blueprint. Sections never toggled follow their default, so new sections pick up their default after an update. Renaming a section id resets that section to its default.
 - The Inspector keeps plain headers: its sections are short and change with the selection.
 
-## Side panel widths
+## Side panels
 
-Both side panels can be resized, mainly so the agent chat and the inspector forms get room (`src/core/panels.ts`, `store/panels.ts`, `components/PanelResizer.tsx`).
+**Tool window stripes** (user decision, 2026-11-29: "like IntelliJ"; `PANEL_TOOLS`, `openTools`, `sanitizePanels` in `src/core/panels.ts`, `components/ToolStripe.tsx`, `store/panels.ts`):
+
+- Each side has a 32 px stripe of icon buttons on its outer edge, one per tool window. Left: **Blueprint** (Contents above Palette); the Library (08) joins it. Right: **Inspector**, **Analysis**, **Agent**.
+- One tool window per side is open at a time. Clicking another tool's icon switches to it; clicking the open tool's icon collapses the side to its stripe, and clicking any icon opens it again at its saved width. The canvas takes the room.
+- The buttons are toggle buttons (`aria-pressed`) labelled with the tool's name, with test ids `tab-<tool>` (`tab-blueprint`, `tab-inspector`, `tab-analysis`, `tab-agent`); the stripes are `stripe-left` / `stripe-right`. Defaults: Blueprint and Inspector open.
+- The open tool per side is saved with the widths (`panels.open: { left?, right? }`, a tool id or null for collapsed; only sides the user changed). Main keeps only known tool ids of that side.
+
+**Widths:** both side panels can be resized, mainly so the agent chat and the inspector forms get room (`src/core/panels.ts`, `store/panels.ts`, `components/PanelResizer.tsx`).
 
 - **Handle:** a 4 px strip just inside the panel's inner edge. It is a `<button>` labelled with the current width ("Resize the right panel (420 px)"), so it is focusable and interactive without a custom `separator` widget. It never covers the canvas, so box-selects and pans that start at the canvas edge still work. Drag it to resize. With the handle focused, the arrow keys move it 16 px (Shift: 64 px) in the arrow's direction. Double-click resets the default.
-- **Defaults and limits:** left 256 px (minimum 200), right 320 px (minimum 280). The canvas keeps at least 320 px, so a panel can grow only up to the window width minus the other panel and 320 px.
+- **Defaults and limits:** left 256 px (minimum 200), right 320 px (minimum 280). The canvas keeps at least 320 px, so a panel can grow only up to the window width minus both stripes, the other panel (0 when collapsed) and 320 px.
 - **Narrow windows:** when the window becomes too narrow for the saved widths, the panel with more room above its minimum shrinks first, then the other, down to both minimums. The saved widths stay as they are, so widening the window brings them back.
 - **Persistence:** the widths are saved in `settings.json` (01 § Persistence) when a drag ends or a key is pressed, not on every pointer move. A side never resized keeps following the default.
 - **Canvas:** the Pixi renderer follows its host element's size (a `ResizeObserver`), not only window resizes. The camera keeps its world position at the top-left, so the view does not jump while dragging.
-- Panels resize; they do not collapse. A collapse to a thin strip can be added later if needed.
 
 ## Canvas
 

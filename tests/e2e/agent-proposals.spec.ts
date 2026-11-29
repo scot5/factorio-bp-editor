@@ -1,5 +1,6 @@
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { corpus, importCorpus, launchWithFakeAgent, sendMessage } from './fake-agent'
+import { openPanel } from './launch'
 
 /**
  * M6 step 4: agent proposals. The fake agent calls propose_edits and
@@ -52,7 +53,7 @@ test.beforeAll(async () => {
     { noticeAccepted: true }
   ))
   await importCorpus(page, 'roboport.txt', '9 entities')
-  await page.getByTestId('tab-agent').click()
+  await openPanel(page, 'agent')
 })
 
 test.afterAll(async () => {

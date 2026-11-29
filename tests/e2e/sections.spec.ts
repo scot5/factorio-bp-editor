@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { expect, test, type Page } from '@playwright/test'
-import { launchApp } from './launch'
+import { launchApp, openPanel } from './launch'
 
 /** Collapsible analysis sections (docs/spec/04-visualization.md § Side panel). */
 
@@ -12,7 +12,7 @@ async function openAnalysis(page: Page): Promise<void> {
   await page.getByTestId('import-button').click()
   await page.getByTestId('import-text').fill(roboport)
   await page.getByTestId('import-submit').click()
-  await page.getByTestId('tab-analysis').click()
+  await openPanel(page, 'analysis')
   await expect(page.getByTestId('analysis-panel')).toBeVisible()
 }
 

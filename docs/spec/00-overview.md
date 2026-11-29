@@ -47,8 +47,13 @@ Blueprint strings are opaque. Inside the game you can place them and look at the
 
 M1 is the foundation for everything else. M6 depends only on M1, M4 and M5, so it can start before M7.
 
-## Open questions
+## Decisions (formerly open questions)
 
-- Should the app keep a local **library** of imported blueprints (history, favourites)? Proposed: yes, a simple JSON store in Electron's `userData`, added after M5.
-- Should we support **mod-aware rendering** from the start (run the data dump with the user's mod list) or base game plus expansions only? Proposed: use the user's active mods if the dump succeeds, otherwise the base game.
-- Should the agent use the user's own Claude login (through the Claude Code ACP adapter) or an API key? See [07](07-agent-acp.md#authentication).
+Answered by the user on 2026-11-29:
+
+- **Library:** yes. Saving a document saves it to a local library (folders and search), shown in the left side panel; saving an entry again overwrites it, and its undo history and agent chat persist with it. Spec 08 will describe it.
+- **Mod-aware rendering:** the user's active mods (as built). No "vanilla + expansions only" option.
+- **Agent authentication:** the Claude Code CLI login only, through the ACP adapter; no API-key field. See [07](07-agent-acp.md#authentication).
+- **Packaging:** all platforms, no code signing, auto-update wanted ([01](01-architecture.md) § Tech stack).
+- **Side panels:** IntelliJ-style tool window stripes, one tool window per side, collapsible ([04](04-visualization.md#side-panels)).
+- **Settings:** no theme choice.

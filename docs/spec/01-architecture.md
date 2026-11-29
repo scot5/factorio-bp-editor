@@ -60,7 +60,7 @@ tests/
 | ACP | `@agentclientprotocol/sdk` (TypeScript ACP library, 2.x) | The client side of the protocol. The agent is `@agentclientprotocol/claude-agent-acp` (07). |
 | MCP | `@modelcontextprotocol/sdk` | Blueprint tool server. |
 | Tests | Vitest, Playwright (`_electron`) | |
-| Packaging | electron-builder | NSIS on Windows first. |
+| Packaging | electron-builder | All platforms: Windows (NSIS), macOS (dmg), Linux (AppImage, deb). No code signing (user decision, 2026-11-29). Auto-update with electron-updater from GitHub Releases; Squirrel.Mac only updates signed apps, so macOS shows a "new version" notice with a download link instead. |
 
 ### Why React + Vite instead of Next.js
 
@@ -96,7 +96,7 @@ interface BridgeApi {
   ui: {
     getSections(): Promise<SectionState>;         // collapsible panel sections (04 § Side panel)
     setSections(state: SectionState): Promise<void>;
-    getPanels(): Promise<PanelWidths>;            // side panel widths (04 § Side panel widths)
+    getPanels(): Promise<SavedPanels>;            // side panel widths and open tool windows (04 § Side panels)
     setPanels(widths: PanelWidths): Promise<void>;
   };
 }
@@ -115,6 +115,6 @@ Channel names and payloads live in `src/core/ipc.ts` so both sides share the typ
 
 ## Persistence
 
-- `settings.json`: game path, mod-dump options, theme, agent settings (`agent: { command, args }`, a custom ACP agent command, plus the preferences of 07 § Permissions and § Model and reasoning), the open/closed state of panel sections (`sections`: section id → open; main keeps only string ids up to 64 characters with boolean values, at most 200), and the side panel widths (`panels: { left?, right? }` in CSS pixels; main keeps finite numbers, rounded and clamped to the panel's minimum and 4,000; 04 § Side panel widths).
+- `settings.json`: game path, agent settings (`agent: { command, args }`, a custom ACP agent command, plus the preferences of 07 § Permissions and § Model and reasoning), the open/closed state of panel sections (`sections`: section id → open; main keeps only string ids up to 64 characters with boolean values, at most 200), and the side panels (`panels: { left?, right?, open? }`: widths in CSS pixels, which main keeps as finite numbers, rounded and clamped to the panel's minimum and 4,000; `open` is the tool window per side, a known tool id or null for collapsed; 04 § Side panels).
 - `prototype-cache/<factorio-version>-<mods-hash>/`: the processed prototype DB and the extracted icon atlas.
 - `library.json` (later): saved blueprints and history.

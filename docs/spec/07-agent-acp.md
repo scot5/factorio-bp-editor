@@ -48,7 +48,7 @@ The renderer moves the old transcript into the document's **history** (newest fi
 
 ## Authentication
 
-The Claude Code ACP adapter uses the user's existing Claude Code login (subscription or API key in its own config). The app does **not** handle or store Claude credentials. If the adapter reports that it is not logged in, the panel shows instructions and a "Retry" button (as built: an ACP `auth_required` error from `session/new`; the hint says to run `claude` in a terminal and log in; Retry restarts the agent). (Open question: also offer an API-key field that is passed to the adapter through an environment variable.)
+The Claude Code ACP adapter uses the user's existing Claude Code login (subscription or API key in its own config). The app does **not** handle or store Claude credentials. If the adapter reports that it is not logged in, the panel shows instructions and a "Retry" button (as built: an ACP `auth_required` error from `session/new`; the hint says to run `claude` in a terminal and log in; Retry restarts the agent). There is no API-key field (user decision, 2026-11-29): the CLI login is the only way in.
 
 ## Blueprint tools (MCP)
 

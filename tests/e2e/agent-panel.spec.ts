@@ -1,5 +1,6 @@
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { corpus, importCorpus, launchWithFakeAgent } from './fake-agent'
+import { openPanel } from './launch'
 
 /**
  * M6 step 3: the agent chat panel with the fake scripted agent: streaming,
@@ -61,7 +62,7 @@ test.afterAll(async () => {
 })
 
 test('chats with the agent: context, markdown, tool cards and permissions', async () => {
-  await page.getByTestId('tab-agent').click()
+  await openPanel(page, 'agent')
   await expect(page.getByTestId('agent-status')).toHaveText(
     'Not started: sending a message starts the agent'
   )
@@ -112,6 +113,6 @@ test('the transcript belongs to the document', async () => {
   await page.getByTestId('import-button').click()
   await page.getByTestId('import-text').fill(corpus('quality_assembler.txt'))
   await page.getByTestId('import-submit').click()
-  await page.getByTestId('tab-agent').click()
+  await openPanel(page, 'agent')
   await expect(page.getByTestId('agent-user')).toHaveCount(0)
 })
