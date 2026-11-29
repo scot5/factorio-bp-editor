@@ -12,8 +12,8 @@ Renderer (chat UI) ⇄ IPC ⇄ Main: AgentService (ACP client) ⇄ stdio ⇄ Cla
                                      └── also starts BlueprintToolServer (MCP) and passes it to the agent in session/new
 ```
 
-- The agent is the **Claude Code ACP adapter** (published by Zed / the ACP project as an npm package; confirm the current name and version when implementation starts). It is added as a regular dependency (`pnpm add`), shipped with the app, and run as a child process using Electron's bundled Node (`ELECTRON_RUN_AS_NODE=1`). End users do not need Node or a package manager installed.
-- The agent path and arguments can be set in settings, so any ACP-compatible agent can be used. Claude is the default and the one that is tested.
+- The agent is the **Claude Code ACP adapter**, npm package `@agentclientprotocol/claude-agent-acp` (0.113 when M6 started; it replaced the deprecated `@zed-industries/claude-code-acp`). The client side uses `@agentclientprotocol/sdk` (2.x, replacing `@zed-industries/agent-client-protocol`). Both are regular dependencies, shipped with the app. The adapter's `bin` script runs as a child process using Electron's bundled Node (`ELECTRON_RUN_AS_NODE=1`). End users do not need Node or a package manager installed. The adapter pulls in `@anthropic-ai/claude-agent-sdk`, whose Claude Code binary is a per-platform optional dependency; packaging must keep it unpacked (M7).
+- The agent command and arguments can be set in settings (`settings.json` → `agent: { command, args }`; a malformed value falls back to the default), so any ACP-compatible agent can be used. Claude is the default and the one that is tested.
 
 ### Lifecycle
 
@@ -25,6 +25,8 @@ Renderer (chat UI) ⇄ IPC ⇄ Main: AgentService (ACP client) ⇄ stdio ⇄ Cla
 6. `session/cancel` when the user presses Stop.
 
 Sessions are per document. Switching document tabs switches the active session. Sessions do not persist across restarts in v1.
+
+The process starts on the first `start` or `prompt` call, not at app start. One process serves every session. Each `session/new` gets a fresh scratch directory under `<userData>/agent-scratch/`; the whole folder is removed when the agent stops and before it starts again (stale folders after a crash). The app stops the agent when it quits. If the process exits, the status becomes `error` with the exit code and the last 4 KB of stderr, every session and pending permission request is dropped, and the next `start` or `prompt` spawns a new process.
 
 ## Authentication
 
@@ -88,8 +90,8 @@ A short system-style instruction (sent through the first prompt) describes Facto
 
 - MCP read tools: allowed automatically.
 - MCP write tools: allowed automatically. They only create proposals, and applying a proposal always needs the user.
-- ACP `fs/read_text_file` and `fs/write_text_file`: allowed only inside the session scratch directory. Anything else is denied without prompting.
-- Any other agent tool that the adapter routes through `session/request_permission` (for example web fetch or shell): shown to the user with **Allow once / Always for this session / Deny**. Defaults to deny when the panel is closed.
+- ACP `fs/read_text_file` and `fs/write_text_file`: allowed only inside the session scratch directory. Anything else is denied without prompting. The path must be absolute; it is resolved, and the deepest existing part is also resolved through symlinks and junctions, and both must stay inside the directory. Writes are limited to 8 MB.
+- Any other agent tool that the adapter routes through `session/request_permission` (for example web fetch or shell): shown to the user with the options the agent offers (typically **Allow once / Always for this session / Deny**). Defaults to deny when the panel is closed. The main process answers `cancelled` without asking when no window listens for agent events, when the user dismisses the prompt, and for every pending request of a session on `session/cancel`, stop or process exit.
 - Global setting "Agent may use web search" (off by default).
 
 ## Privacy
@@ -109,7 +111,20 @@ A short system-style instruction (sent through the first prompt) describes Facto
 - A tool call refers to a stale `entity_number` (the user edited the document meanwhile) → the tool returns a structured error and the agent re-queries.
 - Timeouts: 30 s per tool call. Analysis tools on huge blueprints return partial results with a `truncated` flag.
 
+## IPC
+
+The renderer reaches the agent through `BridgeApi.agent` (`src/core/ipc.ts`); the shapes are in `src/core/agent`. The main process converts ACP messages into compact app types, so the renderer never imports the ACP SDK:
+
+- `getStatus()`, `start()`, `stop()`. `AgentStatus` is `{ state: 'stopped' | 'starting' | 'ready' | 'error', agent?: { name, version?, title? }, message?, stderrTail?, authRequired? }`.
+- `prompt(docId, text)` resolves to the ACP stop reason when the turn ends, and rejects when the prompt fails. `cancel(docId)`.
+- `respondPermission(requestId, optionId | null)`; `null` means dismissed (`cancelled`).
+- `onEvent(listener)`: `status`, `update` (`message`, `user-message`, `thought`, `tool-call`, `tool-call-update`, `plan`; tool input and output are previews of at most 2,000 characters), `permission`, `permission-closed`, `turn-end` and `turn-error`. Other ACP updates (modes, commands, usage) are ignored for now.
+
+Main checks every renderer argument: a document id is a non-empty string of at most 64 characters, a prompt at most 100,000 characters.
+
+An ACP `auth_required` error from `session/new` sets the status to `error` with `authRequired: true`. The failed session is forgotten, so the next prompt (after the user logs in) tries again.
+
 ## Testing
 
-- A fake ACP agent (scripted JSON-RPC over stdio) for deterministic end-to-end tests of the chat, permission and proposal flows.
+- A fake ACP agent (scripted JSON-RPC over stdio, `tests/fake-agent/fake-acp-agent.mts`) for deterministic end-to-end tests of the chat, permission and proposal flows. It runs with Node 24 or Electron's Node (TypeScript type stripping) and takes its script as JSON text in the first argument (inline, so it never reads a file it is pointed at): one list of steps per prompt turn (message and thought chunks, tool calls and updates, plans, permission requests, file reads and writes, delays, waiting for cancel, exit). It reports the results of client calls back as message chunks, and echoes the prompt once the script runs out. E2E tests point `settings.json` → `agent.command` at it.
 - Contract tests for every MCP tool's input and output schema.

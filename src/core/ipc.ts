@@ -6,6 +6,7 @@
  * one definition. Grow `BridgeApi` as features land; never expose raw
  * `ipcRenderer` to the renderer.
  */
+import type { AgentEvent, AgentStatus, AgentStopReason } from './agent/types'
 import type { PrototypeDb } from './prototypes/db'
 
 export const IpcChannel = {
@@ -20,8 +21,16 @@ export const IpcChannel = {
   AssetsGetDb: 'assets:get-db',
   UiGetSections: 'ui:get-sections',
   UiSetSections: 'ui:set-sections',
+  AgentGetStatus: 'agent:get-status',
+  AgentStart: 'agent:start',
+  AgentStop: 'agent:stop',
+  AgentPrompt: 'agent:prompt',
+  AgentCancel: 'agent:cancel',
+  AgentRespondPermission: 'agent:respond-permission',
   /** main → renderer event */
-  AssetsStatusChanged: 'assets:status-changed'
+  AssetsStatusChanged: 'assets:status-changed',
+  /** main → renderer event (docs/spec/07-agent-acp.md) */
+  AgentEvent: 'agent:event'
 } as const
 
 export type IpcChannel = (typeof IpcChannel)[keyof typeof IpcChannel]
@@ -112,5 +121,23 @@ export interface BridgeApi {
     getSections(): Promise<SectionState>
     /** Replaces the saved section state. */
     setSections(state: SectionState): Promise<void>
+  }
+  /** The optional ACP agent (docs/spec/07-agent-acp.md). Nothing starts until `start` or `prompt`. */
+  agent: {
+    getStatus(): Promise<AgentStatus>
+    /** Spawns the agent and runs `initialize`; resolves to the new status. */
+    start(): Promise<AgentStatus>
+    /** Stops the agent process and drops every session. */
+    stop(): Promise<void>
+    /**
+     * Sends a prompt in the document's session (starting the agent and the
+     * session when needed). Updates arrive through `onEvent`; resolves when the turn ends.
+     */
+    prompt(docId: string, text: string): Promise<AgentStopReason>
+    /** Cancels the document's running turn. */
+    cancel(docId: string): Promise<void>
+    /** Answers a permission request; `null` dismisses it (cancelled). */
+    respondPermission(requestId: string, optionId: string | null): Promise<void>
+    onEvent(listener: (event: AgentEvent) => void): () => void
   }
 }

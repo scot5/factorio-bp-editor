@@ -57,7 +57,7 @@ tests/
 | State | Zustand + Immer | Immer patches drive undo/redo and tell the canvas what changed. |
 | Validation | Zod | Runtime schema for imported JSON. Lenient: unknown keys pass through. |
 | Compression | fflate | Fast, works in both renderer and Node. |
-| ACP | `@agentclientprotocol/sdk` (TypeScript ACP library) | The client side of the protocol. Confirm the package name when implementation starts. |
+| ACP | `@agentclientprotocol/sdk` (TypeScript ACP library, 2.x) | The client side of the protocol. The agent is `@agentclientprotocol/claude-agent-acp` (07). |
 | MCP | `@modelcontextprotocol/sdk` | Blueprint tool server. |
 | Tests | Vitest, Playwright (`_electron`) | |
 | Packaging | electron-builder | NSIS on Windows first. |
@@ -82,11 +82,13 @@ interface BridgeApi {
     openBlueprintFile(): Promise<string | null>;   // returns raw string
     saveBlueprintFile(contents: string): Promise<boolean>;
   };
-  agent: {
-    start(opts: AgentStartOptions): Promise<void>;
-    prompt(text: string, context: AgentContext): Promise<void>;
-    cancel(): Promise<void>;
-    respondPermission(requestId: string, decision: PermissionDecision): Promise<void>;
+  agent: {                                       // details in 07 § IPC
+    getStatus(): Promise<AgentStatus>;
+    start(): Promise<AgentStatus>;
+    stop(): Promise<void>;
+    prompt(docId: string, text: string): Promise<AgentStopReason>;
+    cancel(docId: string): Promise<void>;
+    respondPermission(requestId: string, optionId: string | null): Promise<void>;
     onEvent(cb: (e: AgentEvent) => void): Unsubscribe;
   };
   ui: {
@@ -113,6 +115,6 @@ Channel names and payloads live in `src/core/ipc.ts` so both sides share the typ
 
 ## Persistence
 
-- `settings.json`: game path, mod-dump options, theme, agent settings, and the open/closed state of panel sections (`sections`: section id → open; main keeps only string ids up to 64 characters with boolean values, at most 200).
+- `settings.json`: game path, mod-dump options, theme, agent settings (`agent: { command, args }`, a custom ACP agent command), and the open/closed state of panel sections (`sections`: section id → open; main keeps only string ids up to 64 characters with boolean values, at most 200).
 - `prototype-cache/<factorio-version>-<mods-hash>/`: the processed prototype DB and the extracted icon atlas.
 - `library.json` (later): saved blueprints and history.

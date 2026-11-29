@@ -11,6 +11,13 @@ import {
   sanitizeSectionState
 } from '@core/ipc'
 import type { PrototypeDb } from '@core/prototypes'
+import {
+  isAgentDocId,
+  isAgentPromptText,
+  type AgentStatus,
+  type AgentStopReason
+} from '@core/agent'
+import type { AgentService } from './agent/service'
 import type { AssetService } from './assets/service'
 import type { SettingsStore } from './settings'
 
@@ -19,7 +26,11 @@ const TEXT_FILTERS = [
   { name: 'All files', extensions: ['*'] }
 ]
 
-export function registerIpcHandlers(assets: AssetService, settings: SettingsStore): void {
+export function registerIpcHandlers(
+  assets: AssetService,
+  settings: SettingsStore,
+  agent: AgentService
+): void {
   ipcMain.handle(IpcChannel.AppGetInfo, (): AppInfo => ({
     appVersion: app.getVersion(),
     electronVersion: process.versions.electron,
@@ -90,6 +101,8 @@ export function registerIpcHandlers(assets: AssetService, settings: SettingsStor
     settings.update({ sections: sanitizeSectionState(state) })
   })
 
+  registerAgentHandlers(agent)
+
   ipcMain.handle(
     IpcChannel.ClipboardReadText,
     async (): Promise<string> => await clipboard.readText()
@@ -98,6 +111,38 @@ export function registerIpcHandlers(assets: AssetService, settings: SettingsStor
   ipcMain.handle(IpcChannel.ClipboardWriteText, async (_event, text: unknown): Promise<void> => {
     if (typeof text !== 'string') throw new TypeError('Invalid arguments')
     await clipboard.writeText(text)
+  })
+}
+
+/** Agent channels (docs/spec/07-agent-acp.md). Every renderer argument is checked here. */
+function registerAgentHandlers(agent: AgentService): void {
+  ipcMain.handle(IpcChannel.AgentGetStatus, (): AgentStatus => agent.status())
+  ipcMain.handle(IpcChannel.AgentStart, (): Promise<AgentStatus> => agent.start())
+  ipcMain.handle(IpcChannel.AgentStop, (): Promise<void> => agent.stop())
+  ipcMain.handle(
+    IpcChannel.AgentPrompt,
+    (_event, docId: unknown, text: unknown): Promise<AgentStopReason> => {
+      if (!isAgentDocId(docId) || !isAgentPromptText(text)) throw new TypeError('Invalid arguments')
+      return agent.prompt(docId, text)
+    }
+  )
+  ipcMain.handle(IpcChannel.AgentCancel, (_event, docId: unknown): Promise<void> => {
+    if (!isAgentDocId(docId)) throw new TypeError('Invalid arguments')
+    return agent.cancel(docId)
+  })
+  ipcMain.handle(
+    IpcChannel.AgentRespondPermission,
+    (_event, requestId: unknown, optionId: unknown): void => {
+      if (typeof requestId !== 'string' || (optionId !== null && typeof optionId !== 'string')) {
+        throw new TypeError('Invalid arguments')
+      }
+      agent.respondPermission(requestId, optionId)
+    }
+  )
+  agent.onEvent((event) => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      window.webContents.send(IpcChannel.AgentEvent, event)
+    }
   })
 }
 

@@ -1,6 +1,8 @@
 import { app, shell, screen, BrowserWindow } from 'electron'
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
+import { agentCommand } from './agent/command'
+import { AgentService } from './agent/service'
 import { handleAssetProtocol, registerAssetScheme } from './assets/protocol'
 import { AssetService } from './assets/service'
 import { registerIpcHandlers } from './ipc'
@@ -77,7 +79,14 @@ void app.whenReady().then(() => {
   const settings = new SettingsStore(join(app.getPath('userData'), 'settings.json'))
   const assets = new AssetService(join(app.getPath('userData'), 'prototype-cache'), settings)
   handleAssetProtocol(() => assets.roots())
-  registerIpcHandlers(assets, settings)
+  // The agent is optional: nothing is spawned until the renderer asks (docs/spec/07-agent-acp.md).
+  const agent = new AgentService({
+    scratchRoot: join(app.getPath('userData'), 'agent-scratch'),
+    command: () => agentCommand(settings.get()),
+    clientInfo: { name: 'factorio-bp-editor', version: app.getVersion() }
+  })
+  app.on('will-quit', () => void agent.stop())
+  registerIpcHandlers(assets, settings, agent)
   createWindow()
   void assets.detect() // reads files only; the game is never started without a click
 
