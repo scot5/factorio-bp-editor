@@ -188,6 +188,7 @@ export class Scene {
   private readonly selectionLayer = new Graphics()
   private readonly hoverLayer = new Graphics()
   private readonly boxSelect = new Graphics()
+  private readonly tileBrush = new Graphics()
   private readonly ghostLayer = new Container()
   private readonly ghostBox = new Graphics()
   private readonly ghostSprites = new Container()
@@ -246,6 +247,7 @@ export class Scene {
       this.wireHighlightLayer,
       this.hoverLayer,
       this.boxSelect,
+      this.tileBrush,
       this.ghostLayer
     )
     this.ghostSprites.alpha = GHOST_ALPHA
@@ -373,6 +375,26 @@ export class Scene {
         .fill({ color: BOX_SELECT_COLOR, alpha: 0.12 })
         .stroke({ color: BOX_SELECT_COLOR, width: 1, pixelLine: true })
     }
+    this.invalidate()
+  }
+
+  /**
+   * The tile brush's square in whole tiles (green lays tiles, red removes
+   * them), or null to hide it. `data-tile-brush` is `left,top size mode`.
+   */
+  setTileBrush(box: Box | null, erase = false): void {
+    const g = this.tileBrush
+    g.clear()
+    if (box) {
+      const color = erase ? GHOST_COLORS.blocked : GHOST_COLORS.free
+      g.rect(box.left, box.top, box.right - box.left, box.bottom - box.top)
+        .fill({ color, alpha: 0.2 })
+        .stroke({ color, width: 0.08, alignment: 1 })
+    }
+    if (this.ready)
+      this.app.canvas.dataset['tileBrush'] = box
+        ? `${box.left},${box.top} ${box.right - box.left} ${erase ? 'erase' : 'paint'}`
+        : ''
     this.invalidate()
   }
 

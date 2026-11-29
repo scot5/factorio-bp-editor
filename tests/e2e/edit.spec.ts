@@ -912,3 +912,63 @@ test('renumbers entities and wires on export after a delete', async () => {
   await expect(page.getByTestId('export-text')).toHaveValue(encode(decode(text)))
   await page.keyboard.press('Escape')
 })
+
+test('the tile brush lays tiles in a drag (one undo step) and Shift removes them', async () => {
+  const chest = (n: number, x: number): JsonObject => ({
+    entity_number: n,
+    name: 'iron-chest',
+    position: { x, y: 0.5 }
+  })
+  await importString(
+    encode({
+      blueprint: {
+        item: 'blueprint',
+        label: 'Tiles',
+        entities: [chest(1, 0.5), chest(2, 10.5)],
+        tiles: [{ position: { x: 5, y: 0 }, name: 'stone-path' }],
+        version: 562954250027018
+      }
+    }),
+    2
+  )
+  const at = await rowScreen()
+  const canvas = page.locator('[data-testid="blueprint-canvas"] canvas')
+  const tiles = async (): Promise<number[]> => {
+    await page.getByTestId('export-button').click()
+    const exported = await page.getByTestId('export-text').inputValue()
+    await page.keyboard.press('Escape')
+    const list = (rootPayload(decode(exported))['tiles'] ?? []) as { position: { x: number } }[]
+    return list.map((t) => t.position.x).sort((a, b) => a - b)
+  }
+
+  // Without game data, T takes the tile the blueprint uses.
+  await page.mouse.move(...at(3.5))
+  await page.keyboard.press('t')
+  await expect(page.getByTestId('tool-status')).toContainText('Tiles: stone-path')
+  await page.mouse.move(...at(3.6))
+  await expect(canvas).toHaveAttribute('data-tile-brush', '3,0 1 paint')
+
+  await page.mouse.move(...at(2.5))
+  await page.mouse.down()
+  await page.mouse.move(...at(4.5), { steps: 4 })
+  await page.mouse.up()
+  expect(await tiles()).toEqual([2, 3, 4, 5])
+  await page.keyboard.press('Control+z')
+  expect(await tiles()).toEqual([5])
+  await page.keyboard.press('Control+y')
+  expect(await tiles()).toEqual([2, 3, 4, 5])
+
+  await page.keyboard.down('Shift')
+  await page.mouse.move(...at(3.5))
+  await page.mouse.down()
+  await page.mouse.up()
+  await page.keyboard.up('Shift')
+  expect(await tiles()).toEqual([2, 4, 5])
+
+  await page.keyboard.press('+')
+  await page.mouse.move(...at(7.5))
+  await expect(canvas).toHaveAttribute('data-tile-brush', /^\S+ 2 paint$/)
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('tool-status')).toBeHidden()
+  await expect(canvas).toHaveAttribute('data-tile-brush', '')
+})

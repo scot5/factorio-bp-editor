@@ -1,14 +1,16 @@
 import clsx from 'clsx'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { clipInfo, isDirty, type History } from '@core/edit'
+import { clipInfo, isDirty, mostUsedTile, tileBrush, tileChoices, type History } from '@core/edit'
 import type { Position } from '@core/geometry'
 import { getNode, layoutBlueprint, type Blueprint, type WireColor } from '@core/model'
+import { displayName } from '@core/prototypes'
 import { wireSegments } from '@core/sprites'
 import {
   BlueprintCanvas,
   type CanvasHover,
   type PasteTool,
   type PlaceTool,
+  type TileTool,
   type WireTool
 } from './canvas/BlueprintCanvas'
 import { useProposalPreview } from './agent/proposal-preview'
@@ -42,6 +44,7 @@ import {
   rotateSelection
 } from './store/selection-actions'
 import { ghostAt, pipette, placeGhost } from './store/place-actions'
+import { paintTiles } from './store/tile-actions'
 import { useTool, type WireToolState } from './store/tool'
 import { connectSelectedPoles, wireClick, wireDraft } from './store/wire-actions'
 import {
@@ -195,6 +198,20 @@ export function App(): React.JSX.Element {
     return { at, paste: (ghost) => reportRef.current(pasteAt(ghost)) }
   }, [pasteInfo, parts, payload, layout, lookup])
 
+  // Tile brush (05 § Tiles): the square follows the cursor; a press lays or (Shift) removes tiles.
+  const tile = useTool((s) => s.tile)
+  const tileSize = useTool((s) => s.tileSize)
+  const tileTool = useMemo<TileTool | null>(() => {
+    if (!tile || !layout) return null
+    return {
+      brushAt: (world) => tileBrush(world, tileSize),
+      paint: (cells, erase, stroke, first) => {
+        const result = paintTiles(cells, erase, stroke)
+        if (first || !result.ok) reportRef.current(result)
+      }
+    }
+  }, [tile, tileSize, layout])
+
   // Analysis runs in a Web Worker whenever the blueprint or the game data changes.
   const blueprint = (payload as Blueprint | undefined) ?? null
   useEffect(() => useAnalysis.getState().run(blueprint, db), [blueprint, db])
@@ -243,6 +260,7 @@ export function App(): React.JSX.Element {
         placeTool: null,
         wireTool: null,
         pasteTool: null,
+        tileTool: null,
         onSelect: ignoreSelect
       }
     : {
@@ -255,6 +273,7 @@ export function App(): React.JSX.Element {
         placeTool,
         wireTool,
         pasteTool,
+        tileTool,
         onSelect: select
       }
 
@@ -638,6 +657,12 @@ export function App(): React.JSX.Element {
             Placing {place.entity} · R rotates · Q or Esc stops
           </span>
         )}
+        {layout && tile && (
+          <span className="text-accent" data-testid="tool-status">
+            Tiles: {displayName(db, 'tile', tile)} · {tileSize}×{tileSize} (+ / −) · Shift removes ·
+            Esc stops
+          </span>
+        )}
         {layout && paste && (
           <span className="text-accent" data-testid="tool-status">
             Pasting {entities(paste.clip.entities?.length ?? 0)} · click pastes · R rotates · F / G
@@ -686,9 +711,18 @@ function toolKey(
       tool.setPlace(null)
       tool.setWire(null)
       tool.setPaste(null)
+      tool.setTile(null)
       return true
     case 'w':
       tool.cycleWire()
+      return true
+    case 't':
+      return takeTileBrush()
+    case '+':
+    case '=':
+    case '-':
+      if (!tool.tile) return false
+      tool.resizeTile(event.key === '-' ? -1 : 1)
       return true
     case 'escape':
       return dropTool()
@@ -704,7 +738,25 @@ function dropTool(): boolean {
   else if (tool.wire) tool.setWire(null)
   else if (tool.place) tool.setPlace(null)
   else if (tool.paste) tool.setPaste(null)
+  else if (tool.tile) tool.setTile(null)
   else return false
+  return true
+}
+
+/**
+ * T: takes the tile brush with the last tile, else the tile the blueprint uses
+ * most, else (with game data) the first tile an item places.
+ */
+function takeTileBrush(): boolean {
+  const tool = useTool.getState()
+  const db = useAssets.getState().db
+  const { documents, activeId } = useDocuments.getState()
+  const doc = documents.find((d) => d.id === activeId)
+  const node = doc ? getNode(doc.envelope, doc.activePath) : undefined
+  const used = node?.kind === 'blueprint' ? mostUsedTile(node.payload as Blueprint) : undefined
+  const name = tool.lastTile ?? used ?? (db ? tileChoices(db)[0]?.name : undefined)
+  if (!name) return false
+  tool.setTile(name)
   return true
 }
 

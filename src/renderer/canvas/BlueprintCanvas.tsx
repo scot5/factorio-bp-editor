@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { boxCells } from '@core/edit'
 import { boxesOverlap, type Box, type Position } from '@core/geometry'
 import type { BlueprintLayout, EntityLayout } from '@core/model'
 import type { WireSegment } from '@core/sprites'
@@ -44,6 +45,16 @@ export interface WireTool {
   click(world: Position, hit: EntityLayout | undefined, shift: boolean): void
 }
 
+/**
+ * The tile brush (05 § Tiles): the square it covers at a cursor position, and
+ * laying (or, with `erase`, removing) tiles on cells. The cells of one press
+ * share a `stroke` (one undo step); `first` is the click that starts it.
+ */
+export interface TileTool {
+  brushAt(world: Position): Box
+  paint(cells: Position[], erase: boolean, stroke: number, first: boolean): void
+}
+
 export interface CanvasHover {
   entity: EntityLayout
   screen: Position
@@ -80,6 +91,8 @@ interface Props {
   wireTool: WireTool | null
   /** Paste, or null when the clipboard is not in hand. */
   pasteTool: PasteTool | null
+  /** The tile brush, or null when it is not held. */
+  tileTool: TileTool | null
 }
 
 interface MoveDrag {
@@ -94,6 +107,18 @@ interface PlaceDrag {
   /** Footprints placed in this drag: a drag never places over its own entities. */
   placed: Box[]
 }
+
+interface TileDrag {
+  kind: 'tiles'
+  stroke: number
+  erase: boolean
+  last: Position
+  /** Cells this press already painted. */
+  done: Set<string>
+}
+
+/** Sampling step along a brush drag, in tiles, so a fast drag leaves no gaps. */
+const BRUSH_STEP = 0.5
 
 const DRAG_THRESHOLD = 4 // px before a press becomes a drag
 const PAN_STEP = 0.15 // fraction of the view per arrow key press
@@ -118,7 +143,8 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     diff,
     placeTool,
     wireTool,
-    pasteTool
+    pasteTool,
+    tileTool
   } = props
   const hostRef = useRef<HTMLDivElement>(null)
   const sceneRef = useRef<Scene | null>(null)
@@ -207,6 +233,13 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     sceneRef.current?.setPaste(pasteTool && world ? pasteTool.at(world) : null)
   }, [ready, pasteTool])
 
+  // The tile brush follows the cursor; redrawn when it is taken, dropped or resized.
+  useEffect(() => {
+    if (!ready) return
+    const world = cursorWorld.current
+    sceneRef.current?.setTileBrush(tileTool && world ? tileTool.brushAt(world) : null)
+  }, [ready, tileTool])
+
   // The wire in hand follows the cursor; rebuilt when the tool, its first end or the blueprint change.
   useEffect(() => {
     const scene = sceneRef.current
@@ -231,6 +264,7 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     | (MoveDrag & { kind: 'pending-move' })
     | (MoveDrag & { kind: 'move' })
     | PlaceDrag
+    | TileDrag
     | null
   >(null)
   const spaceDown = useRef(false)
@@ -258,6 +292,21 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     const paste = propsRef.current.pasteTool
     if (paste) {
       paste.paste(paste.at(screenToWorld(cameraRef.current, p.x, p.y)))
+      return
+    }
+    const tiles = propsRef.current.tileTool
+    if (tiles) {
+      const world = screenToWorld(cameraRef.current, p.x, p.y)
+      const d: TileDrag = {
+        kind: 'tiles',
+        stroke: Date.now(),
+        erase: event.shiftKey,
+        last: world,
+        done: new Set()
+      }
+      drag.current = d
+      sceneRef.current?.setTileBrush(tiles.brushAt(world), d.erase)
+      tiles.paint(newCells(d, [tiles.brushAt(world)]), d.erase, d.stroke, true)
       return
     }
     const tool = propsRef.current.placeTool
@@ -311,13 +360,48 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     propsRef.current.onHover(hit ? { entity: hit, screen: p } : null)
   }
 
-  /** The wire, paste or place tool follows the cursor; returns whether one is held. */
-  const moveTool = (scene: Scene, world: Position, p: Position, d: PlaceDrag | null): boolean => {
-    const { wireTool, placeTool, pasteTool } = propsRef.current
+  /** The brush follows the cursor; while the button is down, it paints every cell it passes. */
+  const moveTileTool = (
+    scene: Scene,
+    tool: TileTool,
+    world: Position,
+    shift: boolean,
+    d: TileDrag | null
+  ): void => {
+    scene.setTileBrush(tool.brushAt(world), d?.erase ?? shift)
+    scene.setHover(null)
+    propsRef.current.onHover(null)
+    if (!d) return
+    const steps = Math.ceil(Math.hypot(world.x - d.last.x, world.y - d.last.y) / BRUSH_STEP)
+    const boxes: Box[] = []
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps
+      boxes.push(
+        tool.brushAt({
+          x: d.last.x + (world.x - d.last.x) * t,
+          y: d.last.y + (world.y - d.last.y) * t
+        })
+      )
+    }
+    d.last = world
+    const cells = newCells(d, boxes)
+    if (cells.length) tool.paint(cells, d.erase, d.stroke, false)
+  }
+
+  /** The wire, paste, tile or place tool follows the cursor; returns whether one is held. */
+  const moveTool = (
+    scene: Scene,
+    world: Position,
+    p: Position,
+    shift: boolean,
+    d: PlaceDrag | TileDrag | null
+  ): boolean => {
+    const { wireTool, placeTool, pasteTool, tileTool } = propsRef.current
     if (wireTool) moveWireTool(scene, wireTool, world, p)
     else if (pasteTool) movePasteTool(scene, pasteTool, world)
-    else if (placeTool) movePlaceTool(scene, placeTool, world, d)
-    return wireTool !== null || placeTool !== null || pasteTool !== null
+    else if (tileTool) moveTileTool(scene, tileTool, world, shift, d?.kind === 'tiles' ? d : null)
+    else if (placeTool) movePlaceTool(scene, placeTool, world, d?.kind === 'place' ? d : null)
+    return wireTool !== null || placeTool !== null || pasteTool !== null || tileTool !== null
   }
 
   const movePasteTool = (scene: Scene, tool: PasteTool, world: Position): void => {
@@ -335,8 +419,9 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     cursorWorld.current = world
 
     const d = drag.current
-    if (d?.kind !== 'pan' && moveTool(scene, world, p, d?.kind === 'place' ? d : null)) return
-    if (d?.kind === 'place') return // the tool was dropped mid-drag
+    const toolDrag = d?.kind === 'place' || d?.kind === 'tiles' ? d : null
+    if (d?.kind !== 'pan' && moveTool(scene, world, p, event.shiftKey, toolDrag)) return
+    if (d?.kind === 'place' || d?.kind === 'tiles') return // the tool was dropped mid-drag
     if (d?.kind === 'pan') {
       const c = cameraRef.current
       setCamera({ ...c, x: c.x - (p.x - d.last.x) / c.scale, y: c.y - (p.y - d.last.y) / c.scale })
@@ -375,6 +460,15 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     const d = drag.current
     drag.current = null
     if (!scene || !d || d.kind === 'pan' || d.kind === 'place') return
+    if (d.kind === 'tiles') {
+      // Back to the brush colour for the Shift key now held.
+      if (propsRef.current.tileTool)
+        scene.setTileBrush(
+          propsRef.current.tileTool.brushAt(cursorWorld.current ?? d.last),
+          event.shiftKey
+        )
+      return
+    }
     const p = local(event)
     const world = screenToWorld(cameraRef.current, p.x, p.y)
     if (d.kind === 'move') {
@@ -403,6 +497,7 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     sceneRef.current?.setGhost(null)
     sceneRef.current?.setPaste(null)
     sceneRef.current?.setWireDraft(null)
+    sceneRef.current?.setTileBrush(null)
     sceneRef.current?.setHover(null)
     propsRef.current.onHover(null)
     propsRef.current.onCursor(null)
@@ -454,7 +549,8 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
         break
       case 'Escape':
         // The app's tool keys drop the wire's end, then the tool, and the clipboard.
-        if (propsRef.current.wireTool || propsRef.current.pasteTool) return
+        if (propsRef.current.wireTool || propsRef.current.pasteTool || propsRef.current.tileTool)
+          return
         if (propsRef.current.placeTool) {
           drag.current = null
           propsRef.current.placeTool.cancel()
@@ -488,6 +584,19 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
       onContextMenu={(e) => e.preventDefault()}
     />
   )
+}
+
+/** The cells of `boxes` that the drag has not painted yet; marks them painted. */
+function newCells(d: TileDrag, boxes: readonly Box[]): Position[] {
+  const cells: Position[] = []
+  for (const box of boxes)
+    for (const cell of boxCells(box)) {
+      const key = `${cell.x},${cell.y}`
+      if (d.done.has(key)) continue
+      d.done.add(key)
+      cells.push(cell)
+    }
+  return cells
 }
 
 function boxOf(a: Position, b: Position): Box {

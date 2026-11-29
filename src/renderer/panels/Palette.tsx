@@ -27,11 +27,17 @@ export function Palette({
   const [tab, setTab] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const place = useTool((s) => s.place)
+  const tile = useTool((s) => s.tile)
+  const isActive = (entry: PaletteEntry): boolean =>
+    entry.tile ? tile === entry.tile : place?.entity === entry.entity
   const nameOf = useMemo(() => entryName(db), [db])
   const results = useMemo(() => searchPalette(groups, query, nameOf), [groups, query, nameOf])
   const group = groups.find((g) => g.name === tab) ?? groups[0]
-  const pick = (entry: PaletteEntry): void =>
-    useTool.getState().setPlace({ item: entry.item, entity: entry.entity })
+  // Tile items take the tile brush (05 § Tiles); the rest the place tool.
+  const pick = (entry: PaletteEntry): void => {
+    if (entry.tile) useTool.getState().setTile(entry.tile)
+    else useTool.getState().setPlace({ item: entry.item, entity: entry.entity })
+  }
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>): void => {
     if (event.key === 'Enter' && results[0]) {
@@ -69,7 +75,7 @@ export function Palette({
               key={entry.entity}
               entry={entry}
               name={nameOf(entry)}
-              active={place?.entity === entry.entity}
+              active={isActive(entry)}
               onPick={pick}
             />
           ))}
@@ -88,7 +94,7 @@ export function Palette({
                       key={entry.entity}
                       entry={entry}
                       name={nameOf(entry)}
-                      active={place?.entity === entry.entity}
+                      active={isActive(entry)}
                       onPick={pick}
                     />
                   ))}
@@ -100,7 +106,7 @@ export function Palette({
                       key={entry.entity}
                       entry={entry}
                       name={entry.entity}
-                      active={place?.entity === entry.entity}
+                      active={isActive(entry)}
                       onPick={pick}
                     />
                   ))}
