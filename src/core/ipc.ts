@@ -14,6 +14,7 @@ import type {
   AgentStopReason,
   AgentToolCall
 } from './agent/types'
+import type { PanelWidths } from './panels'
 import type { PrototypeDb } from './prototypes/db'
 
 export const IpcChannel = {
@@ -28,6 +29,8 @@ export const IpcChannel = {
   AssetsGetDb: 'assets:get-db',
   UiGetSections: 'ui:get-sections',
   UiSetSections: 'ui:set-sections',
+  UiGetPanels: 'ui:get-panels',
+  UiSetPanels: 'ui:set-panels',
   AgentGetStatus: 'agent:get-status',
   AgentStart: 'agent:start',
   AgentStop: 'agent:stop',
@@ -133,6 +136,10 @@ export interface BridgeApi {
     getSections(): Promise<SectionState>
     /** Replaces the saved section state. */
     setSections(state: SectionState): Promise<void>
+    /** Saved side panel widths (04 § Side panel widths). */
+    getPanels(): Promise<PanelWidths>
+    /** Replaces the saved side panel widths. */
+    setPanels(widths: PanelWidths): Promise<void>
   }
   /** The optional ACP agent (docs/spec/07-agent-acp.md). Nothing starts until `start` or `prompt`. */
   agent: {

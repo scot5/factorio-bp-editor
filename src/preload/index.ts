@@ -39,7 +39,9 @@ const api: BridgeApi = {
   },
   ui: {
     getSections: () => ipcRenderer.invoke(IpcChannel.UiGetSections),
-    setSections: (state) => ipcRenderer.invoke(IpcChannel.UiSetSections, state)
+    setSections: (state) => ipcRenderer.invoke(IpcChannel.UiSetSections, state),
+    getPanels: () => ipcRenderer.invoke(IpcChannel.UiGetPanels),
+    setPanels: (widths) => ipcRenderer.invoke(IpcChannel.UiSetPanels, widths)
   },
   agent: {
     getStatus: () => ipcRenderer.invoke(IpcChannel.AgentGetStatus),

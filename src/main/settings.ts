@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { dirname } from 'path'
 import type { AgentPreferences } from '@core/agent'
 import type { SectionState } from '@core/ipc'
+import type { PanelWidths } from '@core/panels'
 
 /** App settings, stored as JSON in `<userData>/settings.json` (docs/spec/01-architecture.md § Persistence). */
 export interface Settings {
@@ -9,6 +10,8 @@ export interface Settings {
   gamePath?: string
   /** Open/closed state of collapsible panel sections (docs/spec/04-visualization.md § Side panel). */
   sections?: SectionState
+  /** Side panel widths in CSS pixels (docs/spec/04-visualization.md § Side panel widths). */
+  panels?: PanelWidths
   /**
    * A custom ACP agent command (docs/spec/07-agent-acp.md). When absent, the
    * bundled Claude adapter runs with Electron's Node.
