@@ -44,11 +44,16 @@ test('imports a string, shows its entities and exports it unchanged', async () =
   await page.keyboard.press('Escape')
 
   // Copper wires are drawn from 1/4 zoom up (fallback end points: no game data here).
+  // How many wheel steps that takes after Fit depends on the canvas width (narrow on CI).
   const canvas = page.getByTestId('blueprint-canvas')
   const box = (await canvas.boundingBox())!
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-  for (let i = 0; i < 4; i++) await page.mouse.wheel(0, -120)
-  await expect(canvas.locator('canvas')).toHaveAttribute('data-wires', /^[1-9]\d*$/)
+  const wires = canvas.locator('canvas')
+  for (let i = 0; i < 10 && (await wires.getAttribute('data-wires')) === '0'; i++) {
+    await page.mouse.wheel(0, -120)
+    await page.waitForTimeout(50)
+  }
+  await expect(wires).toHaveAttribute('data-wires', /^[1-9]\d*$/)
   await page.getByRole('button', { name: 'Fit' }).click()
 })
 
