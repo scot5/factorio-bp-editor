@@ -53,6 +53,8 @@ export interface OpenDocument {
   source: { importedAt: string; fileName?: string; originalString: string }
   /** Undo/redo steps (05 § Undo history); `isDirty(history)` says whether it changed since saved. */
   history: History
+  /** The library entry this document is saved as (08 § Saving and opening). */
+  libraryId?: string
 }
 
 export type CommandResult = { ok: true; warnings: string[] } | { ok: false; message: string }
@@ -69,6 +71,10 @@ interface DocumentState {
   importString(text: string, fileName?: string): { ok: true } | { ok: false; message: string }
   /** Opens an envelope made in the app (a selection extracted to a new blueprint) as a new document. */
   openEnvelope(envelope: BlueprintEnvelope): void
+  /** Opens a library entry's string as a clean document that saves back to the entry (08). */
+  openLibraryEntry(libraryId: string, text: string): { ok: true } | { ok: false; message: string }
+  /** Links a document to the library entry it was saved as. */
+  setLibraryId(id: string, libraryId: string | undefined): void
   closeDocument(id: string): void
   setActiveDocument(id: string): void
   setActivePath(path: BookPath): void
@@ -80,8 +86,12 @@ interface DocumentState {
   runCommand<A>(command: Command<A>, args: A): CommandResult
   undo(): void
   redo(): void
-  /** Marks a document as saved (its whole envelope was exported). */
-  markSaved(id: string): void
+  /**
+   * Marks a document as saved (its whole envelope was exported or saved to the
+   * library). `at` is the undo step that was saved, when edits may have
+   * followed it; default the current one.
+   */
+  markSaved(id: string, at?: number): void
 }
 
 let nextId = 1
@@ -117,6 +127,29 @@ export const useDocuments = create<DocumentState>()(
 
     openEnvelope(envelope) {
       openDocument(newDocument(envelope, encode(envelope), undefined, null))
+    },
+
+    openLibraryEntry(libraryId, text) {
+      let envelope: BlueprintEnvelope
+      try {
+        envelope = decode(text)
+      } catch (error) {
+        return {
+          ok: false,
+          message: error instanceof DecodeError ? error.userMessage : String(error)
+        }
+      }
+      openDocument({ ...newDocument(envelope, text.trim(), undefined, null), libraryId })
+      return { ok: true }
+    },
+
+    setLibraryId(id, libraryId) {
+      set((state) => {
+        const doc = state.documents.find((d) => d.id === id)
+        if (!doc) return
+        if (libraryId === undefined) delete doc.libraryId
+        else doc.libraryId = libraryId
+      })
     },
 
     closeDocument(id) {
@@ -210,10 +243,12 @@ export const useDocuments = create<DocumentState>()(
       step(redo)
     },
 
-    markSaved(id) {
+    markSaved(id, at) {
       set((state) => {
         const doc = state.documents.find((d) => d.id === id)
-        if (doc) doc.history = castDraft(markClean(doc.history as History))
+        if (!doc) return
+        const history = doc.history as History
+        doc.history = castDraft(at === undefined ? markClean(history) : { ...history, cleanId: at })
       })
     }
   }))

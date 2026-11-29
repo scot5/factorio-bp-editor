@@ -51,7 +51,7 @@ M1 is the foundation for everything else. M6 depends only on M1, M4 and M5, so i
 
 Answered by the user on 2026-11-29:
 
-- **Library:** yes. Saving a document saves it to a local library (folders and search), shown in the left side panel; saving an entry again overwrites it, and its undo history and agent chat persist with it. Spec 08 will describe it.
+- **Library:** yes. Saving a document saves it to a local library (folders and search), shown in the left side panel; saving an entry again overwrites it, and its undo history and agent chat persist with it. See [08](08-library.md).
 - **Mod-aware rendering:** the user's active mods (as built). No "vanilla + expansions only" option.
 - **Agent authentication:** the Claude Code CLI login only, through the ACP adapter; no API-key field. See [07](07-agent-acp.md#authentication).
 - **Packaging:** all platforms, no code signing, auto-update wanted ([01](01-architecture.md) § Tech stack).

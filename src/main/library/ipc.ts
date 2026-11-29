@@ -1,0 +1,94 @@
+import { ipcMain } from 'electron'
+import type { RootKind } from '@core/codec'
+import { IpcChannel } from '@core/ipc'
+import { isLibraryId, isRootKind, type LibraryResult } from '@core/library'
+import { LibraryError, type LibraryStore } from './store'
+
+/** Arguments from the renderer are untrusted: each call checks its own. */
+class BadArguments extends Error {}
+
+const id = (value: unknown): string => {
+  if (!isLibraryId(value)) throw new BadArguments()
+  return value
+}
+const folderId = (value: unknown): string | null => (value === null ? null : id(value))
+const text = (value: unknown): string => {
+  if (typeof value !== 'string') throw new BadArguments()
+  return value
+}
+const optionalText = (value: unknown): string | undefined =>
+  value === undefined ? undefined : text(value)
+const record = (value: unknown): Record<string, unknown> => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new BadArguments()
+  return value as Record<string, unknown>
+}
+function rootKind(value: unknown): RootKind {
+  if (!isRootKind(value)) throw new BadArguments()
+  return value
+}
+
+/** Runs one library call by name (docs/spec/08-library.md). */
+export function callLibrary(
+  store: LibraryStore,
+  op: unknown,
+  args: unknown[]
+): Promise<unknown> | unknown {
+  const [a, b] = args
+  switch (op) {
+    case 'list':
+      return store.list()
+    case 'read':
+      return store.read(id(a))
+    case 'create': {
+      const input = record(a)
+      return store.create({
+        title: text(input['title']),
+        kind: rootKind(input['kind']),
+        folder: folderId(input['folder']),
+        string: text(input['string']),
+        description: optionalText(input['description'])
+      })
+    }
+    case 'update': {
+      const input = record(b)
+      return store.update(id(a), {
+        kind: rootKind(input['kind']),
+        string: text(input['string']),
+        description: optionalText(input['description'])
+      })
+    }
+    case 'renameEntry':
+      return store.renameEntry(id(a), text(b))
+    case 'moveEntry':
+      return store.moveEntry(id(a), folderId(b))
+    case 'removeEntry':
+      return store.removeEntry(id(a))
+    case 'createFolder':
+      return store.createFolder(text(a), folderId(b))
+    case 'renameFolder':
+      return store.renameFolder(id(a), text(b))
+    case 'moveFolder':
+      return store.moveFolder(id(a), folderId(b))
+    case 'removeFolder':
+      return store.removeFolder(id(a))
+    default:
+      throw new BadArguments()
+  }
+}
+
+/** Wraps a call's outcome: library errors become a message, anything else is a bug and throws. */
+export async function libraryResult(run: () => unknown): Promise<LibraryResult<unknown>> {
+  try {
+    return { ok: true, value: await run() }
+  } catch (error) {
+    if (error instanceof LibraryError) return { ok: false, message: error.message }
+    if (error instanceof BadArguments) throw new TypeError('Invalid arguments', { cause: error })
+    throw error
+  }
+}
+
+export function registerLibraryHandlers(store: LibraryStore): void {
+  ipcMain.handle(IpcChannel.LibraryCall, (_event, op: unknown, ...args: unknown[]) =>
+    libraryResult(() => callLibrary(store, op, args))
+  )
+}

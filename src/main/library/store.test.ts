@@ -1,0 +1,95 @@
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { LibraryStore } from './store'
+
+let dir: string
+let store: LibraryStore
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'fbe-library-'))
+  store = new LibraryStore(dir)
+})
+
+const blueprint = {
+  kind: 'blueprint' as const,
+  string: '0eNqrVkrKKU0tKsrMS1eyqlYqLU4tsk/OyU9RslIqLi3Kzs9LV6oFAH1KCQo='
+}
+const files = (): string[] => readdirSync(join(dir, 'entries')).sort((a, b) => a.localeCompare(b))
+
+describe('LibraryStore', () => {
+  it('starts empty, creates entries and reads their strings back', async () => {
+    expect(await store.list()).toEqual({ version: 1, folders: [], entries: [] })
+    const entry = await store.create({
+      ...blueprint,
+      title: ' Mall ',
+      folder: null,
+      description: 'Iron'
+    })
+    expect(entry).toMatchObject({
+      title: 'Mall',
+      kind: 'blueprint',
+      folder: null,
+      description: 'Iron'
+    })
+    expect(await store.read(entry.id)).toBe(blueprint.string)
+    expect(files()).toEqual([`${entry.id}.txt`])
+
+    // A fresh store reads the same index from disk.
+    const again = new LibraryStore(dir)
+    expect((await again.list()).entries).toEqual([entry])
+  })
+
+  it('overwrites an entry in place, keeping its title and creation time', async () => {
+    const entry = await store.create({ ...blueprint, title: 'Mall', folder: null })
+    const updated = await store.update(entry.id, { kind: 'blueprint_book', string: 'xyz' })
+    expect(updated).toMatchObject({ id: entry.id, title: 'Mall', kind: 'blueprint_book' })
+    expect(updated.createdAt).toBe(entry.createdAt)
+    expect(updated).not.toHaveProperty('description')
+    expect(await store.read(entry.id)).toBe('xyz')
+  })
+
+  it('renames, moves and deletes entries and folders', async () => {
+    const trains = await store.create({ ...blueprint, title: 'Station', folder: null })
+    const a = await store.createFolder('Trains', null)
+    const b = await store.createFolder('Stations', a.id)
+    await store.moveEntry(trains.id, b.id)
+    await store.renameEntry(trains.id, 'Iron station')
+    await store.renameFolder(b.id, 'Stops')
+    let index = await store.list()
+    expect(index.entries[0]).toMatchObject({ title: 'Iron station', folder: b.id })
+    expect(index.folders[1]).toMatchObject({ name: 'Stops', parent: a.id })
+
+    await expect(store.moveFolder(a.id, b.id)).rejects.toThrow('cannot move into itself')
+    await store.removeFolder(a.id)
+    index = await store.list()
+    expect(index).toEqual({ version: 1, folders: [], entries: [] })
+    expect(files()).toEqual([])
+  })
+
+  it('refuses bad names, unknown ids and empty strings, leaving the index as it was', async () => {
+    const entry = await store.create({ ...blueprint, title: 'Mall', folder: null })
+    await expect(store.renameEntry(entry.id, '  ')).rejects.toThrow('1 to 100')
+    await expect(store.moveEntry(entry.id, '00000000-0000-4000-8000-000000000009')).rejects.toThrow(
+      'folder no longer exists'
+    )
+    await expect(store.read('../settings')).rejects.toThrow('no longer exists')
+    await expect(
+      store.create({ ...blueprint, string: ' ', title: 'X', folder: null })
+    ).rejects.toThrow('Nothing to save')
+    expect((await store.list()).entries).toEqual([entry])
+  })
+
+  it('reads a corrupt or hostile index safely', async () => {
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'index.json'), '{ not json')
+    expect((await new LibraryStore(dir).list()).entries).toEqual([])
+    writeFileSync(
+      join(dir, 'index.json'),
+      JSON.stringify({ entries: [{ id: '../../x', title: 'Evil', kind: 'blueprint' }] })
+    )
+    expect((await new LibraryStore(dir).list()).entries).toEqual([])
+    expect(JSON.parse(readFileSync(join(dir, 'index.json'), 'utf8')).entries).toHaveLength(1)
+  })
+})

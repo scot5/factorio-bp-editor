@@ -39,9 +39,9 @@ The right side shows the **Inspector**, **Analysis** or **Agent** tool window, c
 
 **Tool window stripes** (user decision, 2026-11-29: "like IntelliJ"; `PANEL_TOOLS`, `openTools`, `sanitizePanels` in `src/core/panels.ts`, `components/ToolStripe.tsx`, `store/panels.ts`):
 
-- Each side has a 32 px stripe of icon buttons on its outer edge, one per tool window. Left: **Blueprint** (Contents above Palette); the Library (08) joins it. Right: **Inspector**, **Analysis**, **Agent**.
+- Each side has a 32 px stripe of icon buttons on its outer edge, one per tool window. Left: **Library** ([08](08-library.md#library-panel)) and **Blueprint** (Contents above Palette). `B` (palette search) opens the Blueprint tool window first when another one is shown. Right: **Inspector**, **Analysis**, **Agent**.
 - One tool window per side is open at a time. Clicking another tool's icon switches to it; clicking the open tool's icon collapses the side to its stripe, and clicking any icon opens it again at its saved width. The canvas takes the room.
-- The buttons are toggle buttons (`aria-pressed`) labelled with the tool's name, with test ids `tab-<tool>` (`tab-blueprint`, `tab-inspector`, `tab-analysis`, `tab-agent`); the stripes are `stripe-left` / `stripe-right`. Defaults: Blueprint and Inspector open.
+- The buttons are toggle buttons (`aria-pressed`) labelled with the tool's name, with test ids `tab-<tool>` (`tab-library`, `tab-blueprint`, `tab-inspector`, `tab-analysis`, `tab-agent`); the stripes are `stripe-left` / `stripe-right`. Defaults: Blueprint and Inspector open.
 - The open tool per side is saved with the widths (`panels.open: { left?, right? }`, a tool id or null for collapsed; only sides the user changed). Main keeps only known tool ids of that side.
 
 **Widths:** both side panels can be resized, mainly so the agent chat and the inspector forms get room (`src/core/panels.ts`, `store/panels.ts`, `components/PanelResizer.tsx`).

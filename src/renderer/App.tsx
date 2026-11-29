@@ -26,9 +26,18 @@ import { KindBadge } from './components/KindBadge'
 import { AgentPanel } from './panels/AgentPanel'
 import { AnalysisPanel } from './panels/AnalysisPanel'
 import { PanelResizer } from './components/PanelResizer'
-import { AgentIcon, AnalysisIcon, BlueprintIcon, InspectorIcon } from './components/ToolIcons'
+import { SaveDialog } from './components/SaveDialog'
+import {
+  AgentIcon,
+  AnalysisIcon,
+  BlueprintIcon,
+  InspectorIcon,
+  LibraryIcon
+} from './components/ToolIcons'
 import { ToolStripe, type StripeTool } from './components/ToolStripe'
 import { loadPanels, useOpenTools, usePanelLayout, usePanels } from './store/panels'
+import { saveDocument } from './store/library'
+import { LibraryPanel } from './panels/LibraryPanel'
 import type { LeftTool, RightTool } from '@core/panels'
 import { loadSections } from './store/sections'
 import { BookTree } from './panels/BookTree'
@@ -98,6 +107,8 @@ export function App(): React.JSX.Element {
 
   const [importOpen, setImportOpen] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
+  // Save to library (08): the dialog for a document not in the library yet, or Save as new.
+  const [saveFor, setSaveFor] = useState<{ docId: string; title: string; key: number } | null>(null)
   const [toast, setToast] = useState<{ kind: 'error' | 'info'; text: string } | null>(null)
   const [hover, setHover] = useState<CanvasHover | null>(null)
   const [cursor, setCursor] = useState<Position | null>(null)
@@ -141,9 +152,27 @@ export function App(): React.JSX.Element {
     else if (result.warnings.length) setToast({ kind: 'info', text: result.warnings.join(' ') })
   }
   const reportRef = useRef(report)
+
+  /** Save (Ctrl+S) overwrites the library entry; a new document, or Save as new, asks first (08). */
+  const requestSave = (asNew: boolean): void => {
+    if (!doc) return
+    if (asNew || !doc.libraryId) {
+      setSaveFor({ docId: doc.id, title: doc.title, key: Date.now() })
+      return
+    }
+    void saveDocument(doc.id).then((result) =>
+      setToast(
+        result.ok
+          ? { kind: 'info', text: `Saved “${doc.title}” to the library.` }
+          : { kind: 'error', text: result.message }
+      )
+    )
+  }
+  const saveRef = useRef(requestSave)
   const hoverRef = useRef(hover)
   useLayoutEffect(() => {
     reportRef.current = report
+    saveRef.current = requestSave
     hoverRef.current = hover
   })
 
@@ -314,7 +343,8 @@ export function App(): React.JSX.Element {
       if (!event.ctrlKey || event.altKey) return
       const key = event.key.toLowerCase()
       const store = useDocuments.getState()
-      if (key === 'z' && !event.shiftKey) store.undo()
+      if (key === 's') saveRef.current(event.shiftKey)
+      else if (key === 'z' && !event.shiftKey) store.undo()
       else if (key === 'y' || (key === 'z' && event.shiftKey)) store.redo()
       else if (clipboardKey(key, target, store.selection.length)) {
         const run = key === 'c' ? copyToClipboard : cutToClipboard
@@ -333,7 +363,7 @@ export function App(): React.JSX.Element {
       if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]'))
         return
       if (event.ctrlKey || event.altKey || event.metaKey) return
-      if (toolKey(event, hoverRef.current, paletteSearch.current)) {
+      if (toolKey(event, hoverRef.current, paletteSearch)) {
         event.preventDefault()
         return
       }
@@ -417,6 +447,19 @@ export function App(): React.JSX.Element {
           </button>
           <button className="btn" onClick={() => void openFile()}>
             Open file…
+          </button>
+          <button
+            className="btn"
+            disabled={!doc}
+            onClick={() => requestSave(false)}
+            title={
+              doc?.libraryId
+                ? 'Save to the library (Ctrl+S; Ctrl+Shift+S saves a copy)'
+                : 'Save to the library (Ctrl+S)'
+            }
+            data-testid="save-button"
+          >
+            Save
           </button>
           <button
             className="btn"
@@ -509,7 +552,7 @@ export function App(): React.JSX.Element {
           onToggle={(tool) => usePanels.getState().toggle('left', tool)}
         />
         {/* Left: book tree, and the palette while a blueprint is shown */}
-        {tools.left === 'blueprint' && (
+        {tools.left && (
           <aside
             className="relative z-10 flex shrink-0 flex-col border-r border-edge bg-panel"
             style={{ width: panels.left }}
@@ -521,19 +564,31 @@ export function App(): React.JSX.Element {
               otherWidth={panels.right}
               windowWidth={panels.windowWidth}
             />
-            <div className={clsx('overflow-y-auto', layout ? 'max-h-[40%] shrink-0' : 'flex-1')}>
-              <div className="panel-title">Contents</div>
-              {doc ? (
-                <BookTree doc={doc} onResult={report} />
-              ) : (
-                <p className="px-3 text-ink-muted">No document open.</p>
-              )}
-            </div>
-            {layout && (
-              <div className="flex min-h-0 flex-1 flex-col border-t border-edge">
-                <div className="panel-title">Palette</div>
-                <Palette searchRef={paletteSearch} />
-              </div>
+            {tools.left === 'library' && (
+              <>
+                <div className="panel-title">Library</div>
+                <LibraryPanel />
+              </>
+            )}
+            {tools.left === 'blueprint' && (
+              <>
+                <div
+                  className={clsx('overflow-y-auto', layout ? 'max-h-[40%] shrink-0' : 'flex-1')}
+                >
+                  <div className="panel-title">Contents</div>
+                  {doc ? (
+                    <BookTree doc={doc} onResult={report} />
+                  ) : (
+                    <p className="px-3 text-ink-muted">No document open.</p>
+                  )}
+                </div>
+                {layout && (
+                  <div className="flex min-h-0 flex-1 flex-col border-t border-edge">
+                    <div className="panel-title">Palette</div>
+                    <Palette searchRef={paletteSearch} />
+                  </div>
+                )}
+              </>
             )}
           </aside>
         )}
@@ -682,6 +737,18 @@ export function App(): React.JSX.Element {
       </footer>
 
       <ImportDialog open={importOpen} onOpenChange={setImportOpen} />
+      {saveFor && (
+        <SaveDialog
+          key={saveFor.key}
+          docId={saveFor.docId}
+          title={saveFor.title}
+          onClose={() => setSaveFor(null)}
+          onSaved={(title) => {
+            setSaveFor(null)
+            setToast({ kind: 'info', text: `Saved “${title}” to the library.` })
+          }}
+        />
+      )}
       {doc && <ExportDialog doc={doc} node={node} open={exportOpen} onOpenChange={setExportOpen} />}
     </div>
   )
@@ -689,6 +756,7 @@ export function App(): React.JSX.Element {
 
 /** The tool windows of each side's stripe (04 § Side panels). */
 const LEFT_TOOLS: readonly StripeTool<LeftTool>[] = [
+  { id: 'library', label: 'Library', icon: <LibraryIcon /> },
   { id: 'blueprint', label: 'Blueprint: contents and palette', icon: <BlueprintIcon /> }
 ]
 const RIGHT_TOOLS: readonly StripeTool<RightTool>[] = [
@@ -707,14 +775,18 @@ const RIGHT_TOOLS: readonly StripeTool<RightTool>[] = [
 function toolKey(
   event: KeyboardEvent,
   hover: CanvasHover | null,
-  search: HTMLInputElement | null
+  search: React.RefObject<HTMLInputElement | null>
 ): boolean {
   const tool = useTool.getState()
   switch (event.key.toLowerCase()) {
     case 'b':
-      search?.focus()
-      search?.select()
-      return search !== null
+      // The palette lives in the Blueprint tool window; open it first when needed.
+      usePanels.getState().show('left', 'blueprint')
+      requestAnimationFrame(() => {
+        search.current?.focus()
+        search.current?.select()
+      })
+      return true
     case 'q':
       pipette(hover?.entity.entity)
       return true

@@ -14,6 +14,14 @@ import type {
   AgentStopReason,
   AgentToolCall
 } from './agent/types'
+import type {
+  LibraryEntry,
+  LibraryEntryUpdate,
+  LibraryFolder,
+  LibraryIndex,
+  LibraryResult,
+  NewLibraryEntry
+} from './library'
 import type { SavedPanels } from './panels'
 import type { PrototypeDb } from './prototypes/db'
 
@@ -31,6 +39,8 @@ export const IpcChannel = {
   UiSetSections: 'ui:set-sections',
   UiGetPanels: 'ui:get-panels',
   UiSetPanels: 'ui:set-panels',
+  /** One channel for the library's calls: the first argument names the call (08). */
+  LibraryCall: 'library:call',
   AgentGetStatus: 'agent:get-status',
   AgentStart: 'agent:start',
   AgentStop: 'agent:stop',
@@ -141,6 +151,23 @@ export interface BridgeApi {
     getPanels(): Promise<SavedPanels>
     /** Replaces the saved side panel layout. */
     setPanels(panels: SavedPanels): Promise<void>
+  }
+  /** The blueprint library (docs/spec/08-library.md); failures come back as `{ ok: false, message }`. */
+  library: {
+    list(): Promise<LibraryResult<LibraryIndex>>
+    /** The blueprint string of an entry. */
+    read(id: string): Promise<LibraryResult<string>>
+    create(entry: NewLibraryEntry): Promise<LibraryResult<LibraryEntry>>
+    /** Overwrites an entry's string (Save). */
+    update(id: string, entry: LibraryEntryUpdate): Promise<LibraryResult<LibraryEntry>>
+    renameEntry(id: string, title: string): Promise<LibraryResult<void>>
+    moveEntry(id: string, folder: string | null): Promise<LibraryResult<void>>
+    removeEntry(id: string): Promise<LibraryResult<void>>
+    createFolder(name: string, parent: string | null): Promise<LibraryResult<LibraryFolder>>
+    renameFolder(id: string, name: string): Promise<LibraryResult<void>>
+    moveFolder(id: string, parent: string | null): Promise<LibraryResult<void>>
+    /** Deletes the folder, its subfolders and their entries. */
+    removeFolder(id: string): Promise<LibraryResult<void>>
   }
   /** The optional ACP agent (docs/spec/07-agent-acp.md). Nothing starts until `start` or `prompt`. */
   agent: {

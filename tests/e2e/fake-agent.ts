@@ -41,7 +41,11 @@ export async function launchWithFakeAgent(
 }
 
 /** Imports a corpus string through the dialog and waits for its entity count. */
-export async function importCorpus(page: Page, name: string, entities: string): Promise<void> {
+export async function importCorpus(
+  page: Page,
+  name: string,
+  entities: string | RegExp
+): Promise<void> {
   await page.getByTestId('import-button').click()
   await page.getByTestId('import-text').fill(corpus(name))
   await page.getByTestId('import-submit').click()

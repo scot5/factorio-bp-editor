@@ -12,6 +12,7 @@ This folder describes what the Factorio Blueprint Editor should do and how it is
 | 05 | [Editing](05-editing.md) | Edit operations, commands, undo/redo |
 | 06 | [Analysis](06-analysis.md) | Counts, ratios, throughput, power, validation |
 | 07 | [Agent integration (ACP)](07-agent-acp.md) | Claude via ACP, blueprint tools, permissions |
+| 08 | [Blueprint library](08-library.md) | Saved blueprints, folders, search, persistent undo and chat |
 
 ## Target game version
 

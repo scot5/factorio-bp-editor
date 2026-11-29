@@ -60,3 +60,13 @@ export function AgentIcon(): React.JSX.Element {
     </Svg>
   )
 }
+
+/** Library: books on a shelf. */
+export function LibraryIcon(): React.JSX.Element {
+  return (
+    <Svg>
+      <path d="M4.5 4.5h3.5v15H4.5zM9.5 4.5h3.5v15H9.5z" />
+      <path d="M14.5 5.5l3.3-.9 3.2 14-3.3.9z" />
+    </Svg>
+  )
+}
