@@ -98,7 +98,7 @@ Implemented in `src/core/edit/place.ts` (`placeEntity`, `placement`, `railGridOr
 
 **Palette** (`paletteFromDb`, `paletteFallback`, `searchPalette`; UI in `src/renderer/panels/Palette.tsx`, under the book tree while a blueprint is shown):
 
-- With game data it lists the items that place an entity (`place_result` in the DB), by item group (a tab, with the group icon) and subgroup (a row), each sorted by `order` then name, like the game's crafting menu. An entity placed by several items takes the first in order. Items with no known subgroup go to `other`. Hidden items (DB format 13: loaders, infinity chests, …) are left out of the tabs but found by search, marked "hidden".
+- With game data it lists the items that place an entity (`place_result` in the DB) or a tile (§ Tiles), by item group (a tab, with the group icon) and subgroup (a row), each sorted by `order` then name, like the game's crafting menu. An entity placed by several items takes the first in order. Items with no known subgroup go to `other`. Hidden items (DB format 13: loaders, infinity chests, …) are left out of the tabs but found by search, marked "hidden". A tile item's entry carries the tile (`PaletteEntry.tile`): its own `place_as_tile` result, or else the first tile that names it in `placeable_by` (Space Age's frozen concrete also names the concrete item, so `placeable_by` alone would pick the wrong tile). Picking it takes the tile brush instead of the place tool.
 - Without game data it lists every entity in the fallback size table, one tab per footprint category (Storage, Belts, …), as a list of names.
 - **Search** matches every word of the query (hyphens count as spaces) against the display name, item name and entity name, case-insensitive. A name equal to the query comes first, then names that start with it, then the rest, each in palette order. Enter picks the first result.
 
@@ -134,11 +134,11 @@ Implemented in `src/core/edit/clipboard.ts`; the UI is in `src/renderer/store/cl
 
 ### Blueprint and book commands
 
-`setLabel`, `setDescription`, `setIcons`, `setSnapping`, `addTile` / `removeTile` / `fillTiles(rect, tile)`, `setParameters`; book: `addBlueprint`, `removeBlueprint`, `reorder`, `moveToBook`, `setActiveIndex`; `newBlueprint`, `newBook`, `extractSelectionToBlueprint` (implemented as a new document, § Copy and paste).
+`setLabel`, `setDescription`, `setIcons`, `setSnapping`, `setTiles` (§ Tiles; covers adding, removing and filling), `setParameters`; book: `addBlueprint`, `removeBlueprint`, `reorder`, `moveToBook`, `setActiveIndex`; `newBlueprint`, `newBook`, `extractSelectionToBlueprint` (implemented as a new document, § Copy and paste).
 
 `setLabel({ path, text })` and `setDescription({ path, text })` are implemented (`src/core/edit/blueprint.ts`). They work on any item (blueprint, book or planner) by book path. Empty text removes the key, as the game omits an empty label; an existing key keeps its position, and a new one goes where the game writes it (below). Each merges per item, so typing is one undo step.
 
-**Implemented (M5 plan step 8a; `src/core/edit/book.ts`):** `setIcons`, `setSnapping`, `addItem`, `removeItem`, `moveItem` (covers `reorder` and `moveToBook`) and `setActiveIndex`. `setParameters` and the tile commands are not done yet. Planner settings are in § Planners (step 8b).
+**Implemented (M5 plan step 8a; `src/core/edit/book.ts`):** `setIcons`, `setSnapping`, `addItem`, `removeItem`, `moveItem` (covers `reorder` and `moveToBook`) and `setActiveIndex`. `setParameters` is not done yet. Planner settings are in § Planners (step 8b).
 
 - **Key order** (corpus survey of every item): a blueprint is `snap-to-grid`, `absolute-snapping`, `position-relative-to-grid`, `description`, `icons`, `entities`, …, `item`, `label`, `version`; a book is `blueprints`, `item`, `label`, `description`, `icons`, `active_index`, `version`; a planner is `settings`, `item`, `label`, `version`. A new key goes after the last key before it in that order; existing keys never move. Not in the corpus, so guessed: a blueprint's `description` next to the snapping keys, and a planner's `description` (put after `label`).
 - **Icons:** `setIcons({ path, icons })` takes one signal or nothing per slot (4 slots) and writes `[{ signal, index }]` with 1-based indexes, items without `type` (02 § Version handling). Blueprints and books hold `icons` on the item, planners in `settings` (last there). An unchanged icon keeps its JSON; no icons removes the key.
@@ -150,6 +150,12 @@ Implemented in `src/core/edit/clipboard.ts`; the UI is in `src/renderer/store/cl
 - `setActiveIndex({ path, index })` sets the slot the game opens the book on.
 
 **Book tree UI** (`src/renderer/panels/BookTree.tsx`, `store/book-actions.ts`), shown when the root is a book: a toolbar with **+ New** (blueprint, book, deconstruction planner, upgrade planner, or *Paste string from clipboard*, which adds the string's item; 1.1 strings are migrated), **Duplicate**, **Move up / down** (index −1 / +1, swapping), **Make active** (★) and **Delete**. They act on the shown item: new items go into the shown book, or after the shown item in its book (the first free index after it). Rows can be dragged: dropped on the middle half of a book row, an item goes into that book (first free slot); dropped elsewhere on a row, it takes that row's slot (a swap in the same book, the first free slot from there in another book). The shown item follows its moves and the new item is shown after an add; a delete shows the parent book. The book's active slot has a ★ in the tree. With no entity selected, the inspector edits the shown item's **Icons** (4 signal pickers; read-only without game data, but icons can still be removed) and, for blueprints, its **Grid** (size, absolute snapping, offset).
+
+### Tiles
+
+**`setTiles({ path, cells, name, stroke? })`** (`src/core/edit/tiles.ts`) lays the tile `name` on every cell (a cell is a tile's top-left corner in whole tiles, as in `tiles[].position`), or removes the tiles there when `name` is null. A new tile is `{ position, name }`, the key order of every corpus tile; a tile already on the cell changes its `name` and keeps its other keys and its place in the list; new tiles are appended. A `tiles` list that ends up empty is removed, and a new one goes where the game writes it (after `wires`, before `item`). Cells already as asked change nothing (no undo step). It refuses fractional cells, an empty name and more than 100,000 cells (`MAX_TILES_PER_EDIT`, so a stray drag cannot hang the app). Edits with the same `stroke` merge into one undo step, labelled "Place tiles" / "Remove tiles"; a single edit says how many ("Place 4 tiles"). There is no collision check: the game lays tiles under entities too. Helpers: `tileBrush(point, size)` (the brush square; odd sizes centre on the cell under the point, even sizes on the nearest corner), `boxCells`, `tileRect(a, b)` and `mostUsedTile`.
+
+**Tile brush** (`T`): the brush square follows the cursor (green; red while Shift removes), and a press lays the held tile on every cell it covers, continuing along the drag, sampled every half tile so fast drags leave no gaps. Shift at the press removes tiles instead. One press is one undo step. `+` / `=` and `-` grow and shrink the brush from 1 to 64 tiles a side (the game's range uses the same keys on the numpad). `Escape` or `V` drops it. The status bar names the tile and the size. `T` takes the last tile again, else the tile the blueprint uses most (which also works without game data), else, with game data, the first tile an item places; picking a tile item in the palette takes the brush with that tile. The brush is on the canvas as `data-tile-brush` (`3,0 1 paint`: left and top cell, size, mode), for tests. Not yet: a rectangle fill drag (`tileRect` is ready for it), and tile ghosts with the tile's sprite.
 
 ### Planners
 
@@ -173,7 +179,7 @@ The deconstruction and upgrade planners get form-based editors: filter lists and
 | `B` | Place from palette (palette searchable by name, grouped like the game's crafting menu) |
 | `X` | Delete brush |
 | `W` | Wire tool (red; `W` again for green, then copper) |
-| `T` | Tile brush |
+| `T` | Tile brush (§ Tiles) |
 | `R` / `Shift+R` | Rotate |
 | `F` / `G` | Mirror horizontal / vertical (when something is selected) |
 | `Ctrl+Z` / `Ctrl+Y` (or `Ctrl+Shift+Z`) | Undo / redo |

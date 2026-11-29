@@ -226,3 +226,13 @@ export {
   type QualityFilter,
   type SetPlannerSettingsArgs
 } from './planners'
+export {
+  MAX_TILES_PER_EDIT,
+  boxCells,
+  mostUsedTile,
+  setTiles,
+  tileAt,
+  tileBrush,
+  tileRect,
+  type SetTilesArgs
+} from './tiles'
