@@ -160,9 +160,15 @@ export function draftOf(
   lookup: PrototypeLookup
 ): Draft | null {
   let byProposal = drafts.get(doc.envelope)
-  if (!byProposal) drafts.set(doc.envelope, (byProposal = new WeakMap()))
+  if (!byProposal) {
+    byProposal = new WeakMap()
+    drafts.set(doc.envelope, byProposal)
+  }
   let byLookup = byProposal.get(p)
-  if (!byLookup) byProposal.set(p, (byLookup = new Map()))
+  if (!byLookup) {
+    byLookup = new Map()
+    byProposal.set(p, byLookup)
+  }
   const cached = byLookup.get(lookup)
   if (cached) return cached
 
@@ -188,7 +194,7 @@ function withItem(
   path: BookPath,
   item: JsonObject
 ): BlueprintEnvelope {
-  const copy = JSON.parse(JSON.stringify(envelope)) as BlueprintEnvelope
+  const copy = structuredClone(envelope)
   const node = getNode(copy, path)!
   for (const key of Object.keys(node.payload)) delete node.payload[key]
   Object.assign(node.payload, item)

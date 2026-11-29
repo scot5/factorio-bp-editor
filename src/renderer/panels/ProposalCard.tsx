@@ -46,7 +46,7 @@ export function ProposalCard({ docId }: Readonly<{ docId: string }>): React.JSX.
             onChange={(e) => useProposals.getState().setPreview(e.target.checked)}
             data-testid="proposal-preview"
           />
-          Show on canvas
+          <span>Show on canvas</span>
         </label>
       </div>
       <details open={proposal.summary.length < 400}>

@@ -18,6 +18,7 @@ import {
   setRecipe,
   type Command
 } from '../edit'
+import { copy } from '../edit/properties'
 import { getNode, type BlueprintEntity, type BookPath } from '../model'
 import type { PrototypeDb, PrototypeLookup } from '../prototypes'
 
@@ -257,8 +258,10 @@ export function describeOp(op: AgentOp): string {
   const n = (list: readonly number[]): string =>
     list.length === 1 ? `entity ${list[0]}` : `${list.length} entities`
   switch (op.op) {
-    case 'place':
-      return `Place ${op.name} at ${op.position.x}, ${op.position.y}${op.recipe ? ` (${op.recipe})` : ''}`
+    case 'place': {
+      const recipe = op.recipe ? ` (${op.recipe})` : ''
+      return `Place ${op.name} at ${op.position.x}, ${op.position.y}${recipe}`
+    }
     case 'delete':
       return `Delete ${n(op.entities)}`
     case 'move':
@@ -292,10 +295,6 @@ export const replaceItem = defineCommand<{ path: BookPath; item: JsonObject; lab
     const node = getNode(draft, args.path)
     if (!node) throw new CommandRejected('That book slot no longer exists.')
     for (const key of Object.keys(node.payload)) delete node.payload[key]
-    Object.assign(node.payload, structuredCloneJson(args.item))
+    Object.assign(node.payload, copy(args.item))
   }
 })
-
-function structuredCloneJson<T>(value: T): T {
-  return JSON.parse(JSON.stringify(value)) as T
-}

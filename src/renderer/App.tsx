@@ -11,6 +11,7 @@ import {
   type PlaceTool,
   type WireTool
 } from './canvas/BlueprintCanvas'
+import { useProposalPreview } from './agent/proposal-preview'
 import { installToolHost } from './agent/tool-host'
 import type { DiffOverlay, IconSource } from './canvas/scene'
 import { spriteResolverFor, spriteSourceFor } from './canvas/sprite-source'
@@ -27,7 +28,6 @@ import { BookTree } from './panels/BookTree'
 import { Inspector } from './panels/Inspector'
 import { Palette } from './panels/Palette'
 import { useAgent } from './store/agent'
-import { draftOf, useProposals } from './store/proposals'
 import { useAnalysis } from './store/analysis'
 import { useAssets } from './store/assets'
 import { useDiff } from './store/diff'
@@ -227,41 +227,32 @@ export function App(): React.JSX.Element {
   )
 
   // An agent proposal for the blueprint on screen is previewed on the canvas, read-only (07 § Proposal review).
-  const proposal = useProposals((s) => (doc ? s.proposals[doc.id] : undefined))
-  const previewOn = useProposals((s) => s.preview)
-  const draft = useMemo(
-    () => (doc && proposal ? draftOf(doc, proposal, db, lookup) : null),
-    [doc, proposal, db, lookup]
-  )
-  const previewing =
-    previewOn &&
-    draft !== null &&
-    proposal !== undefined &&
-    doc !== undefined &&
-    doc !== null &&
-    proposal.path.join('/') === doc.activePath.join('/')
-  const previewLayout = useMemo(
-    () => (previewing && draft ? layoutBlueprint(draft.after, lookup) : null),
-    [previewing, draft, lookup]
-  )
-  const previewSprites = useMemo(
-    () => (previewLayout && spriteResolver ? spriteSourceFor(spriteResolver, previewLayout) : null),
-    [previewLayout, spriteResolver]
-  )
-  const previewWires = useMemo(
-    () => (previewLayout ? wireSegments(db, previewLayout) : null),
-    [previewLayout, db]
-  )
-  const previewDiff = useMemo<DiffOverlay | null>(
-    () =>
-      previewing && draft
-        ? { added: draft.diff.added, changed: draft.diff.changed, removed: draft.diff.removed }
-        : null,
-    [previewing, draft]
-  )
-  useEffect(() => {
-    if (previewing) useDocuments.getState().clearSelection()
-  }, [previewing])
+  const preview = useProposalPreview(doc, db, lookup, spriteResolver)
+  const canvasView = preview
+    ? {
+        layout: preview.layout,
+        selection: NO_SELECTION,
+        spriteSource: preview.spriteSource,
+        wires: preview.wires,
+        wireHighlight: NO_SELECTION,
+        diff: preview.diff,
+        placeTool: null,
+        wireTool: null,
+        pasteTool: null,
+        onSelect: ignoreSelect
+      }
+    : {
+        layout,
+        selection,
+        spriteSource,
+        wires,
+        wireHighlight,
+        diff: diffOverlay,
+        placeTool,
+        wireTool,
+        pasteTool,
+        onSelect: select
+      }
 
   const doImport = (text: string, fileName?: string): void => {
     const result = useDocuments.getState().importString(text, fileName)
@@ -505,21 +496,12 @@ export function App(): React.JSX.Element {
         {/* Centre: canvas */}
         <main className="relative min-w-0 flex-1">
           <BlueprintCanvas
-            layout={previewLayout ?? layout}
-            selection={previewLayout ? NO_SELECTION : selection}
+            {...canvasView}
             viewKey={viewKey}
             fitRequest={fitRequest}
             iconSource={iconSource}
-            spriteSource={previewLayout ? previewSprites : spriteSource}
-            wires={previewWires ?? wires}
-            wireHighlight={previewLayout ? NO_SELECTION : wireHighlight}
-            diff={previewDiff ?? diffOverlay}
-            placeTool={previewLayout ? null : placeTool}
-            wireTool={previewLayout ? null : wireTool}
-            pasteTool={previewLayout ? null : pasteTool}
-            onSelect={previewLayout ? ignoreSelect : select}
             onMove={(dx, dy) => {
-              if (!previewLayout) report(moveSelection(dx, dy))
+              if (!preview) report(moveSelection(dx, dy))
             }}
             moveStep={moveStep(blueprint, selection)}
             onHover={setHover}
@@ -536,7 +518,7 @@ export function App(): React.JSX.Element {
                 : 'Planners have no layout to show; see the inspector.'}
             </div>
           )}
-          {previewLayout && (
+          {preview && (
             <div
               className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 rounded border border-accent/60 bg-panel/90 px-2 py-1 text-[11px]"
               data-testid="proposal-banner"
