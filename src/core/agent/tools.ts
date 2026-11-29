@@ -1,0 +1,548 @@
+import { z } from 'zod'
+import type { AnalysisResult } from '../analysis'
+import {
+  encode,
+  formatVersion,
+  isJsonObject,
+  rootKind,
+  unpackVersion,
+  type BlueprintEnvelope,
+  type JsonObject
+} from '../codec'
+import {
+  bookSlots,
+  getNode,
+  layoutBlueprint,
+  rootNode,
+  type Blueprint,
+  type BlueprintEntity,
+  type BlueprintLayout,
+  type BookPath,
+  type EnvelopeNode
+} from '../model'
+import {
+  dbPrototypeLookup,
+  fallbackPrototypeLookup,
+  type PrototypeDb,
+  type PrototypeLookup
+} from '../prototypes'
+import { richTextToPlain } from '../richtext'
+
+/**
+ * The read tools of the blueprint MCP server (docs/spec/07-agent-acp.md § Blueprint tools).
+ * Pure functions of the document the agent's session belongs to; the renderer
+ * runs them against the live store when the main process forwards a call.
+ * Results are small, plain JSON with snake_case keys, as the model sees them.
+ */
+
+/** What a tool can see of one open document. */
+export interface ToolContext {
+  title: string
+  envelope: BlueprintEnvelope
+  activePath: BookPath
+  /** Selected entity indexes in the blueprint at `activePath` (empty when the document is not shown). */
+  selection: readonly number[]
+  db: PrototypeDb | null
+  /** Runs the analysis (in the renderer: the Web Worker). */
+  analyse(blueprint: Blueprint): Promise<AnalysisResult>
+}
+
+export type ToolErrorCode =
+  | 'invalid-input'
+  | 'unknown-tool'
+  | 'no-document'
+  | 'bad-path'
+  | 'not-a-blueprint'
+  | 'stale-entity'
+  | 'unknown-prototype'
+  | 'no-game-data'
+  | 'too-large'
+  | 'disabled'
+  | 'timeout'
+  | 'internal'
+
+export type ToolResult =
+  { ok: true; data: unknown } | { ok: false; code: ToolErrorCode; message: string }
+
+/** A failure the agent can act on; `runTool` turns it into an `ok: false` result. */
+export class ToolError extends Error {
+  constructor(
+    readonly code: ToolErrorCode,
+    message: string
+  ) {
+    super(message)
+  }
+}
+
+/** Most entities one `query_entities` page returns. */
+export const MAX_QUERY_LIMIT = 500
+/** Longest list kept in a `get_analysis` result; longer lists are cut and flagged. */
+export const MAX_REPORT_LIST = 200
+/** Largest `get_ascii_map` area, in tiles per side. */
+export const MAX_MAP_SIDE = 150
+/** Most book nodes `get_document_info` lists. */
+export const MAX_TREE_NODES = 500
+
+const path = z
+  .array(z.int().nonnegative())
+  .max(16)
+  .optional()
+  .describe('Book path: slot indexes from the root book. Omit for the item the user has open.')
+
+const area = z
+  .object({ left: z.number(), top: z.number(), right: z.number(), bottom: z.number() })
+  .describe('Tile area: left/top inclusive, right/bottom exclusive.')
+
+const REPORTS = ['inventory', 'production', 'logistics', 'power', 'circuits', 'validation'] as const
+
+export const TOOL_INPUTS = {
+  get_document_info: z.object({}),
+  get_blueprint_summary: z.object({ path }),
+  query_entities: z.object({
+    path,
+    name: z.string().optional().describe('Exact prototype name, e.g. "assembling-machine-2".'),
+    type: z.string().optional().describe('Prototype type, e.g. "inserter" (needs game data).'),
+    area: area.optional(),
+    recipe: z.string().optional(),
+    has_warning: z
+      .union([z.boolean(), z.string()])
+      .optional()
+      .describe('true: entities with any validation warning; a string: that warning code.'),
+    offset: z.int().nonnegative().optional(),
+    limit: z.int().positive().max(MAX_QUERY_LIMIT).optional()
+  }),
+  get_entity: z.object({ path, entity_number: z.int().positive() }),
+  get_analysis: z.object({ path, report: z.enum(REPORTS) }),
+  get_ascii_map: z.object({ path, area: area.optional(), legend: z.boolean().optional() }),
+  lookup_prototype: z.object({ name: z.string().min(1) }),
+  get_selection: z.object({}),
+  render_snapshot: z.object({ path, area: area.optional() }),
+  export_string: z.object({})
+} as const
+
+export type ToolName = keyof typeof TOOL_INPUTS
+export const TOOL_NAMES = Object.keys(TOOL_INPUTS) as ToolName[]
+
+export const TOOL_DESCRIPTIONS: Readonly<Record<ToolName, string>> = {
+  get_document_info:
+    'The open document: kind (blueprint, book or planner), label, description, game version, loaded game data and mods, the book tree and which item the user has open.',
+  get_blueprint_summary:
+    'Bounding box, entity and tile counts by name, wire count and validation warning counts of one blueprint.',
+  query_entities:
+    'Entities matching all given filters (name, type, area, recipe, warning), in compact form, paged with offset and limit.',
+  get_entity:
+    'One entity by entity_number: its full blueprint JSON, prototype facts (size, footprint, stats) and its warnings.',
+  get_analysis:
+    'One analysis report: inventory, production, logistics, power, circuits or validation. Rates are per second. Long lists are cut and flagged truncated.',
+  get_ascii_map:
+    'A text map, one character per tile (row 0 is the top), with a legend of entity names. Use it to reason about layout.',
+  lookup_prototype:
+    'Prototype facts from the loaded game data: entity size and stats, item, recipe ingredients and results.',
+  get_selection: 'entity_numbers the user has selected right now.',
+  render_snapshot: 'A PNG of the canvas. Only available when the user allows screenshots.',
+  export_string: 'The blueprint string of the whole document.'
+}
+
+/** Validates `args` and runs the tool; never throws. */
+export async function runTool(name: string, args: unknown, ctx: ToolContext): Promise<ToolResult> {
+  if (!isToolName(name)) return { ok: false, code: 'unknown-tool', message: `No tool ${name}` }
+  const parsed = TOOL_INPUTS[name].safeParse(args ?? {})
+  if (!parsed.success) {
+    return { ok: false, code: 'invalid-input', message: z.prettifyError(parsed.error) }
+  }
+  try {
+    const data = await RUNNERS[name](ctx, parsed.data as never)
+    return { ok: true, data }
+  } catch (error) {
+    if (error instanceof ToolError) return { ok: false, code: error.code, message: error.message }
+    return {
+      ok: false,
+      code: 'internal',
+      message: error instanceof Error ? error.message : String(error)
+    }
+  }
+}
+
+export function isToolName(name: string): name is ToolName {
+  return Object.hasOwn(TOOL_INPUTS, name)
+}
+
+type Input<N extends ToolName> = z.infer<(typeof TOOL_INPUTS)[N]>
+type Runner<N extends ToolName> = (ctx: ToolContext, args: Input<N>) => unknown
+
+const RUNNERS: { [N in ToolName]: Runner<N> } = {
+  get_document_info: documentInfo,
+  get_blueprint_summary: blueprintSummary,
+  query_entities: queryEntities,
+  get_entity: getEntity,
+  get_analysis: getAnalysis,
+  get_ascii_map: asciiMap,
+  lookup_prototype: lookupPrototype,
+  get_selection: getSelection,
+  render_snapshot: () => {
+    throw new ToolError(
+      'disabled',
+      'Screenshots to the agent are turned off. Use get_ascii_map instead.'
+    )
+  },
+  export_string: (ctx) => ({ string: encode(ctx.envelope) })
+}
+
+// ---------------------------------------------------------------------------
+
+function plain(value: unknown): string | undefined {
+  return typeof value === 'string' && value !== '' ? richTextToPlain(value) : undefined
+}
+
+function versionOf(payload: JsonObject): string | undefined {
+  const version = payload['version']
+  return typeof version === 'number' ? formatVersion(unpackVersion(version)) : undefined
+}
+
+function documentInfo(ctx: ToolContext): unknown {
+  const root = rootNode(ctx.envelope)
+  const tree: unknown[] = []
+  let truncated = false
+  const visit = (node: EnvelopeNode): void => {
+    if (tree.length >= MAX_TREE_NODES) {
+      truncated = true
+      return
+    }
+    const entities = node.payload['entities']
+    const entityCount = Array.isArray(entities) ? entities.length : 0
+    tree.push(
+      compact({
+        path: node.path,
+        kind: node.kind,
+        label: plain(node.payload['label']),
+        entity_count: node.kind === 'blueprint' ? entityCount : undefined
+      })
+    )
+    if (node.kind !== 'blueprint_book') return
+    for (const slot of bookSlots(node.payload)) {
+      visit({ kind: slot.kind, payload: slot.payload, path: [...node.path, slot.index] })
+    }
+  }
+  visit(root)
+  return compact({
+    title: ctx.title,
+    kind: rootKind(ctx.envelope),
+    label: plain(root.payload['label']),
+    description: plain(root.payload['description']),
+    game_version: versionOf(root.payload),
+    game_data: ctx.db
+      ? { version: ctx.db.gameVersion, mods: ctx.db.mods.map((m) => m.name) }
+      : null,
+    active_path: ctx.activePath,
+    tree,
+    tree_truncated: truncated || undefined
+  })
+}
+
+interface Target {
+  path: BookPath
+  node: EnvelopeNode
+  blueprint: Blueprint
+  layout: BlueprintLayout
+}
+
+const layoutCache = new WeakMap<object, BlueprintLayout>()
+
+function lookupOf(db: PrototypeDb | null): PrototypeLookup {
+  return db ? dbPrototypeLookup(db) : fallbackPrototypeLookup
+}
+
+/** The blueprint at `path` (default: the open item) with its layout. */
+function blueprintAt(ctx: ToolContext, path: BookPath | undefined): Target {
+  const at = path ?? ctx.activePath
+  const node = getNode(ctx.envelope, at)
+  if (!node) throw new ToolError('bad-path', `No book slot at path [${at.join(', ')}]`)
+  if (node.kind !== 'blueprint') {
+    throw new ToolError('not-a-blueprint', `The item at [${at.join(', ')}] is a ${node.kind}`)
+  }
+  const blueprint = node.payload as Blueprint
+  let layout = layoutCache.get(node.payload)
+  if (!layout) {
+    layout = layoutBlueprint(blueprint, lookupOf(ctx.db))
+    layoutCache.set(node.payload, layout)
+  }
+  return { path: at, node, blueprint, layout }
+}
+
+function counts(names: Iterable<string>): { name: string; count: number }[] {
+  const map = new Map<string, number>()
+  for (const name of names) map.set(name, (map.get(name) ?? 0) + 1)
+  return [...map]
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+}
+
+async function blueprintSummary(
+  ctx: ToolContext,
+  args: Input<'get_blueprint_summary'>
+): Promise<unknown> {
+  const { path, node, blueprint, layout } = blueprintAt(ctx, args.path)
+  const analysis = await ctx.analyse(blueprint)
+  const { bounds } = layout
+  return compact({
+    path,
+    label: plain(node.payload['label']),
+    entity_count: layout.entities.length,
+    tile_count: layout.tiles.length,
+    wire_count: layout.wires.length,
+    bounding_box: bounds && {
+      ...bounds,
+      width: bounds.right - bounds.left,
+      height: bounds.bottom - bounds.top
+    },
+    entities: counts(layout.entities.map((e) => e.entity.name)),
+    tiles: counts(layout.tiles.map((t) => t.name)),
+    unknown_prototypes: layout.unknownNames.length > 0 ? layout.unknownNames : undefined,
+    warnings: { ...analysis.validation.counts, by_code: warningsByCode(analysis) },
+    has_game_data: analysis.hasGameData
+  })
+}
+
+function warningsByCode(analysis: AnalysisResult): Record<string, number> {
+  const byCode: Record<string, number> = {}
+  for (const w of analysis.validation.warnings) byCode[w.code] = (byCode[w.code] ?? 0) + w.count
+  return byCode
+}
+
+function compactEntity(entity: BlueprintEntity): unknown {
+  return compact({
+    entity_number: entity.entity_number,
+    name: entity.name,
+    position: entity.position,
+    direction: entity.direction,
+    quality: entity['quality'],
+    recipe: entity['recipe']
+  })
+}
+
+function overlaps(
+  box: { left: number; top: number; right: number; bottom: number },
+  a: z.infer<typeof area>
+): boolean {
+  return box.left < a.right && box.right > a.left && box.top < a.bottom && box.bottom > a.top
+}
+
+async function warnedIndexes(
+  ctx: ToolContext,
+  blueprint: Blueprint,
+  code: string | true
+): Promise<Set<number>> {
+  const analysis = await ctx.analyse(blueprint)
+  const set = new Set<number>()
+  for (const warning of analysis.validation.warnings) {
+    if (code === true || warning.code === code) for (const i of warning.indexes) set.add(i)
+  }
+  return set
+}
+
+async function queryEntities(ctx: ToolContext, args: Input<'query_entities'>): Promise<unknown> {
+  const { path, blueprint, layout } = blueprintAt(ctx, args.path)
+  if (args.type && !ctx.db) {
+    throw new ToolError(
+      'no-game-data',
+      'Filtering by type needs game data; filter by name instead.'
+    )
+  }
+  const lookup = lookupOf(ctx.db)
+  const warned =
+    args.has_warning === undefined || args.has_warning === false
+      ? undefined
+      : await warnedIndexes(ctx, blueprint, args.has_warning)
+  const matches = layout.entities.filter(
+    (e) =>
+      (args.name === undefined || e.entity.name === args.name) &&
+      (args.type === undefined || lookup(e.entity.name)?.type === args.type) &&
+      (args.recipe === undefined || e.entity['recipe'] === args.recipe) &&
+      (args.area === undefined || overlaps(e.box, args.area)) &&
+      (warned === undefined || warned.has(e.index))
+  )
+  const offset = args.offset ?? 0
+  const limit = args.limit ?? 100
+  const page = matches.slice(offset, offset + limit)
+  return compact({
+    path,
+    total: matches.length,
+    offset,
+    entities: page.map((e) => compactEntity(e.entity)),
+    next_offset: offset + limit < matches.length ? offset + limit : undefined
+  })
+}
+
+/** Prototype facts without the sprite data. */
+function entityFacts(db: PrototypeDb | null, name: string): unknown {
+  if (db) {
+    const proto = db.entities[name]
+    if (!proto) return undefined
+    return compact({
+      type: proto.type,
+      size: { width: proto.width, height: proto.height },
+      display_name: db.names.entity?.[name],
+      stats: proto.stats,
+      rotatable: proto.rotatable,
+      fast_replaceable_group: proto.fastReplaceableGroup
+    })
+  }
+  const info = fallbackPrototypeLookup(name)
+  return info && { type: info.type, size: { width: info.width, height: info.height } }
+}
+
+async function getEntity(ctx: ToolContext, args: Input<'get_entity'>): Promise<unknown> {
+  const { path, blueprint, layout } = blueprintAt(ctx, args.path)
+  const found = layout.entities.find((e) => e.entity.entity_number === args.entity_number)
+  if (!found) {
+    throw new ToolError(
+      'stale-entity',
+      `No entity with entity_number ${args.entity_number}. The user may have edited the blueprint; query again.`
+    )
+  }
+  const analysis = await ctx.analyse(blueprint)
+  const warnings = analysis.validation.warnings
+    .filter((w) => w.indexes.includes(found.index))
+    .map((w) => compact({ code: w.code, severity: w.severity, detail: w.detail }))
+  return compact({
+    path,
+    entity: found.entity,
+    footprint: found.box,
+    prototype: entityFacts(ctx.db, found.entity.name),
+    warnings
+  })
+}
+
+async function getAnalysis(ctx: ToolContext, args: Input<'get_analysis'>): Promise<unknown> {
+  const { path, blueprint } = blueprintAt(ctx, args.path)
+  const analysis = await ctx.analyse(blueprint)
+  const report = analysis[args.report]
+  if (report === null) {
+    throw new ToolError(
+      'no-game-data',
+      `The ${args.report} report needs game data, and none is loaded. The user can load it from the status bar.`
+    )
+  }
+  const state = { truncated: false }
+  return compact({
+    path,
+    report: args.report,
+    data: trimLists(report, state),
+    truncated: state.truncated || undefined
+  })
+}
+
+/** Cuts every list longer than `MAX_REPORT_LIST`, recursively. */
+export function trimLists(value: unknown, state: { truncated: boolean }): unknown {
+  if (Array.isArray(value)) {
+    if (value.length > MAX_REPORT_LIST) state.truncated = true
+    return value.slice(0, MAX_REPORT_LIST).map((v) => trimLists(v, state))
+  }
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, trimLists(v, state)]))
+  }
+  return value
+}
+
+/** Characters for entity names in `get_ascii_map`, most frequent name first. */
+const MAP_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789@$%&*+=?'
+const MAP_EMPTY = '.'
+const MAP_TILE = ','
+const MAP_OVERFLOW = '#'
+
+function asciiMap(ctx: ToolContext, args: Input<'get_ascii_map'>): unknown {
+  const { path, layout } = blueprintAt(ctx, args.path)
+  const bounds = args.area ?? layout.bounds
+  if (!bounds) return { path, width: 0, height: 0, rows: [], legend: {} }
+  const left = Math.floor(bounds.left)
+  const top = Math.floor(bounds.top)
+  const width = Math.ceil(bounds.right) - left
+  const height = Math.ceil(bounds.bottom) - top
+  if (width <= 0 || height <= 0) throw new ToolError('invalid-input', 'The area is empty')
+  if (width > MAX_MAP_SIDE || height > MAX_MAP_SIDE) {
+    throw new ToolError(
+      'too-large',
+      `The area is ${width}×${height} tiles; at most ${MAX_MAP_SIDE}×${MAX_MAP_SIDE}. Pass a smaller area (the bounding box is in get_blueprint_summary).`
+    )
+  }
+  const grid = Array.from({ length: height }, () => new Array<string>(width).fill(MAP_EMPTY))
+  const set = (x: number, y: number, char: string): void => {
+    const row = grid[y - top]
+    if (row && x >= left && x < left + width) row[x - left] = char
+  }
+  for (const tile of layout.tiles) set(tile.x, tile.y, MAP_TILE)
+
+  const inArea = layout.entities.filter((e) =>
+    overlaps(e.box, { left, top, right: left + width, bottom: top + height })
+  )
+  const legend: Record<string, string> = {}
+  const charOf = new Map<string, string>()
+  counts(inArea.map((e) => e.entity.name)).forEach(({ name }, i) => {
+    const char = MAP_CHARS[i] ?? MAP_OVERFLOW
+    charOf.set(name, char)
+    if (char !== MAP_OVERFLOW) legend[char] = name
+  })
+  for (const e of inArea) {
+    const char = charOf.get(e.entity.name) ?? MAP_OVERFLOW
+    for (let y = Math.floor(e.box.top); y < Math.ceil(e.box.bottom); y++) {
+      for (let x = Math.floor(e.box.left); x < Math.ceil(e.box.right); x++) set(x, y, char)
+    }
+  }
+  const showLegend = args.legend ?? true
+  return compact({
+    path,
+    origin: { x: left, y: top },
+    width,
+    height,
+    rows: grid.map((row) => row.join('')),
+    legend: showLegend
+      ? {
+          ...legend,
+          [MAP_EMPTY]: 'empty',
+          [MAP_TILE]: 'tile only',
+          ...(charOf.size > MAP_CHARS.length ? { [MAP_OVERFLOW]: 'other entities' } : {})
+        }
+      : undefined
+  })
+}
+
+function lookupPrototype(ctx: ToolContext, args: Input<'lookup_prototype'>): unknown {
+  const { name } = args
+  const db = ctx.db
+  const entity = entityFacts(db, name)
+  const item = db?.items[name]
+  const recipe = db?.recipes[name]
+  if (!entity && !item && !recipe) {
+    throw new ToolError(
+      'unknown-prototype',
+      db
+        ? `No entity, item or recipe named ${name} in the loaded game data.`
+        : `No game data is loaded, and ${name} is not a known entity.`
+    )
+  }
+  return compact({
+    name,
+    entity,
+    item: item && { ...item, display_name: db?.names.item?.[name] },
+    recipe: recipe && { ...recipe, display_name: db?.names.recipe?.[name] },
+    has_game_data: db !== null
+  })
+}
+
+function getSelection(ctx: ToolContext): unknown {
+  const node = getNode(ctx.envelope, ctx.activePath)
+  const entities = node?.kind === 'blueprint' ? node.payload['entities'] : undefined
+  const list = Array.isArray(entities) ? entities : []
+  const numbers = ctx.selection.flatMap((i) => {
+    const entity = list[i]
+    return isJsonObject(entity) && typeof entity['entity_number'] === 'number'
+      ? [entity['entity_number']]
+      : []
+  })
+  return { path: ctx.activePath, entity_numbers: numbers }
+}
+
+/** Drops `undefined` fields so results stay small. */
+function compact<T extends Record<string, unknown>>(value: T): Partial<T> {
+  return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as Partial<T>
+}

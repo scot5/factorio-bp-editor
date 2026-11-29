@@ -92,6 +92,14 @@ export type AgentEvent =
   /** The prompt failed (agent error, process exit). */
   | { type: 'turn-error'; docId: string; message: string }
 
+/** A blueprint tool call forwarded from the MCP server to the renderer (07 § Blueprint tools). */
+export interface AgentToolCall {
+  callId: string
+  docId: string
+  tool: string
+  args: unknown
+}
+
 /** Limits on renderer input, checked in the main process. */
 export const MAX_AGENT_DOC_ID_LENGTH = 64
 export const MAX_AGENT_PROMPT_LENGTH = 100_000

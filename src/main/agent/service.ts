@@ -20,6 +20,10 @@ export interface AgentServiceOptions {
   clientInfo?: { name: string; version: string }
   /** How long `initialize` may take. */
   initializeTimeoutMs?: number
+  /** MCP servers for a document's new session (the blueprint tools), when the agent takes HTTP servers. */
+  mcpServers?: (docId: string) => Promise<acp.McpServer[]>
+  /** Called when the process and its sessions are gone (stop or exit). */
+  onTeardown?: () => void
 }
 
 /** Keep this much of the agent's stderr for error reports. */
@@ -56,6 +60,7 @@ export class AgentService {
   private readonly scratch: ScratchDirs
   private nextRequest = 1
   private starting: Promise<AgentStatus> | undefined
+  private mcpHttp = false
 
   constructor(private readonly options: AgentServiceOptions) {
     this.scratch = new ScratchDirs(options.scratchRoot)
@@ -175,6 +180,7 @@ export class AgentService {
         'The agent did not answer initialize in time'
       )
       if (this.child !== child) return this.current // exited meanwhile
+      this.mcpHttp = response.agentCapabilities?.mcpCapabilities?.http === true
       const info = response.agentInfo
       this.setStatus({
         state: 'ready',
@@ -270,7 +276,9 @@ export class AgentService {
   private async newSession(docId: string, connection: acp.ClientConnection): Promise<Session> {
     const cwd = await this.scratch.create()
     try {
-      const { sessionId } = await connection.agent.request('session/new', { cwd, mcpServers: [] })
+      const mcpServers =
+        this.mcpHttp && this.options.mcpServers ? await this.options.mcpServers(docId) : []
+      const { sessionId } = await connection.agent.request('session/new', { cwd, mcpServers })
       this.docOfSession.set(sessionId, docId)
       this.sessionCwd.set(sessionId, cwd)
       return { id: sessionId, cwd }
@@ -303,6 +311,7 @@ export class AgentService {
     this.docOfSession.clear()
     this.sessionCwd.clear()
     this.closePermissions(() => true)
+    this.options.onTeardown?.()
   }
 
   private closePermissions(match: (pending: PendingPermission) => boolean): void {

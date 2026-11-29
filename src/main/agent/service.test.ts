@@ -127,6 +127,31 @@ describe('AgentService', () => {
     expect(third!.startsWith('session: ')).toBe(true)
   })
 
+  it('passes the document’s MCP servers to session/new and tears them down on stop', async () => {
+    const script = JSON.stringify({ turns: [{ steps: [{ reportSession: true }] }] })
+    const events: AgentEvent[] = []
+    let teardowns = 0
+    service = new AgentService({
+      scratchRoot: join(dir, 'scratch'),
+      command: () => ({ command: process.execPath, args: [FAKE_AGENT, script] }),
+      mcpServers: (docId) =>
+        Promise.resolve([
+          { type: 'http', name: 'tools', url: `http://127.0.0.1:1/${docId}`, headers: [] }
+        ]),
+      onTeardown: () => teardowns++
+    })
+    service.onEvent((event) => events.push(event))
+    await service.prompt('doc-7', 'hi')
+    const session = JSON.parse(messages(events, 'doc-7')[0]!.replace('session: ', '')) as {
+      mcpServers: unknown[]
+    }
+    expect(session.mcpServers).toEqual([
+      { type: 'http', name: 'tools', url: 'http://127.0.0.1:1/doc-7', headers: [] }
+    ])
+    await service.stop()
+    expect(teardowns).toBeGreaterThanOrEqual(1)
+  })
+
   it('echoes when the script has no more turns', async () => {
     const { service, events } = startService({})
     await service.prompt('doc', 'ping')

@@ -1,6 +1,13 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { AgentEvent } from '@core/agent'
+import type { AgentEvent, AgentToolCall, ToolResult } from '@core/agent'
 import { IpcChannel, type AssetStatus, type BridgeApi } from '@core/ipc'
+
+/** A readable message for a thrown value, which need not be an `Error`. */
+function errorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message
+  if (typeof error === 'string') return error
+  return 'The tool call failed.'
+}
 
 // The only surface the renderer gets. Each method maps to one IPC channel;
 // raw ipcRenderer is never exposed.
@@ -47,6 +54,21 @@ const api: BridgeApi = {
       ipcRenderer.on(IpcChannel.AgentEvent, handler)
       return () => {
         ipcRenderer.removeListener(IpcChannel.AgentEvent, handler)
+      }
+    },
+    onToolCall: (run) => {
+      const handler = (_event: unknown, call: AgentToolCall): void => {
+        void run(call)
+          .catch((error: unknown): ToolResult => ({
+            ok: false,
+            code: 'internal',
+            message: errorMessage(error)
+          }))
+          .then((result) => ipcRenderer.invoke(IpcChannel.AgentToolResult, call.callId, result))
+      }
+      ipcRenderer.on(IpcChannel.AgentToolCall, handler)
+      return () => {
+        ipcRenderer.removeListener(IpcChannel.AgentToolCall, handler)
       }
     }
   }
