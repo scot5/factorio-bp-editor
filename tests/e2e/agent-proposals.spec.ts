@@ -76,6 +76,12 @@ test('the agent proposes edits; the user previews and accepts some as one undo s
   )
   await expect(page.getByTestId('proposal-op-2')).toContainText('Cannot apply')
   await expect(page.getByTestId('proposal-counts')).toContainText('+1 −1 ') // its wire goes too
+  // The material deltas come from the analysis worker (no game data: no power or production).
+  const materials = page.getByTestId('proposal-materials-row')
+  await expect(materials).toHaveCount(2)
+  await expect(materials.filter({ hasText: 'big-electric-pole' })).toContainText('−1')
+  await expect(materials.filter({ hasText: 'small-electric-pole' })).toContainText('+1')
+  await expect(page.getByTestId('proposal-power')).toHaveCount(0)
 
   // The canvas previews the draft; the document itself is unchanged.
   await expect(page.getByTestId('proposal-banner')).toBeVisible()

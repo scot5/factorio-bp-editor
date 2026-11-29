@@ -1,10 +1,13 @@
 import clsx from 'clsx'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { describeOp } from '@core/agent'
 import { Markdown } from '../components/Markdown'
+import { useAnalysis } from '../store/analysis'
 import { useAssets } from '../store/assets'
+import { useProposalDeltas } from '../store/diff'
 import { useDocuments } from '../store/documents'
 import { draftOf, useProposals } from '../store/proposals'
+import { DeltaSections } from './DeltaSections'
 import { SMALL_BUTTON } from './form-styles'
 
 /** The agent's open proposal for a document: review, preview and accept (07 § Proposal review). */
@@ -14,9 +17,18 @@ export function ProposalCard({ docId }: Readonly<{ docId: string }>): React.JSX.
   const doc = useDocuments((s) => s.documents.find((d) => d.id === docId))
   const db = useAssets((s) => s.db)
   const lookup = useAssets((s) => s.lookup)
+  const settings = useAnalysis((s) => s.settings)
   const [error, setError] = useState<string | null>(null)
+  const draft = proposal && doc ? draftOf(doc, proposal, db, lookup) : null
+  const before = draft?.before ?? null
+  const after = draft?.after ?? null
+  // Power, production and material deltas come from the analysis worker (06 § 7).
+  useEffect(
+    () => useProposalDeltas.getState().run(before, after, db, settings),
+    [before, after, db, settings]
+  )
+  const deltas = useProposalDeltas((s) => (s.after === after ? s.report : null))
   if (!proposal || !doc) return null
-  const draft = draftOf(doc, proposal, db, lookup)
   const counts = draft?.diff.counts
   const okCount = draft?.results.filter((r) => r.ok).length ?? 0
   const selectedCount = proposal.selected.filter(Boolean).length
@@ -89,6 +101,11 @@ export function ProposalCard({ docId }: Readonly<{ docId: string }>): React.JSX.
             )
           })}
         </ul>
+      )}
+      {deltas && (
+        <div className="-mx-2" data-testid="proposal-deltas">
+          <DeltaSections report={deltas} prefix="proposal" />
+        </div>
       )}
       {error && (
         <p className="text-danger" role="alert">
