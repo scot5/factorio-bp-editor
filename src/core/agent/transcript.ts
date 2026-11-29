@@ -90,32 +90,10 @@ export function applyUpdate(t: Transcript, update: AgentUpdate): Transcript {
     }
     case 'user-message':
       return t // the app already shows what the user sent
-    case 'tool-call': {
-      const index = t.items.findIndex((i) => i.kind === 'tool' && i.toolId === update.id)
-      const item = {
-        ...toolChanges(update),
-        kind: 'tool' as const,
-        toolId: update.id,
-        title: update.title,
-        status: update.status
-      }
-      return index < 0 ? push(t, item) : replaceAt(t, index, { ...item, id: t.items[index]!.id })
-    }
-    case 'tool-call-update': {
-      const index = t.items.findIndex((i) => i.kind === 'tool' && i.toolId === update.id)
-      const existing = t.items[index]
-      if (existing?.kind !== 'tool') {
-        return push(t, {
-          kind: 'tool',
-          toolId: update.id,
-          title: update.title ?? update.id,
-          status: update.status ?? 'pending',
-          ...(update.input === undefined ? {} : { input: update.input }),
-          ...(update.output === undefined ? {} : { output: update.output })
-        })
-      }
-      return replaceAt(t, index, { ...existing, ...toolChanges(update) })
-    }
+    case 'tool-call':
+      return applyToolCall(t, update)
+    case 'tool-call-update':
+      return applyToolCallUpdate(t, update)
     case 'plan': {
       const index = t.items.findIndex((i) => i.kind === 'plan')
       if (index < 0) return push(t, { kind: 'plan', entries: update.entries })
@@ -123,6 +101,42 @@ export function applyUpdate(t: Transcript, update: AgentUpdate): Transcript {
       return replaceAt(t, index, { kind: 'plan', id: existing.id, entries: update.entries })
     }
   }
+}
+
+/** A tool call starts, or is announced again: its card is added or replaced. */
+function applyToolCall(
+  t: Transcript,
+  update: Extract<AgentUpdate, { kind: 'tool-call' }>
+): Transcript {
+  const index = t.items.findIndex((i) => i.kind === 'tool' && i.toolId === update.id)
+  const item = {
+    ...toolChanges(update),
+    kind: 'tool' as const,
+    toolId: update.id,
+    title: update.title,
+    status: update.status
+  }
+  return index < 0 ? push(t, item) : replaceAt(t, index, { ...item, id: t.items[index]!.id })
+}
+
+/** A tool call changes; an update for an unseen call adds its card. */
+function applyToolCallUpdate(
+  t: Transcript,
+  update: Extract<AgentUpdate, { kind: 'tool-call-update' }>
+): Transcript {
+  const index = t.items.findIndex((i) => i.kind === 'tool' && i.toolId === update.id)
+  const existing = t.items[index]
+  if (existing?.kind !== 'tool') {
+    return push(t, {
+      kind: 'tool',
+      toolId: update.id,
+      title: update.title ?? update.id,
+      status: update.status ?? 'pending',
+      ...(update.input === undefined ? {} : { input: update.input }),
+      ...(update.output === undefined ? {} : { output: update.output })
+    })
+  }
+  return replaceAt(t, index, { ...existing, ...toolChanges(update) })
 }
 
 /** The tool card fields an update sets (absent fields stay as they are). */

@@ -28,7 +28,8 @@ function statusText(status: AgentStatus, busy: boolean): string {
       return 'Starting the agent…'
     case 'ready': {
       const name = status.agent?.title ?? status.agent?.name ?? 'Agent'
-      return `${busy ? 'Working' : 'Connected'}: ${name}${status.agent?.version ? ` ${status.agent.version}` : ''}`
+      const version = status.agent?.version ? ` ${status.agent.version}` : ''
+      return `${busy ? 'Working' : 'Connected'}: ${name}${version}`
     }
     case 'error':
       return status.authRequired ? 'Not logged in' : 'Agent error'
