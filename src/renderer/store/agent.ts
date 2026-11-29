@@ -9,7 +9,9 @@ import {
   closePermission,
   endTurn,
   failTurn,
+  DEFAULT_AGENT_PREFERENCES,
   type AgentEvent,
+  type AgentPreferences,
   type AgentStatus,
   type PromptContext,
   type Transcript
@@ -31,6 +33,9 @@ interface AgentState {
   transcripts: Record<string, Transcript>
   /** The agent panel is on screen; permission requests are denied while it is not. */
   panelOpen: boolean
+  /** Screenshots, web search, privacy notice (from settings.json). */
+  preferences: AgentPreferences
+  setPreferences(patch: Partial<AgentPreferences>): Promise<void>
   /** Subscribes to agent events; returns the unsubscribe function. */
   init(): () => void
   setPanelOpen(open: boolean): void
@@ -93,11 +98,18 @@ export const useAgent = create<AgentState>()((set, get) => ({
   status: { state: 'stopped' },
   transcripts: {},
   panelOpen: false,
+  preferences: DEFAULT_AGENT_PREFERENCES,
 
   init() {
     const off = window.api.agent.onEvent(onEvent)
     void window.api.agent.getStatus().then((status) => set({ status }))
+    void window.api.agent.getPreferences().then((preferences) => set({ preferences }))
     return off
+  },
+
+  async setPreferences(patch) {
+    set({ preferences: { ...get().preferences, ...patch } })
+    set({ preferences: await window.api.agent.setPreferences(patch) })
   },
 
   setPanelOpen(open) {

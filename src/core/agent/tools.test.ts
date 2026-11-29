@@ -325,7 +325,24 @@ describe('get_selection, export_string and render_snapshot', () => {
     expect(decode(string)).toEqual(book)
   })
 
-  it('refuses snapshots (the setting does not exist yet)', async () => {
+  it('refuses snapshots unless the app provides them', async () => {
     expect(await fail('render_snapshot')).toMatchObject({ code: 'disabled' })
+  })
+
+  it('returns the snapshot as an image next to the data', async () => {
+    const paths: unknown[] = []
+    const ctx = context({
+      snapshot: (p) => {
+        paths.push(p)
+        return Promise.resolve({ data: 'iVBOR', mimeType: 'image/png' })
+      }
+    })
+    const result = await runTool('render_snapshot', {}, ctx)
+    expect(result).toMatchObject({
+      ok: true,
+      data: { path: [1] },
+      image: { data: 'iVBOR', mimeType: 'image/png' }
+    })
+    expect(paths).toEqual([[1]])
   })
 })

@@ -3,6 +3,7 @@ import { boxesOverlap, type Box, type Position } from '@core/geometry'
 import type { BlueprintLayout, EntityLayout } from '@core/model'
 import type { WireSegment } from '@core/sprites'
 import { fitBox, screenToWorld, zoomAt, type Camera } from './camera'
+import { setCanvasCapture } from './capture'
 import {
   Scene,
   type DiffOverlay,
@@ -149,7 +150,9 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     void scene.init(host).then(() => {
       if (sceneRef.current === scene) setReady(true)
     })
+    setCanvasCapture(() => scene.snapshot())
     return () => {
+      setCanvasCapture(null)
       sceneRef.current = null
       scene.destroy()
     }

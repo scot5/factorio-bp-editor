@@ -12,8 +12,11 @@ import {
 } from '@core/ipc'
 import type { PrototypeDb } from '@core/prototypes'
 import {
+  DEFAULT_AGENT_PREFERENCES,
   isAgentDocId,
   isAgentPromptText,
+  sanitizeAgentPreferences,
+  type AgentPreferences,
   type AgentStatus,
   type AgentStopReason
 } from '@core/agent'
@@ -104,6 +107,12 @@ export function registerIpcHandlers(
   })
 
   registerAgentHandlers(agent)
+  ipcMain.handle(IpcChannel.AgentGetPreferences, (): AgentPreferences => agentPreferences(settings))
+  ipcMain.handle(IpcChannel.AgentSetPreferences, (_event, patch: unknown): AgentPreferences => {
+    const agentSettings = settings.get().agent ?? {}
+    settings.update({ agent: { ...agentSettings, ...sanitizeAgentPreferences(patch) } })
+    return agentPreferences(settings)
+  })
   ipcMain.handle(IpcChannel.AgentToolResult, (_event, callId: unknown, result: unknown): void => {
     if (typeof callId !== 'string') throw new TypeError('Invalid arguments')
     tools.resolve(callId, result)
@@ -118,6 +127,11 @@ export function registerIpcHandlers(
     if (typeof text !== 'string') throw new TypeError('Invalid arguments')
     await clipboard.writeText(text)
   })
+}
+
+/** The agent preferences in settings.json, with defaults for missing or malformed values. */
+export function agentPreferences(settings: SettingsStore): AgentPreferences {
+  return { ...DEFAULT_AGENT_PREFERENCES, ...sanitizeAgentPreferences(settings.get().agent) }
 }
 
 /** Agent channels (docs/spec/07-agent-acp.md). Every renderer argument is checked here. */

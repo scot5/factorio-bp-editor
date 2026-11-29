@@ -100,6 +100,36 @@ export interface AgentToolCall {
   args: unknown
 }
 
+/** The user's agent settings (07 § Permissions, § Privacy), stored in settings.json. */
+export interface AgentPreferences {
+  /** `render_snapshot` may send a PNG of the canvas to the agent. Off by default. */
+  allowScreenshots: boolean
+  /** The agent may search and fetch the web. Off by default. */
+  allowWebSearch: boolean
+  /** The user has read the privacy notice; the chat stays closed until then. */
+  noticeAccepted: boolean
+}
+
+export const DEFAULT_AGENT_PREFERENCES: AgentPreferences = {
+  allowScreenshots: false,
+  allowWebSearch: false,
+  noticeAccepted: false
+}
+
+/** Keeps the boolean fields of untrusted preferences (settings file or renderer). */
+export function sanitizeAgentPreferences(value: unknown): Partial<AgentPreferences> {
+  if (!value || typeof value !== 'object') return {}
+  const out: Partial<AgentPreferences> = {}
+  for (const key of Object.keys(DEFAULT_AGENT_PREFERENCES) as (keyof AgentPreferences)[]) {
+    const v = (value as Record<string, unknown>)[key]
+    if (typeof v === 'boolean') out[key] = v
+  }
+  return out
+}
+
+/** Claude Code tools that reach the web; disallowed unless the user allows web search. */
+export const WEB_TOOLS = ['WebSearch', 'WebFetch'] as const
+
 /** Limits on renderer input, checked in the main process. */
 export const MAX_AGENT_DOC_ID_LENGTH = 64
 export const MAX_AGENT_PROMPT_LENGTH = 100_000

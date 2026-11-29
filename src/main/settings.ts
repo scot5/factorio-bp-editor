@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { dirname } from 'path'
+import type { AgentPreferences } from '@core/agent'
 import type { SectionState } from '@core/ipc'
 
 /** App settings, stored as JSON in `<userData>/settings.json` (docs/spec/01-architecture.md § Persistence). */
@@ -12,7 +13,7 @@ export interface Settings {
    * A custom ACP agent command (docs/spec/07-agent-acp.md). When absent, the
    * bundled Claude adapter runs with Electron's Node.
    */
-  agent?: { command?: string; args?: string[] }
+  agent?: { command?: string; args?: string[] } & Partial<AgentPreferences>
 }
 
 export class SettingsStore {

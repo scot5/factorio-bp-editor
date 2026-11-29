@@ -138,13 +138,16 @@ describe('AgentService', () => {
         Promise.resolve([
           { type: 'http', name: 'tools', url: `http://127.0.0.1:1/${docId}`, headers: [] }
         ]),
-      onTeardown: () => teardowns++
+      onTeardown: () => teardowns++,
+      sessionMeta: () => ({ claudeCode: { options: { disallowedTools: ['WebSearch'] } } })
     })
     service.onEvent((event) => events.push(event))
     await service.prompt('doc-7', 'hi')
     const session = JSON.parse(messages(events, 'doc-7')[0]!.replace('session: ', '')) as {
       mcpServers: unknown[]
+      _meta: unknown
     }
+    expect(session._meta).toEqual({ claudeCode: { options: { disallowedTools: ['WebSearch'] } } })
     expect(session.mcpServers).toEqual([
       { type: 'http', name: 'tools', url: 'http://127.0.0.1:1/doc-7', headers: [] }
     ])

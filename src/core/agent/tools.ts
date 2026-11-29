@@ -48,6 +48,11 @@ export interface ToolContext {
   analyse(blueprint: Blueprint): Promise<AnalysisResult>
   /** The document's proposal (write tools); absent where proposals are not supported. */
   proposals?: ProposalHost
+  /**
+   * A PNG of the canvas, when the user allows screenshots and the item is on
+   * screen; absent otherwise (`render_snapshot` then fails with `disabled`).
+   */
+  snapshot?: (path: BookPath) => Promise<ToolImage>
 }
 
 /** Builds the proposal the user reviews (07 § Write tools); nothing changes the document. */
@@ -74,7 +79,15 @@ export type ToolErrorCode =
   | 'internal'
 
 export type ToolResult =
-  { ok: true; data: unknown } | { ok: false; code: ToolErrorCode; message: string }
+  | { ok: true; data: unknown; image?: ToolImage }
+  | { ok: false; code: ToolErrorCode; message: string }
+
+/** An image a tool returns besides its data (`render_snapshot`). */
+export interface ToolImage {
+  /** Base64 without a data: prefix. */
+  data: string
+  mimeType: 'image/png'
+}
 
 /** A failure the agent can act on; `runTool` turns it into an `ok: false` result. */
 export class ToolError extends Error {
@@ -130,7 +143,7 @@ export const TOOL_INPUTS = {
   get_ascii_map: z.object({ path, area: area.optional(), legend: z.boolean().optional() }),
   lookup_prototype: z.object({ name: z.string().min(1) }),
   get_selection: z.object({}),
-  render_snapshot: z.object({ path, area: area.optional() }),
+  render_snapshot: z.object({ path }),
   export_string: z.object({}),
   propose_edits: z.object({
     path,
@@ -171,7 +184,8 @@ export const TOOL_DESCRIPTIONS: Readonly<Record<ToolName, string>> = {
   lookup_prototype:
     'Prototype facts from the loaded game data: entity size and stats, item, recipe ingredients and results.',
   get_selection: 'entity_numbers the user has selected right now.',
-  render_snapshot: 'A PNG of the canvas. Only available when the user allows screenshots.',
+  render_snapshot:
+    'A PNG of the canvas as the user sees it (the open blueprint, current view). Only available when the user allows screenshots.',
   export_string: 'The blueprint string of the whole document.',
   propose_edits:
     'Propose edits to one blueprint as a list of ops (place, delete, move, rotate, mirror, set_recipe, set_quality, set_modules, set_property, connect_wire, disconnect_wire). Entities are named by entity_number. Nothing changes until the user accepts. Calls add to the open proposal; each op is checked and the result lists refused ops, created entity_numbers, the diff and warnings before and after.',
@@ -189,6 +203,7 @@ export async function runTool(name: string, args: unknown, ctx: ToolContext): Pr
   }
   try {
     const data = await RUNNERS[name](ctx, parsed.data as never)
+    if (data instanceof Snapshot) return { ok: true, data: data.info, image: data.image }
     return { ok: true, data }
   } catch (error) {
     if (error instanceof ToolError) return { ok: false, code: error.code, message: error.message }
@@ -216,17 +231,35 @@ const RUNNERS: { [N in ToolName]: Runner<N> } = {
   get_ascii_map: asciiMap,
   lookup_prototype: lookupPrototype,
   get_selection: getSelection,
-  render_snapshot: () => {
-    throw new ToolError(
-      'disabled',
-      'Screenshots to the agent are turned off. Use get_ascii_map instead.'
-    )
-  },
+  render_snapshot: renderSnapshot,
   export_string: (ctx) => ({ string: encode(ctx.envelope) }),
   propose_edits: (ctx, args) => proposalHost(ctx).edits(args.ops, args.summary, args.path),
   propose_import: (ctx, args) =>
     proposalHost(ctx).importString(args.string, args.summary, args.path),
   discard_proposal: (ctx) => proposalHost(ctx).discard()
+}
+
+/** A tool result with an image (only `render_snapshot`). */
+class Snapshot {
+  constructor(
+    readonly info: unknown,
+    readonly image: ToolImage
+  ) {}
+}
+
+async function renderSnapshot(ctx: ToolContext, args: Input<'render_snapshot'>): Promise<Snapshot> {
+  if (!ctx.snapshot) {
+    throw new ToolError(
+      'disabled',
+      'Screenshots to the agent are turned off in the app (the user can allow them in the Agent tab). Use get_ascii_map instead.'
+    )
+  }
+  const path = args.path ?? ctx.activePath
+  const image = await ctx.snapshot(path)
+  return new Snapshot(
+    { path, note: 'The canvas as the user sees it now (view, zoom and overlays included).' },
+    image
+  )
 }
 
 function proposalHost(ctx: ToolContext): ProposalHost {

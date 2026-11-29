@@ -45,7 +45,12 @@ export function toolList(): Tool[] {
 
 /** A tool result as MCP content: the data as compact JSON, or the error as text. */
 export function toCallToolResult(result: ToolResult): CallToolResult {
-  if (result.ok) return { content: [{ type: 'text', text: JSON.stringify(result.data) }] }
+  if (result.ok) {
+    const text = { type: 'text' as const, text: JSON.stringify(result.data) }
+    if (!result.image) return { content: [text] }
+    const { data, mimeType } = result.image
+    return { content: [text, { type: 'image', data, mimeType }] }
+  }
   return { content: [{ type: 'text', text: `${result.code}: ${result.message}` }], isError: true }
 }
 

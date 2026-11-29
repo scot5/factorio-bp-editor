@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
+  DEFAULT_AGENT_PREFERENCES,
   MAX_AGENT_DOC_ID_LENGTH,
+  sanitizeAgentPreferences,
   MAX_AGENT_PROMPT_LENGTH,
   isAgentDocId,
   isAgentPromptText,
@@ -38,5 +40,22 @@ describe('renderer input checks', () => {
     expect(isAgentPromptText('')).toBe(false)
     expect(isAgentPromptText('x'.repeat(MAX_AGENT_PROMPT_LENGTH + 1))).toBe(false)
     expect(isAgentPromptText({ text: 'hi' })).toBe(false)
+  })
+})
+
+describe('agent preferences', () => {
+  it('default to off', () => {
+    expect(DEFAULT_AGENT_PREFERENCES).toEqual({
+      allowScreenshots: false,
+      allowWebSearch: false,
+      noticeAccepted: false
+    })
+  })
+
+  it('keep only boolean fields', () => {
+    expect(sanitizeAgentPreferences(null)).toEqual({})
+    expect(
+      sanitizeAgentPreferences({ allowScreenshots: true, allowWebSearch: 'yes', command: 'x' })
+    ).toEqual({ allowScreenshots: true })
   })
 })

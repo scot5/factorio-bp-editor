@@ -59,7 +59,11 @@ test.beforeAll(async () => {
   writeFileSync(
     join(userData, 'settings.json'),
     JSON.stringify({
-      agent: { command: process.execPath, args: [FAKE_AGENT, JSON.stringify(script)] }
+      agent: {
+        command: process.execPath,
+        args: [FAKE_AGENT, JSON.stringify(script)],
+        noticeAccepted: true
+      }
     })
   )
   app = await launchApp(userData)
