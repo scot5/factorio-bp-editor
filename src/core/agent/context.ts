@@ -19,6 +19,8 @@ export interface PromptContext {
   selection: string[]
   /** Validation warnings by code, when the analysis of the open blueprint is current. */
   warnings?: Record<string, number>
+  /** Extra lines: the open proposal, what the user did with the last one. */
+  notes?: string[]
 }
 
 const KIND_NAMES: Record<RootKind, string> = {
@@ -69,6 +71,7 @@ export function contextBlock(ctx: PromptContext): string {
       : 'Selection: none'
   ]
   if (ctx.warnings) lines.push(warningsLine(ctx.warnings))
+  lines.push(...(ctx.notes ?? []))
   lines.push('Use the factorio-blueprint tools to inspect and edit. Do not guess entity data.')
   return lines.join('\n')
 }

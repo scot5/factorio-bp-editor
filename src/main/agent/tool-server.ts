@@ -16,7 +16,13 @@ import {
 } from '@modelcontextprotocol/sdk/types.js'
 import type * as acp from '@agentclientprotocol/sdk'
 import { z } from 'zod'
-import { TOOL_DESCRIPTIONS, TOOL_INPUTS, TOOL_NAMES, type ToolResult } from '@core/agent'
+import {
+  TOOL_DESCRIPTIONS,
+  TOOL_INPUTS,
+  TOOL_NAMES,
+  WRITE_TOOLS,
+  type ToolResult
+} from '@core/agent'
 
 /** The MCP server name; the model sees tools as `mcp__factorio-blueprint__<tool>`. */
 export const TOOL_SERVER_NAME = 'factorio-blueprint'
@@ -33,7 +39,7 @@ export function toolList(): Tool[] {
     name,
     description: TOOL_DESCRIPTIONS[name],
     inputSchema: z.toJSONSchema(TOOL_INPUTS[name], { io: 'input' }) as Tool['inputSchema'],
-    annotations: { readOnlyHint: true }
+    annotations: { readOnlyHint: !WRITE_TOOLS.has(name) }
   }))
 }
 

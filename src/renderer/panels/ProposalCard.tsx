@@ -1,0 +1,127 @@
+import clsx from 'clsx'
+import { useState } from 'react'
+import { describeOp } from '@core/agent'
+import { Markdown } from '../components/Markdown'
+import { useAssets } from '../store/assets'
+import { useDocuments } from '../store/documents'
+import { draftOf, useProposals } from '../store/proposals'
+import { SMALL_BUTTON } from './form-styles'
+
+/** The agent's open proposal for a document: review, preview and accept (07 § Proposal review). */
+export function ProposalCard({ docId }: Readonly<{ docId: string }>): React.JSX.Element | null {
+  const proposal = useProposals((s) => s.proposals[docId])
+  const preview = useProposals((s) => s.preview)
+  const doc = useDocuments((s) => s.documents.find((d) => d.id === docId))
+  const db = useAssets((s) => s.db)
+  const lookup = useAssets((s) => s.lookup)
+  const [error, setError] = useState<string | null>(null)
+  if (!proposal || !doc) return null
+  const draft = draftOf(doc, proposal, db, lookup)
+  const counts = draft?.diff.counts
+  const okCount = draft?.results.filter((r) => r.ok).length ?? 0
+  const selectedCount = proposal.selected.filter(Boolean).length
+  const accept = (onlySelected: boolean): void => {
+    const result = useProposals.getState().accept(docId, onlySelected)
+    setError(result.ok ? null : result.message)
+  }
+
+  return (
+    <div
+      className="max-h-[45%] shrink-0 space-y-1.5 overflow-y-auto border-t border-accent/60 bg-panel-2 p-2"
+      data-testid="proposal-card"
+    >
+      <div className="flex items-center gap-2">
+        <span className="font-medium text-accent">Proposal</span>
+        {counts && (
+          <span className="text-[11px] text-ink-muted" data-testid="proposal-counts">
+            +{counts.added} −{counts.removed} ~{counts.changed}
+            {counts.wires_added + counts.wires_removed > 0 &&
+              ` · wires +${counts.wires_added} −${counts.wires_removed}`}
+          </span>
+        )}
+        <label className="ml-auto flex items-center gap-1 text-[11px] text-ink-muted">
+          <input
+            type="checkbox"
+            checked={preview}
+            onChange={(e) => useProposals.getState().setPreview(e.target.checked)}
+            data-testid="proposal-preview"
+          />
+          Show on canvas
+        </label>
+      </div>
+      <details open={proposal.summary.length < 400}>
+        <summary className="cursor-pointer text-[11px] text-ink-muted select-none">Summary</summary>
+        <div className="mt-1">
+          <Markdown text={proposal.summary} />
+        </div>
+      </details>
+      {proposal.kind === 'import' ? (
+        <p data-testid="proposal-import">
+          Replace the blueprint with a new one ({(draft?.after.entities ?? []).length} entities).
+        </p>
+      ) : (
+        <ul className="space-y-0.5">
+          {proposal.ops.map((op, i) => {
+            const result = draft?.results[i]
+            return (
+              <li key={i} className="flex items-start gap-1.5" data-testid={`proposal-op-${i}`}>
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={proposal.selected[i] ?? false}
+                  onChange={() => useProposals.getState().toggle(docId, i)}
+                  data-testid={`proposal-op-check-${i}`}
+                />
+                <div className="min-w-0 flex-1">
+                  <div className={clsx(result && !result.ok && 'text-ink-muted line-through')}>
+                    {describeOp(op)}
+                  </div>
+                  {result && !result.ok && (
+                    <div className="text-[11px] text-danger">Cannot apply: {result.error}</div>
+                  )}
+                  {result?.warnings?.map((w) => (
+                    <div key={w} className="text-[11px] text-accent">
+                      {w}
+                    </div>
+                  ))}
+                </div>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      {error && (
+        <p className="text-danger" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="flex flex-wrap gap-1">
+        <button
+          className="rounded bg-accent px-2 py-0.5 font-medium text-accent-ink disabled:opacity-40"
+          disabled={proposal.kind === 'edits' && okCount === 0}
+          onClick={() => accept(false)}
+          data-testid="proposal-accept"
+        >
+          Accept
+        </button>
+        {proposal.kind === 'edits' && selectedCount < proposal.ops.length && (
+          <button
+            className={SMALL_BUTTON}
+            disabled={selectedCount === 0}
+            onClick={() => accept(true)}
+            data-testid="proposal-accept-selected"
+          >
+            Accept selected ({selectedCount})
+          </button>
+        )}
+        <button
+          className={clsx(SMALL_BUTTON, 'text-danger')}
+          onClick={() => useProposals.getState().reject(docId)}
+          data-testid="proposal-reject"
+        >
+          Reject
+        </button>
+      </div>
+    </div>
+  )
+}

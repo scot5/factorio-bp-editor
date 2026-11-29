@@ -117,9 +117,12 @@ export function parseInline(text: string): Inline[] {
       i += bold[0].length
       continue
     }
-    const italic = /^([*_])(?!\s)(.+?)(?<!\s)\1/s.exec(rest)
+    // `_` never emphasises inside a word (CommonMark), so snake_case names stay intact.
+    const italic =
+      /^\*(?!\s)(.+?)(?<!\s)\*/s.exec(rest) ??
+      (/\w/.test(text[i - 1] ?? '') ? null : /^_(?!\s)(.+?)(?<!\s)_(?!\w)/s.exec(rest))
     if (italic) {
-      emit({ type: 'italic', children: parseInline(italic[2]!) })
+      emit({ type: 'italic', children: parseInline(italic[1]!) })
       i += italic[0].length
       continue
     }

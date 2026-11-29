@@ -63,6 +63,8 @@ The inspector commands are implemented in `src/core/edit/properties.ts` and take
 - `replaceEntity({ path, index, entity })` is the Raw JSON edit (§ Inspector editing).
 - `setControlBehavior({ values, label })` (`src/core/edit/circuit.ts`) sets keys of `control_behavior` (`undefined` removes one). It creates `control_behavior` when needed and removes it when it ends up empty, as the game omits it. Edits to the same keys of the same entities merge like typing.
 
+Agent proposals (07 § Write tools) add two commands in `src/core/agent/ops.ts`: `applyAgentOps({ path, ops, db, lookup, label })` runs a list of agent ops through the commands above in one step, and `replaceItem({ path, item, label })` replaces the item at a book path with another (a `propose_import`).
+
 `moveEntities`, `rotateEntities`, `mirrorEntities` and `deleteEntities` are implemented (`src/core/edit/entities.ts`). They take `{ path, indexes, lookup }`: the blueprint's book path, indexes into its `entities` (the canvas selection uses indexes), and the prototype lookup for sizes and types (the PrototypeDb, or the fallback size table). An index that no longer exists rejects the edit.
 
 - **Move** rejects fractional offsets, and odd offsets when a rail-grid entity (rails, ramps, supports, train stops) is selected.
