@@ -2,7 +2,7 @@
 
 A local library of the user's blueprints, books and planners, kept between sessions. Decided by the user on 2026-11-29 ([00](00-overview.md#decisions-formerly-open-questions)): saving a document saves it to the library; the Library sits in the left side panel above Contents and Palette; saving an entry again overwrites it, and its undo history and agent chat persist with it; entries are organised in folders, with search.
 
-**Status:** storage, saving, opening, the panel and the persistent undo history are built (`src/core/library/`, `src/core/edit/history-file.ts`, `src/main/library/`, `store/library.ts`, `panels/LibraryPanel.tsx`, `components/SaveDialog.tsx`). The persistent agent chat (the last section) comes next.
+**Status:** built: storage, saving, opening, the panel, the persistent undo history and the persistent agent chat (`src/core/library/`, `src/core/edit/history-file.ts`, `src/core/agent/chat-file.ts`, `src/main/library/`, `AgentService.setResume`, `store/library.ts`, `store/agent.ts` `persistChat` / `restoreChat`, `panels/LibraryPanel.tsx`, `components/SaveDialog.tsx`).
 
 ## Principles
 
@@ -60,6 +60,7 @@ The undo history (05 § Undo history) of a library entry is saved with it, so af
 
 Once a document is in the library, its agent chat persists (07 § New chat and history).
 
-- `entries/<id>.chat.json`: `{ version: 1, sessionId?, transcript, history }`: the current transcript, the archived chats (History), and the ACP session id of the current chat. It is written whenever a turn ends, New chat is pressed, or the document is saved (not on every streamed chunk), and only for documents with a `libraryId`.
-- On open, the transcript and history are restored. The first prompt resumes the saved session with `session/resume` when the agent advertises `sessionCapabilities.resume` (the Claude adapter does), so the agent remembers the conversation; otherwise, or when resuming fails, it starts a new session and the transcript stays as a read-only record above it.
-- Saving a document into the library for the first time adopts its in-memory chat.
+- `entries/<id>.chat.json`: `{ version: 1, sessionId?, transcript, history }` (`chatFile`): the current transcript, the archived chats (History, newest 50), and the ACP session id of the current chat. It is written whenever a turn ends (or fails), New chat is pressed, or the document is saved (not on every streamed chunk), and only for documents with a `libraryId`. Stored transcripts never show a running turn or an answerable permission request, and keep their newest 5,000 items.
+- Main validates the chat on write and on read (`readChatFile`: Zod for every transcript item kind); a malformed one is refused or reads as none. It is deleted with its entry.
+- On open, the transcript and history are restored, and the renderer tells main the session to resume (`agent.setResume(docId, sessionId)`). The document's next session starts with `session/resume` (same `cwd` rules as `session/new`: a fresh scratch folder; the Claude adapter finds the session in any project folder) when the agent advertises `sessionCapabilities.resume` (the Claude adapter does), so the agent remembers the conversation. When the agent cannot resume it (or does not support it), a new session starts with the instructions, and the restored transcript stays above it as a record. The resumed session's id is the saved one, so it is saved again unchanged.
+- New chat archives the chat, forgets the session to resume, and saves the chat file. Saving a document into the library for the first time adopts its in-memory chat.

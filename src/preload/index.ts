@@ -53,6 +53,8 @@ const api: BridgeApi = {
     read: (id) => libraryCall('read', id),
     create: (entry) => libraryCall('create', entry),
     update: (id, entry) => libraryCall('update', id, entry),
+    readChat: (id) => libraryCall('readChat', id),
+    writeChat: (id, chat) => libraryCall('writeChat', id, chat),
     renameEntry: (id, title) => libraryCall('renameEntry', id, title),
     moveEntry: (id, folder) => libraryCall('moveEntry', id, folder),
     removeEntry: (id) => libraryCall('removeEntry', id),
@@ -68,6 +70,8 @@ const api: BridgeApi = {
     prompt: (docId, text) => ipcRenderer.invoke(IpcChannel.AgentPrompt, docId, text),
     cancel: (docId) => ipcRenderer.invoke(IpcChannel.AgentCancel, docId),
     newChat: (docId) => ipcRenderer.invoke(IpcChannel.AgentNewChat, docId),
+    setResume: (docId, sessionId) =>
+      ipcRenderer.invoke(IpcChannel.AgentSetResume, docId, sessionId),
     respondPermission: (requestId, optionId) =>
       ipcRenderer.invoke(IpcChannel.AgentRespondPermission, requestId, optionId),
     onEvent: (listener) => {

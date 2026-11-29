@@ -18,6 +18,7 @@ import {
   type LibraryIndex,
   type NewLibraryEntry
 } from '@core/library'
+import { readChatFile, type ChatFile } from '@core/agent'
 import { HISTORY_FILE_VERSION, readHistoryFile } from '@core/edit'
 
 /** The largest blueprint string an entry may hold (the decode limit of 02). */
@@ -94,6 +95,28 @@ export class LibraryStore {
       delete entry.description
       Object.assign(entry, describe(input.description))
       return { ...entry }
+    })
+  }
+
+  /** The entry's saved agent chat, or null when none was saved or it does not parse. */
+  async readChat(id: string): Promise<ChatFile | null> {
+    if (!(await this.load()).entries.some((e) => e.id === id))
+      throw new LibraryError('That library entry no longer exists.')
+    try {
+      return readChatFile(JSON.parse(await readFile(this.file(id, 'chat.json'), 'utf8')))
+    } catch {
+      return null
+    }
+  }
+
+  /** Saves an entry's agent chat (08 § Agent chat); a malformed one is refused. */
+  writeChat(id: string, value: unknown): Promise<void> {
+    const chat = readChatFile(value)
+    if (!chat) return Promise.reject(new LibraryError('The chat could not be saved.'))
+    // Through the queue, so it never races a removal of the entry.
+    return this.change(async (index) => {
+      this.entry(index, id)
+      await this.write(this.file(id, 'chat.json'), JSON.stringify(chat))
     })
   }
 
