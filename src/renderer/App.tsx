@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { clipInfo, isDirty, type History } from '@core/edit'
 import type { Position } from '@core/geometry'
 import { getNode, layoutBlueprint, type Blueprint, type WireColor } from '@core/model'
+import { displayName } from '@core/prototypes'
 import { wireSegments } from '@core/sprites'
 import {
   BlueprintCanvas,
@@ -945,8 +946,9 @@ function EmptyState({ onImport, onOpen }: { onImport(): void; onOpen(): void }):
   )
 }
 
-function HoverTooltip({ hover }: { hover: CanvasHover }): React.JSX.Element {
+function HoverTooltip({ hover }: Readonly<{ hover: CanvasHover }>): React.JSX.Element {
   const e = hover.entity
+  const db = useAssets((s) => s.db)
   return (
     <div
       className="pointer-events-none absolute z-10 rounded border border-edge bg-panel/95 px-2 py-1 text-[11px] shadow-lg"
@@ -961,15 +963,15 @@ function HoverTooltip({ hover }: { hover: CanvasHover }): React.JSX.Element {
           size={20}
           fallback="none"
         />
-        {e.entity.name}
+        {displayName(db, 'entity', e.entity.name)}
         {e.entity.quality && e.entity.quality !== 'normal' && (
-          <span className="ml-1 text-accent">({e.entity.quality})</span>
+          <span className="ml-1 text-accent">({displayName(db, 'quality', e.entity.quality)})</span>
         )}
       </div>
       <div className="text-ink-muted">
         {e.entity.position.x}, {e.entity.position.y}
         {e.directional && ` · ${DIRECTIONS[e.direction]}`}
-        {e.entity.recipe && ` · ${e.entity.recipe}`}
+        {e.entity.recipe && ` · ${displayName(db, 'recipe', e.entity.recipe)}`}
         {!e.known && <span className="text-danger"> · unknown prototype</span>}
       </div>
     </div>
