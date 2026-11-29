@@ -2,7 +2,6 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { Readable, Writable } from 'node:stream'
 import * as acp from '@agentclientprotocol/sdk'
 import {
-  CHOICE_PREFERENCES,
   configChange,
   withInstructions,
   type AgentChoice,
@@ -149,7 +148,7 @@ export class AgentService {
    */
   async newChat(docId: string): Promise<void> {
     const pending = this.sessions.get(docId)
-    if (!pending) return
+    if (pending === undefined) return
     this.sessions.delete(docId)
     const session = await pending.catch(() => undefined)
     if (!session) return
@@ -410,22 +409,32 @@ export class AgentService {
   ): Promise<boolean> {
     const wanted = this.options.choices?.()
     if (!wanted) return false
-    let changed = false
-    for (const choice of CHOICE_PREFERENCES) {
-      const change = configChange(session.options, choice, wanted[choice])
-      if (!change) continue
-      try {
-        const response = await connection.agent.request('session/set_config_option', {
-          sessionId: session.id,
-          ...change
-        })
-        session.options = toConfigOptions(response.configOptions)
-        changed = true
-      } catch {
-        // The agent refused the value: the session keeps its own, and the panel shows that one.
-      }
+    // In this order, one after the other: the effort change needs the model's options.
+    const model = await this.applySessionChoice(session, connection, 'model', wanted.model)
+    const effort = await this.applySessionChoice(session, connection, 'effort', wanted.effort)
+    return model || effort
+  }
+
+  /** One `session/set_config_option`, when needed; resolves to whether the options changed. */
+  private async applySessionChoice(
+    session: Session,
+    connection: acp.ClientConnection,
+    choice: AgentChoice,
+    value: string | null
+  ): Promise<boolean> {
+    const change = configChange(session.options, choice, value)
+    if (!change) return false
+    try {
+      const response = await connection.agent.request('session/set_config_option', {
+        sessionId: session.id,
+        ...change
+      })
+      session.options = toConfigOptions(response.configOptions)
+      return true
+    } catch {
+      // The agent refused the value: the session keeps its own, and the panel shows that one.
+      return false
     }
-    return changed
   }
 
   private emitSession(session: Session): void {
