@@ -48,12 +48,17 @@ test('imports a string, shows its entities and exports it unchanged', async () =
   const canvas = page.getByTestId('blueprint-canvas')
   const box = (await canvas.boundingBox())!
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  // Each poll zooms in one step until wires are drawn.
   const wires = canvas.locator('canvas')
-  for (let i = 0; i < 10 && (await wires.getAttribute('data-wires')) === '0'; i++) {
-    await page.mouse.wheel(0, -120)
-    await page.waitForTimeout(50)
-  }
-  await expect(wires).toHaveAttribute('data-wires', /^[1-9]\d*$/)
+  await expect
+    .poll(
+      async () => {
+        await page.mouse.wheel(0, -120)
+        return wires.getAttribute('data-wires')
+      },
+      { intervals: [50], timeout: 5000 }
+    )
+    .toMatch(/^[1-9]\d*$/)
   await page.getByRole('button', { name: 'Fit' }).click()
 })
 

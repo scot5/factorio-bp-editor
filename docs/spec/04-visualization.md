@@ -39,7 +39,7 @@ The right sidebar has **Inspector** and **Analysis** tabs (the agent tab joins t
 
 Both side panels can be resized, mainly so the agent chat and the inspector forms get room (`src/core/panels.ts`, `store/panels.ts`, `components/PanelResizer.tsx`).
 
-- **Handle:** a 4 px strip just inside the panel's inner edge (`role="separator"`, focusable). It never covers the canvas, so box-selects and pans that start at the canvas edge still work. Drag it to resize. With the handle focused, the arrow keys move it 16 px (Shift: 64 px) in the arrow's direction. Double-click resets the default.
+- **Handle:** a 4 px strip just inside the panel's inner edge. It is a `<button>` labelled with the current width ("Resize the right panel (420 px)"), so it is focusable and interactive without a custom `separator` widget. It never covers the canvas, so box-selects and pans that start at the canvas edge still work. Drag it to resize. With the handle focused, the arrow keys move it 16 px (Shift: 64 px) in the arrow's direction. Double-click resets the default.
 - **Defaults and limits:** left 256 px (minimum 200), right 320 px (minimum 280). The canvas keeps at least 320 px, so a panel can grow only up to the window width minus the other panel and 320 px.
 - **Narrow windows:** when the window becomes too narrow for the saved widths, the panel with more room above its minimum shrinks first, then the other, down to both minimums. The saved widths stay as they are, so widening the window brings them back.
 - **Persistence:** the widths are saved in `settings.json` (01 § Persistence) when a drag ends or a key is pressed, not on every pointer move. A side never resized keeps following the default.

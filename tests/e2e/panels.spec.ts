@@ -68,7 +68,8 @@ test('side panels resize, keep the canvas in step and remember their width', asy
     const handle = page.getByTestId('panel-resizer-right')
     await handle.focus()
     await page.keyboard.press('Shift+ArrowRight')
-    await expect(handle).toHaveAttribute('aria-valuenow', '356')
+    await expect(handle).toHaveAttribute('data-width', '356')
+    await expect(handle).toHaveAccessibleName('Resize the right panel (356 px)')
     await page.keyboard.press('ArrowLeft')
     expect(await width(page, 'side-panel-right')).toBe(372)
 
