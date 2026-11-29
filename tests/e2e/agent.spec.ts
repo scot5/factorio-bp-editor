@@ -44,12 +44,12 @@ test.beforeAll(async () => {
       }
     ]
   }
-  const scriptFile = join(userData, 'fake-script.json')
-  writeFileSync(scriptFile, JSON.stringify(script))
-  // A custom agent command in settings: this Node runs the fake agent.
+  // A custom agent command in settings: this Node runs the fake agent with the script inline.
   writeFileSync(
     join(userData, 'settings.json'),
-    JSON.stringify({ agent: { command: process.execPath, args: [FAKE_AGENT, scriptFile] } })
+    JSON.stringify({
+      agent: { command: process.execPath, args: [FAKE_AGENT, JSON.stringify(script)] }
+    })
   )
   app = await launchApp(userData)
   page = await app.firstWindow()

@@ -1,5 +1,5 @@
-import { spawn, type ChildProcess } from 'child_process'
-import { Readable, Writable } from 'stream'
+import { spawn, type ChildProcess } from 'node:child_process'
+import { Readable, Writable } from 'node:stream'
 import * as acp from '@agentclientprotocol/sdk'
 import type { AgentEvent, AgentPermissionRequest, AgentStatus, AgentStopReason } from '@core/agent'
 import { readScratchFile, ScratchDirs, writeScratchFile } from './scratch'
@@ -124,7 +124,7 @@ export class AgentService {
   async stop(): Promise<void> {
     const child = this.child
     this.teardown()
-    if (child && child.exitCode === null) {
+    if (child?.exitCode === null) {
       const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()))
       child.kill()
       await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 2000))])
@@ -321,8 +321,11 @@ export class AgentService {
 
   private describe(error: unknown): string {
     if (error instanceof Error) return error.message
-    if (error && typeof error === 'object' && 'message' in error) return String(error.message)
-    return String(error)
+    if (error && typeof error === 'object' && 'message' in error) {
+      const { message } = error as { message: unknown }
+      if (typeof message === 'string') return message
+    }
+    return typeof error === 'string' ? error : JSON.stringify(error)
   }
 
   private setStatus(status: AgentStatus): void {

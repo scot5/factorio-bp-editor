@@ -1,7 +1,7 @@
-import { randomUUID } from 'crypto'
-import { existsSync, realpathSync } from 'fs'
-import { mkdir, readFile, rm, writeFile } from 'fs/promises'
-import { dirname, isAbsolute, join, relative, resolve } from 'path'
+import { randomUUID } from 'node:crypto'
+import { existsSync, realpathSync } from 'node:fs'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
 /**
  * Per-session scratch directories (docs/spec/07-agent-acp.md § Permissions).

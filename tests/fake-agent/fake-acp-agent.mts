@@ -5,15 +5,15 @@
  * instead of calling a model. Run it with Node 24 (type stripping) or with
  * Electron's Node (`ELECTRON_RUN_AS_NODE=1`):
  *
- *   node tests/fake-agent/fake-acp-agent.mts <script.json>
+ *   node tests/fake-agent/fake-acp-agent.mts '<script JSON>'
  *
- * The script is JSON (see `FakeScript`). Each `session/prompt` plays the next
+ * The script is JSON text (see `FakeScript`), passed inline so the agent never
+ * reads a file it was pointed at. Each `session/prompt` plays the next
  * turn of its session in order; once the turns run out, the agent echoes the
  * prompt text. Results of client calls (permission answers, file reads and
  * writes) are reported back as agent message chunks, so tests can assert on
  * them through the normal update stream.
  */
-import { readFileSync } from 'node:fs'
 import { Readable, Writable } from 'node:stream'
 import * as acp from '@agentclientprotocol/sdk'
 
@@ -55,10 +55,10 @@ export type FakeStep =
   | { waitForCancel: true }
   | { exit: number }
 
+/** The script is the first argument, as JSON text (never a file path). */
 function loadScript(): FakeScript {
-  const file = process.argv[2] ?? process.env['FBE_FAKE_AGENT_SCRIPT']
-  if (!file) return {}
-  return JSON.parse(readFileSync(file, 'utf8')) as FakeScript
+  const text = process.argv[2]
+  return text ? (JSON.parse(text) as FakeScript) : {}
 }
 
 interface SessionState {
@@ -82,93 +82,85 @@ function textOf(prompt: acp.ContentBlock[]): string {
   return prompt.map((block) => (block.type === 'text' ? block.text : `[${block.type}]`)).join('')
 }
 
+/** The `session/update` a streaming step sends, or null for other steps. */
+function updateOf(step: FakeStep): acp.SessionUpdate | null {
+  if ('message' in step) {
+    return { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: step.message } }
+  }
+  if ('thought' in step) {
+    return { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: step.thought } }
+  }
+  if ('toolCall' in step) return { sessionUpdate: 'tool_call', ...step.toolCall }
+  if ('toolCallUpdate' in step) return { sessionUpdate: 'tool_call_update', ...step.toolCallUpdate }
+  if ('plan' in step) return { sessionUpdate: 'plan', entries: step.plan }
+  return null
+}
+
+/** Steps that call the client; resolves to the text reported back. */
+async function clientStep(
+  step: FakeStep,
+  sessionId: string,
+  session: SessionState,
+  client: acp.AgentContext
+): Promise<string | null> {
+  const cwd = session.request.cwd
+  if ('permission' in step) {
+    const { outcome } = await client.request('session/request_permission', {
+      sessionId,
+      ...step.permission
+    })
+    return `permission: ${outcome.outcome === 'selected' ? outcome.optionId : 'cancelled'}`
+  }
+  if ('readFile' in step) {
+    const path = step.readFile.replace('{cwd}', cwd)
+    return client.request('fs/read_text_file', { sessionId, path }).then(
+      ({ content }) => `read: ${content}`,
+      (error: unknown) => `read error: ${errorMessage(error)}`
+    )
+  }
+  if ('writeFile' in step) {
+    const path = step.writeFile.path.replace('{cwd}', cwd)
+    return client
+      .request('fs/write_text_file', { sessionId, path, content: step.writeFile.content })
+      .then(
+        () => 'write: ok',
+        (error: unknown) => `write error: ${errorMessage(error)}`
+      )
+  }
+  if ('reportSession' in step) {
+    return `session: ${JSON.stringify({ cwd, mcpServers: session.request.mcpServers })}`
+  }
+  return null
+}
+
+/** Steps that only wait or exit. */
+async function controlStep(step: FakeStep, session: SessionState): Promise<void> {
+  if ('delay' in step) {
+    await new Promise((resolve) => setTimeout(resolve, step.delay))
+  } else if ('waitForCancel' in step) {
+    if (session.cancelled) return
+    await new Promise<void>((resolve) => {
+      session.onCancel = resolve
+    })
+  } else if ('exit' in step) {
+    process.exit(step.exit)
+  }
+}
+
 async function playStep(
   step: FakeStep,
   sessionId: string,
   session: SessionState,
   client: acp.AgentContext
 ): Promise<void> {
-  const say = (text: string): Promise<void> =>
-    client.notify('session/update', {
-      sessionId,
-      update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } }
-    })
-
-  if ('message' in step) return say(step.message)
-  if ('thought' in step) {
-    return client.notify('session/update', {
-      sessionId,
-      update: {
-        sessionUpdate: 'agent_thought_chunk',
-        content: { type: 'text', text: step.thought }
-      }
-    })
-  }
-  if ('toolCall' in step) {
-    return client.notify('session/update', {
-      sessionId,
-      update: { sessionUpdate: 'tool_call', ...step.toolCall }
-    })
-  }
-  if ('toolCallUpdate' in step) {
-    return client.notify('session/update', {
-      sessionId,
-      update: { sessionUpdate: 'tool_call_update', ...step.toolCallUpdate }
-    })
-  }
-  if ('plan' in step) {
-    return client.notify('session/update', {
-      sessionId,
-      update: { sessionUpdate: 'plan', entries: step.plan }
-    })
-  }
-  if ('permission' in step) {
-    const response = await client.request('session/request_permission', {
-      sessionId,
-      ...step.permission
-    })
-    const outcome = response.outcome
-    return say(`permission: ${outcome.outcome === 'selected' ? outcome.optionId : 'cancelled'}`)
-  }
-  if ('readFile' in step) {
-    try {
-      const { content } = await client.request('fs/read_text_file', {
-        sessionId,
-        path: step.readFile.replace('{cwd}', session.request.cwd)
-      })
-      return await say(`read: ${content}`)
-    } catch (error) {
-      return say(`read error: ${errorMessage(error)}`)
-    }
-  }
-  if ('writeFile' in step) {
-    try {
-      await client.request('fs/write_text_file', {
-        sessionId,
-        path: step.writeFile.path.replace('{cwd}', session.request.cwd),
-        content: step.writeFile.content
-      })
-      return await say('write: ok')
-    } catch (error) {
-      return say(`write error: ${errorMessage(error)}`)
-    }
-  }
-  if ('reportSession' in step) {
-    const { cwd, mcpServers } = session.request
-    return say(`session: ${JSON.stringify({ cwd, mcpServers })}`)
-  }
-  if ('delay' in step) {
-    await new Promise((resolve) => setTimeout(resolve, step.delay))
-    return
-  }
-  if ('waitForCancel' in step) {
-    if (session.cancelled) return
-    await new Promise<void>((resolve) => {
-      session.onCancel = resolve
-    })
-    return
-  }
-  process.exit(step.exit)
+  const update = updateOf(step)
+  if (update) return client.notify('session/update', { sessionId, update })
+  const text = await clientStep(step, sessionId, session, client)
+  if (text === null) return controlStep(step, session)
+  return client.notify('session/update', {
+    sessionId,
+    update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } }
+  })
 }
 
 const app = acp
@@ -218,4 +210,5 @@ const connection = app.connect(
     Readable.toWeb(process.stdin) as ReadableStream<Uint8Array>
   )
 )
-void connection.closed.then(() => process.exit(0))
+await connection.closed
+process.exit(0)

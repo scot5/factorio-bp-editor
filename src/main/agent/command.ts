@@ -1,5 +1,5 @@
-import { createRequire } from 'module'
-import { dirname, join } from 'path'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
 import type { Settings } from '../settings'
 import type { AgentCommand } from './service'
 

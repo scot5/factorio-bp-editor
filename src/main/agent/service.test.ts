@@ -23,12 +23,10 @@ afterEach(async () => {
 
 /** An AgentService that runs the fake agent with `script`, recording every event. */
 function startService(script: FakeScript): { service: AgentService; events: AgentEvent[] } {
-  const scriptFile = join(dir, 'script.json')
-  writeFileSync(scriptFile, JSON.stringify(script))
   const events: AgentEvent[] = []
   service = new AgentService({
     scratchRoot: join(dir, 'scratch'),
-    command: () => ({ command: process.execPath, args: [FAKE_AGENT, scriptFile] }),
+    command: () => ({ command: process.execPath, args: [FAKE_AGENT, JSON.stringify(script)] }),
     initializeTimeoutMs: 10_000
   })
   service.onEvent((event) => events.push(event))
@@ -197,16 +195,12 @@ describe('AgentService', () => {
   })
 
   it('denies permission requests when nobody listens', async () => {
-    const scriptFile = join(dir, 'script.json')
-    writeFileSync(
-      scriptFile,
-      JSON.stringify({
-        turns: [{ steps: [{ permission: { toolCall: { toolCallId: 'p' }, options: [] } }] }]
-      } satisfies FakeScript)
-    )
+    const script: FakeScript = {
+      turns: [{ steps: [{ permission: { toolCall: { toolCallId: 'p' }, options: [] } }] }]
+    }
     service = new AgentService({
       scratchRoot: join(dir, 'scratch'),
-      command: () => ({ command: process.execPath, args: [FAKE_AGENT, scriptFile] })
+      command: () => ({ command: process.execPath, args: [FAKE_AGENT, JSON.stringify(script)] })
     })
     await expect(service.prompt('doc', 'go')).resolves.toBe('end_turn')
   })
