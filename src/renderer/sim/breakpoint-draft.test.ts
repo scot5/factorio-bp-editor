@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { breakpointToDraft, draftToBreakpoint, newDraft, type Draft } from './breakpoint-draft'
+import {
+  breakpointToDraft,
+  draftToBreakpoint,
+  draftToWatch,
+  newDraft,
+  watchToDraft,
+  type Draft
+} from './breakpoint-draft'
 
 const C = { type: 'virtual', name: 'signal-C' }
 
@@ -89,5 +96,27 @@ describe('breakpointToDraft', () => {
     expect(
       breakpointToDraft({ id: 'g', enabled: true, when: { kind: 'all', of: [] } })
     ).toBeUndefined()
+  })
+})
+
+describe('watches', () => {
+  it('make a watch from the form and back', () => {
+    const d = { ...newDraft(7, C), place: 'net-2' as const, label: ' Iron ' }
+    const made = draftToWatch(d, 'w', 3)
+    expect(made).toEqual({
+      ok: true,
+      watch: {
+        id: 'w',
+        color: 3,
+        label: 'Iron',
+        target: { signal: C, at: { network: { entity: { entity: 7 }, connector: 2 } } }
+      }
+    })
+    if (!made.ok) return
+    expect(draftToWatch(watchToDraft(made.watch)!, 'w', 3)).toEqual(made)
+    expect(draftToWatch({ ...d, signal: undefined }, 'w', 0)).toMatchObject({ ok: false })
+    expect(
+      draftToWatch({ ...d, signalMode: 'everything', signal: undefined }, 'w', 0)
+    ).toMatchObject({ ok: true })
   })
 })

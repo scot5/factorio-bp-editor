@@ -11,7 +11,7 @@ Decided by the user on 2026-11-30 ([00](00-overview.md#decisions-formerly-open-q
 - **Live edits:** the blueprint stays editable while debugging. Edits take effect from the next tick and the simulation state is kept (hot reload).
 - **UI:** a debug mode with a **Debug** tool window in the right stripe, a timeline strip below the canvas, and canvas overlays.
 
-**Status:** steps 1 to 5 of § Build order are built: graph compile, combinator semantics, entity conditions and state, readings, the scenario schema with sources and injections (`src/core/sim/`), the session with history, step back and hot reload, run in a worker (`src/renderer/sim/`), and debug mode: the Debug tool window with the controls, the probe and the "Not simulated" list, the canvas overlays for wires and entity state, the inspector's Debug section, and breakpoints with tracepoints and the log. The rest is specified, not built.
+**Status:** steps 1 to 6 of § Build order are built: graph compile, combinator semantics, entity conditions and state, readings, the scenario schema with sources and injections (`src/core/sim/`), the session with history, step back and hot reload, run in a worker (`src/renderer/sim/`), and debug mode: the Debug tool window with the controls, the probe and the "Not simulated" list, the canvas overlays for wires and entity state, the inspector's Debug section, breakpoints with tracepoints and the log, and watches with the timeline strip. The rest is specified, not built.
 
 ## Principles
 
@@ -42,7 +42,7 @@ interface SignalId { type: string; name: string; quality?: string }  // type 'it
 interface SignalValue { signal: SignalId; count: number }
 ```
 
-`EntityStateKind` is in § Entities with conditions and settings, `ReadingKind` in § Readings, and `SimCondition` in § Scenarios. `Watch` is defined with its step (§ Build order) and written here at that point.
+`EntityStateKind` is in § Entities with conditions and settings, `ReadingKind` in § Readings, `SimCondition` in § Scenarios, and `Watch` in § Watches and the timeline.
 
 A network is named by its anchor: the lowest `(entity_number, connector)` end on it. Messages and the UI show the same network numbers as Analysis → Circuits (06 § 5: per colour, by size, then by first member).
 
@@ -359,11 +359,21 @@ type SignalAt = {
 ## Watches and the timeline
 
 - A **watch** pins a `SignalAt` (or a whole network or entity side) to the Watches section of the tool window. The section shows each watch's value at the current tick.
+
+  ```ts
+  interface Watch { id: string; label?: string; target: SignalAt; color: number }  // color: slot 0–7
+  ```
+
+  - A `target` with `anything` / `everything` watches the whole place: the section lists its signals, and the plotted value is how many signals it holds. A target that no longer exists shows "target missing" and plots a gap.
+  - At most 8 watches per blueprint, one colour slot each. A new watch takes the lowest free slot, so a watch keeps its colour while others come and go, and colours never repeat (dataviz: categorical hues in fixed order, never cycled).
+  - Created with **Watch…** in the Probe section (the probed entity's largest signal on its output, or all its signals when it has none yet), with the same place choices as the breakpoint form. Watches are kept per blueprint for the app session, like breakpoints. **Not yet:** a Watch button in the inspector.
+  - The worker records each watch as change points while the run goes forward, so the plot shows the run as it happened, also after stepping back across an edit. A new watch is filled in by replaying the kept history with the current blueprint. Running on from a past tick drops the points after it, like the history. Points older than the oldest kept tick are dropped with it. Frames carry the new points only (the whole series after a reset, a new branch or a change of watches).
 - The **timeline strip** sits below the canvas while debug mode is on (default 160 px, resizable like the side panels):
-  - Watched signals are plotted as step lines over the kept history, one row per watch, with a shared tick axis.
-  - Breakpoint hits, train events and edits are marked on the axis.
-  - Clicking or dragging on the axis moves to that tick, using step back or forward.
-  - The plot follows the dataviz guidance and the app's theme. Each watch's colour is fixed by the order it was added.
+  - Watched signals are plotted as step lines over the kept history, one row per watch, with a shared tick axis. Each row has its own scale (its smallest and largest value in view, shown at its left edge), so rows are small multiples, and a label gutter names each row with its colour and its value at the current tick, or at the tick under the pointer while hovering.
+  - Breakpoint hits (accent triangles), train events and edits (muted bars) are marked on the axis. The current tick is an accent line; the pointer shows a hairline.
+  - Clicking or dragging on the plot moves to that tick, using step back or forward. The axis spans the oldest kept tick to the latest (at least 60 ticks).
+  - The plot follows the dataviz guidance and the app's theme. The colours are the reference palette's dark steps in their fixed order, validated against the strip's surface `#232220` (adjacent CVD ΔE ≥ 10.1, normal-vision ΔE ≥ 21.1, contrast ≥ 3:1; 2026-11-30). The app has only a dark theme (04 § Theming).
+  - The strip's height is saved with the panel layout (`timeline` in `settings.json`, 80 px up to the room above the canvas's 160 px minimum). Drag its top edge, use the arrow keys on it, or double-click it for the default.
 - Watches and breakpoints keep their targets across hot reloads, because they use `entity_number`s and anchor connectors.
 
 ## Canvas in debug mode

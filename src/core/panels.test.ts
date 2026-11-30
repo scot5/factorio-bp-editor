@@ -9,7 +9,10 @@ import {
   openTools,
   panelWidths,
   sanitizePanelWidths,
-  sanitizePanels
+  sanitizePanels,
+  TIMELINE_DEFAULT_HEIGHT,
+  TIMELINE_MIN_HEIGHT,
+  timelineHeight
 } from './panels'
 
 describe('sanitizePanelWidths', () => {
@@ -79,6 +82,9 @@ describe('sanitizePanels and openTools', () => {
       open: { left: null, right: 'agent' }
     })
     expect(sanitizePanels({ open: { right: 'debug' } })).toEqual({ open: { right: 'debug' } })
+    expect(sanitizePanels({ timeline: 10 })).toEqual({ timeline: TIMELINE_MIN_HEIGHT })
+    expect(sanitizePanels({ timeline: 240.6 })).toEqual({ timeline: 241 })
+    expect(sanitizePanels({ timeline: 'x' })).toEqual({})
   })
 
   it('drops unknown tools, tools of the other side and a bad open value', () => {
@@ -104,5 +110,13 @@ describe('panelWidths with a collapsed side', () => {
   it('shrinks only the open side when the window is narrow', () => {
     const right = 800 - CANVAS_MIN_WIDTH
     expect(panelWidths({ left: 300, right: 600 }, 800, { left: true })).toEqual({ left: 0, right })
+  })
+})
+
+describe('timelineHeight', () => {
+  it('uses the default, and keeps the canvas its minimum', () => {
+    expect(timelineHeight(undefined, 900)).toBe(TIMELINE_DEFAULT_HEIGHT)
+    expect(timelineHeight(800, 500)).toBe(340)
+    expect(timelineHeight(800, 100)).toBe(TIMELINE_MIN_HEIGHT)
   })
 })

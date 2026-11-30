@@ -239,4 +239,33 @@ describe('SimHost', () => {
     h.send({ kind: 'breakpoints', session: 's', breakpoints: [{ id: 'x' }] })
     expect(h.sent.at(-1)).toMatchObject({ kind: 'error' })
   })
+
+  it('sends watch values and their series as deltas', () => {
+    const h = harness()
+    const { blueprint, d } = clock()
+    const at = { entity: { entity: d }, side: 'output', wires: 'both' } as const
+    h.send({
+      kind: 'open',
+      session: 's',
+      blueprint,
+      watches: [{ id: 'w', target: { signal: C, at }, color: 0 }]
+    })
+    expect(h.frame().series.replace).toBe(true)
+    expect(h.frame().series.data).toContainEqual({ id: 'w', ticks: [0], values: [0] })
+    h.send({ kind: 'step', session: 's', ticks: 3 })
+    expect(h.frame().watches).toEqual([{ id: 'w', value: 2 }])
+    expect(h.frame().series).toMatchObject({
+      replace: false,
+      data: [{ id: 'w', ticks: [2, 3], values: [1, 2] }]
+    })
+    h.send({
+      kind: 'watches',
+      session: 's',
+      watches: [{ id: 'all', target: { signal: 'everything', at }, color: 1 }]
+    })
+    expect(h.frame().series.replace).toBe(true)
+    expect(h.frame().watches).toEqual([{ id: 'all', value: 1, values: [{ signal: C, count: 2 }] }])
+    h.send({ kind: 'watches', session: 's', watches: [{ id: 'x' }] })
+    expect(h.sent.at(-1)).toMatchObject({ kind: 'error' })
+  })
 })

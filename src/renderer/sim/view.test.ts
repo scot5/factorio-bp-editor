@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import type { SimFrame } from './protocol'
-import { entityView, formatCount, LAMP_WHITE, lampColor, simView, topSignal } from './view'
+import {
+  entityView,
+  formatCount,
+  LAMP_WHITE,
+  lampColor,
+  rangeOf,
+  simView,
+  tickStep,
+  topSignal,
+  valueAt
+} from './view'
 
 const A = { type: 'virtual', name: 'signal-A' }
 const B = { type: 'virtual', name: 'signal-B' }
@@ -80,6 +90,8 @@ describe('simView', () => {
     breakpoints: [],
     log: [],
     logReplace: false,
+    watches: [],
+    series: { replace: false, data: [] },
     active: [1],
     nets: [],
     entities: [{ entity: 4, red: [], green: [], output: [{ signal: A, count: 2 }] }]
@@ -97,5 +109,34 @@ describe('simView', () => {
     const v = simView(frame, [1], { wires: false, states: false }, icon)
     expect(v.activeWires).toBeNull()
     expect(v.entities).toBeNull()
+  })
+})
+
+describe('series helpers', () => {
+  const points = { ticks: [0, 10, 20, 30], values: [1, 5, null, -3] }
+
+  it('finds the value in force at a tick', () => {
+    expect([-1, 0, 9, 10, 25, 99].map((t) => valueAt(points, t))).toEqual([
+      undefined,
+      1,
+      1,
+      5,
+      null,
+      -3
+    ])
+  })
+
+  it('finds the range over a span, from the value in force at its start', () => {
+    expect(rangeOf(points, 5, 15)).toEqual([1, 5])
+    expect(rangeOf(points, 12, 19)).toEqual([5, 5])
+    expect(rangeOf(points, 21, 25)).toBeUndefined()
+    expect(rangeOf(points, 0, 99)).toEqual([-3, 5])
+  })
+
+  it('picks 1-2-5 tick steps', () => {
+    expect(tickStep(60, 6)).toBe(10)
+    expect(tickStep(1000, 6)).toBe(200)
+    expect(tickStep(36000, 8)).toBe(5000)
+    expect(tickStep(3, 10)).toBe(1)
   })
 })

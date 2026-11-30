@@ -4,7 +4,8 @@ import type {
   HitMode,
   SignalAt,
   SignalId,
-  SimComparator
+  SimComparator,
+  Watch
 } from '@core/sim'
 
 /**
@@ -194,4 +195,23 @@ export function breakpointToDraft(bp: Breakpoint): Draft | undefined {
       : d
   }
   return undefined
+}
+
+/** The watch a draft describes (its place, signal and label), or why it cannot be made. */
+export function draftToWatch(
+  d: Draft,
+  id: string,
+  color: number
+): { ok: true; watch: Watch } | { ok: false; message: string } {
+  const target = signalAt(d)
+  if (!target) return { ok: false, message: 'Pick a signal.' }
+  const label = d.label.trim()
+  return { ok: true, watch: { id, target, color, ...(label ? { label } : {}) } }
+}
+
+/** The form for an existing watch, or undefined for a slot reference. */
+export function watchToDraft(w: Watch): Draft | undefined {
+  const p = placeFrom(w.target.at)
+  if (!p) return undefined
+  return { ...newDraft(p.entity, undefined), ...p, ...signalFields(w.target), label: w.label ?? '' }
 }

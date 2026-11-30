@@ -4,6 +4,7 @@ import type { PrototypeDb } from '@core/prototypes'
 import {
   MAX_LOG_LINES,
   type Breakpoint,
+  type Watch,
   type LogLine,
   type NoSource,
   type NotSimulated,
@@ -50,6 +51,8 @@ export interface DebugSessionState {
   error: string | null
   /** Tracepoint lines, oldest first (at most `MAX_LOG_LINES`). */
   log: readonly LogLine[]
+  /** Watch series and the hit markers (`HIT_SERIES`), by id. */
+  series: ReadonlyMap<string, SeriesData>
   /** The entity pinned to the Probe section. */
   probe: number | null
   /** What frames carry: entities in view, hovered and selected (plus the probe). */
@@ -74,6 +77,8 @@ interface DebugStore {
   sessions: Readonly<Record<string, DebugSessionState>>
   /** Breakpoints by `configKey`; kept when a session ends. */
   breakpoints: Readonly<Record<string, readonly Breakpoint[]>>
+  /** Watches by `configKey`; kept when a session ends. */
+  watches: Readonly<Record<string, readonly Watch[]>>
   speed: Speed
   stepN: number
   overlays: CanvasOverlays
@@ -96,6 +101,8 @@ interface DebugStore {
   setView(docId: string, entities: readonly number[]): void
   setHover(docId: string, entity: number | null): void
   setSelected(docId: string, entities: readonly number[]): void
+  /** Replaces a blueprint's watches, and sends them to its session. */
+  setWatches(docId: string, path: readonly number[], watches: readonly Watch[]): void
   /** Replaces a blueprint's breakpoints, and sends them to its session. */
   setBreakpoints(docId: string, path: readonly number[], breakpoints: readonly Breakpoint[]): void
   clearLog(docId: string): void
@@ -111,6 +118,51 @@ export function breakpointsOf(
 }
 
 const NO_BREAKPOINTS: readonly Breakpoint[] = []
+
+/** The watches of a document's session (or of the item it shows). */
+export function watchesOf(
+  state: Pick<DebugStore, 'watches'>,
+  docId: string,
+  path: readonly number[]
+): readonly Watch[] {
+  return state.watches[configKey(docId, path)] ?? NO_WATCHES
+}
+
+const NO_WATCHES: readonly Watch[] = []
+
+/** A watch's (or the hit markers') change points, as the worker recorded them. */
+export interface SeriesData {
+  ticks: number[]
+  values: (number | null)[]
+}
+
+/** Applies a frame's series delta; returns a new map (sharing the arrays) when anything changed. */
+function nextSeries(
+  series: ReadonlyMap<string, SeriesData>,
+  frame: SimFrame
+): ReadonlyMap<string, SeriesData> {
+  const { replace, data } = frame.series
+  if (!replace && data.length === 0) return series
+  const out = new Map(replace ? [] : series)
+  for (const d of data) {
+    const prev = out.get(d.id)
+    // Appended in place: a run adds points every frame, and copying would cost the whole series.
+    if (prev) {
+      prev.ticks.push(...d.ticks)
+      prev.values.push(...d.values)
+    } else out.set(d.id, d)
+  }
+  return out
+}
+
+/** Moves a config map's entry to a new key (an item moved in its book). */
+function moveKey<T>(map: Readonly<Record<string, T>>, from: string, to: string): Record<string, T> {
+  const out = { ...map }
+  const moved = out[from]
+  delete out[from]
+  if (moved !== undefined) out[to] = moved
+  return out
+}
 
 function nextLog(log: readonly LogLine[], frame: SimFrame): readonly LogLine[] {
   if (frame.logReplace) return frame.log
@@ -156,6 +208,7 @@ export const useDebug = create<DebugStore>()((set, get) => {
       update(docId, (s) => ({
         frame: response,
         log: nextLog(s.log, response),
+        series: nextSeries(s.series, response),
         entities: new Map(response.entities.map((e) => [e.entity, e])),
         error: null
       }))
@@ -173,6 +226,7 @@ export const useDebug = create<DebugStore>()((set, get) => {
   return {
     sessions: {},
     breakpoints: {},
+    watches: {},
     speed: 1,
     stepN: DEFAULT_STEP_N,
     overlays: { wires: true, states: true },
@@ -194,6 +248,7 @@ export const useDebug = create<DebugStore>()((set, get) => {
         entities: new Map(),
         error: null,
         log: [],
+        series: new Map(),
         probe: null,
         view: [],
         hover: null,
@@ -203,6 +258,8 @@ export const useDebug = create<DebugStore>()((set, get) => {
       set((state) => ({ sessions: { ...state.sessions, [docId]: session } }))
       const breakpoints = breakpointsOf(get(), docId, path)
       if (breakpoints.length) handle.setBreakpoints(breakpoints)
+      const watches = watchesOf(get(), docId, path)
+      if (watches.length) handle.setWatches(watches)
     },
 
     stop(docId) {
@@ -229,13 +286,10 @@ export const useDebug = create<DebugStore>()((set, get) => {
       // The config follows its blueprint to the new path.
       const from = configKey(docId, s.path)
       const to = configKey(docId, path)
-      set((state) => {
-        const breakpoints = { ...state.breakpoints }
-        const moved = breakpoints[from]
-        delete breakpoints[from]
-        if (moved) breakpoints[to] = moved
-        return { breakpoints }
-      })
+      set((state) => ({
+        breakpoints: moveKey(state.breakpoints, from, to),
+        watches: moveKey(state.watches, from, to)
+      }))
       update(docId, () => ({ path }))
     },
 
@@ -285,6 +339,12 @@ export const useDebug = create<DebugStore>()((set, get) => {
     setSelected(docId, entities) {
       update(docId, () => ({ selected: entities }))
       resubscribe(docId)
+    },
+
+    setWatches(docId, path, watches) {
+      set((state) => ({ watches: { ...state.watches, [configKey(docId, path)]: watches } }))
+      const s = get().sessions[docId]
+      if (s && configKey(docId, s.path) === configKey(docId, path)) s.handle.setWatches(watches)
     },
 
     setBreakpoints(docId, path, breakpoints) {

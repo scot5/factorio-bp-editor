@@ -44,8 +44,21 @@ export const DEFAULT_TOOLS: Readonly<OpenTools> = { left: 'blueprint', right: 'i
 /** Width of the icon stripe on the outer edge of each side, in CSS pixels. */
 export const STRIPE_WIDTH = 32
 
-/** What settings.json keeps: the widths, and the open tool per side once changed. */
-export type SavedPanels = PanelWidths & { open?: Partial<OpenTools> }
+/** The debugger's timeline strip below the canvas (09 § Watches and the timeline), in CSS pixels. */
+export const TIMELINE_DEFAULT_HEIGHT = 160
+export const TIMELINE_MIN_HEIGHT = 80
+export const TIMELINE_MAX_HEIGHT = 2000
+/** The canvas keeps at least this height above the timeline. */
+export const CANVAS_MIN_HEIGHT = 160
+
+/** What settings.json keeps: the widths, the open tool per side once changed, and the timeline height. */
+export type SavedPanels = PanelWidths & { open?: Partial<OpenTools>; timeline?: number }
+
+/** The timeline height to draw: the saved one, within its limits and the room. */
+export function timelineHeight(saved: number | undefined, room: number): number {
+  const max = Math.max(TIMELINE_MIN_HEIGHT, room - CANVAS_MIN_HEIGHT)
+  return Math.round(clamp(saved ?? TIMELINE_DEFAULT_HEIGHT, TIMELINE_MIN_HEIGHT, max))
+}
 
 /** The open tools, with the defaults for a side never changed. */
 export function openTools(saved: SavedPanels): OpenTools {
@@ -58,6 +71,9 @@ export function openTools(saved: SavedPanels): OpenTools {
  */
 export function sanitizePanels(value: unknown): SavedPanels {
   const out: SavedPanels = sanitizePanelWidths(value)
+  const timeline = (value as Record<string, unknown> | null | undefined)?.['timeline']
+  if (typeof timeline === 'number' && Number.isFinite(timeline))
+    out.timeline = Math.round(clamp(timeline, TIMELINE_MIN_HEIGHT, TIMELINE_MAX_HEIGHT))
   const open = (value as Record<string, unknown> | null | undefined)?.['open']
   if (!open || typeof open !== 'object' || Array.isArray(open)) return out
   const tools: Partial<OpenTools> = {}

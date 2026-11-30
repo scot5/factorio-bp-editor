@@ -22,7 +22,7 @@ function SignalChip({ signal, count }: Readonly<SignalValue>): React.JSX.Element
   )
 }
 
-function SignalRow({
+export function SignalRow({
   label,
   values,
   testId

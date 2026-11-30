@@ -29,6 +29,7 @@ import { DebugPanel } from './panels/DebugPanel'
 import { DebugProbe } from './panels/DebugProbe'
 import { useDebugMode } from './sim/use-debug-mode'
 import { PanelResizer } from './components/PanelResizer'
+import { Timeline } from './components/Timeline'
 import { UpdateNotice } from './components/UpdateNotice'
 import { SaveDialog } from './components/SaveDialog'
 import {
@@ -618,60 +619,63 @@ export function App(): React.JSX.Element {
           </aside>
         )}
 
-        {/* Centre: canvas */}
-        <main className="relative min-w-0 flex-1">
-          <BlueprintCanvas
-            {...canvasView}
-            viewKey={viewKey}
-            fitRequest={fitRequest}
-            iconSource={iconSource}
-            onMove={(dx, dy) => {
-              if (!preview) report(moveSelection(dx, dy))
-            }}
-            moveStep={moveStep(blueprint, selection)}
-            onHover={setHover}
-            onCursor={setCursor}
-            onZoom={setScale}
-            onView={debug.onView}
-          />
-          {!doc && (
-            <EmptyState onImport={() => setImportOpen(true)} onOpen={() => void openFile()} />
-          )}
-          {doc && !layout && node && (
-            <div className="pointer-events-none absolute inset-0 grid place-content-center text-ink-muted">
-              {node.kind === 'blueprint_book'
-                ? 'Select a blueprint in the book.'
-                : 'Planners have no layout to show; see the inspector.'}
-            </div>
-          )}
-          {preview && (
-            <div
-              className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 rounded border border-accent/60 bg-panel/90 px-2 py-1 text-[11px]"
-              data-testid="proposal-banner"
-            >
-              Previewing the agent’s proposal: green added, yellow changed, red removed. Review it
-              in the Agent tab.
-            </div>
-          )}
-          {hover && <HoverTooltip hover={hover} debugDoc={debug.debugDoc} />}
-          {dragging && (
-            <div className="pointer-events-none absolute inset-2 grid place-content-center rounded-lg border-2 border-dashed border-accent bg-accent/10 text-[15px]">
-              Drop a blueprint string or .txt file
-            </div>
-          )}
-          {toast && (
-            <div
-              role="alert"
-              data-testid="toast"
-              className={clsx(
-                'absolute top-3 left-1/2 max-w-[80%] -translate-x-1/2 rounded border px-3 py-2 shadow-lg',
-                toast.kind === 'error' ? 'border-danger/60 bg-[#3a2220]' : 'border-edge bg-panel'
-              )}
-            >
-              {toast.text}
-            </div>
-          )}
-        </main>
+        {/* Centre: canvas, and the debugger's timeline below it */}
+        <div className="flex min-w-0 flex-1 flex-col">
+          <main className="relative min-h-0 flex-1">
+            <BlueprintCanvas
+              {...canvasView}
+              viewKey={viewKey}
+              fitRequest={fitRequest}
+              iconSource={iconSource}
+              onMove={(dx, dy) => {
+                if (!preview) report(moveSelection(dx, dy))
+              }}
+              moveStep={moveStep(blueprint, selection)}
+              onHover={setHover}
+              onCursor={setCursor}
+              onZoom={setScale}
+              onView={debug.onView}
+            />
+            {!doc && (
+              <EmptyState onImport={() => setImportOpen(true)} onOpen={() => void openFile()} />
+            )}
+            {doc && !layout && node && (
+              <div className="pointer-events-none absolute inset-0 grid place-content-center text-ink-muted">
+                {node.kind === 'blueprint_book'
+                  ? 'Select a blueprint in the book.'
+                  : 'Planners have no layout to show; see the inspector.'}
+              </div>
+            )}
+            {preview && (
+              <div
+                className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 rounded border border-accent/60 bg-panel/90 px-2 py-1 text-[11px]"
+                data-testid="proposal-banner"
+              >
+                Previewing the agent’s proposal: green added, yellow changed, red removed. Review it
+                in the Agent tab.
+              </div>
+            )}
+            {hover && <HoverTooltip hover={hover} debugDoc={debug.debugDoc} />}
+            {dragging && (
+              <div className="pointer-events-none absolute inset-2 grid place-content-center rounded-lg border-2 border-dashed border-accent bg-accent/10 text-[15px]">
+                Drop a blueprint string or .txt file
+              </div>
+            )}
+            {toast && (
+              <div
+                role="alert"
+                data-testid="toast"
+                className={clsx(
+                  'absolute top-3 left-1/2 max-w-[80%] -translate-x-1/2 rounded border px-3 py-2 shadow-lg',
+                  toast.kind === 'error' ? 'border-danger/60 bg-[#3a2220]' : 'border-edge bg-panel'
+                )}
+              >
+                {toast.text}
+              </div>
+            )}
+          </main>
+          {debug.debugDoc && <Timeline docId={debug.debugDoc} layout={layout} />}
+        </div>
 
         {/* Right: inspector, analysis or agent */}
         {sideTab && (
