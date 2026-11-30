@@ -1,7 +1,7 @@
 /**
- * Widths of the resizable side panels (docs/spec/04-visualization.md § Side
- * panel widths). Pure rules shared by the renderer (drag, window resize) and
- * main (sanitising what is saved in settings.json).
+ * The side panels (docs/spec/04-visualization.md § Side panels): which tool
+ * window each side shows, and their widths. Pure rules shared by the renderer
+ * (drag, window resize) and main (sanitising what is saved in settings.json).
  */
 
 export type PanelSide = 'left' | 'right'
@@ -23,6 +23,52 @@ export const PANEL_KEY_STEP = 16
 export const PANEL_KEY_STEP_LARGE = 64
 
 const SIDES: readonly PanelSide[] = ['left', 'right']
+
+/** The tool windows of each side, in stripe order (IntelliJ-style). */
+export const PANEL_TOOLS = {
+  left: ['library', 'blueprint'],
+  right: ['inspector', 'analysis', 'agent']
+} as const
+
+export type LeftTool = (typeof PANEL_TOOLS.left)[number]
+export type RightTool = (typeof PANEL_TOOLS.right)[number]
+
+/** The tool window open on each side; null collapses the side to its stripe. */
+export interface OpenTools {
+  left: LeftTool | null
+  right: RightTool | null
+}
+
+export const DEFAULT_TOOLS: Readonly<OpenTools> = { left: 'blueprint', right: 'inspector' }
+
+/** Width of the icon stripe on the outer edge of each side, in CSS pixels. */
+export const STRIPE_WIDTH = 32
+
+/** What settings.json keeps: the widths, and the open tool per side once changed. */
+export type SavedPanels = PanelWidths & { open?: Partial<OpenTools> }
+
+/** The open tools, with the defaults for a side never changed. */
+export function openTools(saved: SavedPanels): OpenTools {
+  return { ...DEFAULT_TOOLS, ...saved.open }
+}
+
+/**
+ * Keeps the valid entries of untrusted saved panels: widths as
+ * `sanitizePanelWidths`, and per side a known tool id or null (collapsed).
+ */
+export function sanitizePanels(value: unknown): SavedPanels {
+  const out: SavedPanels = sanitizePanelWidths(value)
+  const open = (value as Record<string, unknown> | null | undefined)?.['open']
+  if (!open || typeof open !== 'object' || Array.isArray(open)) return out
+  const tools: Partial<OpenTools> = {}
+  for (const side of SIDES) {
+    const tool = (open as Record<string, unknown>)[side]
+    if (tool === null || (PANEL_TOOLS[side] as readonly unknown[]).includes(tool))
+      (tools as Record<PanelSide, unknown>)[side] = tool
+  }
+  if (Object.keys(tools).length) out.open = tools
+  return out
+}
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), Math.max(min, max))
@@ -56,17 +102,24 @@ export function clampPanelWidth(
 }
 
 /**
- * The widths to draw for a window width. Saved widths win while they fit; on a
- * window too narrow for both, the panel with more room above its minimum gives
- * way first. The saved widths are not changed, so a wider window restores them.
+ * The widths to draw for the room between the stripes. Saved widths win while
+ * they fit; on a window too narrow for both, the panel with more room above its
+ * minimum gives way first. A collapsed side is 0 wide. The saved widths are not
+ * changed, so a wider window (or reopening a side) restores them.
  */
-export function panelWidths(saved: PanelWidths, windowWidth: number): Record<PanelSide, number> {
-  const out = {
-    left: clamp(saved.left ?? PANEL_DEFAULT_WIDTH.left, PANEL_MIN_WIDTH.left, MAX_PANEL_WIDTH),
-    right: clamp(saved.right ?? PANEL_DEFAULT_WIDTH.right, PANEL_MIN_WIDTH.right, MAX_PANEL_WIDTH)
-  }
+export function panelWidths(
+  saved: PanelWidths,
+  windowWidth: number,
+  collapsed: Partial<Record<PanelSide, boolean>> = {}
+): Record<PanelSide, number> {
+  const width = (side: PanelSide): number =>
+    collapsed[side]
+      ? 0
+      : clamp(saved[side] ?? PANEL_DEFAULT_WIDTH[side], PANEL_MIN_WIDTH[side], MAX_PANEL_WIDTH)
+  const out = { left: width('left'), right: width('right') }
   let over = out.left + out.right + CANVAS_MIN_WIDTH - windowWidth
-  const slack = (side: PanelSide): number => out[side] - PANEL_MIN_WIDTH[side]
+  const slack = (side: PanelSide): number =>
+    collapsed[side] ? 0 : out[side] - PANEL_MIN_WIDTH[side]
   const order: PanelSide[] = slack('right') >= slack('left') ? ['right', 'left'] : ['left', 'right']
   for (const side of order) {
     if (over <= 0) break

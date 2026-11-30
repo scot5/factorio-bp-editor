@@ -6,6 +6,7 @@
  * one definition. Grow `BridgeApi` as features land; never expose raw
  * `ipcRenderer` to the renderer.
  */
+import type { ChatFile } from './agent/chat-file'
 import type { ToolResult } from './agent/tools'
 import type {
   AgentEvent,
@@ -14,7 +15,16 @@ import type {
   AgentStopReason,
   AgentToolCall
 } from './agent/types'
-import type { PanelWidths } from './panels'
+import type {
+  LibraryEntry,
+  LibraryEntryData,
+  LibraryEntryUpdate,
+  LibraryFolder,
+  LibraryIndex,
+  LibraryResult,
+  NewLibraryEntry
+} from './library'
+import type { SavedPanels } from './panels'
 import type { UpdateStatus } from './updates'
 import type { PrototypeDb } from './prototypes/db'
 
@@ -35,12 +45,15 @@ export const IpcChannel = {
   UpdatesGetStatus: 'updates:get-status',
   UpdatesInstall: 'updates:install',
   UpdatesOpenDownload: 'updates:open-download',
+  /** One channel for the library's calls: the first argument names the call (08). */
+  LibraryCall: 'library:call',
   AgentGetStatus: 'agent:get-status',
   AgentStart: 'agent:start',
   AgentStop: 'agent:stop',
   AgentPrompt: 'agent:prompt',
   AgentCancel: 'agent:cancel',
   AgentNewChat: 'agent:new-chat',
+  AgentSetResume: 'agent:set-resume',
   AgentRespondPermission: 'agent:respond-permission',
   AgentToolResult: 'agent:tool-result',
   AgentGetPreferences: 'agent:get-preferences',
@@ -152,10 +165,30 @@ export interface BridgeApi {
     getSections(): Promise<SectionState>
     /** Replaces the saved section state. */
     setSections(state: SectionState): Promise<void>
-    /** Saved side panel widths (04 § Side panel widths). */
-    getPanels(): Promise<PanelWidths>
-    /** Replaces the saved side panel widths. */
-    setPanels(widths: PanelWidths): Promise<void>
+    /** Saved side panel widths and open tool windows (04 § Side panels). */
+    getPanels(): Promise<SavedPanels>
+    /** Replaces the saved side panel layout. */
+    setPanels(panels: SavedPanels): Promise<void>
+  }
+  /** The blueprint library (docs/spec/08-library.md); failures come back as `{ ok: false, message }`. */
+  library: {
+    list(): Promise<LibraryResult<LibraryIndex>>
+    /** An entry's blueprint string and saved undo history. */
+    read(id: string): Promise<LibraryResult<LibraryEntryData>>
+    create(entry: NewLibraryEntry): Promise<LibraryResult<LibraryEntry>>
+    /** Overwrites an entry's string (Save). */
+    update(id: string, entry: LibraryEntryUpdate): Promise<LibraryResult<LibraryEntry>>
+    /** The entry's saved agent chat, or null (08 § Agent chat). */
+    readChat(id: string): Promise<LibraryResult<ChatFile | null>>
+    writeChat(id: string, chat: ChatFile): Promise<LibraryResult<void>>
+    renameEntry(id: string, title: string): Promise<LibraryResult<void>>
+    moveEntry(id: string, folder: string | null): Promise<LibraryResult<void>>
+    removeEntry(id: string): Promise<LibraryResult<void>>
+    createFolder(name: string, parent: string | null): Promise<LibraryResult<LibraryFolder>>
+    renameFolder(id: string, name: string): Promise<LibraryResult<void>>
+    moveFolder(id: string, parent: string | null): Promise<LibraryResult<void>>
+    /** Deletes the folder, its subfolders and their entries. */
+    removeFolder(id: string): Promise<LibraryResult<void>>
   }
   /** The optional ACP agent (docs/spec/07-agent-acp.md). Nothing starts until `start` or `prompt`. */
   agent: {
@@ -173,6 +206,8 @@ export interface BridgeApi {
     cancel(docId: string): Promise<void>
     /** Closes the document's session; the next prompt starts a fresh one (New chat). */
     newChat(docId: string): Promise<void>
+    /** The saved session a document's next session resumes (a library chat, 08 § Agent chat); null for none. */
+    setResume(docId: string, sessionId: string | null): Promise<void>
     /** Answers a permission request; `null` dismisses it (cancelled). */
     respondPermission(requestId: string, optionId: string | null): Promise<void>
     onEvent(listener: (event: AgentEvent) => void): () => void

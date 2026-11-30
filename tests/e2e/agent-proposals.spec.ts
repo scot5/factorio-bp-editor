@@ -1,5 +1,6 @@
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { corpus, importCorpus, launchWithFakeAgent, sendMessage } from './fake-agent'
+import { openPanel } from './launch'
 
 /**
  * M6 step 4: agent proposals. The fake agent calls propose_edits and
@@ -52,7 +53,7 @@ test.beforeAll(async () => {
     { noticeAccepted: true }
   ))
   await importCorpus(page, 'roboport.txt', '9 entities')
-  await page.getByTestId('tab-agent').click()
+  await openPanel(page, 'agent')
 })
 
 test.afterAll(async () => {
@@ -76,12 +77,27 @@ test('the agent proposes edits; the user previews and accepts some as one undo s
   )
   await expect(page.getByTestId('proposal-op-2')).toContainText('Cannot apply')
   await expect(page.getByTestId('proposal-counts')).toContainText('+1 −1 ') // its wire goes too
+  // The material deltas come from the analysis worker (no game data: no power or production).
+  const materials = page.getByTestId('proposal-materials-row')
+  await expect(materials).toHaveCount(2)
+  await expect(materials.filter({ hasText: 'big-electric-pole' })).toContainText('−1')
+  await expect(materials.filter({ hasText: 'small-electric-pole' })).toContainText('+1')
+  await expect(page.getByTestId('proposal-power')).toHaveCount(0)
 
   // The canvas previews the draft; the document itself is unchanged.
   await expect(page.getByTestId('proposal-banner')).toBeVisible()
   const canvas = page.locator('[data-testid="blueprint-canvas"] canvas')
   await expect(canvas).toHaveAttribute('data-diff', '1,1,1') // added, changed, removed
   await expect(page.getByTestId('entity-count')).toHaveText('9 entities')
+  // Pointing at an op highlights its entities in the preview (none for a delete).
+  await page.getByTestId('proposal-op-1').hover()
+  await expect(canvas).toHaveAttribute('data-selected', '1')
+  await page.getByTestId('proposal-op-0').hover()
+  await expect(canvas).toHaveAttribute('data-selected', '0')
+  await page.getByTestId('proposal-op-1').hover()
+  await expect(canvas).toHaveAttribute('data-selected', '1')
+  await page.getByTestId('proposal-counts').hover()
+  await expect(canvas).toHaveAttribute('data-selected', '0')
   await page.getByTestId('proposal-preview').uncheck()
   await expect(page.getByTestId('proposal-banner')).toBeHidden()
   await expect(canvas).toHaveAttribute('data-diff', '')

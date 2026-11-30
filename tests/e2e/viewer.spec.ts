@@ -1,7 +1,7 @@
 import { readFileSync } from 'fs'
 import { join } from 'path'
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
-import { launchApp } from './launch'
+import { launchApp, openPanel } from './launch'
 import { compare } from '../../src/core/analysis'
 import { decode, encode, rootPayload } from '../../src/core/codec'
 import type { Blueprint } from '../../src/core/model'
@@ -76,7 +76,7 @@ test('selects an entity by clicking and shows it in the inspector', async () => 
 })
 
 test('analyses the blueprint in the worker; rows select their entities', async () => {
-  await page.getByTestId('tab-analysis').click()
+  await openPanel(page, 'analysis')
   await expect(page.getByTestId('analysis-summary')).toContainText('9')
   // Bill of materials without game data: entity names stand in for items.
   await expect(page.getByTestId('bom-row')).toHaveCount(2)
@@ -94,7 +94,7 @@ test('analyses the blueprint in the worker; rows select their entities', async (
   await page.getByTestId('blueprint-canvas').press('Escape')
   // Validation runs its structural checks without game data.
   await expect(page.getByTestId('section-validation-toggle')).toContainText('no problems')
-  await page.getByTestId('tab-inspector').click()
+  await openPanel(page, 'inspector')
 })
 
 test('lists validation warnings; rows select the entities involved', async () => {
@@ -124,7 +124,7 @@ test('lists validation warnings; rows select the entities involved', async () =>
     } as never)
   )
   await expect(page.getByTestId('entity-count')).toHaveText('3 entities')
-  await page.getByTestId('tab-analysis').click()
+  await openPanel(page, 'analysis')
   const toggle = page.getByTestId('section-validation-toggle')
   await expect(toggle).toContainText('1 error · 1 warning')
   await expect(page.getByTestId('validation-error-row')).toHaveCount(1)
@@ -133,7 +133,7 @@ test('lists validation warnings; rows select the entities involved', async () =>
   await page.getByTestId('validation-error-row').click()
   await expect(page.getByTestId('selection-count')).toHaveText('2 selected')
   await page.getByTestId('blueprint-canvas').press('Escape')
-  await page.getByTestId('tab-inspector').click()
+  await openPanel(page, 'inspector')
 })
 
 test('lists circuit networks and settings; a network row highlights its wires', async () => {
@@ -181,7 +181,7 @@ test('lists circuit networks and settings; a network row highlights its wires', 
     } as never)
   )
   await expect(page.getByTestId('entity-count')).toHaveText('3 entities')
-  await page.getByTestId('tab-analysis').click()
+  await openPanel(page, 'analysis')
   await expect(page.getByTestId('section-circuits-toggle')).toContainText('1 red · 1 green')
   const settings = page.getByTestId('circuit-settings-row')
   await expect(settings).toHaveCount(3)
@@ -197,7 +197,7 @@ test('lists circuit networks and settings; a network row highlights its wires', 
   await expect(canvas.locator('canvas')).toHaveAttribute('data-wire-highlight', '1')
   await canvas.press('Escape')
   await expect(canvas.locator('canvas')).toHaveAttribute('data-wire-highlight', '0')
-  await page.getByTestId('tab-inspector').click()
+  await openPanel(page, 'inspector')
 })
 
 test('compares two open blueprints and draws the diff on the canvas', async () => {
@@ -211,7 +211,7 @@ test('compares two open blueprints and draws the diff on the canvas', async () =
   const beforeLabel = richTextToPlain(String(rootPayload(decode(beforeText))['label']))
   await importViaDialog(beforeText)
   await importViaDialog(afterText)
-  await page.getByTestId('tab-analysis').click()
+  await openPanel(page, 'analysis')
   await expect(page.getByTestId('section-diff-toggle')).toContainText('not comparing')
 
   await page.getByTestId('diff-target').selectOption({ label: beforeLabel })
@@ -232,7 +232,7 @@ test('compares two open blueprints and draws the diff on the canvas', async () =
 
   await page.getByTestId('diff-target').selectOption('')
   await expect(canvas).toHaveAttribute('data-diff', '')
-  await page.getByTestId('tab-inspector').click()
+  await openPanel(page, 'inspector')
 })
 
 test('rejects an invalid string with a readable message', async () => {

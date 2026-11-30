@@ -1,7 +1,7 @@
 import { readFileSync } from 'fs'
 import { join } from 'path'
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
-import { launchApp } from './launch'
+import { launchApp, openPanel } from './launch'
 import { decode, encode, rootPayload, type JsonObject } from '../../src/core/codec'
 
 /** M5 PR 1: commands, undo/redo and the dirty marker (docs/spec/05-editing.md). */
@@ -278,7 +278,7 @@ test('edits entity settings in the inspector and the raw JSON, and undoes it all
   await page.getByTestId('import-text').fill(text)
   await page.getByTestId('import-submit').click()
   await expect(page.getByTestId('entity-count')).toHaveText('1 entities')
-  await page.getByTestId('tab-inspector').click()
+  await openPanel(page, 'inspector')
 
   const canvas = page.getByTestId('blueprint-canvas')
   const box = (await canvas.boundingBox())!
@@ -329,7 +329,7 @@ test('edits inserters, splitters and several chests at once', async () => {
     await page.getByTestId('import-text').fill(text)
     await page.getByTestId('import-submit').click()
     await expect(page.getByTestId('entity-count')).toHaveText(`${entities.length} entities`)
-    await page.getByTestId('tab-inspector').click()
+    await openPanel(page, 'inspector')
   }
   const selectAll = async (): Promise<void> => {
     const box = (await canvas.boundingBox())!
@@ -405,7 +405,7 @@ test('edits circuit conditions, combinators and constant sections, and undoes it
     await page.getByTestId('import-text').fill(text)
     await page.getByTestId('import-submit').click()
     await expect(page.getByTestId('entity-count')).toHaveText('1 entities')
-    await page.getByTestId('tab-inspector').click()
+    await openPanel(page, 'inspector')
     const box = (await canvas.boundingBox())!
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
     await expect(page.getByTestId('circuit-forms')).toBeVisible()
@@ -536,7 +536,7 @@ test('edits requests, display panels, selectors, wagon and infinity settings, an
     await page.getByTestId('import-text').fill(text)
     await page.getByTestId('import-submit').click()
     await expect(page.getByTestId('entity-count')).toHaveText('1 entities')
-    await page.getByTestId('tab-inspector').click()
+    await openPanel(page, 'inspector')
     const box = (await canvas.boundingBox())!
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
     await expect(page.getByTestId('entity-forms')).toBeVisible()
@@ -911,4 +911,64 @@ test('renumbers entities and wires on export after a delete', async () => {
   await page.getByTestId('export-button').click()
   await expect(page.getByTestId('export-text')).toHaveValue(encode(decode(text)))
   await page.keyboard.press('Escape')
+})
+
+test('the tile brush lays tiles in a drag (one undo step) and Shift removes them', async () => {
+  const chest = (n: number, x: number): JsonObject => ({
+    entity_number: n,
+    name: 'iron-chest',
+    position: { x, y: 0.5 }
+  })
+  await importString(
+    encode({
+      blueprint: {
+        item: 'blueprint',
+        label: 'Tiles',
+        entities: [chest(1, 0.5), chest(2, 10.5)],
+        tiles: [{ position: { x: 5, y: 0 }, name: 'stone-path' }],
+        version: 562954250027018
+      }
+    }),
+    2
+  )
+  const at = await rowScreen()
+  const canvas = page.locator('[data-testid="blueprint-canvas"] canvas')
+  const tiles = async (): Promise<number[]> => {
+    await page.getByTestId('export-button').click()
+    const exported = await page.getByTestId('export-text').inputValue()
+    await page.keyboard.press('Escape')
+    const list = (rootPayload(decode(exported))['tiles'] ?? []) as { position: { x: number } }[]
+    return list.map((t) => t.position.x).sort((a, b) => a - b)
+  }
+
+  // Without game data, T takes the tile the blueprint uses.
+  await page.mouse.move(...at(3.5))
+  await page.keyboard.press('t')
+  await expect(page.getByTestId('tool-status')).toContainText('Tiles: stone-path')
+  await page.mouse.move(...at(3.6))
+  await expect(canvas).toHaveAttribute('data-tile-brush', '3,0 1 paint')
+
+  await page.mouse.move(...at(2.5))
+  await page.mouse.down()
+  await page.mouse.move(...at(4.5), { steps: 4 })
+  await page.mouse.up()
+  expect(await tiles()).toEqual([2, 3, 4, 5])
+  await page.keyboard.press('Control+z')
+  expect(await tiles()).toEqual([5])
+  await page.keyboard.press('Control+y')
+  expect(await tiles()).toEqual([2, 3, 4, 5])
+
+  await page.keyboard.down('Shift')
+  await page.mouse.move(...at(3.5))
+  await page.mouse.down()
+  await page.mouse.up()
+  await page.keyboard.up('Shift')
+  expect(await tiles()).toEqual([2, 4, 5])
+
+  await page.keyboard.press('+')
+  await page.mouse.move(...at(7.5))
+  await expect(canvas).toHaveAttribute('data-tile-brush', /^\S+ 2 paint$/)
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('tool-status')).toBeHidden()
+  await expect(canvas).toHaveAttribute('data-tile-brush', '')
 })

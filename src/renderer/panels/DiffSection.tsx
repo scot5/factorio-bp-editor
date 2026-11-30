@@ -1,26 +1,14 @@
-import clsx from 'clsx'
-import {
-  formatRate,
-  formatWatts,
-  type DeltaRow,
-  type DiffReport,
-  type DiffRow
-} from '@core/analysis'
+import type { DiffReport, DiffRow } from '@core/analysis'
 import { findAll, type BookPath } from '@core/model'
 import { displayName, type PrototypeDb } from '@core/prototypes'
 import { richTextToPlain } from '@core/richtext'
-import { Icon } from '../components/Icon'
-import { useAnalysis } from '../store/analysis'
 import { useAssets } from '../store/assets'
 import { useDiff, type DiffTarget } from '../store/diff'
 import { useDocuments, type OpenDocument } from '../store/documents'
 import { CountTable, type Row } from './CountTable'
+import { DeltaSections } from './DeltaSections'
+import { ADDED, CHANGED, REMOVED } from './diff-styles'
 import { Section } from './Section'
-
-/** Overlay colours (docs/spec/04-visualization.md § Overlays); the canvas uses the same values. */
-const ADDED = 'text-[#7bd389]'
-const REMOVED = 'text-[#ff6b5b]'
-const CHANGED = 'text-[#f5d33d]'
 
 interface Choice {
   key: string
@@ -58,15 +46,6 @@ function diffSummary(report: DiffReport | null, comparing: boolean): string {
     .filter(Boolean)
     .join(' · ')
 }
-
-function sign(n: number): string {
-  if (n > 0) return '+'
-  if (n < 0) return '−'
-  return '±'
-}
-
-const signed = (n: number, format: (v: number) => string = (v) => v.toLocaleString('en')): string =>
-  `${sign(n)}${format(Math.abs(n))}`
 
 /**
  * Compare the blueprint on the canvas with another open blueprint
@@ -148,7 +127,6 @@ function DiffBody({
   onSelect
 }: Readonly<{ report: DiffReport; onSelect(indexes: number[]): void }>): React.JSX.Element {
   const db = useAssets((s) => s.db)
-  const unit = useAnalysis((s) => s.settings.timeUnit)
   const { offset, counts, wires, tiles } = report
   const tileChanges = tiles.added + tiles.removed + tiles.changed
 
@@ -220,24 +198,7 @@ function DiffBody({
         </Section>
       )}
 
-      {report.power && <PowerDelta power={report.power} />}
-
-      {report.production && report.production.length > 0 && (
-        <Section id="diff.production" title="Production" summary={report.production.length}>
-          <DeltaList
-            testId="diff-production"
-            rows={report.production}
-            db={db}
-            format={(v) => formatRate(v, unit)}
-          />
-        </Section>
-      )}
-
-      {report.materials.length > 0 && (
-        <Section id="diff.materials" title="Bill of materials" summary={report.materials.length}>
-          <DeltaList testId="diff-materials" rows={report.materials} db={db} />
-        </Section>
-      )}
+      <DeltaSections report={report} prefix="diff" />
     </>
   )
 }
@@ -261,74 +222,4 @@ function entityRows(rows: readonly DiffRow[], db: PrototypeDb | null): Row[] {
       indexes: r.indexes
     }
   })
-}
-
-function PowerDelta({
-  power
-}: Readonly<{ power: NonNullable<DiffReport['power']> }>): React.JSX.Element | null {
-  const rows = (
-    [
-      ['Peak draw', power.peak],
-      ['Drain', power.drain],
-      ['Generation', power.generation]
-    ] as const
-  ).filter(([, v]) => v.before !== v.after)
-  if (rows.length === 0) return null
-  return (
-    <Section
-      id="diff.power"
-      title="Power"
-      summary={signed(power.peak.after - power.peak.before, formatWatts)}
-    >
-      <dl className="kv pb-2" data-testid="diff-power">
-        {rows.map(([label, v]) => (
-          <div key={label} className="contents">
-            <dt>{label}</dt>
-            <dd>
-              {formatWatts(v.before)} → {formatWatts(v.after)}{' '}
-              <span className="text-ink-muted">({signed(v.after - v.before, formatWatts)})</span>
-            </dd>
-          </div>
-        ))}
-      </dl>
-    </Section>
-  )
-}
-
-/** Item and fluid rows with their before → after values and the change. */
-function DeltaList({
-  rows,
-  testId,
-  db,
-  format = (v) => v.toLocaleString('en')
-}: Readonly<{
-  rows: readonly DeltaRow[]
-  testId: string
-  db: PrototypeDb | null
-  format?: (v: number) => string
-}>): React.JSX.Element {
-  return (
-    <ul className="m-0 list-none px-1 pb-2" data-testid={testId}>
-      {rows.map((r) => {
-        const change = r.after - r.before
-        return (
-          <li
-            key={`${r.type}:${r.name}:${r.quality ?? ''}`}
-            className="flex items-center gap-2 px-2 py-0.5"
-            title={`${format(r.before)} → ${format(r.after)}`}
-            data-testid={`${testId}-row`}
-          >
-            <Icon kind={r.type} name={r.name} quality={r.quality} size={20} fallback="none" />
-            <span className="min-w-0 flex-1 truncate">
-              {displayName(db, r.type, r.name)}
-              {r.quality && <span className="ml-1 text-accent">({r.quality})</span>}
-            </span>
-            <span className={clsx('font-mono tabular-nums', change > 0 ? ADDED : REMOVED)}>
-              {signed(change, format)}
-            </span>
-          </li>
-        )
-      })}
-    </ul>
-  )
 }

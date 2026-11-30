@@ -22,7 +22,7 @@ The toolbar's button groups (file, undo/redo, view, selection, clipboard, wires)
 
 ## Side panel
 
-The right sidebar has **Inspector** and **Analysis** tabs (the agent tab joins them in M6).
+The right side shows the **Inspector**, **Analysis** or **Agent** tool window, chosen in its stripe (§ Side panels).
 
 **Collapsible sections** (Analysis tab; `src/renderer/panels/Section.tsx`, `store/sections.ts`):
 
@@ -35,16 +35,22 @@ The right sidebar has **Inspector** and **Analysis** tabs (the agent tab joins t
 - **Persistence:** the open/closed choice is saved per section id (`inventory`, `inventory.entities`, `production.under`, `power.consumers`, …) in `settings.json` (01 § Persistence), one set for the whole app, not per blueprint. Sections never toggled follow their default, so new sections pick up their default after an update. Renaming a section id resets that section to its default.
 - The Inspector keeps plain headers: its sections are short and change with the selection.
 
-## Side panel widths
+## Side panels
 
-Both side panels can be resized, mainly so the agent chat and the inspector forms get room (`src/core/panels.ts`, `store/panels.ts`, `components/PanelResizer.tsx`).
+**Tool window stripes** (user decision, 2026-11-29: "like IntelliJ"; `PANEL_TOOLS`, `openTools`, `sanitizePanels` in `src/core/panels.ts`, `components/ToolStripe.tsx`, `store/panels.ts`):
+
+- Each side has a 32 px stripe of icon buttons on its outer edge, one per tool window. Left: **Library** ([08](08-library.md#library-panel)) and **Blueprint** (Contents above Palette). `B` (palette search) opens the Blueprint tool window first when another one is shown. Right: **Inspector**, **Analysis**, **Agent**.
+- One tool window per side is open at a time. Clicking another tool's icon switches to it; clicking the open tool's icon collapses the side to its stripe, and clicking any icon opens it again at its saved width. The canvas takes the room.
+- The buttons are toggle buttons (`aria-pressed`) labelled with the tool's name, with test ids `tab-<tool>` (`tab-library`, `tab-blueprint`, `tab-inspector`, `tab-analysis`, `tab-agent`); the stripes are `stripe-left` / `stripe-right`. Defaults: Blueprint and Inspector open.
+- The open tool per side is saved with the widths (`panels.open: { left?, right? }`, a tool id or null for collapsed; only sides the user changed). Main keeps only known tool ids of that side.
+
+**Widths:** both side panels can be resized, mainly so the agent chat and the inspector forms get room (`src/core/panels.ts`, `store/panels.ts`, `components/PanelResizer.tsx`).
 
 - **Handle:** a 4 px strip just inside the panel's inner edge. It is a `<button>` labelled with the current width ("Resize the right panel (420 px)"), so it is focusable and interactive without a custom `separator` widget. It never covers the canvas, so box-selects and pans that start at the canvas edge still work. Drag it to resize. With the handle focused, the arrow keys move it 16 px (Shift: 64 px) in the arrow's direction. Double-click resets the default.
-- **Defaults and limits:** left 256 px (minimum 200), right 320 px (minimum 280). The canvas keeps at least 320 px, so a panel can grow only up to the window width minus the other panel and 320 px.
+- **Defaults and limits:** left 256 px (minimum 200), right 320 px (minimum 280). The canvas keeps at least 320 px, so a panel can grow only up to the window width minus both stripes, the other panel (0 when collapsed) and 320 px.
 - **Narrow windows:** when the window becomes too narrow for the saved widths, the panel with more room above its minimum shrinks first, then the other, down to both minimums. The saved widths stay as they are, so widening the window brings them back.
 - **Persistence:** the widths are saved in `settings.json` (01 § Persistence) when a drag ends or a key is pressed, not on every pointer move. A side never resized keeps following the default.
 - **Canvas:** the Pixi renderer follows its host element's size (a `ResizeObserver`), not only window resizes. The camera keeps its world position at the top-left, so the view does not jump while dragging.
-- Panels resize; they do not collapse. A collapse to a thin strip can be added later if needed.
 
 ## Canvas
 
@@ -96,7 +102,7 @@ The renderer must stay smooth (≥ 50 fps pan/zoom) for blueprints with **20,000
 
 ## Interaction (view mode)
 
-- Hover shows a tooltip: entity name, quality, recipe, position, direction.
+- Hover shows a tooltip: entity name, quality, recipe, position, direction. Names are the game's display names (English, from the locale files) when game data is loaded, the internal names otherwise. The Inspector does the same: the entity's display name with its internal name beside it in muted mono when they differ, display names in the selection counts (internal name as the tooltip) and for a read-only recipe.
 - Click selects. The inspector shows every property, including raw JSON (read-only in view mode).
 - Shift-click or drag-box selects several entities. The inspector shows a summary.
 - Dragging a selected entity moves the whole selection. The selection outline follows the pointer in whole tiles (2-tile steps when the selection holds rail-grid entities), and releasing commits one `moveEntities` step. Escape cancels the drag. Clicking a selected entity without dragging selects only that entity.

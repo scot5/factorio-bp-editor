@@ -4,9 +4,12 @@ import {
   MAX_PANEL_WIDTH,
   PANEL_DEFAULT_WIDTH,
   PANEL_MIN_WIDTH,
+  DEFAULT_TOOLS,
   clampPanelWidth,
+  openTools,
   panelWidths,
-  sanitizePanelWidths
+  sanitizePanelWidths,
+  sanitizePanels
 } from './panels'
 
 describe('sanitizePanelWidths', () => {
@@ -66,5 +69,39 @@ describe('panelWidths', () => {
     // Over by 220: the left panel has 200 px to give, the right the last 20.
     expect(panelWidths({ left: 400, right: 400 }, 900)).toEqual({ left: 200, right: 380 })
     expect(panelWidths({ left: 400, right: 400 }, 600)).toEqual(PANEL_MIN_WIDTH)
+  })
+})
+
+describe('sanitizePanels and openTools', () => {
+  it('keeps widths and known tool ids per side, null for a collapsed side', () => {
+    expect(sanitizePanels({ left: 300, open: { left: null, right: 'agent' } })).toEqual({
+      left: 300,
+      open: { left: null, right: 'agent' }
+    })
+  })
+
+  it('drops unknown tools, tools of the other side and a bad open value', () => {
+    expect(sanitizePanels({ open: { left: 'agent', right: 'nope', x: 'inspector' } })).toEqual({})
+    expect(sanitizePanels({ right: 400, open: 'agent' })).toEqual({ right: 400 })
+    expect(sanitizePanels(null)).toEqual({})
+  })
+
+  it('fills sides never changed with the defaults', () => {
+    expect(openTools({})).toEqual(DEFAULT_TOOLS)
+    expect(openTools({ open: { right: null } })).toEqual({ left: 'blueprint', right: null })
+  })
+})
+
+describe('panelWidths with a collapsed side', () => {
+  it('gives a collapsed side no width and leaves the open one its saved width', () => {
+    expect(panelWidths({ left: 300, right: 500 }, 1000, { left: true })).toEqual({
+      left: 0,
+      right: 500
+    })
+  })
+
+  it('shrinks only the open side when the window is narrow', () => {
+    const right = 800 - CANVAS_MIN_WIDTH
+    expect(panelWidths({ left: 300, right: 600 }, 800, { left: true })).toEqual({ left: 0, right })
   })
 })

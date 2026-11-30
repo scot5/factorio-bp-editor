@@ -1,6 +1,7 @@
 import {
   isJsonObject,
   packVersion,
+  parseVersion,
   unpackVersion,
   type BlueprintEnvelope,
   type JsonObject,
@@ -52,6 +53,16 @@ export interface MigrationResult {
 export interface MigrateOptions {
   /** Version stamped on migrated items. Default 2.0.0.0. Pass the game's version when known. */
   targetVersion?: number
+}
+
+/**
+ * The `targetVersion` for a game version as detected ("2.1.25"): the packed
+ * version, or undefined (so the 2.0.0.0 default applies) when there is no
+ * install, the text does not parse, or it is older than 2.0.
+ */
+export function targetVersionFor(gameVersion: string | undefined): number | undefined {
+  const parsed = gameVersion === undefined ? null : parseVersion(gameVersion)
+  return parsed && parsed.major >= 2 ? packVersion(parsed) : undefined
 }
 
 /** True when the envelope's root was saved by a game older than 2.0. */

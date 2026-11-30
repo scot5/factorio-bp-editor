@@ -17,7 +17,7 @@ import { migrate1to2 } from '@core/migrate'
 import { getNode, type Blueprint, type BlueprintLayout, type EntityLayout } from '@core/model'
 import type { PrototypeLookup } from '@core/prototypes'
 import type { Ghost, PasteGhost, SpriteSource } from '../canvas/scene'
-import { useAssets } from './assets'
+import { migrateOptions, useAssets } from './assets'
 import { useDocuments, type CommandResult } from './documents'
 import { useTool } from './tool'
 
@@ -89,7 +89,7 @@ export function extractSelection(): CommandResult {
 export function clipFromText(text: string): Blueprint | null {
   let envelope: BlueprintEnvelope
   try {
-    envelope = migrate1to2(decode(text)).envelope
+    envelope = migrate1to2(decode(text), migrateOptions()).envelope
   } catch {
     return null
   }

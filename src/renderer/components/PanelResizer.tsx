@@ -14,7 +14,7 @@ interface Props {
 
 /**
  * The drag handle on a side panel's inner edge (docs/spec/04-visualization.md
- * § Side panel widths). Drag to resize, arrow keys step it (Shift for large
+ * § Side panels). Drag to resize, arrow keys step it (Shift for large
  * steps), double-click resets the default. The parent must be `relative`.
  */
 export function PanelResizer({

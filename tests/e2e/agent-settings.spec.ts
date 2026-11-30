@@ -2,6 +2,7 @@ import { readFileSync } from 'fs'
 import { join } from 'path'
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { importCorpus, launchWithFakeAgent, sendMessage } from './fake-agent'
+import { openPanel } from './launch'
 
 /**
  * M6 step 5: agent settings. The privacy notice gates the chat, screenshots
@@ -21,7 +22,7 @@ test.beforeAll(async () => {
     ]
   }))
   await importCorpus(page, 'roboport.txt', '9 entities')
-  await page.getByTestId('tab-agent').click()
+  await openPanel(page, 'agent')
 })
 
 test.afterAll(async () => {

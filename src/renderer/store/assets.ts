@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { iconUrl } from '@core/assets'
 import type { AssetStatus } from '@core/ipc'
+import { targetVersionFor, type MigrateOptions } from '@core/migrate'
 import {
   dbPrototypeLookup,
   fallbackPrototypeLookup,
@@ -75,3 +76,13 @@ export const useAssets = create<AssetsState>()((set, get) => {
     }
   }
 })
+
+/**
+ * Options for `migrate1to2`: stamp migrated 1.1 items with the detected game
+ * version, or 2.0.0.0 without an install (02 § Version handling).
+ */
+export function migrateOptions(): MigrateOptions {
+  const { status, db } = useAssets.getState()
+  const targetVersion = targetVersionFor(status.install?.version ?? db?.gameVersion)
+  return targetVersion === undefined ? {} : { targetVersion }
+}

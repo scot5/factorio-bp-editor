@@ -20,6 +20,7 @@ import {
   type History,
   type StepResult
 } from '@core/edit'
+import { migrateOptions } from './assets'
 import { migrate1to2, type MigrationNote } from '@core/migrate'
 import {
   defaultPath,
@@ -52,6 +53,8 @@ export interface OpenDocument {
   source: { importedAt: string; fileName?: string; originalString: string }
   /** Undo/redo steps (05 § Undo history); `isDirty(history)` says whether it changed since saved. */
   history: History
+  /** The library entry this document is saved as (08 § Saving and opening). */
+  libraryId?: string
 }
 
 export type CommandResult = { ok: true; warnings: string[] } | { ok: false; message: string }
@@ -68,6 +71,14 @@ interface DocumentState {
   importString(text: string, fileName?: string): { ok: true } | { ok: false; message: string }
   /** Opens an envelope made in the app (a selection extracted to a new blueprint) as a new document. */
   openEnvelope(envelope: BlueprintEnvelope): void
+  /** Opens a library entry's string as a clean document that saves back to the entry (08). */
+  openLibraryEntry(
+    libraryId: string,
+    text: string,
+    history?: History | null
+  ): { ok: true } | { ok: false; message: string }
+  /** Links a document to the library entry it was saved as. */
+  setLibraryId(id: string, libraryId: string | undefined): void
   closeDocument(id: string): void
   setActiveDocument(id: string): void
   setActivePath(path: BookPath): void
@@ -77,10 +88,15 @@ interface DocumentState {
   clearSelection(): void
   /** Runs an edit command on the active document. */
   runCommand<A>(command: Command<A>, args: A): CommandResult
-  undo(): void
-  redo(): void
-  /** Marks a document as saved (its whole envelope was exported). */
-  markSaved(id: string): void
+  /** Undoes the last step; fails only when a step restored from the library no longer applies. */
+  undo(): CommandResult
+  redo(): CommandResult
+  /**
+   * Marks a document as saved (its whole envelope was exported or saved to the
+   * library). `at` is the undo step that was saved, when edits may have
+   * followed it; default the current one.
+   */
+  markSaved(id: string, at?: number): void
 }
 
 let nextId = 1
@@ -102,7 +118,7 @@ export const useDocuments = create<DocumentState>()(
           message: error instanceof DecodeError ? error.userMessage : String(error)
         }
       }
-      const result = migrate1to2(decoded)
+      const result = migrate1to2(decoded, migrateOptions())
       const migration = result.migrated
         ? {
             fromVersion: result.fromVersion,
@@ -116,6 +132,30 @@ export const useDocuments = create<DocumentState>()(
 
     openEnvelope(envelope) {
       openDocument(newDocument(envelope, encode(envelope), undefined, null))
+    },
+
+    openLibraryEntry(libraryId, text, history) {
+      let envelope: BlueprintEnvelope
+      try {
+        envelope = decode(text)
+      } catch (error) {
+        return {
+          ok: false,
+          message: error instanceof DecodeError ? error.userMessage : String(error)
+        }
+      }
+      const doc = newDocument(envelope, text.trim(), undefined, null)
+      openDocument({ ...doc, libraryId, history: history ?? doc.history })
+      return { ok: true }
+    },
+
+    setLibraryId(id, libraryId) {
+      set((state) => {
+        const doc = state.documents.find((d) => d.id === id)
+        if (!doc) return
+        if (libraryId === undefined) delete doc.libraryId
+        else doc.libraryId = libraryId
+      })
     },
 
     closeDocument(id) {
@@ -202,17 +242,19 @@ export const useDocuments = create<DocumentState>()(
     },
 
     undo() {
-      step(undo)
+      return step(undo)
     },
 
     redo() {
-      step(redo)
+      return step(redo)
     },
 
-    markSaved(id) {
+    markSaved(id, at) {
       set((state) => {
         const doc = state.documents.find((d) => d.id === id)
-        if (doc) doc.history = castDraft(markClean(doc.history as History))
+        if (!doc) return
+        const history = doc.history as History
+        doc.history = castDraft(at === undefined ? markClean(history) : { ...history, cleanId: at })
       })
     }
   }))
@@ -252,12 +294,29 @@ function openDocument(doc: OpenDocument): void {
 }
 
 /** Undo or redo on the active document, then show the blueprint the step was made on. */
+const OK: CommandResult = { ok: true, warnings: [] }
+
 function step(
   apply: (envelope: BlueprintEnvelope, history: History) => StepResult | undefined
-): void {
+): CommandResult {
   const doc = activeDocument(useDocuments.getState())
-  const result = doc && apply(doc.envelope, doc.history)
-  if (!result) return
+  if (!doc) return OK
+  let result: StepResult | undefined
+  try {
+    result = apply(doc.envelope, doc.history)
+  } catch {
+    // A step restored from the library (08 § Undo history) that no longer fits
+    // the document: drop the stale steps rather than half-apply them.
+    useDocuments.setState((state) => {
+      const target = state.documents.find((d) => d.id === doc.id)
+      if (target) target.history = castDraft({ ...doc.history, undo: [], redo: [] })
+    })
+    return {
+      ok: false,
+      message: 'The saved undo history no longer fits this blueprint, so it was cleared.'
+    }
+  }
+  if (!result) return OK
   useDocuments.setState((state) => {
     const target = state.documents.find((d) => d.id === doc.id)
     if (!target) return
@@ -271,6 +330,7 @@ function step(
       state.wireHighlight = []
     }
   })
+  return OK
 }
 
 /** Entities in the blueprint at `path`, or -1 when it is not a blueprint. */

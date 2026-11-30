@@ -8,6 +8,7 @@ import {
   type EnvelopeNode
 } from '@core/model'
 import { setDescription, setLabel } from '@core/edit'
+import { displayName } from '@core/prototypes'
 import { CATEGORY_LABELS } from '../canvas/colors'
 import { EditableText } from '../components/EditableText'
 import { Icon } from '../components/Icon'
@@ -82,6 +83,8 @@ function EntityDetails({
 }: Readonly<{ entity: EntityLayout } & EditProps>): React.JSX.Element {
   // Assembling machines show the recipe in the recipe form; others read-only here.
   const recipeForm = useAssets((s) => s.lookup(e.entity.name)?.type === 'assembling-machine')
+  const db = useAssets((s) => s.db)
+  const name = displayName(db, 'entity', e.entity.name)
   return (
     <div data-testid="inspector-entity">
       <div className="panel-title">Entity</div>
@@ -95,7 +98,12 @@ function EntityDetails({
             size={24}
             fallback="none"
           />
-          {e.entity.name}
+          <span data-testid="inspector-entity-name">{name}</span>
+          {name !== e.entity.name && (
+            <span className="truncate font-mono text-[11px] font-normal text-ink-muted">
+              {e.entity.name}
+            </span>
+          )}
         </dd>
         <dt>Number</dt>
         <dd>{e.entity.entity_number}</dd>
@@ -129,7 +137,7 @@ function EntityDetails({
             <dt>Recipe</dt>
             <dd className="flex items-center gap-1.5">
               <Icon kind="recipe" name={e.entity.recipe} size={16} fallback="none" />
-              {e.entity.recipe}
+              <span title={e.entity.recipe}>{displayName(db, 'recipe', e.entity.recipe)}</span>
             </dd>
           </>
         )}
@@ -301,14 +309,17 @@ function NodeDetails({
   )
 }
 
-function CountList({ counts }: { counts: [string, number][] }): React.JSX.Element {
+function CountList({ counts }: Readonly<{ counts: [string, number][] }>): React.JSX.Element {
+  const db = useAssets((s) => s.db)
   return (
     <ul className="m-0 px-3 pb-3 text-[12px]">
       {counts.map(([name, count]) => (
         <li key={name} className="flex list-none justify-between gap-2 py-px">
           <span className="flex min-w-0 items-center gap-1.5">
             <Icon kind="entity" name={name} size={16} fallback="none" />
-            <span className="truncate">{name}</span>
+            <span className="truncate" title={name}>
+              {displayName(db, 'entity', name)}
+            </span>
           </span>
           <span className="font-mono text-ink-muted">{count}</span>
         </li>

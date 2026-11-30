@@ -117,6 +117,32 @@ describe('paletteFromDb', () => {
     expect(items.some((e) => e.item === 'lost-thing' || e.item === 'iron-plate')).toBe(false)
   })
 
+  it('lists items that place a tile, marked with their own place_as_tile tile', () => {
+    const tiles = buildPrototypeDb(
+      {
+        tile: {
+          'frozen-concrete': {
+            name: 'frozen-concrete',
+            placeable_by: { item: 'concrete', count: 1 }
+          },
+          'concrete-tile': { name: 'concrete-tile', placeable_by: { item: 'concrete', count: 1 } }
+        },
+        container: { chest: { name: 'chest', collision_box: box } },
+        item: {
+          concrete: { name: 'concrete', order: 'b', place_as_tile: { result: 'concrete-tile' } },
+          chest: { name: 'chest', place_result: 'chest', order: 'a' },
+          plate: { name: 'plate' }
+        }
+      } as never,
+      { gameVersion: 'x', mods: [] }
+    )
+    const entries = paletteFromDb(tiles).flatMap((g) => g.subgroups.flatMap((s) => s.entries))
+    expect(entries).toEqual([
+      { item: 'chest', entity: 'chest', hidden: false },
+      { item: 'concrete', entity: 'concrete-tile', tile: 'concrete-tile', hidden: false }
+    ])
+  })
+
   it('puts items without a known subgroup under "other"', () => {
     const solo = buildPrototypeDb(
       {

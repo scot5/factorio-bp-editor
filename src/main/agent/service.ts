@@ -89,6 +89,9 @@ export class AgentService {
   private mcpHttp = false
   private systemPrompt = false
   private canClose = false
+  private canResume = false
+  /** Saved sessions to resume, by document id (08 § Agent chat); used by the next session start. */
+  private readonly resumeIds = new Map<string, string>()
 
   constructor(private readonly options: AgentServiceOptions) {
     this.scratch = new ScratchDirs(options.scratchRoot)
@@ -165,6 +168,16 @@ export class AgentService {
       }
     }
     await this.scratch.remove(session.cwd)
+  }
+
+  /**
+   * The saved ACP session a document's chat continues (a library entry's chat,
+   * 08 § Agent chat), or null for a fresh one. Used when the document's next
+   * session starts; a document with a live session keeps it.
+   */
+  setResume(docId: string, sessionId: string | null): void {
+    if (sessionId) this.resumeIds.set(docId, sessionId)
+    else this.resumeIds.delete(docId)
   }
 
   /** Applies the user's model and reasoning choice to every live session (after a settings change). */
@@ -258,6 +271,7 @@ export class AgentService {
       const sessionCapabilities = response.agentCapabilities?.sessionCapabilities
       this.systemPrompt = !!sessionCapabilities?.systemPrompt
       this.canClose = !!sessionCapabilities?.close
+      this.canResume = !!sessionCapabilities?.resume
       const info = response.agentInfo
       this.setStatus({
         state: 'ready',
@@ -364,20 +378,35 @@ export class AgentService {
       const meta = this.options.sessionMeta?.()
       const instructions = this.options.instructions
       const asSystemPrompt = !!instructions && this.systemPrompt
-      const response = await connection.agent.request('session/new', {
+      const setup: acp.NewSessionRequest = {
         cwd,
         mcpServers,
         ...(asSystemPrompt
-          ? { systemPrompt: { mode: 'append', content: [{ type: 'text', text: instructions }] } }
+          ? {
+              systemPrompt: {
+                mode: 'append' as const,
+                content: [{ type: 'text' as const, text: instructions }]
+              }
+            }
           : {}),
         ...(meta ? { _meta: meta } : {})
-      })
+      }
+      const resumed = await this.resume(docId, connection, setup)
+      let started = resumed
+      if (!started) {
+        const response: acp.NewSessionResponse = await connection.agent.request(
+          'session/new',
+          setup
+        )
+        started = { id: response.sessionId, configOptions: response.configOptions }
+      }
       const session: Session = {
-        id: response.sessionId,
+        id: started.id,
         docId,
         cwd,
-        options: toConfigOptions(response.configOptions),
-        instructionsPending: !!instructions && !asSystemPrompt
+        options: toConfigOptions(started.configOptions),
+        // A resumed chat already had the instructions.
+        instructionsPending: !resumed && !!instructions && !asSystemPrompt
       }
       this.byId.set(session.id, session)
       await this.applySessionChoices(session, connection)
@@ -393,6 +422,28 @@ export class AgentService {
         })
       }
       throw error
+    }
+  }
+
+  /**
+   * `session/resume` of the document's saved session, when one is set and the
+   * agent supports it. Any failure (the agent lost the session) starts a new
+   * one instead: null.
+   */
+  private async resume(
+    docId: string,
+    connection: acp.ClientConnection,
+    setup: Omit<acp.ResumeSessionRequest, 'sessionId'>
+  ): Promise<{ id: string; configOptions?: acp.ResumeSessionResponse['configOptions'] } | null> {
+    const sessionId = this.resumeIds.get(docId)
+    this.resumeIds.delete(docId)
+    if (!sessionId || !this.canResume) return null
+    try {
+      const response = await connection.agent.request('session/resume', { ...setup, sessionId })
+      return { id: sessionId, configOptions: response.configOptions }
+    } catch (error) {
+      if (isAuthRequired(error)) throw error
+      return null
     }
   }
 
@@ -438,7 +489,12 @@ export class AgentService {
   }
 
   private emitSession(session: Session): void {
-    this.emit({ type: 'session', docId: session.docId, options: session.options })
+    this.emit({
+      type: 'session',
+      docId: session.docId,
+      sessionId: session.id,
+      options: session.options
+    })
   }
 
   private onExit(child: ChildProcess, code: number | null, signal: NodeJS.Signals | null): void {

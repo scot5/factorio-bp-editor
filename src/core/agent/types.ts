@@ -92,7 +92,7 @@ export type AgentEvent =
   /** The prompt failed (agent error, process exit). */
   | { type: 'turn-error'; docId: string; message: string }
   /** The document's session started or its config options changed (model, effort). */
-  | { type: 'session'; docId: string; options: AgentConfigOption[] }
+  | { type: 'session'; docId: string; sessionId: string; options: AgentConfigOption[] }
 
 /** A blueprint tool call forwarded from the MCP server to the renderer (07 § Blueprint tools). */
 export interface AgentToolCall {

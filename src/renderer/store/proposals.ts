@@ -40,9 +40,12 @@ interface ProposalState {
   proposals: Record<string, Proposal>
   /** Show the draft on the canvas (with the diff overlay) instead of the document. */
   preview: boolean
+  /** The op the pointer (or focus) is on in the card; the preview highlights its entities. */
+  focus: number | null
   /** What the user did with the last proposal, for the next prompt's context (07 § Proposal review). */
   outcomes: Record<string, string>
   setPreview(on: boolean): void
+  setFocus(index: number | null): void
   toggle(docId: string, index: number): void
   /** Applies all ops (or only the selected ones) as one undo step. */
   accept(docId: string, onlySelected: boolean): CommandResult
@@ -63,10 +66,15 @@ function without<T>(record: Record<string, T>, key: string): Record<string, T> {
 export const useProposals = create<ProposalState>()((set, get) => ({
   proposals: {},
   preview: true,
+  focus: null,
   outcomes: {},
 
   setPreview(preview) {
     set({ preview })
+  },
+
+  setFocus(focus) {
+    if (get().focus !== focus) set({ focus })
   },
 
   toggle(docId, index) {
@@ -137,6 +145,7 @@ function finish(docId: string, outcome: string): void {
   const proposals = without(useProposals.getState().proposals, docId)
   useProposals.setState({
     proposals,
+    focus: null,
     outcomes: { ...useProposals.getState().outcomes, [docId]: outcome }
   })
 }

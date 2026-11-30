@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { packVersion, type BlueprintEnvelope, type JsonObject } from '../codec'
 import { validateEnvelope } from '../model'
-import { migrate1to2, needsMigration } from './migrate'
+import { migrate1to2, needsMigration, targetVersionFor } from './migrate'
 import { RENAME_STEPS, renameFrom1_1 } from './renames'
 
 const V1_1 = packVersion({ major: 1, minor: 1, patch: 107, build: 0 })
@@ -60,6 +60,18 @@ describe('migrate1to2', () => {
     )
     const custom = migrate1to2(env, { targetVersion: V2_1 })
     expect((custom.envelope as { blueprint: JsonObject }).blueprint['version']).toBe(V2_1)
+  })
+
+  it('packs the detected game version as the target version', () => {
+    expect(targetVersionFor('2.1.25')).toBe(
+      packVersion({ major: 2, minor: 1, patch: 25, build: 0 })
+    )
+    expect(targetVersionFor('2.0.72.3')).toBe(
+      packVersion({ major: 2, minor: 0, patch: 72, build: 3 })
+    )
+    expect(targetVersionFor(undefined)).toBeUndefined()
+    expect(targetVersionFor('nightly')).toBeUndefined()
+    expect(targetVersionFor('1.1.110')).toBeUndefined()
   })
 
   it('doubles directions', () => {

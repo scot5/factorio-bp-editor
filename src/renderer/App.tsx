@@ -1,14 +1,16 @@
 import clsx from 'clsx'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { clipInfo, isDirty, type History } from '@core/edit'
+import { clipInfo, isDirty, mostUsedTile, tileBrush, tileChoices, type History } from '@core/edit'
 import type { Position } from '@core/geometry'
 import { getNode, layoutBlueprint, type Blueprint, type WireColor } from '@core/model'
+import { displayName } from '@core/prototypes'
 import { wireSegments } from '@core/sprites'
 import {
   BlueprintCanvas,
   type CanvasHover,
   type PasteTool,
   type PlaceTool,
+  type TileTool,
   type WireTool
 } from './canvas/BlueprintCanvas'
 import { useProposalPreview } from './agent/proposal-preview'
@@ -25,7 +27,19 @@ import { AgentPanel } from './panels/AgentPanel'
 import { AnalysisPanel } from './panels/AnalysisPanel'
 import { PanelResizer } from './components/PanelResizer'
 import { UpdateNotice } from './components/UpdateNotice'
-import { loadPanels, usePanelLayout } from './store/panels'
+import { SaveDialog } from './components/SaveDialog'
+import {
+  AgentIcon,
+  AnalysisIcon,
+  BlueprintIcon,
+  InspectorIcon,
+  LibraryIcon
+} from './components/ToolIcons'
+import { ToolStripe, type StripeTool } from './components/ToolStripe'
+import { loadPanels, useOpenTools, usePanelLayout, usePanels } from './store/panels'
+import { saveDocument } from './store/library'
+import { LibraryPanel } from './panels/LibraryPanel'
+import type { LeftTool, RightTool } from '@core/panels'
 import { loadSections } from './store/sections'
 import { BookTree } from './panels/BookTree'
 import { Inspector } from './panels/Inspector'
@@ -43,6 +57,7 @@ import {
   rotateSelection
 } from './store/selection-actions'
 import { ghostAt, pipette, placeGhost } from './store/place-actions'
+import { paintTiles } from './store/tile-actions'
 import { useTool, type WireToolState } from './store/tool'
 import { connectSelectedPoles, wireClick, wireDraft } from './store/wire-actions'
 import {
@@ -93,13 +108,16 @@ export function App(): React.JSX.Element {
 
   const [importOpen, setImportOpen] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
+  // Save to library (08): the dialog for a document not in the library yet, or Save as new.
+  const [saveFor, setSaveFor] = useState<{ docId: string; title: string; key: number } | null>(null)
   const [toast, setToast] = useState<{ kind: 'error' | 'info'; text: string } | null>(null)
   const [hover, setHover] = useState<CanvasHover | null>(null)
   const [cursor, setCursor] = useState<Position | null>(null)
   const [scale, setScale] = useState(PX_PER_TILE)
   const [fitRequest, setFitRequest] = useState(0)
   const [dragging, setDragging] = useState(false)
-  const [sideTab, setSideTab] = useState<'inspector' | 'analysis' | 'agent'>('inspector')
+  const tools = useOpenTools()
+  const sideTab = tools.right
 
   const lookup = useAssets((s) => s.lookup)
   const icon = useAssets((s) => s.icon)
@@ -135,9 +153,27 @@ export function App(): React.JSX.Element {
     else if (result.warnings.length) setToast({ kind: 'info', text: result.warnings.join(' ') })
   }
   const reportRef = useRef(report)
+
+  /** Save (Ctrl+S) overwrites the library entry; a new document, or Save as new, asks first (08). */
+  const requestSave = (asNew: boolean): void => {
+    if (!doc) return
+    if (asNew || !doc.libraryId) {
+      setSaveFor({ docId: doc.id, title: doc.title, key: Date.now() })
+      return
+    }
+    void saveDocument(doc.id).then((result) =>
+      setToast(
+        result.ok
+          ? { kind: 'info', text: `Saved “${doc.title}” to the library.` }
+          : { kind: 'error', text: result.message }
+      )
+    )
+  }
+  const saveRef = useRef(requestSave)
   const hoverRef = useRef(hover)
   useLayoutEffect(() => {
     reportRef.current = report
+    saveRef.current = requestSave
     hoverRef.current = hover
   })
 
@@ -196,6 +232,20 @@ export function App(): React.JSX.Element {
     return { at, paste: (ghost) => reportRef.current(pasteAt(ghost)) }
   }, [pasteInfo, parts, payload, layout, lookup])
 
+  // Tile brush (05 § Tiles): the square follows the cursor; a press lays or (Shift) removes tiles.
+  const tile = useTool((s) => s.tile)
+  const tileSize = useTool((s) => s.tileSize)
+  const tileTool = useMemo<TileTool | null>(() => {
+    if (!tile || !layout) return null
+    return {
+      brushAt: (world) => tileBrush(world, tileSize),
+      paint: (cells, erase, stroke, first) => {
+        const result = paintTiles(cells, erase, stroke)
+        if (first || !result.ok) reportRef.current(result)
+      }
+    }
+  }, [tile, tileSize, layout])
+
   // Analysis runs in a Web Worker whenever the blueprint or the game data changes.
   const blueprint = (payload as Blueprint | undefined) ?? null
   useEffect(() => useAnalysis.getState().run(blueprint, db), [blueprint, db])
@@ -236,7 +286,7 @@ export function App(): React.JSX.Element {
   const canvasView = preview
     ? {
         layout: preview.layout,
-        selection: NO_SELECTION,
+        selection: preview.selection,
         spriteSource: preview.spriteSource,
         wires: preview.wires,
         wireHighlight: NO_SELECTION,
@@ -244,6 +294,7 @@ export function App(): React.JSX.Element {
         placeTool: null,
         wireTool: null,
         pasteTool: null,
+        tileTool: null,
         onSelect: ignoreSelect
       }
     : {
@@ -256,6 +307,7 @@ export function App(): React.JSX.Element {
         placeTool,
         wireTool,
         pasteTool,
+        tileTool,
         onSelect: select
       }
 
@@ -292,8 +344,9 @@ export function App(): React.JSX.Element {
       if (!event.ctrlKey || event.altKey) return
       const key = event.key.toLowerCase()
       const store = useDocuments.getState()
-      if (key === 'z' && !event.shiftKey) store.undo()
-      else if (key === 'y' || (key === 'z' && event.shiftKey)) store.redo()
+      if (key === 's') saveRef.current(event.shiftKey)
+      else if (key === 'z' && !event.shiftKey) reportRef.current(store.undo())
+      else if (key === 'y' || (key === 'z' && event.shiftKey)) reportRef.current(store.redo())
       else if (clipboardKey(key, target, store.selection.length)) {
         const run = key === 'c' ? copyToClipboard : cutToClipboard
         void run().then((result) => reportRef.current(result))
@@ -311,7 +364,7 @@ export function App(): React.JSX.Element {
       if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]'))
         return
       if (event.ctrlKey || event.altKey || event.metaKey) return
-      if (toolKey(event, hoverRef.current, paletteSearch.current)) {
+      if (toolKey(event, hoverRef.current, paletteSearch)) {
         event.preventDefault()
         return
       }
@@ -399,6 +452,19 @@ export function App(): React.JSX.Element {
           <button
             className="btn"
             disabled={!doc}
+            onClick={() => requestSave(false)}
+            title={
+              doc?.libraryId
+                ? 'Save to the library (Ctrl+S; Ctrl+Shift+S saves a copy)'
+                : 'Save to the library (Ctrl+S)'
+            }
+            data-testid="save-button"
+          >
+            Save
+          </button>
+          <button
+            className="btn"
+            disabled={!doc}
             onClick={() => setExportOpen(true)}
             data-testid="export-button"
           >
@@ -406,7 +472,7 @@ export function App(): React.JSX.Element {
           </button>
         </div>
         <ToolGroup>
-          <UndoRedo history={doc?.history} />
+          <UndoRedo history={doc?.history} onResult={report} />
         </ToolGroup>
         <ToolGroup>
           <button
@@ -480,33 +546,53 @@ export function App(): React.JSX.Element {
       </header>
 
       <div className="flex min-h-0 flex-1">
+        <ToolStripe
+          side="left"
+          tools={LEFT_TOOLS}
+          open={tools.left}
+          onToggle={(tool) => usePanels.getState().toggle('left', tool)}
+        />
         {/* Left: book tree, and the palette while a blueprint is shown */}
-        <aside
-          className="relative z-10 flex shrink-0 flex-col border-r border-edge bg-panel"
-          style={{ width: panels.left }}
-          data-testid="side-panel-left"
-        >
-          <PanelResizer
-            side="left"
-            width={panels.left}
-            otherWidth={panels.right}
-            windowWidth={panels.windowWidth}
-          />
-          <div className={clsx('overflow-y-auto', layout ? 'max-h-[40%] shrink-0' : 'flex-1')}>
-            <div className="panel-title">Contents</div>
-            {doc ? (
-              <BookTree doc={doc} onResult={report} />
-            ) : (
-              <p className="px-3 text-ink-muted">No document open.</p>
+        {tools.left && (
+          <aside
+            className="relative z-10 flex shrink-0 flex-col border-r border-edge bg-panel"
+            style={{ width: panels.left }}
+            data-testid="side-panel-left"
+          >
+            <PanelResizer
+              side="left"
+              width={panels.left}
+              otherWidth={panels.right}
+              windowWidth={panels.windowWidth}
+            />
+            {tools.left === 'library' && (
+              <>
+                <div className="panel-title">Library</div>
+                <LibraryPanel />
+              </>
             )}
-          </div>
-          {layout && (
-            <div className="flex min-h-0 flex-1 flex-col border-t border-edge">
-              <div className="panel-title">Palette</div>
-              <Palette searchRef={paletteSearch} />
-            </div>
-          )}
-        </aside>
+            {tools.left === 'blueprint' && (
+              <>
+                <div
+                  className={clsx('overflow-y-auto', layout ? 'max-h-[40%] shrink-0' : 'flex-1')}
+                >
+                  <div className="panel-title">Contents</div>
+                  {doc ? (
+                    <BookTree doc={doc} onResult={report} />
+                  ) : (
+                    <p className="px-3 text-ink-muted">No document open.</p>
+                  )}
+                </div>
+                {layout && (
+                  <div className="flex min-h-0 flex-1 flex-col border-t border-edge">
+                    <div className="panel-title">Palette</div>
+                    <Palette searchRef={paletteSearch} />
+                  </div>
+                )}
+              </>
+            )}
+          </aside>
+        )}
 
         {/* Centre: canvas */}
         <main className="relative min-w-0 flex-1">
@@ -562,63 +648,52 @@ export function App(): React.JSX.Element {
           )}
         </main>
 
-        {/* Right: inspector */}
-        <aside
-          className="relative z-10 flex shrink-0 flex-col border-l border-edge bg-panel"
-          style={{ width: panels.right }}
-          data-testid="side-panel-right"
-        >
-          <PanelResizer
-            side="right"
-            width={panels.right}
-            otherWidth={panels.left}
-            windowWidth={panels.windowWidth}
-          />
-          <div className="flex shrink-0 border-b border-edge" role="tablist">
-            {(['inspector', 'analysis', 'agent'] as const).map((tab) => (
-              <button
-                key={tab}
-                role="tab"
-                aria-selected={sideTab === tab}
-                className={clsx(
-                  'flex-1 border-b-2 px-3 py-1.5 capitalize',
-                  sideTab === tab
-                    ? 'border-accent text-ink'
-                    : 'border-transparent text-ink-muted hover:text-ink'
-                )}
-                onClick={() => setSideTab(tab)}
-                data-testid={`tab-${tab}`}
-              >
-                {tab}
-              </button>
-            ))}
-          </div>
-          <div
-            className={clsx(
-              'min-h-0 flex-1',
-              sideTab === 'agent' ? 'overflow-hidden' : 'overflow-y-auto'
-            )}
+        {/* Right: inspector, analysis or agent */}
+        {sideTab && (
+          <aside
+            className="relative z-10 flex shrink-0 flex-col border-l border-edge bg-panel"
+            style={{ width: panels.right }}
+            data-testid="side-panel-right"
           >
-            {!doc && <p className="p-3 text-ink-muted">Import a blueprint to inspect it.</p>}
-            {doc && sideTab === 'inspector' && (
-              <Inspector
-                doc={doc}
-                node={node}
-                layout={layout}
-                selection={selection}
-                onResult={report}
-              />
-            )}
-            {doc && sideTab === 'agent' && <AgentPanel key={doc.id} docId={doc.id} />}
-            {doc && sideTab === 'analysis' && (
-              <AnalysisPanel
-                current={blueprint !== null && analysedBlueprint === blueprint}
-                onSelect={(indexes) => select(indexes)}
-                onSelectNetwork={selectNetwork}
-              />
-            )}
-          </div>
-        </aside>
+            <PanelResizer
+              side="right"
+              width={panels.right}
+              otherWidth={panels.left}
+              windowWidth={panels.windowWidth}
+            />
+            <div
+              className={clsx(
+                'min-h-0 flex-1',
+                sideTab === 'agent' ? 'overflow-hidden' : 'overflow-y-auto'
+              )}
+            >
+              {!doc && <p className="p-3 text-ink-muted">Import a blueprint to inspect it.</p>}
+              {doc && sideTab === 'inspector' && (
+                <Inspector
+                  doc={doc}
+                  node={node}
+                  layout={layout}
+                  selection={selection}
+                  onResult={report}
+                />
+              )}
+              {doc && sideTab === 'agent' && <AgentPanel key={doc.id} docId={doc.id} />}
+              {doc && sideTab === 'analysis' && (
+                <AnalysisPanel
+                  current={blueprint !== null && analysedBlueprint === blueprint}
+                  onSelect={(indexes) => select(indexes)}
+                  onSelectNetwork={selectNetwork}
+                />
+              )}
+            </div>
+          </aside>
+        )}
+        <ToolStripe
+          side="right"
+          tools={RIGHT_TOOLS}
+          open={tools.right}
+          onToggle={(tool) => usePanels.getState().toggle('right', tool)}
+        />
       </div>
 
       {/* Status bar */}
@@ -637,6 +712,12 @@ export function App(): React.JSX.Element {
         {layout && place && (
           <span className="text-accent" data-testid="tool-status">
             Placing {place.entity} · R rotates · Q or Esc stops
+          </span>
+        )}
+        {layout && tile && (
+          <span className="text-accent" data-testid="tool-status">
+            Tiles: {displayName(db, 'tile', tile)} · {tileSize}×{tileSize} (+ / −) · Shift removes ·
+            Esc stops
           </span>
         )}
         {layout && paste && (
@@ -660,10 +741,33 @@ export function App(): React.JSX.Element {
       </footer>
 
       <ImportDialog open={importOpen} onOpenChange={setImportOpen} />
+      {saveFor && (
+        <SaveDialog
+          key={saveFor.key}
+          docId={saveFor.docId}
+          title={saveFor.title}
+          onClose={() => setSaveFor(null)}
+          onSaved={(title) => {
+            setSaveFor(null)
+            setToast({ kind: 'info', text: `Saved “${title}” to the library.` })
+          }}
+        />
+      )}
       {doc && <ExportDialog doc={doc} node={node} open={exportOpen} onOpenChange={setExportOpen} />}
     </div>
   )
 }
+
+/** The tool windows of each side's stripe (04 § Side panels). */
+const LEFT_TOOLS: readonly StripeTool<LeftTool>[] = [
+  { id: 'library', label: 'Library', icon: <LibraryIcon /> },
+  { id: 'blueprint', label: 'Blueprint: contents and palette', icon: <BlueprintIcon /> }
+]
+const RIGHT_TOOLS: readonly StripeTool<RightTool>[] = [
+  { id: 'inspector', label: 'Inspector', icon: <InspectorIcon /> },
+  { id: 'analysis', label: 'Analysis', icon: <AnalysisIcon /> },
+  { id: 'agent', label: 'Agent', icon: <AgentIcon /> }
+]
 
 /**
  * Tool keys (05 § Tools): B searches the palette, Q picks the hovered entity
@@ -675,14 +779,18 @@ export function App(): React.JSX.Element {
 function toolKey(
   event: KeyboardEvent,
   hover: CanvasHover | null,
-  search: HTMLInputElement | null
+  search: React.RefObject<HTMLInputElement | null>
 ): boolean {
   const tool = useTool.getState()
   switch (event.key.toLowerCase()) {
     case 'b':
-      search?.focus()
-      search?.select()
-      return search !== null
+      // The palette lives in the Blueprint tool window; open it first when needed.
+      usePanels.getState().show('left', 'blueprint')
+      requestAnimationFrame(() => {
+        search.current?.focus()
+        search.current?.select()
+      })
+      return true
     case 'q':
       pipette(hover?.entity.entity)
       return true
@@ -690,9 +798,18 @@ function toolKey(
       tool.setPlace(null)
       tool.setWire(null)
       tool.setPaste(null)
+      tool.setTile(null)
       return true
     case 'w':
       tool.cycleWire()
+      return true
+    case 't':
+      return takeTileBrush()
+    case '+':
+    case '=':
+    case '-':
+      if (!tool.tile) return false
+      tool.resizeTile(event.key === '-' ? -1 : 1)
       return true
     case 'escape':
       return dropTool()
@@ -708,7 +825,25 @@ function dropTool(): boolean {
   else if (tool.wire) tool.setWire(null)
   else if (tool.place) tool.setPlace(null)
   else if (tool.paste) tool.setPaste(null)
+  else if (tool.tile) tool.setTile(null)
   else return false
+  return true
+}
+
+/**
+ * T: takes the tile brush with the last tile, else the tile the blueprint uses
+ * most, else (with game data) the first tile an item places.
+ */
+function takeTileBrush(): boolean {
+  const tool = useTool.getState()
+  const db = useAssets.getState().db
+  const { documents, activeId } = useDocuments.getState()
+  const doc = documents.find((d) => d.id === activeId)
+  const node = doc ? getNode(doc.envelope, doc.activePath) : undefined
+  const used = node?.kind === 'blueprint' ? mostUsedTile(node.payload as Blueprint) : undefined
+  const name = tool.lastTile ?? used ?? (db ? tileChoices(db)[0]?.name : undefined)
+  if (!name) return false
+  tool.setTile(name)
   return true
 }
 
@@ -732,7 +867,13 @@ function ToolGroup({ children }: Readonly<{ children: React.ReactNode }>): React
   )
 }
 
-function UndoRedo({ history }: Readonly<{ history: History | undefined }>): React.JSX.Element {
+function UndoRedo({
+  history,
+  onResult
+}: Readonly<{
+  history: History | undefined
+  onResult(result: CommandResult): void
+}>): React.JSX.Element {
   const undoStep = history?.undo.at(-1)
   const redoStep = history?.redo.at(-1)
   return (
@@ -740,7 +881,7 @@ function UndoRedo({ history }: Readonly<{ history: History | undefined }>): Reac
       <button
         className="btn"
         disabled={!undoStep}
-        onClick={() => useDocuments.getState().undo()}
+        onClick={() => onResult(useDocuments.getState().undo())}
         title={undoStep ? `Undo ${undoStep.label.toLowerCase()} (Ctrl+Z)` : 'Nothing to undo'}
         data-testid="undo-button"
       >
@@ -749,7 +890,7 @@ function UndoRedo({ history }: Readonly<{ history: History | undefined }>): Reac
       <button
         className="btn"
         disabled={!redoStep}
-        onClick={() => useDocuments.getState().redo()}
+        onClick={() => onResult(useDocuments.getState().redo())}
         title={redoStep ? `Redo ${redoStep.label.toLowerCase()} (Ctrl+Y)` : 'Nothing to redo'}
         data-testid="redo-button"
       >
@@ -951,6 +1092,7 @@ function EmptyState({ onImport, onOpen }: { onImport(): void; onOpen(): void }):
 
 function HoverTooltip({ hover }: Readonly<{ hover: CanvasHover }>): React.JSX.Element {
   const e = hover.entity
+  const db = useAssets((s) => s.db)
   return (
     <div
       className="pointer-events-none absolute z-10 rounded border border-edge bg-panel/95 px-2 py-1 text-[11px] shadow-lg"
@@ -965,15 +1107,15 @@ function HoverTooltip({ hover }: Readonly<{ hover: CanvasHover }>): React.JSX.El
           size={20}
           fallback="none"
         />
-        {e.entity.name}
+        {displayName(db, 'entity', e.entity.name)}
         {e.entity.quality && e.entity.quality !== 'normal' && (
-          <span className="ml-1 text-accent">({e.entity.quality})</span>
+          <span className="ml-1 text-accent">({displayName(db, 'quality', e.entity.quality)})</span>
         )}
       </div>
       <div className="text-ink-muted">
         {e.entity.position.x}, {e.entity.position.y}
         {e.directional && ` · ${DIRECTIONS[e.direction]}`}
-        {e.entity.recipe && ` · ${e.entity.recipe}`}
+        {e.entity.recipe && ` · ${displayName(db, 'recipe', e.entity.recipe)}`}
         {!e.known && <span className="text-danger"> · unknown prototype</span>}
       </div>
     </div>

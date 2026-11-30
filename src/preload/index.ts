@@ -10,6 +10,11 @@ function errorMessage(error: unknown): string {
   return 'The tool call failed.'
 }
 
+/** A library call over its one channel (docs/spec/08-library.md). */
+function libraryCall<T>(op: string, ...args: unknown[]): Promise<T> {
+  return ipcRenderer.invoke(IpcChannel.LibraryCall, op, ...args) as Promise<T>
+}
+
 // The only surface the renderer gets. Each method maps to one IPC channel;
 // raw ipcRenderer is never exposed.
 const api: BridgeApi = {
@@ -54,7 +59,22 @@ const api: BridgeApi = {
     getSections: () => ipcRenderer.invoke(IpcChannel.UiGetSections),
     setSections: (state) => ipcRenderer.invoke(IpcChannel.UiSetSections, state),
     getPanels: () => ipcRenderer.invoke(IpcChannel.UiGetPanels),
-    setPanels: (widths) => ipcRenderer.invoke(IpcChannel.UiSetPanels, widths)
+    setPanels: (panels) => ipcRenderer.invoke(IpcChannel.UiSetPanels, panels)
+  },
+  library: {
+    list: () => libraryCall('list'),
+    read: (id) => libraryCall('read', id),
+    create: (entry) => libraryCall('create', entry),
+    update: (id, entry) => libraryCall('update', id, entry),
+    readChat: (id) => libraryCall('readChat', id),
+    writeChat: (id, chat) => libraryCall('writeChat', id, chat),
+    renameEntry: (id, title) => libraryCall('renameEntry', id, title),
+    moveEntry: (id, folder) => libraryCall('moveEntry', id, folder),
+    removeEntry: (id) => libraryCall('removeEntry', id),
+    createFolder: (name, parent) => libraryCall('createFolder', name, parent),
+    renameFolder: (id, name) => libraryCall('renameFolder', id, name),
+    moveFolder: (id, parent) => libraryCall('moveFolder', id, parent),
+    removeFolder: (id) => libraryCall('removeFolder', id)
   },
   agent: {
     getStatus: () => ipcRenderer.invoke(IpcChannel.AgentGetStatus),
@@ -63,6 +83,8 @@ const api: BridgeApi = {
     prompt: (docId, text) => ipcRenderer.invoke(IpcChannel.AgentPrompt, docId, text),
     cancel: (docId) => ipcRenderer.invoke(IpcChannel.AgentCancel, docId),
     newChat: (docId) => ipcRenderer.invoke(IpcChannel.AgentNewChat, docId),
+    setResume: (docId, sessionId) =>
+      ipcRenderer.invoke(IpcChannel.AgentSetResume, docId, sessionId),
     respondPermission: (requestId, optionId) =>
       ipcRenderer.invoke(IpcChannel.AgentRespondPermission, requestId, optionId),
     onEvent: (listener) => {

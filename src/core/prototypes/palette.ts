@@ -14,6 +14,8 @@ export interface PaletteEntry {
   /** The item that places it; equals `entity` without game data. */
   item: string
   entity: string
+  /** For an item that places a tile (`place_as_tile`): the tile, which `entity` repeats. */
+  tile?: string
   /** Hidden from the game's crafting menu (loaders, infinity chests, …): shown when searching. */
   hidden: boolean
 }
@@ -42,23 +44,33 @@ export const byOrder = (
   b: { order: string; name: string }
 ): number => compare(a.order, b.order) || compare(a.name, b.name)
 
-/** Items that place an entity in the DB, grouped and sorted as in the crafting menu. */
+/**
+ * Items that place an entity or a tile in the DB, grouped and sorted as in the
+ * crafting menu (tile items such as concrete sit in their own rows there).
+ */
 export function paletteFromDb(db: PrototypeDb): PaletteGroup[] {
   const groups = db.itemGroups ?? {}
   const subgroups = db.itemSubgroups ?? {}
   const rows = new Map<string, { order: string; name: string; entry: PaletteEntry }[]>()
   const placed = new Set<string>()
+  const tileOf = tilesByItem(db)
+  const placesEntity = (item: { placeResult?: string }): boolean =>
+    item.placeResult !== undefined && db.entities[item.placeResult] !== undefined
   const items = Object.entries(db.items)
-    .filter(([, item]) => item.placeResult !== undefined && db.entities[item.placeResult])
+    .filter(([name, item]) => placesEntity(item) || tileOf.has(name))
     .map(([name, item]) => ({ name, order: item.order ?? '', item }))
     .sort(byOrder)
   for (const { name, order, item } of items) {
-    const entity = item.placeResult!
-    if (placed.has(entity)) continue // the first item in order places it
-    placed.add(entity)
+    const tile = placesEntity(item) ? undefined : tileOf.get(name)
+    const entity = tile ?? item.placeResult!
+    const key = tile ? `tile:${tile}` : entity
+    if (placed.has(key)) continue // the first item in order places it
+    placed.add(key)
     const subgroup = item.subgroup && subgroups[item.subgroup] ? item.subgroup : 'other'
     const row = rows.get(subgroup) ?? []
-    row.push({ name, order, entry: { item: name, entity, hidden: item.hidden === true } })
+    const entry: PaletteEntry = { item: name, entity, hidden: item.hidden === true }
+    if (tile) entry.tile = tile
+    row.push({ name, order, entry })
     rows.set(subgroup, row)
   }
   const tabs = new Map<string, { order: string; name: string; rows: PaletteSubgroup[] }>()
@@ -76,6 +88,20 @@ export function paletteFromDb(db: PrototypeDb): PaletteGroup[] {
     itemGroup: groups[tab.name] !== undefined,
     subgroups: tab.rows
   }))
+}
+
+/**
+ * The tile each item lays. An item places its own `place_as_tile` tile; other
+ * tiles may name it in `placeable_by` too (Space Age frozen concrete), so
+ * those come second.
+ */
+function tilesByItem(db: PrototypeDb): Map<string, string> {
+  const tileOf = new Map<string, string>()
+  for (const [name, item] of Object.entries(db.items))
+    if (item.placeAsTile && db.tileItems?.[item.placeAsTile]) tileOf.set(name, item.placeAsTile)
+  for (const [tile, items] of Object.entries(db.tileItems ?? {}))
+    for (const { item } of items) if (!tileOf.has(item)) tileOf.set(item, tile)
+  return tileOf
 }
 
 /** Category order of the fallback palette, close to the game's tabs. */
