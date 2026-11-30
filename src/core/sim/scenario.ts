@@ -145,6 +145,35 @@ const LeaveConditionSchema = z
   ])
   .and(z.object({ compare_type: z.enum(['and', 'or']).optional() }))
 
+/**
+ * A value set by hand (§ Overrides): from `tick` on, a reading's value is
+ * `signals` instead of its sources' (or signals are added to a network),
+ * until a later event for the same target with `signals: null` clears it.
+ */
+export const OverrideSchema = z.object({
+  tick: TICK,
+  target: z.union([
+    z.object({ entity: EntityRefSchema, reading: z.enum(READING_KINDS) }),
+    z.object({ network: NetworkRefSchema })
+  ]),
+  signals: Signals.nullable()
+})
+
+export type Override = z.infer<typeof OverrideSchema>
+
+/** Validates an untrusted override (from the UI or the agent). */
+export function parseOverride(
+  value: unknown
+): { ok: true; override: Override } | { ok: false; message: string } {
+  const result = OverrideSchema.safeParse(value)
+  if (result.success) return { ok: true, override: result.data }
+  const issue = result.error.issues[0]
+  return {
+    ok: false,
+    message: issue ? `${issue.path.join('.') || 'override'}: ${issue.message}` : 'Invalid override'
+  }
+}
+
 export const ScenarioSchema = z.object({
   version: z.literal(1),
   id: z.string().min(1).max(100),
@@ -190,6 +219,8 @@ export const ScenarioSchema = z.object({
     .array(z.object({ network: NetworkRefSchema, track: TrackSchema }))
     .max(MAX_LIST)
     .default([]),
+  /** Values set by hand and saved (§ Overrides), in tick order. */
+  overrides: z.array(OverrideSchema).max(MAX_LIST).default([]),
   trains: z
     .array(
       z.object({ id: z.int().positive(), name: z.string().max(200).optional(), cargo: Signals })
@@ -258,10 +289,18 @@ export interface BoundInjection {
   track: BoundTrack
 }
 
+/** A reading's overrides: from each event's tick, its value (null: back to its sources). */
+export interface BoundOverride {
+  model: number
+  kind: ReadingKind
+  events: { tick: number; value: SignalVec | null }[]
+}
+
 /** The scenario as `step` uses it: references resolved to graph indexes. */
 export interface StepInputs {
   sources: readonly BoundSource[]
   injections: readonly BoundInjection[]
+  overrides: readonly BoundOverride[]
   surface?: { dayLength: number; dayTick: number }
   /** Models with a source: they run every tick. */
   due: readonly number[]
@@ -269,11 +308,17 @@ export interface StepInputs {
   injected: readonly number[]
 }
 
-export const NO_INPUTS: StepInputs = { sources: [], injections: [], due: [], injected: [] }
+export const NO_INPUTS: StepInputs = {
+  sources: [],
+  injections: [],
+  overrides: [],
+  due: [],
+  injected: []
+}
 
 /** A part of the scenario that names something this blueprint does not have. */
 export interface Unbound {
-  part: 'source' | 'injection'
+  part: 'source' | 'injection' | 'override'
   index: number
   reason: 'slot' | 'no-entity' | 'no-reading' | 'no-network'
 }
@@ -333,7 +378,7 @@ function bindTrack(track: Track, signals: SignalTable): BoundTrack {
 }
 
 /** Readings a model has: its reading definitions, plus the logistic condition's input. */
-function readingsOf(graph: CircuitGraph, m: number): ReadingKind[] {
+export function readingsOf(graph: CircuitGraph, m: number): ReadingKind[] {
   const logic = graph.models[m]!.logic
   if (logic.kind !== 'entity') return []
   const kinds = logic.readings.map((r) => r.kind)
@@ -367,13 +412,18 @@ export function bindScenario(scenario: Scenario, graph: CircuitGraph): BoundScen
   const unbound: Unbound[] = []
   const sources = bindSources(scenario, graph, unbound)
   const injections = bindInjections(scenario, graph, unbound)
+  const manual = bindOverrides(scenario.overrides, graph, unbound)
+  const allInjections = [...injections, ...manual.injections]
   return {
     inputs: {
       sources,
-      injections,
+      injections: allInjections,
+      overrides: manual.overrides,
       ...(scenario.surface ? { surface: scenario.surface } : {}),
-      due: [...new Set(sources.map((s) => s.model))].sort((a, b) => a - b),
-      injected: [...new Set(injections.map((i) => i.net))].sort((a, b) => a - b)
+      due: [...new Set([...sources, ...manual.overrides].map((s) => s.model))].sort(
+        (a, b) => a - b
+      ),
+      injected: [...new Set(allInjections.map((i) => i.net))].sort((a, b) => a - b)
     },
     unbound,
     noSource: withoutSource(graph, sources)
@@ -394,6 +444,68 @@ function bindInjections(
     else injections.push({ net, track: bindTrack(inj.track, graph.signals) })
   }
   return injections
+}
+
+/** Override events per target, in tick order; a later event at the same tick wins. */
+function overrideGroups(
+  overrides: readonly Override[]
+): Map<string, { target: Override['target']; index: number; events: Override[] }> {
+  const groups = new Map<
+    string,
+    { target: Override['target']; index: number; events: Override[] }
+  >()
+  for (const [index, o] of overrides.entries()) {
+    const key = JSON.stringify(o.target)
+    const group = groups.get(key) ?? { target: o.target, index, events: [] }
+    group.events.push(o)
+    groups.set(key, group)
+  }
+  for (const g of groups.values()) g.events.sort((a, b) => a.tick - b.tick)
+  return groups
+}
+
+/**
+ * Binds overrides: a reading's events replace its sources' value; a
+ * network's become an injection that holds each event's signals (nothing
+ * once cleared).
+ */
+function bindOverrides(
+  list: readonly Override[],
+  graph: CircuitGraph,
+  unbound: Unbound[]
+): { overrides: BoundOverride[]; injections: BoundInjection[] } {
+  const overrides: BoundOverride[] = []
+  const injections: BoundInjection[] = []
+  for (const { target, index, events } of overrideGroups(list).values()) {
+    const bound = events.map((e) => ({
+      tick: e.tick,
+      value: e.signals === null ? null : vecOf(e.signals, graph.signals)
+    }))
+    if ('network' in target) {
+      const net = networkIndex(graph, target.network)
+      if (net === undefined) unbound.push({ part: 'override', index, reason: 'no-network' })
+      else {
+        const frames = bound.map((e) => ({ tick: e.tick, value: e.value ?? EMPTY_VEC }))
+        injections.push({ net, track: { kind: 'keyframes', frames, linear: false } })
+      }
+      continue
+    }
+    const m = modelIndex(graph, target.entity)
+    if (m === undefined || !readingsOf(graph, m).includes(target.reading))
+      unbound.push({
+        part: 'override',
+        index,
+        reason: m === undefined ? 'no-entity' : 'no-reading'
+      })
+    else overrides.push({ model: m, kind: target.reading, events: bound })
+  }
+  return { overrides, injections }
+}
+
+/** An override's value in tick `t`: undefined when none is in force. */
+export function overrideAt(o: BoundOverride, t: number): SignalVec | undefined {
+  const i = frameAt(o.events, t)
+  return i < 0 ? undefined : (o.events[i]!.value ?? undefined)
 }
 
 /** Readings of simulated entities that no source feeds and the simulator does not compute. */

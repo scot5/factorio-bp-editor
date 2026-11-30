@@ -7,6 +7,8 @@ import type {
   NetworkRef,
   NoSource,
   NotSimulated,
+  Override,
+  ReadingKind,
   SignalId,
   SignalValue,
   Unbound
@@ -38,8 +40,10 @@ export type SimRequest =
   | { kind: 'watches'; session: string; watches: unknown }
   /** Replaces the breakpoints (untrusted JSON, validated in the worker). */
   | { kind: 'breakpoints'; session: string; breakpoints: unknown }
-  /** Makes a scenario the active one; null for none. */
-  | { kind: 'scenario'; session: string; scenario: unknown }
+  /** Makes a scenario the active one; null for none. `clearManual` after saving the manual track into it. */
+  | { kind: 'scenario'; session: string; scenario: unknown; clearManual?: boolean }
+  /** Sets a reading or injects on a network from the next tick (§ Overrides); null signals clear it. */
+  | { kind: 'override'; session: string; target: unknown; signals: unknown }
   /** Run (at `speed`, until tick `until` when given), pause or reset to tick 0. */
   | { kind: 'control'; session: string; op: 'run'; speed: Speed; until?: number }
   | { kind: 'control'; session: string; op: 'pause' | 'reset' }
@@ -132,6 +136,8 @@ export interface SimFrame {
   logReplace: boolean
   watches: WatchFrame[]
   series: SeriesDelta
+  /** The manual track: values set by hand during this run. */
+  manual: Override[]
   /** Indexes in the last `compiled` message's `networks` of the networks carrying signals (the wire overlay). */
   active: number[]
   nets: NetworkFrame[]
@@ -145,6 +151,8 @@ export type SimResponse =
       networks: NetworkSummary[]
       /** The index in `networks` of each wire, by its index in the blueprint's `wires`; -1 for none. */
       wireNets: number[]
+      /** The readings of each simulated entity that has any (what sources and overrides can set). */
+      readings: { entity: number; readings: ReadingKind[] }[]
       notSimulated: NotSimulated[]
       unbound: Unbound[]
       noSource: NoSource[]

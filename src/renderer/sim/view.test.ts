@@ -92,6 +92,7 @@ describe('simView', () => {
     logReplace: false,
     watches: [],
     series: { replace: false, data: [] },
+    manual: [],
     active: [1],
     nets: [],
     entities: [{ entity: 4, red: [], green: [], output: [{ signal: A, count: 2 }] }]

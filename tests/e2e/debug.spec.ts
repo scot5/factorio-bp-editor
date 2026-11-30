@@ -266,3 +266,69 @@ test('a watch follows a signal on the timeline; clicking the timeline seeks', as
   await page.getByTestId('watch-remove').click()
   await expect(page.getByTestId('timeline')).toHaveAttribute('data-rows', '0')
 })
+
+/** An iron chest (1) reading its contents onto a green wire to a lamp (2) that lights while iron > 10. */
+function chestAndLamp(): string {
+  const b = new CircuitBuilder()
+  const chest = b.add('iron-chest')
+  const lamp = b.add('small-lamp', {
+    control_behavior: {
+      circuit_enabled: true,
+      circuit_condition: {
+        first_signal: { type: 'item', name: 'iron-plate' },
+        comparator: '>',
+        constant: 10
+      }
+    }
+  })
+  b.wire('green', chest, 'in', lamp, 'in')
+  return encode({ blueprint: b.blueprint() as unknown as JsonObject })
+}
+
+test('a chest override shows on the probe and the timeline, and saves into the scenario', async () => {
+  await page.getByTestId('import-button').click()
+  await page.getByTestId('import-text').fill(chestAndLamp())
+  await page.getByTestId('import-submit').click()
+  await expect(page.getByTestId('entity-count')).toHaveText('2 entities')
+  await startDebug()
+
+  // The chest is at x 2.5 of a fitted 2..5 × 0..1 view.
+  const view = (await page.getByTestId('blueprint-canvas').boundingBox())!
+  const scale = Math.min((view.width - 96) / 3, view.height - 96, 64)
+  await page.mouse.click(view.x + view.width / 2 - scale, view.y + view.height / 2)
+  await expect(page.getByTestId('probe-entity')).toContainText('#1')
+
+  // Watch all of the chest's signals, then set its contents to 20 iron.
+  await page.getByTestId('probe-watch').click()
+  await page.getByTestId('watch-save').click()
+  await page.getByTestId('probe-set').click()
+  await page.getByTestId('override-signals-add').click()
+  await page.getByTestId('override-signals-signal').fill('iron-plate')
+  await page.getByTestId('override-signals-count').fill('20')
+  await page.getByTestId('override-set').click()
+  await expect(page.getByTestId('scenario-manual')).toContainText('tick 1')
+
+  await page.locator('body').press('F10')
+  await expectTick(1)
+  await expect(probe('output')).toHaveText(/20/)
+  await expect(page.getByTestId('watch-value')).toHaveText('1')
+  await expect(page.getByTestId('timeline-value')).toHaveText('1')
+  await page.locator('body').press('F10')
+  await expect(canvas()).toHaveAttribute('data-sim-lamps', '1')
+
+  // Save to scenario: a new scenario holds it, and a reset replays it.
+  await page.getByTestId('scenario-save-manual').click()
+  await expect(page.getByTestId('scenario-select')).not.toHaveValue('')
+  await expect(page.getByTestId('scenario-override')).toHaveCount(1)
+  await expect(page.getByTestId('scenario-manual')).toContainText('Nothing')
+  await page.locator('body').press('Control+F5')
+  await expectTick(0)
+  await page.locator('body').press('F10')
+  await expect(probe('output')).toHaveText(/20/)
+
+  // A source from the probe joins the scenario.
+  await page.getByTestId('probe-source').click()
+  await page.getByTestId('track-signals-count').fill('5')
+  await page.getByTestId('scenario-part-save').click()
+  await expect(page.getByTestId('scenario-source')).toContainText('contents: iron-plate 5')
+})

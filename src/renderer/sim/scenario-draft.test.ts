@@ -1,0 +1,133 @@
+import { describe, expect, it } from 'vitest'
+import type { Track } from '@core/sim'
+import {
+  draftToTrack,
+  newTrackDraft,
+  overrideText,
+  signalRow,
+  trackText,
+  trackToDraft,
+  type TrackDraft
+} from './scenario-draft'
+
+const IRON = { type: 'item', name: 'iron-plate' }
+const A = { type: 'virtual', name: 'signal-A' }
+const iron = (count: string): TrackDraft['signals'][number] => ({ id: 0, key: 'iron-plate', count })
+
+describe('draftToTrack', () => {
+  it('makes each track kind', () => {
+    const d = newTrackDraft('constant', [
+      iron('20'),
+      { id: 0, key: 'virtual/signal-A', count: '-3' }
+    ])
+    expect(draftToTrack(d)).toEqual({
+      ok: true,
+      value: {
+        kind: 'constant',
+        signals: [
+          { signal: IRON, count: 20 },
+          { signal: A, count: -3 }
+        ]
+      }
+    })
+    expect(
+      draftToTrack({
+        ...d,
+        kind: 'keyframes',
+        interpolate: 'linear',
+        frames: [
+          { id: 0, tick: '0', signals: [iron('0')] },
+          { id: 1, tick: '60', signals: [iron('100')] }
+        ]
+      })
+    ).toMatchObject({ ok: true, value: { kind: 'keyframes', interpolate: 'linear' } })
+    expect(draftToTrack({ ...d, kind: 'periodic', period: '120' })).toMatchObject({
+      ok: true,
+      value: { kind: 'periodic', period: 120 }
+    })
+    expect(draftToTrack({ ...d, kind: 'pulse', ticks: '10, 20 30' })).toMatchObject({
+      ok: true,
+      value: { kind: 'pulse', ticks: [10, 20, 30] }
+    })
+    expect(
+      draftToTrack({
+        ...newTrackDraft('rate', [iron('5')]),
+        max: '500',
+        whileEntity: '3',
+        whileState: 'enabled',
+        whileTo: 'true'
+      })
+    ).toEqual({
+      ok: true,
+      value: {
+        kind: 'rate',
+        start: [],
+        perTick: [{ signal: IRON, count: 5 }],
+        while: { kind: 'state', entity: { entity: 3 }, state: 'enabled', to: true },
+        max: 500
+      }
+    })
+  })
+
+  it('explains what is wrong', () => {
+    expect(draftToTrack(newTrackDraft('constant', [iron('x')]))).toMatchObject({ ok: false })
+    expect(
+      draftToTrack(newTrackDraft('constant', [{ id: 0, key: ' ', count: '1' }]))
+    ).toMatchObject({
+      ok: false
+    })
+    expect(draftToTrack({ ...newTrackDraft('periodic'), period: '0' })).toMatchObject({ ok: false })
+    expect(draftToTrack({ ...newTrackDraft('pulse'), ticks: '1, -2' })).toMatchObject({ ok: false })
+    expect(draftToTrack({ ...newTrackDraft('rate'), min: '1.5' })).toMatchObject({ ok: false })
+    expect(draftToTrack({ ...newTrackDraft('rate'), whileEntity: 'lamp' })).toMatchObject({
+      ok: false
+    })
+  })
+})
+
+describe('trackToDraft', () => {
+  it('round-trips every kind, keeping a while the form cannot show', () => {
+    const tracks: Track[] = [
+      { kind: 'constant', signals: [{ signal: { ...IRON, quality: 'rare' }, count: 2 }] },
+      { kind: 'keyframes', frames: [{ tick: 5, signals: [] }], interpolate: 'hold' },
+      { kind: 'periodic', period: 60, frames: [{ tick: 0, signals: [{ signal: A, count: 1 }] }] },
+      { kind: 'pulse', ticks: [1, 2], signals: [{ signal: A, count: 1 }] },
+      {
+        kind: 'rate',
+        start: [{ signal: IRON, count: 1 }],
+        perTick: [],
+        min: 0,
+        while: { kind: 'all', of: [] }
+      }
+    ]
+    for (const t of tracks) expect(draftToTrack(trackToDraft(t))).toEqual({ ok: true, value: t })
+  })
+})
+
+describe('texts', () => {
+  it('describe tracks and overrides', () => {
+    expect(trackText({ kind: 'constant', signals: [] })).toBe('nothing')
+    expect(trackText({ kind: 'pulse', ticks: [3], signals: [{ signal: IRON, count: 1000 }] })).toBe(
+      '[item=iron-plate] 1,000 on 1 tick'
+    )
+    expect(trackText({ kind: 'periodic', period: 60, frames: [] })).toBe('0 frames every 60 ticks')
+    expect(
+      overrideText(
+        {
+          tick: 6,
+          target: { entity: { entity: 1 }, reading: 'contents' },
+          signals: [{ signal: IRON, count: 20 }]
+        },
+        () => 'Iron chest'
+      )
+    ).toBe('tick 6: Iron chest #1 contents = [item=iron-plate] 20')
+    expect(
+      overrideText({
+        tick: 9,
+        target: { network: { entity: { entity: 2 }, connector: 1 } },
+        signals: null
+      })
+    ).toBe('tick 9: the network at #2 connector 1 cleared')
+    expect(signalRow(A, 4)).toMatchObject({ key: 'virtual/signal-A', count: '4' })
+  })
+})

@@ -185,3 +185,22 @@ export function tickStep(span: number, count: number): number {
   for (const m of [1, 2, 5]) if (m * pow >= raw) return m * pow
   return 10 * pow
 }
+
+/** Whether an entity's output has its own networks (combinators' connectors 3 and 4). */
+export const isCombinator = (name: string): boolean =>
+  name.endsWith('-combinator') && name !== 'constant-combinator'
+
+/** The connectors of an entity whose networks can be targeted, with their names. */
+export function connectorsOf(name: string): [number, string][] {
+  return isCombinator(name)
+    ? [
+        [1, 'red input network'],
+        [2, 'green input network'],
+        [3, 'red output network'],
+        [4, 'green output network']
+      ]
+    : [
+        [1, 'red network'],
+        [2, 'green network']
+      ]
+}
