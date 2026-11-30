@@ -174,6 +174,15 @@ function signalFields(at: SignalAt): Pick<Draft, 'signalMode' | 'signal'> {
     : { signalMode: 'signal', signal: at.signal }
 }
 
+function stateDraft(c: Extract<BreakCondition, { kind: 'state' }>, base: Draft): Draft {
+  return {
+    ...base,
+    kind: 'state',
+    state: c.state,
+    stateTo: (c.to === undefined ? 'any' : String(c.to)) as Draft['stateTo']
+  }
+}
+
 function trainDraft(c: Extract<BreakCondition, { kind: 'train' }>, base: Draft): Draft {
   return {
     ...base,
@@ -195,16 +204,8 @@ export function breakpointToDraft(bp: Breakpoint): Draft | undefined {
     label: bp.label ?? ''
   })
   if (c.kind === 'train') return trainDraft(c, base(0))
-  if (c.kind === 'state') {
-    if (!('entity' in c.entity)) return undefined
-    const to = c.to === undefined ? 'any' : String(c.to)
-    return {
-      ...base(c.entity.entity),
-      kind: 'state',
-      state: c.state,
-      stateTo: to as Draft['stateTo']
-    }
-  }
+  if (c.kind === 'state')
+    return 'entity' in c.entity ? stateDraft(c, base(c.entity.entity)) : undefined
   if (c.kind === 'compare') {
     if (typeof c.right !== 'number') return undefined
     const p = placeFrom(c.left.at)
