@@ -3,7 +3,7 @@ import { boxesOverlap, type Box } from '@core/geometry'
 import type { Blueprint, BlueprintLayout } from '@core/model'
 import type { PrototypeDb } from '@core/prototypes'
 import type { SignalId } from '@core/sim'
-import type { SimSource } from '../canvas/BlueprintCanvas'
+import type { CanvasHover, SimSource } from '../canvas/BlueprintCanvas'
 import type { SimView } from '../canvas/sim-overlay'
 import { useAssets } from '../store/assets'
 import { useDebug, type CanvasOverlays } from '../store/debug'
@@ -26,6 +26,8 @@ const VIEW_DELAY_MS = 120
 
 export interface DebugMode {
   active: boolean
+  /** The document's id while it is in debug mode. */
+  debugDoc: string | undefined
   sim: SimSource | null
   start(): void
   /** The toolbar's Debug button: starts or stops. */
@@ -41,8 +43,9 @@ export function useDebugMode(
   layout: BlueprintLayout | null,
   db: PrototypeDb | null,
   selection: readonly number[],
-  hover: number | null
+  hovered: CanvasHover | null
 ): DebugMode {
+  const hover = hovered?.entity.entity.entity_number ?? null
   const docId = doc?.id ?? null
   const active = useDebug((s) => (docId ? s.sessions[docId] !== undefined : false))
   const openIds = useDocuments((s) => s.documents.map((d) => d.id).join(' '))
@@ -190,7 +193,8 @@ export function useDebugMode(
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [docId])
 
-  return { active, sim, start, toggle, openWindow, onView }
+  const debugDoc = active && docId ? docId : undefined
+  return { active, debugDoc, sim, start, toggle, openWindow, onView }
 }
 
 /** F5: starts debug mode, or runs; Ctrl resets, Shift stops. */

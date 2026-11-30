@@ -256,14 +256,7 @@ export function App(): React.JSX.Element {
   const analysedBlueprint = useAnalysis((s) => s.blueprint)
 
   // Debug mode (09): the circuit debugger's session for this document.
-  const debug = useDebugMode(
-    doc,
-    blueprint,
-    layout,
-    db,
-    selection,
-    hover?.entity.entity.entity_number ?? null
-  )
+  const debug = useDebugMode(doc, blueprint, layout, db, selection, hover)
 
   // Compare: the blueprint on the canvas against another open blueprint (06 § 7).
   const diffTarget = useDiff((s) => s.target)
@@ -660,7 +653,7 @@ export function App(): React.JSX.Element {
               in the Agent tab.
             </div>
           )}
-          {hover && <HoverTooltip hover={hover} debugDoc={debug.active ? doc?.id : undefined} />}
+          {hover && <HoverTooltip hover={hover} debugDoc={debug.debugDoc} />}
           {dragging && (
             <div className="pointer-events-none absolute inset-2 grid place-content-center rounded-lg border-2 border-dashed border-accent bg-accent/10 text-[15px]">
               Drop a blueprint string or .txt file
