@@ -61,6 +61,16 @@ export function AgentIcon(): React.JSX.Element {
   )
 }
 
+/** Debug: a bug. */
+export function DebugIcon(): React.JSX.Element {
+  return (
+    <Svg>
+      <rect x="7.5" y="7" width="9" height="12.5" rx="4.5" />
+      <path d="M9.5 7.5a2.5 2.5 0 0 1 5 0M12 11v8.5M4 10.5l3.5 1.5M20 10.5l-3.5 1.5M3.5 15h4M20.5 15h-4M4.5 19.5l3.3-1.8M19.5 19.5l-3.3-1.8" />
+    </Svg>
+  )
+}
+
 /** Library: books on a shelf. */
 export function LibraryIcon(): React.JSX.Element {
   return (

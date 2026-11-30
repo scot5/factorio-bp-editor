@@ -66,7 +66,11 @@ describe('SimHost', () => {
     const compiled = h.sent.find((m) => m.kind === 'compiled')
     expect(compiled).toMatchObject({ kind: 'compiled', session: 's', notSimulated: [] })
     expect(compiled && 'networks' in compiled && compiled.networks).toHaveLength(1)
+    expect(compiled && 'wireNets' in compiled && compiled.wireNets).toEqual([0, 0, 0])
     expect(h.frame()).toMatchObject({ tick: 0, head: 0, running: false, replayed: false })
+    expect(h.frame().active).toEqual([])
+    h.send({ kind: 'step', session: 's', ticks: 1 })
+    expect(h.frame().active).toEqual([0])
   })
 
   it('steps forward and back, and carries subscribed values', () => {

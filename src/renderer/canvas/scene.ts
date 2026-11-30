@@ -33,6 +33,7 @@ import {
   TILE_COLOR,
   WIRE_COLORS
 } from './colors'
+import { SimOverlay, type SimView } from './sim-overlay'
 import { TextureCache } from './textures'
 
 /**
@@ -71,6 +72,8 @@ const WIRE_SEGMENT_PX = 10 // screen px per straight piece of a sagging wire
 const MAX_WIRES = 20000 // visible wires drawn per frame; more are skipped
 const HIGHLIGHT_HALO = 0xffffff // behind highlighted wires
 const HIGHLIGHT_HALO_PX = 3 // screen px of halo around a highlighted wire
+const SIM_IDLE_WIRE_ALPHA = 0.3 // debug mode: wires of empty networks are dimmed
+const SIM_ACTIVE_WIRE_WIDTH = 1.6 // debug mode: wires carrying signals, × the normal width
 const PX_PER_TILE_AT_SCALE_1 = 32 // Factorio sprites: 32 px per tile at scale 1
 /**
  * Shadows are drawn as one group at this opacity, like the game's shadow pass,
@@ -196,6 +199,8 @@ export class Scene {
   private paste: PasteGhost | null = null
   private readonly wireDraftLayer = new Graphics()
   private wireDraft: WireDraft | null = null
+  private readonly simOverlay = new SimOverlay()
+  private sim: SimView | null = null
   private readonly labels = new Container()
   private readonly labelPool: Text[] = []
   private readonly labelStyle = new TextStyle({
@@ -231,7 +236,7 @@ export class Scene {
       this.app.destroy(true)
       return
     }
-    this.app.stage.addChild(this.grid, this.world, this.labels)
+    this.app.stage.addChild(this.grid, this.world, this.labels, this.simOverlay.screen)
     this.world.addChild(
       this.tiles,
       this.tilePool.container,
@@ -243,6 +248,7 @@ export class Scene {
       this.arrows,
       this.detailArrows,
       this.diffLayer,
+      this.simOverlay.world,
       this.selectionLayer,
       this.wireHighlightLayer,
       this.hoverLayer,
@@ -341,6 +347,17 @@ export class Scene {
   }
 
   /** Diff overlay over the current layout, or null to hide it. */
+  /**
+   * The circuit debugger's view (09 § Canvas in debug mode), or null outside
+   * debug mode. On the canvas for tests: `data-sim-tick`, `data-sim-active-wires`
+   * (active wires drawn) and `data-sim-lamps` (lit lamps drawn).
+   */
+  setSimView(view: SimView | null): void {
+    this.sim = view
+    if (this.ready) this.app.canvas.dataset['simTick'] = view ? String(view.tick) : ''
+    this.invalidate()
+  }
+
   setDiff(diff: DiffOverlay | null): void {
     this.diff = diff
     this.drawDiff()
@@ -470,6 +487,7 @@ export class Scene {
         for (const sprite of this.iconPool) sprite.visible = false
       }
       this.drawLabels(withIcons, withSprites)
+      this.drawSim()
       this.drawGhost()
       this.drawWireDraft()
       this.app.render()
@@ -645,11 +663,32 @@ export class Scene {
       scale >= WIRE_MIN_SCALE
         ? this.wireIndex.query(visibleBox(this.camera, this.width, this.height))
         : []
-    if (visible.length <= MAX_WIRES)
+    const active = this.sim?.activeWires
+    let lit = 0
+    if (visible.length <= MAX_WIRES && active) {
+      drawn += strokeWires(g, visible, 'copper', scale)
+      const idle = visible.filter((w) => !active.has(w.wire.index))
+      const busy = visible.filter((w) => active.has(w.wire.index))
+      for (const color of ['red', 'green'] as const) {
+        drawn += strokeWires(g, idle, color, scale, SIM_IDLE_WIRE_ALPHA)
+        lit += strokeWires(g, busy, color, scale, 1, SIM_ACTIVE_WIRE_WIDTH)
+      }
+      drawn += lit
+    } else if (visible.length <= MAX_WIRES)
       for (const color of ['copper', 'red', 'green'] as const)
         drawn += strokeWires(g, visible, color, scale)
     this.app.canvas.dataset['wires'] = String(drawn)
+    this.app.canvas.dataset['simActiveWires'] = active ? String(lit) : ''
     this.drawWireHighlight()
+  }
+
+  /** The debugger's lamps, marks and badges for the visible entities. */
+  private drawSim(): void {
+    const visible = this.sim?.entities
+      ? this.index.query(visibleBox(this.camera, this.width, this.height))
+      : []
+    const lit = this.simOverlay.draw(this.sim, visible, this.camera, (url) => this.texture(url))
+    this.app.canvas.dataset['simLamps'] = this.sim?.entities ? String(lit) : ''
   }
 
   /**
@@ -1028,7 +1067,9 @@ function strokeWires(
   g: Graphics,
   wires: readonly WireSegment[],
   color: WireSegment['color'],
-  scale: number
+  scale: number,
+  alpha = 1,
+  widthFactor = 1
 ): number {
   let count = 0
   for (const w of wires) {
@@ -1039,7 +1080,8 @@ function strokeWires(
   if (count)
     g.stroke({
       color: WIRE_COLORS[color],
-      width: Math.min(Math.max(WIRE_WIDTH, scale * WIRE_WIDTH_PER_PX), 4) / scale,
+      alpha,
+      width: (Math.min(Math.max(WIRE_WIDTH, scale * WIRE_WIDTH_PER_PX), 4) * widthFactor) / scale,
       cap: 'round',
       join: 'round'
     })

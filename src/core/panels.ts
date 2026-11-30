@@ -27,7 +27,7 @@ const SIDES: readonly PanelSide[] = ['left', 'right']
 /** The tool windows of each side, in stripe order (IntelliJ-style). */
 export const PANEL_TOOLS = {
   left: ['library', 'blueprint'],
-  right: ['inspector', 'analysis', 'agent']
+  right: ['inspector', 'analysis', 'agent', 'debug']
 } as const
 
 export type LeftTool = (typeof PANEL_TOOLS.left)[number]

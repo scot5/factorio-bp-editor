@@ -51,6 +51,10 @@ function createWindow(): void {
     })
   }
 
+  // The default menu has no app items, and on Windows F10 would focus it,
+  // swallowing the debugger's Step key (09 § Controls). macOS keeps its app menu.
+  if (process.platform !== 'darwin') mainWindow.removeMenu()
+
   mainWindow.on('ready-to-show', () => {
     if (display) mainWindow.showInactive()
     else mainWindow.show()

@@ -87,6 +87,8 @@ export interface SimFrame {
   replayed: boolean
   edits: readonly number[]
   pause?: PauseReason
+  /** Indexes in the last `compiled` message's `networks` of the networks carrying signals (the wire overlay). */
+  active: number[]
   nets: NetworkFrame[]
   entities: EntityFrame[]
 }
@@ -96,6 +98,8 @@ export type SimResponse =
       kind: 'compiled'
       session: string
       networks: NetworkSummary[]
+      /** The index in `networks` of each wire, by its index in the blueprint's `wires`; -1 for none. */
+      wireNets: number[]
       notSimulated: NotSimulated[]
       unbound: Unbound[]
       noSource: NoSource[]

@@ -97,6 +97,7 @@ The renderer must stay smooth (≥ 50 fps pan/zoom) for blueprints with **20,000
 | Logistics | Roboport construction and logistic areas |
 | Beacons | Beacon effect areas and how many beacons reach each machine |
 | Warnings | Markers from validation (06) |
+| Circuit debugger | In debug mode (09 § Canvas in debug mode): wires carrying signals brighter and thicker, empty ones dimmed; lit lamps, enabled marks and output badges. Two checkboxes in the Debug tool window, both on by default |
 | Heatmap | Any per-entity numeric metric from analysis (for example utilisation) |
 | Diff | While comparing (Analysis → Compare, 06 § 7): added entities tinted green (`#7bd389`), changed ones yellow (`#f5d33d`), removed ones as red outlines (`#ff6b5b`) where they were, shifted by the alignment offset. Drawn at every zoom above the entity layers and below the selection; on by default, with a checkbox in the Compare section. The counts are on the canvas as `data-diff` (`added,changed,removed`, empty when off) |
 

@@ -11,7 +11,7 @@ Decided by the user on 2026-11-30 ([00](00-overview.md#decisions-formerly-open-q
 - **Live edits:** the blueprint stays editable while debugging. Edits take effect from the next tick and the simulation state is kept (hot reload).
 - **UI:** a debug mode with a **Debug** tool window in the right stripe, a timeline strip below the canvas, and canvas overlays.
 
-**Status:** steps 1 to 3 of § Build order are built: graph compile, combinator semantics, entity conditions and state, readings, the scenario schema with sources and injections (`src/core/sim/`), and the session with history, step back and hot reload, run in a worker (`src/renderer/sim/`, no UI yet). The rest is specified, not built.
+**Status:** steps 1 to 4 of § Build order are built: graph compile, combinator semantics, entity conditions and state, readings, the scenario schema with sources and injections (`src/core/sim/`), the session with history, step back and hot reload, run in a worker (`src/renderer/sim/`), and debug mode: the Debug tool window with the controls, the probe and the "Not simulated" list, the canvas overlays for wires and entity state, and the inspector's Debug section. The rest is specified, not built.
 
 ## Principles
 
@@ -280,7 +280,7 @@ How an arrival plays out:
 
 ## Debug session
 
-A session is created when debug mode starts. It holds the compiled graph, the active scenario, the current tick and the history. There is one session per open document, bound to the blueprint it started on (for a book, that item's path). Switching to another item of the book ends the session, after a confirmation when it has history. The session also ends when debug mode is left or the document closes. Config (scenarios, breakpoints, watches) stays keyed by the item's path.
+A session is created when debug mode starts. It holds the compiled graph, the active scenario, the current tick and the history. There is one session per open document, bound to the blueprint it started on (for a book, that item's path). Switching to another item of the book ends the session, after a confirmation in the book tree when it has history. Moving the debugged item within the book keeps the session, which follows it to its new path. A change of game data restarts the session at tick 0, since it compiles with the prototypes it started with. The session also ends when debug mode is left or the document closes. Config (scenarios, breakpoints, watches) stays keyed by the item's path.
 
 ### Controls
 
@@ -293,7 +293,9 @@ A session is created when debug mode starts. It holds the compiled graph, the ac
 | Run to tick | | Run until the given tick, or until a breakpoint hits |
 | Reset | Ctrl+F5 | Back to tick 0 with the scenario's start values |
 
-The shortcuts only apply in debug mode and do not collide with the editor's (05 § Tools).
+The shortcuts only apply in debug mode and do not collide with the editor's (05 § Tools). They are ignored in text fields and dialogs. F5 also starts debug mode when no session runs, and **Shift+F5** stops debugging (the toolbar's **Stop**).
+
+On Windows, F10 focuses a window's menu bar, even an auto-hidden one, which would swallow Step. The window has no app menu items, so on Windows and Linux it has no menu at all (`removeMenu`); macOS keeps its app menu, where F10 is free (2026-11-30).
 
 ### History and step back
 
@@ -362,11 +364,11 @@ type SignalAt = {
 
 ## Canvas in debug mode
 
-These overlays are on while debug mode is on, and each one can be switched off (04 § Overlays):
+These overlays are on while debug mode is on. Two checkboxes in the Debug tool window switch them off: **active wires**, and **entity state** (lamps, marks and badges). The app has no Overlays menu yet (04 § Overlays). The canvas carries `data-sim-tick`, `data-sim-active-wires` (active wires drawn) and `data-sim-lamps` (lit lamps drawn) for tests.
 
 - **Wires:** wires carrying signals are drawn brighter and thicker; empty ones are dimmed.
-- **Probe:** hovering an entity shows its red input, green input and output signals as icon rows. Hovering a wire shows its network. Clicking pins the probe in the Debug tool window.
-- **Entity state:** lamps lit in their colour, enabled/disabled marks on entities with conditions, combinator output badges (the top signal and "+N"), and the stopped train's id and cargo icons on stops.
+- **Probe:** hovering an entity shows its red input, green input and output signals as icon rows, and its state ("enabled", "lit", the recipe…). Clicking an entity (a selection of one) pins it to the Probe section of the Debug tool window. **Not yet:** hovering a wire to show its network.
+- **Entity state:** lamps lit in their colour, enabled/disabled marks on entities with conditions (a green or red dot at the top right), output badges (the signal with the largest absolute value, its count shortened to 1.2k / 3.4M, and "+N" for the rest; from 24 px/tile, at most 400), and the stopped train's id and cargo icons on stops (step 8). Badges show on every entity with an output, readings included, not only combinators.
 - Hits and breakpoint targets get a highlight, in the colours of 04 § Theming.
 
 The canvas stays fully interactive. Edits made in debug mode hot-reload (§ Live edits).
@@ -382,7 +384,8 @@ The canvas stays fully interactive. Edits made in debug mode hot-reload (§ Live
   - Log
   - Not simulated: entities without a model, and readings without a source.
 - **Entering debug mode:** opening the Debug tool window, or **Debug** in the toolbar (F5 when no session runs). Leaving debug mode ends the session; the scenario config stays.
-- **Inspector:** in debug mode the inspector gains a **Debug** section for the selected entity. It shows its live signals, lets the user set reading overrides, and adds a breakpoint or watch on it.
+- **Inspector:** in debug mode the inspector gains a **Debug** section for the selected entity. It shows its live signals, lets the user set reading overrides, and adds a breakpoint or watch on it. Built so far: the live signals.
+- **What frames carry:** the entities in view (when at most 2,000 are), the hovered and selected ones, and the probe. The canvas changes its subscription 120 ms after the camera stops. Frames also list the networks that carry signals, and `compiled` maps each wire to its network, so the wire overlay covers every network.
 
 ## Persistence
 

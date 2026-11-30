@@ -25,11 +25,15 @@ import { ImportDialog } from './components/ImportDialog'
 import { KindBadge } from './components/KindBadge'
 import { AgentPanel } from './panels/AgentPanel'
 import { AnalysisPanel } from './panels/AnalysisPanel'
+import { DebugPanel } from './panels/DebugPanel'
+import { DebugProbe } from './panels/DebugProbe'
+import { useDebugMode } from './sim/use-debug-mode'
 import { PanelResizer } from './components/PanelResizer'
 import { UpdateNotice } from './components/UpdateNotice'
 import { SaveDialog } from './components/SaveDialog'
 import {
   AgentIcon,
+  DebugIcon,
   AnalysisIcon,
   BlueprintIcon,
   InspectorIcon,
@@ -251,6 +255,9 @@ export function App(): React.JSX.Element {
   useEffect(() => useAnalysis.getState().run(blueprint, db), [blueprint, db])
   const analysedBlueprint = useAnalysis((s) => s.blueprint)
 
+  // Debug mode (09): the circuit debugger's session for this document.
+  const debug = useDebugMode(doc, blueprint, layout, db, selection, hover)
+
   // Compare: the blueprint on the canvas against another open blueprint (06 § 7).
   const diffTarget = useDiff((s) => s.target)
   const analysisSettings = useAnalysis((s) => s.settings)
@@ -308,6 +315,7 @@ export function App(): React.JSX.Element {
         wireTool,
         pasteTool,
         tileTool,
+        sim: debug.sim,
         onSelect: select
       }
 
@@ -476,6 +484,22 @@ export function App(): React.JSX.Element {
         </ToolGroup>
         <ToolGroup>
           <button
+            className={clsx('btn', debug.active && 'border-accent')}
+            disabled={!layout && !debug.active}
+            onClick={debug.toggle}
+            title={
+              debug.active
+                ? 'Stop debugging (Shift+F5)'
+                : 'Debug the circuit networks tick by tick (F5)'
+            }
+            aria-pressed={debug.active}
+            data-testid="debug-button"
+          >
+            {debug.active ? 'Stop debug' : 'Debug'}
+          </button>
+        </ToolGroup>
+        <ToolGroup>
+          <button
             className="btn"
             disabled={!layout}
             onClick={() => setFitRequest((n) => n + 1)}
@@ -608,6 +632,7 @@ export function App(): React.JSX.Element {
             onHover={setHover}
             onCursor={setCursor}
             onZoom={setScale}
+            onView={debug.onView}
           />
           {!doc && (
             <EmptyState onImport={() => setImportOpen(true)} onOpen={() => void openFile()} />
@@ -628,7 +653,7 @@ export function App(): React.JSX.Element {
               in the Agent tab.
             </div>
           )}
-          {hover && <HoverTooltip hover={hover} />}
+          {hover && <HoverTooltip hover={hover} debugDoc={debug.debugDoc} />}
           {dragging && (
             <div className="pointer-events-none absolute inset-2 grid place-content-center rounded-lg border-2 border-dashed border-accent bg-accent/10 text-[15px]">
               Drop a blueprint string or .txt file
@@ -678,6 +703,14 @@ export function App(): React.JSX.Element {
                 />
               )}
               {doc && sideTab === 'agent' && <AgentPanel key={doc.id} docId={doc.id} />}
+              {doc && sideTab === 'debug' && (
+                <DebugPanel
+                  docId={doc.id}
+                  layout={layout}
+                  onStart={debug.start}
+                  onSelect={(indexes) => select(indexes)}
+                />
+              )}
               {doc && sideTab === 'analysis' && (
                 <AnalysisPanel
                   current={blueprint !== null && analysedBlueprint === blueprint}
@@ -692,7 +725,11 @@ export function App(): React.JSX.Element {
           side="right"
           tools={RIGHT_TOOLS}
           open={tools.right}
-          onToggle={(tool) => usePanels.getState().toggle('right', tool)}
+          onToggle={(tool) => {
+            // Opening the Debug tool window enters debug mode (09 § UI).
+            if (tool !== 'debug' || !debug.openWindow(tools.right === 'debug'))
+              usePanels.getState().toggle('right', tool)
+          }}
         />
       </div>
 
@@ -766,7 +803,8 @@ const LEFT_TOOLS: readonly StripeTool<LeftTool>[] = [
 const RIGHT_TOOLS: readonly StripeTool<RightTool>[] = [
   { id: 'inspector', label: 'Inspector', icon: <InspectorIcon /> },
   { id: 'analysis', label: 'Analysis', icon: <AnalysisIcon /> },
-  { id: 'agent', label: 'Agent', icon: <AgentIcon /> }
+  { id: 'agent', label: 'Agent', icon: <AgentIcon /> },
+  { id: 'debug', label: 'Debug: circuit debugger', icon: <DebugIcon /> }
 ]
 
 /**
@@ -1090,7 +1128,10 @@ function EmptyState({ onImport, onOpen }: { onImport(): void; onOpen(): void }):
   )
 }
 
-function HoverTooltip({ hover }: Readonly<{ hover: CanvasHover }>): React.JSX.Element {
+function HoverTooltip({
+  hover,
+  debugDoc
+}: Readonly<{ hover: CanvasHover; debugDoc: string | undefined }>): React.JSX.Element {
   const e = hover.entity
   const db = useAssets((s) => s.db)
   return (
@@ -1118,6 +1159,11 @@ function HoverTooltip({ hover }: Readonly<{ hover: CanvasHover }>): React.JSX.El
         {e.entity.recipe && ` · ${displayName(db, 'recipe', e.entity.recipe)}`}
         {!e.known && <span className="text-danger"> · unknown prototype</span>}
       </div>
+      {debugDoc && (
+        <div className="mt-1 border-t border-edge pt-1">
+          <DebugProbe docId={debugDoc} entity={e.entity.entity_number} />
+        </div>
+      )}
     </div>
   )
 }

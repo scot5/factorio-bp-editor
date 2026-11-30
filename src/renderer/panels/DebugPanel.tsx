@@ -1,0 +1,369 @@
+import clsx from 'clsx'
+import { useState } from 'react'
+import type { BlueprintLayout } from '@core/model'
+import { displayName } from '@core/prototypes'
+import type { NotSimulated } from '@core/sim'
+import { useAssets } from '../store/assets'
+import { SPEEDS, useDebug, type DebugSessionState } from '../store/debug'
+import type { Speed } from '../sim/protocol'
+import { DebugProbe } from './DebugProbe'
+import { Section } from './Section'
+
+/**
+ * The Debug tool window (docs/spec/09-circuit-debugger.md § UI): the
+ * controls, the probe and what is not simulated. Scenarios, breakpoints,
+ * watches and the log join it in later steps.
+ */
+
+interface Props {
+  docId: string | null
+  layout: BlueprintLayout | null
+  /** Starts debug mode on the blueprint shown. */
+  onStart(): void
+  onSelect(indexes: number[]): void
+}
+
+export function DebugPanel({
+  docId,
+  layout,
+  onStart,
+  onSelect
+}: Readonly<Props>): React.JSX.Element {
+  const session = useDebug((s) => (docId ? s.sessions[docId] : undefined))
+  if (!session)
+    return (
+      <div className="flex flex-col gap-2 p-3" data-testid="debug-idle">
+        <p className="m-0 text-ink-muted">
+          Debug mode runs the blueprint’s circuit networks tick by tick, with run, pause and step
+          forward and back. Edits keep working while it runs.
+        </p>
+        <p className="m-0 text-ink-muted">
+          Readings of the world (chest contents, tank levels, trains) are empty until a scenario
+          sets them.
+        </p>
+        <button
+          className="btn btn-primary self-start"
+          disabled={!layout}
+          onClick={onStart}
+          data-testid="debug-start"
+          title="Start debugging (F5)"
+        >
+          Start debugging
+        </button>
+        {!layout && <p className="m-0 text-ink-muted">Select a blueprint to debug.</p>}
+      </div>
+    )
+  return (
+    <div className="flex flex-col pb-3" data-testid="debug-panel">
+      <Controls session={session} />
+      <Section id="debug.probe" title="Probe">
+        <div className="px-3 text-[12px]">
+          {session.probe === null ? (
+            <p className="m-0 text-ink-muted">
+              Click an entity to probe it. Hover shows its signals too.
+            </p>
+          ) : (
+            <ProbeHeader layout={layout} entity={session.probe} />
+          )}
+          {session.probe !== null && <DebugProbe docId={session.docId} entity={session.probe} />}
+        </div>
+      </Section>
+      <NotSimulatedSection session={session} layout={layout} onSelect={onSelect} />
+    </div>
+  )
+}
+
+function ProbeHeader({
+  layout,
+  entity
+}: Readonly<{ layout: BlueprintLayout | null; entity: number }>): React.JSX.Element {
+  const db = useAssets((s) => s.db)
+  const e = layout?.entities.find((x) => x.entity.entity_number === entity)
+  return (
+    <div className="pb-1 font-medium" data-testid="probe-entity">
+      {e ? displayName(db, 'entity', e.entity.name) : 'Entity'} #{entity}
+    </div>
+  )
+}
+
+const speedLabel = (speed: Speed): string => (speed === 'max' ? 'max' : `×${speed}`)
+
+function Controls({ session }: Readonly<{ session: DebugSessionState }>): React.JSX.Element {
+  const { docId, frame } = session
+  const store = useDebug.getState()
+  const speed = useDebug((s) => s.speed)
+  const stepN = useDebug((s) => s.stepN)
+  const overlays = useDebug((s) => s.overlays)
+  const [until, setUntil] = useState('')
+  const running = frame?.running ?? false
+  const tick = frame?.tick ?? 0
+  const untilTick = Number.parseInt(until, 10)
+  const canRunTo = Number.isFinite(untilTick) && untilTick > tick
+
+  return (
+    <div
+      className="flex flex-col gap-1.5 border-b border-edge px-3 py-2"
+      data-testid="debug-controls"
+    >
+      <div className="flex flex-wrap items-center gap-1">
+        {running ? (
+          <button
+            className="btn"
+            onClick={() => store.pause(docId)}
+            title="Pause (F6)"
+            data-testid="debug-pause"
+          >
+            Pause
+          </button>
+        ) : (
+          <button
+            className="btn"
+            onClick={() => store.run(docId)}
+            title="Run (F5)"
+            data-testid="debug-run"
+          >
+            Run
+          </button>
+        )}
+        <button
+          className="btn"
+          onClick={() => store.step(docId, 1)}
+          title="Step one tick (F10)"
+          data-testid="debug-step"
+        >
+          Step
+        </button>
+        <button
+          className="btn"
+          disabled={!frame || tick <= frame.historyStart}
+          onClick={() => store.step(docId, -1)}
+          title="Step back one tick (F9)"
+          data-testid="debug-back"
+        >
+          Back
+        </button>
+        <button
+          className="btn"
+          onClick={() => store.reset(docId)}
+          title="Reset to tick 0 (Ctrl+F5)"
+          data-testid="debug-reset"
+        >
+          Reset
+        </button>
+        <button
+          className="btn"
+          onClick={() => store.stop(docId)}
+          title="Stop debugging (Shift+F5)"
+          data-testid="debug-stop"
+        >
+          Stop
+        </button>
+      </div>
+      <div className="flex flex-wrap items-center gap-1">
+        <input
+          type="number"
+          min={1}
+          className="w-16 rounded border border-edge bg-panel-2 px-1.5 py-0.5 tabular-nums"
+          value={stepN}
+          onChange={(e) => store.setStepN(Number.parseInt(e.target.value, 10))}
+          aria-label="Ticks per Step N"
+          data-testid="debug-step-n"
+        />
+        <button
+          className="btn"
+          onClick={() => store.step(docId, stepN)}
+          title="Step N ticks (Shift+F10)"
+          data-testid="debug-step-forward-n"
+        >
+          Step N
+        </button>
+        <button
+          className="btn"
+          disabled={!frame || tick <= frame.historyStart}
+          onClick={() => store.step(docId, -stepN)}
+          title="Step back N ticks (Shift+F9)"
+          data-testid="debug-step-back-n"
+        >
+          Back N
+        </button>
+        <label className="ml-auto flex items-center gap-1 text-ink-muted">
+          <span>Speed</span>
+          <select
+            className="rounded border border-edge bg-panel-2 px-1 py-0.5 text-ink"
+            value={String(speed)}
+            onChange={(e) =>
+              store.setSpeed(e.target.value === 'max' ? 'max' : Number(e.target.value))
+            }
+            data-testid="debug-speed"
+          >
+            {SPEEDS.map((s) => (
+              <option key={String(s)} value={String(s)}>
+                {speedLabel(s)}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <form
+        className="flex items-center gap-1"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (canRunTo) store.run(docId, untilTick)
+        }}
+      >
+        <input
+          type="number"
+          min={tick + 1}
+          className="w-24 rounded border border-edge bg-panel-2 px-1.5 py-0.5 tabular-nums"
+          value={until}
+          placeholder="tick"
+          onChange={(e) => setUntil(e.target.value)}
+          aria-label="Run to tick"
+          data-testid="debug-until"
+        />
+        <button className="btn" type="submit" disabled={!canRunTo} data-testid="debug-run-to">
+          Run to tick
+        </button>
+      </form>
+      <Status session={session} />
+      <div className="flex items-center gap-3 text-[12px] text-ink-muted">
+        <span>Canvas</span>
+        <label className="flex items-center gap-1">
+          <input
+            type="checkbox"
+            checked={overlays.wires}
+            onChange={(e) => store.setOverlay('wires', e.target.checked)}
+            data-testid="debug-overlay-wires"
+          />
+          <span>active wires</span>
+        </label>
+        <label className="flex items-center gap-1">
+          <input
+            type="checkbox"
+            checked={overlays.states}
+            onChange={(e) => store.setOverlay('states', e.target.checked)}
+            data-testid="debug-overlay-states"
+          />
+          <span>entity state</span>
+        </label>
+      </div>
+    </div>
+  )
+}
+
+function Status({ session }: Readonly<{ session: DebugSessionState }>): React.JSX.Element {
+  const { frame, error } = session
+  const tick = frame?.tick ?? 0
+  return (
+    <div className="flex flex-col gap-0.5 text-[12px]">
+      <div className="flex items-baseline gap-2">
+        <span
+          className="font-mono text-[15px] text-ink tabular-nums"
+          data-testid="debug-tick"
+          data-tick={tick}
+        >
+          Tick {tick.toLocaleString('en')}
+        </span>
+        <span
+          className={clsx(frame?.running ? 'text-accent' : 'text-ink-muted')}
+          data-testid="debug-state"
+        >
+          {frame?.running ? `running ${speedLabel(frame.speed)}` : 'paused'}
+        </span>
+        {frame && frame.head > tick && (
+          <span className="text-ink-muted" title="The latest tick run">
+            latest {frame.head.toLocaleString('en')}
+          </span>
+        )}
+      </div>
+      {frame?.pause === 'until' && (
+        <span className="text-ink-muted" data-testid="debug-pause-reason">
+          Paused: reached tick {tick.toLocaleString('en')}.
+        </span>
+      )}
+      {frame?.replayed && (
+        <span className="text-accent" data-testid="debug-replayed">
+          Replaying with the edited blueprint.
+        </span>
+      )}
+      {frame && frame.historyStart > 0 && (
+        <span className="text-ink-muted">
+          Step back reaches tick {frame.historyStart.toLocaleString('en')}.
+        </span>
+      )}
+      {error && (
+        <span className="text-danger" role="alert" data-testid="debug-error">
+          {error}
+        </span>
+      )}
+    </div>
+  )
+}
+
+const REASONS: Readonly<Record<NotSimulated['reason'], string>> = {
+  'unsupported-type': 'not modelled',
+  'unknown-prototype': 'unknown prototype',
+  'unsupported-mode': 'mode not modelled',
+  'needs-game-data': 'needs game data'
+}
+
+function NotSimulatedSection({
+  session,
+  layout,
+  onSelect
+}: Readonly<{
+  session: DebugSessionState
+  layout: BlueprintLayout | null
+  onSelect(indexes: number[]): void
+}>): React.JSX.Element {
+  const db = useAssets((s) => s.db)
+  const compiled = session.compiled
+  const notSimulated = compiled?.notSimulated ?? []
+  const noSource = compiled?.noSource ?? []
+  const byNumber = new Map(layout?.entities.map((e) => [e.entity.entity_number, e]))
+  const select = (entity: number): void => {
+    const e = byNumber.get(entity)
+    if (e) onSelect([e.index])
+  }
+  const nameOf = (entity: number): string => {
+    const e = byNumber.get(entity)
+    return e ? displayName(db, 'entity', e.entity.name) : `#${entity}`
+  }
+  const total = notSimulated.length + noSource.length
+  return (
+    <Section
+      id="debug.not-simulated"
+      title="Not simulated"
+      summary={total || undefined}
+      defaultOpen={total > 0}
+    >
+      <div className="flex flex-col px-1.5 text-[12px]" data-testid="debug-not-simulated">
+        {total === 0 && (
+          <p className="m-0 px-1.5 text-ink-muted">Every wired entity is simulated.</p>
+        )}
+        {notSimulated.map((n) => (
+          <button
+            key={`n${n.entity}`}
+            className="flex gap-2 rounded px-1.5 py-0.5 text-left hover:bg-white/5"
+            onClick={() => select(n.entity)}
+            data-testid="debug-not-simulated-row"
+          >
+            <span className="min-w-0 flex-1 truncate">{nameOf(n.entity)}</span>
+            <span className="text-ink-muted">{REASONS[n.reason]}</span>
+          </button>
+        ))}
+        {noSource.map((n) => (
+          <button
+            key={`s${n.entity}:${n.reading}`}
+            className="flex gap-2 rounded px-1.5 py-0.5 text-left hover:bg-white/5"
+            onClick={() => select(n.entity)}
+            data-testid="debug-no-source-row"
+          >
+            <span className="min-w-0 flex-1 truncate">{nameOf(n.entity)}</span>
+            <span className="text-ink-muted">{n.reading}: no source</span>
+          </button>
+        ))}
+      </div>
+    </Section>
+  )
+}
