@@ -188,7 +188,7 @@ function rateOf(d: TrackDraft): Result<Track> {
 function pulseOf(d: TrackDraft): Result<Track> {
   const parts = d.ticks.split(/[\s,]+/).filter(Boolean)
   const ticks = parts.map((p) => int(p, 0, TICK_MAX))
-  if (ticks.some((t) => t === undefined))
+  if (ticks.includes(undefined))
     return { ok: false, message: 'Pulse ticks must be whole numbers, 0 or more.' }
   const signals = signalsOf(d.signals)
   if (!signals.ok) return signals

@@ -1,4 +1,4 @@
-import { signalOfKey } from '@core/edit'
+import { signalKey, signalOfKey } from '@core/edit'
 import { STATE_KINDS } from '@core/sim'
 import { useAssets } from '../store/assets'
 import {
@@ -44,7 +44,7 @@ function SignalPick({
         onPick={(s) =>
           onChange({
             ...row,
-            key: s ? (s.type && s.type !== 'item' ? `${s.type}/${s.name}` : s.name) : '',
+            key: s ? signalKey(s.type, s.name) : '',
             ...(s?.quality ? { quality: s.quality } : {})
           })
         }
