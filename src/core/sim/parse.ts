@@ -22,6 +22,7 @@ import type {
   DeciderRight,
   SelectorLogic
 } from './combinators'
+import type { EntityLogic } from './entities'
 import { comparatorOf, isArithmeticOp, toInt32 } from './int32'
 import { VecBuilder, type SignalTable } from './signals'
 import { EMPTY_VEC } from './types'
@@ -32,7 +33,7 @@ import { EMPTY_VEC } from './types'
  * (docs/spec/09-circuit-debugger.md § Combinators).
  */
 
-export type Logic = ConstantLogic | ArithmeticLogic | DeciderLogic | SelectorLogic
+export type Logic = ConstantLogic | ArithmeticLogic | DeciderLogic | SelectorLogic | EntityLogic
 
 /** Why an entity on a circuit network is not simulated. */
 export type NotSimulatedReason =

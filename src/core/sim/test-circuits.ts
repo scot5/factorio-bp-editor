@@ -19,7 +19,20 @@ const TYPES: Readonly<Record<string, string>> = {
   'medium-electric-pole': 'electric-pole',
   'small-lamp': 'lamp',
   'iron-chest': 'container',
-  inserter: 'inserter'
+  inserter: 'inserter',
+  'power-switch': 'power-switch',
+  splitter: 'splitter',
+  pump: 'pump',
+  'assembling-machine-1': 'assembling-machine',
+  'rail-signal': 'rail-signal',
+  'rail-chain-signal': 'rail-chain-signal',
+  'stone-wall': 'wall',
+  'display-panel': 'display-panel',
+  'programmable-speaker': 'programmable-speaker',
+  'agricultural-tower': 'agricultural-tower',
+  'gun-turret': 'ammo-turret',
+  'transport-belt': 'transport-belt',
+  'electric-mining-drill': 'mining-drill'
 }
 
 export const testLookup: PrototypeLookup = (name) =>
@@ -112,6 +125,8 @@ export class CircuitBuilder {
   }
 }
 
+type Values = readonly (readonly [SignalId, number])[]
+
 export interface Simulation {
   graph: CircuitGraph
   /** `states[t]` is the state after tick `t` (`states[0]` is the start). */
@@ -141,14 +156,45 @@ export function values(graph: CircuitGraph, vec: SignalVec): Record<string, numb
   return out
 }
 
+/** An entity's state after tick `t`, with signal ids as names for readable assertions. */
+export function stateAt(sim: Simulation, entity: number, t: number): Record<string, unknown> {
+  const m = sim.graph.modelOf.get(entity)
+  if (m === undefined) throw new Error(`Entity ${entity} is not simulated`)
+  const state = sim.states[t]!.states[m]
+  if (!state) return {}
+  const name = (id: number): string => sim.graph.signals.signal(id).name
+  const out: Record<string, unknown> = { ...state }
+  for (const key of ['colorSignal', 'filter', 'recipe'] as const)
+    if (state[key] !== undefined) out[key] = name(state[key])
+  for (const key of ['filters', 'priorities'] as const)
+    if (state[key] !== undefined) out[key] = state[key].map(name)
+  return out
+}
+
+/**
+ * The state of one entity (`build` adds it and returns its number) whose
+ * red and green connectors carry the given values, after tick 2.
+ */
+export function entityState(
+  build: (b: CircuitBuilder) => number,
+  red: Values,
+  green: Values = [],
+  options: { db?: PrototypeDb | null } = {}
+): Record<string, unknown> {
+  const b = new CircuitBuilder()
+  const r = b.constant(red)
+  const g = b.constant(green)
+  const e = build(b)
+  b.wire('red', r, 'in', e, 'in').wire('green', g, 'in', e, 'in')
+  return stateAt(simulate(b.blueprint(), 2, options), e, 2)
+}
+
 /** What an entity writes after tick `t`. */
 export function outputAt(sim: Simulation, entity: number, t: number): Record<string, number> {
   const m = sim.graph.modelOf.get(entity)
   if (m === undefined) throw new Error(`Entity ${entity} is not simulated`)
   return values(sim.graph, sim.states[t]!.out[m]!)
 }
-
-type Values = readonly (readonly [SignalId, number])[]
 
 /**
  * The output of one combinator (`build` adds it and returns its number) fed

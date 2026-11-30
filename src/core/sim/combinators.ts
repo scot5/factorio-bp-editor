@@ -118,7 +118,7 @@ export interface DeciderLogic {
   each?: NetworkSelection
 }
 
-function conditionHolds(
+export function conditionHolds(
   c: DeciderCondition,
   input: CombinatorInput,
   each: number | undefined

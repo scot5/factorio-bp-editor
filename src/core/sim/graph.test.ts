@@ -80,22 +80,22 @@ describe('compile', () => {
   it('lists wired entities it does not simulate', () => {
     const b = new CircuitBuilder()
     const k = b.constant([[A, 1]])
-    const lamp = b.add('small-lamp', {
-      control_behavior: { circuit_enabled: true, circuit_condition: { first_signal: A } }
-    })
+    // A chest reads its contents: readings come with step 2b.
+    const chest = b.add('iron-chest')
     const pole = b.add('small-electric-pole')
     const modded = b.add('modded-thing')
-    b.add('small-lamp', { control_behavior: { circuit_enabled: true } }) // not wired
-    b.wire('red', k, 'in', lamp, 'in')
+    const unwired = b.add('small-lamp', { control_behavior: { circuit_enabled: true } })
+    b.wire('red', k, 'in', chest, 'in')
       .wire('red', k, 'in', pole, 'in')
       .wire('red', k, 'in', modded, 'in')
     const bp = b.blueprint()
     bp.wires!.push([k, 9, pole, 9])
     const g = compiled(bp)
     expect(g.notSimulated).toEqual([
-      { entity: lamp, name: 'small-lamp', reason: 'unsupported-type' },
+      { entity: chest, name: 'iron-chest', reason: 'unsupported-type' },
       { entity: modded, name: 'modded-thing', reason: 'unknown-prototype' }
     ])
+    expect(g.modelOf.has(unwired)).toBe(false)
     expect(g.ignoredWires).toEqual([3])
   })
 

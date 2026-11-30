@@ -11,7 +11,7 @@ Decided by the user on 2026-11-30 ([00](00-overview.md#decisions-formerly-open-q
 - **Live edits:** the blueprint stays editable while debugging. Edits take effect from the next tick and the simulation state is kept (hot reload).
 - **UI:** a debug mode with a **Debug** tool window in the right stripe, a timeline strip below the canvas, and canvas overlays.
 
-**Status:** step 1 of § Build order is built: graph compile and combinator semantics (`src/core/sim/`). The rest is specified, not built.
+**Status:** steps 1 and 2a of § Build order are built (`src/core/sim/`): graph compile, combinator semantics, and entity conditions and state. The rest is specified, not built.
 
 ## Principles
 
@@ -42,7 +42,7 @@ interface SignalId { type: string; name: string; quality?: string }  // type 'it
 interface SignalValue { signal: SignalId; count: number }
 ```
 
-The other types used below (`ReadingKind`, `EntityStateKind`, `Condition`, `Watch`) are defined by the step that builds them (§ Build order), and written here at that point.
+The other types used below (`ReadingKind`, `Condition`, `Watch`) are defined by the step that builds them (`EntityStateKind` is in § Entities with conditions and settings) (§ Build order), and written here at that point.
 
 A network is named by its anchor: the lowest `(entity_number, connector)` end on it. Messages and the UI show the same network numbers as Analysis → Circuits (06 § 5: per colour, by size, then by first member).
 
@@ -79,21 +79,55 @@ What each entity does on the circuit side. Field names are the blueprint's (02).
 
 ### Entities with conditions and settings
 
-Every entity with circuit settings in 06 § 5 gets its circuit side simulated. The condition is evaluated each tick, and its effect is shown as **state** (enabled, lamp on, gate open, the recipe or filters set from signals). It never changes the world: an enabled inserter moves nothing. The entity types:
+Every entity with circuit settings in 06 § 5 gets its circuit side simulated. The condition is evaluated each tick, and its effect is shown as **state** (enabled, lamp on, gate open, the recipe or filters set from signals). It never changes the world: an enabled inserter moves nothing.
 
-- Lamps (on/off, colour from signals in each colour mode)
-- Power switches
-- Inserters (enable, set filters, set stack size)
-- Belts and splitters
-- Pumps
-- Mining drills
-- Assemblers (set recipe)
-- Rail signals (close signal)
-- Gates
-- Display panels (which message shows)
-- Programmable speakers (which alert plays)
-- Agricultural towers
-- Turrets
+- **Conditions** are the blueprint's `CircuitCondition`: the comparator defaults to `<` and the constant to 0. The entity reads the wire colours in its `input_networks` (both by default), summed; a condition has no network choice of its own. Everything and Anything work as in the decider; Each is not allowed and is false. A condition without a first signal is false (checked in game, 2026-11-30, like the other "checked in game" rules below).
+- Only entities on a red or green wire get a model; an unwired entity's circuit settings do nothing. The **logistic condition** (`connect_to_logistic_network`) needs no wire. The scenario supplies the logistic network's contents (§ Readings, step 2b); until then the condition is evaluated against an empty network.
+- The state, per entity (`src/core/sim/entities.ts`; a field is present only when a setting controls it):
+
+  ```ts
+  interface EntityState {
+    enabled?: boolean        // the circuit condition (circuit_enabled), any entity type
+    logistic?: boolean       // the logistic condition
+    on?: boolean             // lamp lit
+    colorSignal?: SignalId   // lamp colour, colour mapping mode
+    color?: { r; g; b }      // lamp colour, components or packed RGB mode
+    closed?: boolean         // power switch connected; rail signal closed
+    gateOpen?: boolean       // wall: opens the adjacent gate
+    filters?: SignalId[]     // inserter, loader, asteroid collector: filters set from signals
+    filter?: SignalId        // pump (fluid), splitter (item)
+    stackSize?: number       // inserter hand size
+    recipe?: SignalId        // assembler recipe set from signals
+    message?: number         // display panel: the index of the message shown
+    playing?: boolean        // programmable speaker
+    pitch?: number
+    inputPriority?: 'left' | 'right' | 'none'   // splitter
+    outputPriority?: 'left' | 'right' | 'none'
+    harvest?: boolean        // agricultural tower
+    plant?: boolean
+    ignoreUnlisted?: boolean // turret
+    priorities?: SignalId[]  // turret target priorities
+  }
+  type EntityStateKind = keyof EntityState
+  ```
+
+  In the simulator, signals in the state are interned ids; the UI and the agent see `SignalId`s.
+- Per entity type:
+  - **Lamps:** lit unless a circuit or logistic condition is false. With `use_colors`, `color_mode` 0 (colour mapping) takes the first colour signal present with a positive value, in the order red, green, blue, yellow, pink, cyan, white, grey, black (red before blue checked in game; the rest of the order **(verify)**); the state names the signal, not an RGB value. Mode 1 (components) takes `red_signal`, `green_signal` and `blue_signal` (red and blue together give purple, checked in game), each clamped to 0–255 **(verify)**. Mode 2 unpacks `rgb_signal` as `0xRRGGBB`.
+  - **Power switches:** connected while the conditions hold; without a condition, the saved `switch_state`.
+  - **Inserters, loaders, asteroid collectors:** enabled. "Set filters" takes the item signals with a positive value. Their order has no effect in game (checked); the state lists them in the game's menu order (below) **(verify** the slot limit). "Set stack size" takes the value of `stack_control_input_signal`.
+  - **Belts, mining drills, pumps, assemblers, turrets** and any other entity with `circuit_enabled`: enabled. A pump's "set filter" takes the first fluid signal with a positive value, in menu order.
+  - **Splitters:** each priority side (input, output) goes to the side whose condition became true first, and stays there while that condition holds. When both conditions become true in the same tick, neither side has priority (checked in game). So the state depends on the last tick's state as well as the inputs. "Set filter" takes the first item signal with a positive value, in menu order.
+  - **Assemblers:** "set recipe" takes the first signal in menu order among those that name a recipe, whatever their values (checked in game). The signal needs a positive value **(verify)**. Without game data, any item, fluid or recipe signal counts, in signal-id order.
+  - **Rail signals and chain signals:** closed while the close condition holds.
+  - **Gates:** a wall next to the gate carries the circuit settings (`circuit_open_gate`). The wall's state says whether it opens the gate.
+  - **Display panels:** the first message whose condition holds is shown (checked in game); none when no condition holds.
+  - **Menu order** is the game's: item group, subgroup, then the prototype's `order` string and name, from game data. Items use their item prototype, fluids and virtual signals their signal entry. Recipe signals use the item of the same name, which covers most recipes **(verify** recipes whose menu place differs; the prototype DB does not store recipe order). Without game data, or for a signal the data does not know, signal-id order.
+  - **Programmable speakers:** playing while the condition holds. With "signal value is pitch", the pitch is the value of the condition's first signal **(verify)**.
+  - **Agricultural towers:** harvest and plant conditions.
+  - **Turrets:** "ignore unlisted targets" by its condition. "Set priority list" takes the entity signals with a positive value, highest first **(verify)**.
+  - **Train stops:** only `enabled` so far; limits, priority and readings come with § Trains.
+- Not modelled: "set requests" (logistic containers, landing pads, platform hubs), "set research" (labs). An entity whose only circuit use is a reading is listed as not simulated until readings are built (step 2b).
 
 ### Readings
 
@@ -391,7 +425,9 @@ Accepting a scenario or breakpoint proposal changes the config, not the document
 Each step is one PR:
 
 1. Graph compile and combinator semantics, with golden tests.
-2. Entity conditions, readings and constant sources.
+2. Split in two PRs:
+   - 2a. Entity conditions and state.
+   - 2b. Readings, the scenario schema and constant sources.
 3. Session, history and step back in the worker.
 4. Debug tool window controls, plus the probe and wire overlays.
 5. Breakpoints and the log.
