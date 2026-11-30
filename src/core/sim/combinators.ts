@@ -1,5 +1,5 @@
 import type { NetworkSelection, Wildcard } from '../circuit/settings'
-import { arithmetic, compare, mul, type ArithmeticOp, type Comparator } from './int32'
+import { add, arithmetic, compare, mul, toInt32, type ArithmeticOp, type Comparator } from './int32'
 import { randomIndex } from './rng'
 import { sortedIds, VecBuilder } from './signals'
 import { EMPTY_VEC, type SignalVec } from './types'
@@ -21,7 +21,7 @@ export interface CombinatorInput {
 export function read(input: CombinatorInput, id: number, nets: NetworkSelection): number {
   const red = nets.red ? (input.red.get(id) ?? 0) : 0
   const green = nets.green ? (input.green.get(id) ?? 0) : 0
-  return (red + green) | 0
+  return add(red, green)
 }
 
 /** Signals present on the selected networks, in id order (a signal can cancel out to 0 and still count). */
@@ -292,7 +292,7 @@ export function evaluateSelector(
     }
     case 'time': {
       const out = new VecBuilder()
-      if (logic.gameTick !== undefined) out.add(logic.gameTick, ctx.tick | 0)
+      if (logic.gameTick !== undefined) out.add(logic.gameTick, toInt32(ctx.tick))
       return { out: out.build() }
     }
   }

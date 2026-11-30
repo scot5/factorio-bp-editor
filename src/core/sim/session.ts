@@ -6,6 +6,7 @@ import {
   type RandomMemory
 } from './combinators'
 import type { CircuitGraph, EntityModel } from './graph'
+import { toInt32 } from './int32'
 import { sumVecs, vecEqual } from './signals'
 import { EMPTY_VEC, type SignalVec } from './types'
 
@@ -40,7 +41,7 @@ export function initialState(graph: CircuitGraph, seed = 0): SimState {
     nets: graph.networks.map(() => EMPTY_VEC),
     out: graph.models.map(() => EMPTY_VEC),
     memory: [],
-    rng: seed | 0,
+    rng: toInt32(seed),
     changed: [],
     pending: graph.models.map((_, i) => i)
   }

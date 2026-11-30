@@ -1,9 +1,9 @@
 import { circuitBehaviour } from '../analysis/circuits'
 import { record, type CircuitColor } from '../circuit/settings'
-import type { BlueprintLayout } from '../model/layout'
+import type { BlueprintLayout, EntityLayout } from '../model/layout'
 import { WireConnectorId, wireNetworks, type WireEnd } from '../model/wires'
 import type { PrototypeDb, PrototypeLookup } from '../prototypes'
-import { parseCombinator, type Logic, type NotSimulatedReason } from './parse'
+import { parseCombinator, type Logic, type NotSimulatedReason, type ParseContext } from './parse'
 import { SignalTable } from './signals'
 
 /**
@@ -144,19 +144,14 @@ const sides = (
   return { ...(red === undefined ? {} : { red }), ...(green === undefined ? {} : { green }) }
 }
 
-export function compile(
-  layout: BlueprintLayout,
-  lookup: PrototypeLookup,
-  options: CompileOptions = {}
-): CircuitGraph {
-  const signals = options.signals ?? new SignalTable()
-  const layoutIndex = new Map<number, number>()
-  for (const e of layout.entities) layoutIndex.set(e.entity.entity_number, e.index)
-
-  const raw = rawNetworks(layout, layoutIndex)
+/** Network definitions and the connector index, numbered as the circuit report does. */
+function numberNetworks(raw: readonly RawNetwork[]): {
+  networks: NetworkDef[]
+  netAt: Map<string, number>
+} {
   const netAt = new Map<string, number>()
   const displayIds = { red: 0, green: 0 }
-  const networks: NetworkDef[] = raw.map((n, i) => {
+  const networks = raw.map((n, i): NetworkDef => {
     for (const end of n.ends) netAt.set(endKey(end.entity, end.connector), i)
     return {
       color: n.color,
@@ -166,54 +161,101 @@ export function compile(
       readers: []
     }
   })
+  return { networks, netAt }
+}
 
-  const models: EntityModel[] = []
-  const notSimulated: NotSimulated[] = []
-  const wired = (entity: number): boolean => [1, 2, 3, 4].some((c) => netAt.has(endKey(entity, c)))
-  const entities = [...layout.entities].sort(
-    (a, b) => a.entity.entity_number - b.entity.entity_number
-  )
-  for (const e of entities) {
-    const { entity_number: entity, name } = e.entity
-    const type = lookup(name)?.type
-    const cb = record(e.entity['control_behavior']) ?? {}
-    const parsed = parseCombinator(type, cb, { signals, db: options.db ?? null })
-    if (!parsed) {
-      if (!wired(entity)) continue
-      if (type === undefined) notSimulated.push({ entity, name, reason: 'unknown-prototype' })
-      else if (circuitBehaviour(e, type).lines.length > 0)
-        notSimulated.push({ entity, name, reason: 'unsupported-type' })
-      continue
-    }
-    if ('notSimulated' in parsed) {
-      notSimulated.push({ entity, name, reason: parsed.notSimulated })
-      continue
-    }
-    const pins = COMBINATOR_SIDES[type!]!
-    const logic = parsed.logic
-    models.push({
+interface ModelContext {
+  lookup: PrototypeLookup
+  netAt: ReadonlyMap<string, number>
+  parse: ParseContext
+}
+
+/** One entity's model; or why it is not simulated; or undefined when it is not on the circuit side. */
+function buildModel(
+  e: EntityLayout,
+  ctx: ModelContext
+): { model: EntityModel } | { skip: NotSimulated } | undefined {
+  const { entity_number: entity, name } = e.entity
+  const type = typeOf(ctx, name)
+  const parsed = parseCombinator(type, record(e.entity['control_behavior']) ?? {}, ctx.parse)
+  if (!parsed) return passive(e, type, ctx)
+  if ('notSimulated' in parsed) return { skip: { entity, name, reason: parsed.notSimulated } }
+  const pins = COMBINATOR_SIDES[type!]!
+  const logic = parsed.logic
+  return {
+    model: {
       entity,
       name,
       layoutIndex: e.index,
-      input: sides(netAt, entity, pins.input),
-      output: sides(netAt, entity, pins.output),
+      input: sides(ctx.netAt, entity, pins.input),
+      output: sides(ctx.netAt, entity, pins.output),
       logic,
       everyTick: logic.kind === 'selector' && (logic.mode === 'random' || logic.mode === 'time')
-    })
+    }
   }
+}
 
-  const modelOf = new Map<number, number>()
-  const everyTick: number[] = []
+const typeOf = (ctx: ModelContext, name: string): string | undefined => ctx.lookup(name)?.type
+
+/** A wired entity without a model is listed when it does something on the circuit side. */
+function passive(
+  e: EntityLayout,
+  type: string | undefined,
+  ctx: ModelContext
+): { skip: NotSimulated } | undefined {
+  const { entity_number: entity, name } = e.entity
+  if (![1, 2, 3, 4].some((c) => ctx.netAt.has(endKey(entity, c)))) return undefined
+  if (type === undefined) return { skip: { entity, name, reason: 'unknown-prototype' } }
+  if (circuitBehaviour(e, type).lines.length > 0)
+    return { skip: { entity, name, reason: 'unsupported-type' } }
+  return undefined
+}
+
+/** Fills each network's readers and writers. */
+function link(models: readonly EntityModel[], networks: NetworkDef[]): void {
   for (const [i, m] of models.entries()) {
-    modelOf.set(m.entity, i)
-    if (m.everyTick) everyTick.push(i)
     for (const n of [m.input.red, m.input.green]) if (n !== undefined) networks[n]!.readers.push(i)
     for (const n of [m.output.red, m.output.green])
       if (n !== undefined) networks[n]!.writers.push(i)
   }
+}
 
+export function compile(
+  layout: BlueprintLayout,
+  lookup: PrototypeLookup,
+  options: CompileOptions = {}
+): CircuitGraph {
+  const signals = options.signals ?? new SignalTable()
+  const layoutIndex = new Map<number, number>()
+  for (const e of layout.entities) layoutIndex.set(e.entity.entity_number, e.index)
+  const { networks, netAt } = numberNetworks(rawNetworks(layout, layoutIndex))
+
+  const ctx: ModelContext = { lookup, netAt, parse: { signals, db: options.db ?? null } }
+  const models: EntityModel[] = []
+  const notSimulated: NotSimulated[] = []
+  const entities = [...layout.entities].sort(
+    (a, b) => a.entity.entity_number - b.entity.entity_number
+  )
+  for (const e of entities) {
+    const result = buildModel(e, ctx)
+    if (result && 'model' in result) models.push(result.model)
+    else if (result) notSimulated.push(result.skip)
+  }
+  link(models, networks)
+
+  const index = new Map(models.map((m, i) => [m.entity, i]))
+  const everyTick = models.flatMap((m, i) => (m.everyTick ? [i] : []))
   const ignoredWires = layout.wires.filter((w) => w.color === null).map((w) => w.index)
-  return { signals, networks, netAt, models, modelOf, everyTick, notSimulated, ignoredWires }
+  return {
+    signals,
+    networks,
+    netAt,
+    models,
+    modelOf: index,
+    everyTick,
+    notSimulated,
+    ignoredWires
+  }
 }
 
 /** The network through an entity's connector, if it is on one. */

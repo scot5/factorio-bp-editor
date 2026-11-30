@@ -22,7 +22,7 @@ import type {
   DeciderRight,
   SelectorLogic
 } from './combinators'
-import { comparatorOf, isArithmeticOp } from './int32'
+import { comparatorOf, isArithmeticOp, toInt32 } from './int32'
 import { VecBuilder, type SignalTable } from './signals'
 import { EMPTY_VEC } from './types'
 
@@ -79,7 +79,7 @@ export function parseCombinator(
 function parseConstant(cb: Settings, ctx: ParseContext): ConstantLogic {
   const out = new VecBuilder()
   for (const f of constantFilters(cb))
-    out.add(ctx.signals.intern(f.signal), Math.trunc(f.count * f.multiplier) | 0)
+    out.add(ctx.signals.intern(f.signal), toInt32(f.count * f.multiplier))
   return { kind: 'constant', out: out.build() }
 }
 
@@ -106,7 +106,7 @@ function arithmeticOperand(
   ctx: ParseContext
 ): ArithmeticOperand | undefined {
   const s = circuitSignal(p[`${side}_signal`])
-  if (!s) return { kind: 'constant', value: integer(p[`${side}_constant`], 0) | 0 }
+  if (!s) return { kind: 'constant', value: toInt32(integer(p[`${side}_constant`], 0)) }
   const nets = networkSelection(p[`${side}_signal_networks`])
   const wildcard = wildcardOf(s)
   if (wildcard === 'each') return { kind: 'each', nets }
@@ -151,7 +151,7 @@ function deciderCondition(c: Settings, ctx: ParseContext): DeciderCondition {
           id: ctx.signals.intern(second),
           nets: networkSelection(c['second_signal_networks'])
         }
-      : { kind: 'constant', value: integer(c['constant'], 0) | 0 }
+      : { kind: 'constant', value: toInt32(integer(c['constant'], 0)) }
   if (!first) return { left: { kind: 'none' }, comparator, right }
   const nets = networkSelection(c['first_signal_networks'])
   const wildcard = wildcardOf(first)
@@ -170,7 +170,7 @@ function deciderOutput(o: Settings, ctx: ParseContext): DeciderOutput | undefine
     target: wildcard ? { kind: wildcard } : { kind: 'signal', id: ctx.signals.intern(signal) },
     copy: flag(o, 'copy_count_from_input', true),
     nets: networkSelection(o['networks']),
-    constant: integer(o['constant'], 1) | 0
+    constant: toInt32(integer(o['constant'], 1))
   }
 }
 
@@ -193,7 +193,7 @@ function parseSelector(cb: Settings, ctx: ParseContext): ParseResult {
         max: flag(cb, 'select_max', true),
         index:
           id === undefined
-            ? { kind: 'constant', value: integer(cb['index_constant'], 0) | 0 }
+            ? { kind: 'constant', value: toInt32(integer(cb['index_constant'], 0)) }
             : { kind: 'signal', id }
       }
       break

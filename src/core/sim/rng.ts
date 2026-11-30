@@ -1,3 +1,5 @@
+import { toInt32 } from './int32'
+
 /**
  * Seeded PRNG (mulberry32) for the selector combinator's random mode
  * (docs/spec/09-circuit-debugger.md § Combinators). The whole state is one
@@ -7,7 +9,7 @@
 
 /** The next state and a uniform value in [0, 1). */
 export function nextRandom(state: number): { state: number; value: number } {
-  const next = (state + 0x6d2b79f5) | 0
+  const next = toInt32(state + 0x6d2b79f5)
   let t = next
   t = Math.imul(t ^ (t >>> 15), t | 1)
   t ^= t + Math.imul(t ^ (t >>> 7), t | 61)

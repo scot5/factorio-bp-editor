@@ -6,28 +6,35 @@
 
 const INT_MIN = -2147483648
 
-export const add = (a: number, b: number): number => (a + b) | 0
-export const sub = (a: number, b: number): number => (a - b) | 0
+/**
+ * Wraps a number to a signed 32-bit integer, truncating any fraction: the
+ * ECMAScript ToInt32. Unlike `Math.trunc` it wraps on overflow, which is the
+ * point here.
+ */
+export const toInt32 = (x: number): number => x | 0 // NOSONAR: 32-bit wrap is intended; Math.trunc does not wrap
+
+export const add = (a: number, b: number): number => toInt32(a + b)
+export const sub = (a: number, b: number): number => toInt32(a - b)
 export const mul = (a: number, b: number): number => Math.imul(a, b)
 
 /** Truncates toward zero; `x / 0 = 0`, and `-2147483648 / -1 = 0` (not the wrapped value). */
 export function div(a: number, b: number): number {
   if (b === 0) return 0
   if (a === INT_MIN && b === -1) return 0
-  return (a / b) | 0
+  return toInt32(a / b)
 }
 
 /** Takes the dividend's sign; `x % 0 = 0`. */
 export function mod(a: number, b: number): number {
   if (b === 0) return 0
-  return (a % b) | 0
+  return toInt32(a % b)
 }
 
 /** `a ^ b` by squaring, wrapping; a negative exponent gives 0. */
 export function pow(a: number, b: number): number {
   if (b < 0) return 0
   let result = 1
-  let base = a | 0
+  let base = toInt32(a)
   let exp = b
   while (exp > 0) {
     if (exp & 1) result = Math.imul(result, base)
