@@ -101,5 +101,17 @@ export function simView(
   const entities = overlays.states
     ? new Map(frame.entities.map((e) => [e.entity, entityView(e)]))
     : null
-  return { tick: frame.tick, activeWires, entities, icon }
+  return { tick: frame.tick, activeWires, entities, hit: hitsOf(frame, wireNets), icon }
+}
+
+/** The entities and wires the breakpoints that paused the run read. */
+function hitsOf(frame: SimFrame, wireNets: readonly number[] | undefined): SimView['hit'] {
+  if (!frame.hits?.length) return null
+  const entities = new Set(frame.hits.flatMap((h) => h.entities))
+  const nets = new Set(frame.hits.flatMap((h) => h.nets))
+  const wires = new Set<number>()
+  wireNets?.forEach((net, wire) => {
+    if (nets.has(net)) wires.add(wire)
+  })
+  return { entities, wires }
 }

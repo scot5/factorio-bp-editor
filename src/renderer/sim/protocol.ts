@@ -1,7 +1,9 @@
 import type { Blueprint } from '@core/model'
 import type { PrototypeDb } from '@core/prototypes'
 import type {
+  BreakHit,
   EntityState,
+  LogLine,
   NetworkRef,
   NoSource,
   NotSimulated,
@@ -22,9 +24,17 @@ export type SimRequest =
   /** Sent once per database change. */
   | { kind: 'db'; db: PrototypeDb | null }
   /** Compiles the blueprint and starts at tick 0. `scenario` is untrusted JSON, validated in the worker. */
-  | { kind: 'open'; session: string; blueprint: Blueprint; scenario?: unknown }
+  | {
+      kind: 'open'
+      session: string
+      blueprint: Blueprint
+      scenario?: unknown
+      breakpoints?: unknown
+    }
   /** Hot reload after a document edit. */
   | { kind: 'edit'; session: string; blueprint: Blueprint }
+  /** Replaces the breakpoints (untrusted JSON, validated in the worker). */
+  | { kind: 'breakpoints'; session: string; breakpoints: unknown }
   /** Makes a scenario the active one; null for none. */
   | { kind: 'scenario'; session: string; scenario: unknown }
   /** Run (at `speed`, until tick `until` when given), pause or reset to tick 0. */
@@ -71,8 +81,15 @@ export interface NetworkFrame {
   values?: SignalValue[]
 }
 
-/** Why a run stopped by itself. */
-export type PauseReason = 'until'
+/** Why a run stopped by itself: it reached its tick, or breakpoints hit (`hits`). */
+export type PauseReason = 'until' | 'breakpoint'
+
+/** A breakpoint's hit count so far, and whether its targets exist in the current blueprint. */
+export interface BreakpointStatus {
+  id: string
+  hits: number
+  bound: boolean
+}
 
 export interface SimFrame {
   kind: 'frame'
@@ -87,6 +104,12 @@ export interface SimFrame {
   replayed: boolean
   edits: readonly number[]
   pause?: PauseReason
+  /** The breakpoints that paused the run, with their reasons. */
+  hits?: BreakHit[]
+  breakpoints: BreakpointStatus[]
+  /** Tracepoint lines since the last frame; with `logReplace`, the whole log instead. */
+  log: LogLine[]
+  logReplace: boolean
   /** Indexes in the last `compiled` message's `networks` of the networks carrying signals (the wire overlay). */
   active: number[]
   nets: NetworkFrame[]

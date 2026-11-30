@@ -13,7 +13,7 @@ import { EMPTY_VEC, type SignalValue, type SignalVec } from './types'
  * (imported scenarios are untrusted), then bound to a compiled graph.
  */
 
-const INT32 = z.int().min(-2147483648).max(2147483647)
+export const INT32 = z.int().min(-2147483648).max(2147483647)
 const TICK = z
   .int()
   .nonnegative()
@@ -21,7 +21,7 @@ const TICK = z
 const NAME = z.string().min(1).max(200)
 const MAX_LIST = 10_000
 
-const SignalIdSchema = z.object({
+export const SignalIdSchema = z.object({
   type: NAME,
   name: NAME,
   quality: NAME.optional()
@@ -30,14 +30,17 @@ const SignalIdSchema = z.object({
 const SignalValueSchema = z.object({ signal: SignalIdSchema, count: INT32 })
 const Signals = z.array(SignalValueSchema).max(MAX_LIST)
 
-const EntityRefSchema = z.union([
+export const EntityRefSchema = z.union([
   z.object({ entity: z.int().positive() }),
   z.object({ slot: z.string().min(1).max(100) })
 ])
 
-const NetworkRefSchema = z.object({ entity: EntityRefSchema, connector: z.int().min(1).max(4) })
+export const NetworkRefSchema = z.object({
+  entity: EntityRefSchema,
+  connector: z.int().min(1).max(4)
+})
 
-const SignalAtSchema = z.object({
+export const SignalAtSchema = z.object({
   signal: z.union([SignalIdSchema, z.literal('anything'), z.literal('everything')]),
   at: z.union([
     z.object({ network: NetworkRefSchema }),

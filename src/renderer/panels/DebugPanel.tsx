@@ -1,18 +1,23 @@
 import clsx from 'clsx'
 import { useState } from 'react'
+import { RichText } from '../components/RichText'
 import type { BlueprintLayout } from '@core/model'
 import { displayName } from '@core/prototypes'
 import type { NotSimulated } from '@core/sim'
 import { useAssets } from '../store/assets'
 import { SPEEDS, useDebug, type DebugSessionState } from '../store/debug'
 import type { Speed } from '../sim/protocol'
+import { newDraft } from '../sim/breakpoint-draft'
+import { topSignal } from '../sim/view'
+import { DebugBreakpoints, type Editing } from './DebugBreakpoints'
+import { DebugLog } from './DebugLog'
 import { DebugProbe } from './DebugProbe'
 import { Section } from './Section'
 
 /**
  * The Debug tool window (docs/spec/09-circuit-debugger.md § UI): the
- * controls, the probe and what is not simulated. Scenarios, breakpoints,
- * watches and the log join it in later steps.
+ * controls, the probe, breakpoints, the log and what is not simulated.
+ * Scenarios and watches join it in later steps.
  */
 
 interface Props {
@@ -30,6 +35,7 @@ export function DebugPanel({
   onSelect
 }: Readonly<Props>): React.JSX.Element {
   const session = useDebug((s) => (docId ? s.sessions[docId] : undefined))
+  const [editing, setEditing] = useState<Editing | null>(null)
   if (!session)
     return (
       <div className="flex flex-col gap-2 p-3" data-testid="debug-idle">
@@ -53,24 +59,67 @@ export function DebugPanel({
         {!layout && <p className="m-0 text-ink-muted">Select a blueprint to debug.</p>}
       </div>
     )
+  const probe = session.probe
   return (
     <div className="flex flex-col pb-3" data-testid="debug-panel">
       <Controls session={session} />
       <Section id="debug.probe" title="Probe">
         <div className="px-3 text-[12px]">
-          {session.probe === null ? (
+          {probe === null ? (
             <p className="m-0 text-ink-muted">
               Click an entity to probe it. Hover shows its signals too.
             </p>
           ) : (
-            <ProbeHeader layout={layout} entity={session.probe} />
+            <>
+              <ProbeHeader layout={layout} entity={probe} />
+              <DebugProbe docId={session.docId} entity={probe} />
+              <button
+                className="btn mt-1.5"
+                onClick={() => setEditing(breakHere(session, probe))}
+                data-testid="probe-break"
+              >
+                Break when…
+              </button>
+            </>
           )}
-          {session.probe !== null && <DebugProbe docId={session.docId} entity={session.probe} />}
         </div>
+      </Section>
+      <DebugBreakpoints session={session} layout={layout} editing={editing} onEdit={setEditing} />
+      <Section
+        id="debug.log"
+        title="Log"
+        summary={session.log.length || undefined}
+        actions={
+          session.log.length > 0 && (
+            <button
+              className="text-[11px] text-ink-muted hover:text-ink"
+              onClick={() => useDebug.getState().clearLog(session.docId)}
+              data-testid="debug-log-clear"
+            >
+              Clear
+            </button>
+          )
+        }
+      >
+        <DebugLog lines={session.log} />
       </Section>
       <NotSimulatedSection session={session} layout={layout} onSelect={onSelect} />
     </div>
   )
+}
+
+/** A new breakpoint on an entity: its largest output signal (or input), its first state. */
+function breakHere(session: DebugSessionState, entity: number): Editing {
+  const frame = session.entities.get(entity)
+  const top =
+    topSignal(frame?.output ?? []) ?? topSignal([...(frame?.red ?? []), ...(frame?.green ?? [])])
+  const state = Object.keys(frame?.state ?? {})[0]
+  const draft = newDraft(entity, top?.signal, state)
+  return {
+    id: crypto.randomUUID(),
+    enabled: true,
+    draft: frame?.output.length ? draft : { ...draft, place: 'input' }
+  }
 }
 
 function ProbeHeader({
@@ -276,6 +325,12 @@ function Status({ session }: Readonly<{ session: DebugSessionState }>): React.JS
           </span>
         )}
       </div>
+      {frame?.pause === 'breakpoint' &&
+        frame.hits?.map((h) => (
+          <span key={h.id} className="text-accent" data-testid="debug-hit">
+            <RichText text={h.reason} />
+          </span>
+        ))}
       {frame?.pause === 'until' && (
         <span className="text-ink-muted" data-testid="debug-pause-reason">
           Paused: reached tick {tick.toLocaleString('en')}.

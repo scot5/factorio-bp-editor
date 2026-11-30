@@ -1,10 +1,15 @@
 import type { PrototypeDb } from '@core/prototypes'
 import {
+  breakpointBound,
   DebugSession,
   networkIndex,
+  parseBreakpoints,
   parseScenario,
+  type BreakHit,
+  type Breakpoint,
   type CircuitGraph,
   type EntityState,
+  type LogLine,
   type NetworkRef,
   type Scenario,
   type SignalVec,
@@ -58,10 +63,21 @@ interface Hosted {
   session: DebugSession
   run?: Run
   pause?: PauseReason
+  hits?: BreakHit[]
+  /** The log epoch and line total the last frame carried. */
+  logEpoch: number
+  logTotal: number
   scheduled: boolean
   lastFrame: number
   entities: number[]
   nets: NetworkRef[]
+}
+
+function breakpointsOf(value: unknown): Breakpoint[] {
+  if (value === null || value === undefined) return []
+  const parsed = parseBreakpoints(value)
+  if (!parsed.ok) throw new Error(`Invalid breakpoints: ${parsed.message}`)
+  return parsed.breakpoints
 }
 
 function scenarioOf(value: unknown): Scenario | undefined {
@@ -158,9 +174,12 @@ export class SimHost {
       case 'control':
         this.control(request.session, hosted, request)
         return
+      case 'breakpoints':
+        hosted.session.setBreakpoints(breakpointsOf(request.breakpoints))
+        break
       case 'step':
         this.stop(hosted)
-        if (request.ticks >= 0) hosted.session.forward(request.ticks)
+        if (request.ticks >= 0) this.paused(hosted, hosted.session.forward(request.ticks, true))
         else hosted.session.back(-request.ticks)
         break
       case 'seek':
@@ -182,9 +201,18 @@ export class SimHost {
     const scenario = scenarioOf(request.scenario)
     const session = new DebugSession(request.blueprint, {
       db: this.db,
+      breakpoints: breakpointsOf(request.breakpoints),
       ...(scenario ? { scenario } : {})
     })
-    const hosted: Hosted = { session, scheduled: false, lastFrame: 0, entities: [], nets: [] }
+    const hosted: Hosted = {
+      session,
+      scheduled: false,
+      lastFrame: 0,
+      entities: [],
+      nets: [],
+      logEpoch: -1,
+      logTotal: 0
+    }
     this.sessions.set(id, hosted)
     this.compiled(id, hosted)
     this.frame(id, hosted)
@@ -220,6 +248,7 @@ export class SimHost {
         owed: 0
       }
       delete hosted.pause
+      delete hosted.hits
       this.schedule(id, hosted, 0)
     } else {
       this.stop(hosted)
@@ -231,6 +260,16 @@ export class SimHost {
   private stop(hosted: Hosted): void {
     delete hosted.run
     delete hosted.pause
+    delete hosted.hits
+  }
+
+  /** Records breakpoints that paused; returns whether any did. */
+  private paused(hosted: Hosted, hits: BreakHit[]): boolean {
+    if (hits.length === 0) return false
+    delete hosted.run
+    hosted.pause = 'breakpoint'
+    hosted.hits = hits
+    return true
   }
 
   private schedule(id: string, hosted: Hosted, ms: number): void {
@@ -262,8 +301,13 @@ export class SimHost {
       const left = run.until === undefined ? Infinity : run.until - session.tick
       if (left <= 0) break
       const n = Math.min(CHUNK, budget - ran, left)
-      session.forward(n)
-      ran += n
+      const before = session.tick
+      const hits = session.forward(n, true)
+      ran += session.tick - before
+      if (this.paused(hosted, hits)) {
+        this.frame(id, hosted)
+        return
+      }
     }
     if (run.speed !== 'max') run.owed -= ran
     if (run.until !== undefined && session.tick >= run.until) {
@@ -275,6 +319,16 @@ export class SimHost {
     if (this.env.now() - hosted.lastFrame >= FRAME_MS) this.frame(id, hosted)
     const behind = run.speed === 'max' || run.owed >= 1
     this.schedule(id, hosted, behind ? 0 : FRAME_MS)
+  }
+
+  /** The log lines the renderer has not had yet, or the whole log after a reset or a new branch. */
+  private logDelta(hosted: Hosted): { log: LogLine[]; logReplace: boolean } {
+    const { log, logEpoch, logTotal } = hosted.session
+    const replace = logEpoch !== hosted.logEpoch
+    const fresh = replace ? log.length : Math.min(log.length, logTotal - hosted.logTotal)
+    hosted.logEpoch = logEpoch
+    hosted.logTotal = logTotal
+    return { log: fresh > 0 ? log.slice(log.length - fresh) : [], logReplace: replace }
   }
 
   private frame(id: string, hosted: Hosted): void {
@@ -291,6 +345,13 @@ export class SimHost {
       replayed: session.replayed,
       edits: [...session.history.editTicks],
       ...(hosted.pause ? { pause: hosted.pause } : {}),
+      ...(hosted.hits ? { hits: hosted.hits } : {}),
+      breakpoints: session.breakpoints.map((bp) => ({
+        id: bp.id,
+        hits: session.state.bp?.get(bp.id) ?? 0,
+        bound: breakpointBound(bp, session.graph)
+      })),
+      ...this.logDelta(hosted),
       active: activeNetworks(session),
       nets: hosted.nets.map((ref) => networkFrame(session, ref)),
       entities: hosted.entities.flatMap((e) => entityFrame(session, e) ?? [])

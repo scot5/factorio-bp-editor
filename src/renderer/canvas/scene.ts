@@ -684,11 +684,13 @@ export class Scene {
 
   /** The debugger's lamps, marks and badges for the visible entities. */
   private drawSim(): void {
-    const visible = this.sim?.entities
-      ? this.index.query(visibleBox(this.camera, this.width, this.height))
-      : []
+    const visible =
+      this.sim?.entities || this.sim?.hit
+        ? this.index.query(visibleBox(this.camera, this.width, this.height))
+        : []
     const lit = this.simOverlay.draw(this.sim, visible, this.camera, (url) => this.texture(url))
     this.app.canvas.dataset['simLamps'] = this.sim?.entities ? String(lit) : ''
+    this.app.canvas.dataset['simHits'] = String(this.sim?.hit?.entities.size ?? 0)
   }
 
   /**
@@ -696,11 +698,18 @@ export class Scene {
    * any zoom (a network is worth seeing when zoomed out). The count is on the
    * canvas as `data-wire-highlight`, for tests.
    */
+  /** The network picked in Analysis, plus the wires a breakpoint hit reads. */
+  private highlightedWires(): readonly number[] {
+    const hitWires = this.sim?.hit?.wires
+    if (!hitWires?.size) return this.wireHighlight
+    return [...new Set([...this.wireHighlight, ...hitWires])]
+  }
+
   private drawWireHighlight(): void {
     const g = this.wireHighlightLayer
     g.clear()
     const { scale } = this.camera
-    const wires = this.wireHighlight
+    const wires = this.highlightedWires()
       .slice(0, MAX_WIRES)
       .map((i) => this.wiresByIndex.get(i))
       .filter((w) => w !== undefined)

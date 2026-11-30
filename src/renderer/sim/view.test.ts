@@ -77,6 +77,9 @@ describe('simView', () => {
     speed: 1,
     replayed: false,
     edits: [],
+    breakpoints: [],
+    log: [],
+    logReplace: false,
     active: [1],
     nets: [],
     entities: [{ entity: 4, red: [], green: [], output: [{ signal: A, count: 2 }] }]

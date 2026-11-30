@@ -11,7 +11,7 @@ Decided by the user on 2026-11-30 ([00](00-overview.md#decisions-formerly-open-q
 - **Live edits:** the blueprint stays editable while debugging. Edits take effect from the next tick and the simulation state is kept (hot reload).
 - **UI:** a debug mode with a **Debug** tool window in the right stripe, a timeline strip below the canvas, and canvas overlays.
 
-**Status:** steps 1 to 4 of § Build order are built: graph compile, combinator semantics, entity conditions and state, readings, the scenario schema with sources and injections (`src/core/sim/`), the session with history, step back and hot reload, run in a worker (`src/renderer/sim/`), and debug mode: the Debug tool window with the controls, the probe and the "Not simulated" list, the canvas overlays for wires and entity state, and the inspector's Debug section. The rest is specified, not built.
+**Status:** steps 1 to 5 of § Build order are built: graph compile, combinator semantics, entity conditions and state, readings, the scenario schema with sources and injections (`src/core/sim/`), the session with history, step back and hot reload, run in a worker (`src/renderer/sim/`), and debug mode: the Debug tool window with the controls, the probe and the "Not simulated" list, the canvas overlays for wires and entity state, the inspector's Debug section, and breakpoints with tracepoints and the log. The rest is specified, not built.
 
 ## Principles
 
@@ -318,7 +318,7 @@ On Windows, F10 focuses a window's menu bar, even an auto-hidden one, which woul
 
 ## Breakpoints
 
-A breakpoint pauses the run at the end of the tick on which it hits. All breakpoints that hit on the same tick are reported together.
+A breakpoint pauses the run at the end of the tick on which it hits. All breakpoints that hit on the same tick are reported together. Run, Run to tick, Step and Step N all stop there; moving on the timeline (seek) does not. Breakpoints live in `src/core/sim/breakpoints.ts` and are checked by the debug session after each tick.
 
 ```ts
 interface Breakpoint {
@@ -347,10 +347,14 @@ type SignalAt = {
 ```
 
 - `anything` / `everything` in a compare follow the decider combinator's meaning.
-- **Hit counts:** `nth` breaks on the n-th hit only, `from` on every hit from the n-th on, and `multiple` on every n-th hit. The counts reset when the run resets, and stepping back rewinds them.
-- **Tracepoints:** `log` takes a message with `{signal}` placeholders (rich text signal tags, for example `{[item=iron-plate]}`). Each hit adds a line, with its tick, to the Debug tool window's log. At most 10,000 lines are kept.
+- **When a condition hits:** `compare` and `state` hit on every tick they hold. `changed` hits when the value differs from the tick before; with `anything` / `everything` it hits when any signal at the place changed. `crosses` compares the tick before with this one: upwards means before < threshold ≤ after, downwards before > threshold ≥ after, and it needs a specific signal. `all` with no conditions never hits. A condition whose entity or network no longer exists never hits, and the list marks it "target missing". `train` conditions never hit until trains are built (§ Build order step 8).
+- **Hit counts:** `nth` breaks on the n-th hit only, `from` on every hit from the n-th on, and `multiple` on every n-th hit. The counts are kept in the state (`SimState.bp`), so they reset when the run resets and stepping back rewinds them. A disabled breakpoint keeps counting but never pauses or logs, so switching it off and on does not change the counts a replay finds. Editing a breakpoint's condition changes what replays count from the nearest keyframe on (decided 2026-11-30).
+- **Tracepoints:** `log` takes a message with `{signal}` placeholders (rich text signal tags, for example `{[item=iron-plate]}`). Each placeholder becomes that signal's value at the first place the condition reads. Each hit adds a line, with its tick, to the Debug tool window's log. At most 10,000 lines are kept, and the list renders only the rows in view. Lines written after a tick that a new branch replaces (running on from a past tick, or a reset) are dropped. **Clear** empties the list on screen.
 - **Pause:** when a breakpoint hits, the tool window shows which ones hit and why ("[item=iron-plate] on red network #4 crossed 1000 upwards: 950 → 1010"). The canvas highlights the entities and networks involved.
 - **Creating:** from the Breakpoints section of the tool window, or with right-click on an entity or wire in debug mode ("Break when …"), which fills in the target.
+  - Built: **Break when…** in the Probe section opens the form for the probed entity, with its largest output signal (or input signal) and its first state filled in. The form makes one condition on one place: the entity's output, its input (both, red or green), or the network on one of its connectors. It also sets the hit mode, a log message and a label. Rows have an enable toggle, the hit count, Edit and remove.
+  - **Not yet:** right-click "Break when …" on the canvas, and `all` / `any` groups in the form (they are valid in the config and shown in the list, but the form cannot edit them).
+- Breakpoints are kept per blueprint (document and book path) for the app session, also when debug mode ends; § Persistence saves them with library entries (step 9).
 
 ## Watches and the timeline
 
