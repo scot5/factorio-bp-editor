@@ -165,7 +165,10 @@ function scenarioValues(
   const byModel = new Map<number, Map<ReadingKind, SourceValue>>()
   for (const [i, s] of inputs.sources.entries()) {
     let kinds = byModel.get(s.model)
-    if (!kinds) byModel.set(s.model, (kinds = new Map()))
+    if (!kinds) {
+      kinds = new Map()
+      byModel.set(s.model, kinds)
+    }
     const now = kinds.get(s.kind)?.now
     // Several sources for one reading add up.
     const value = now ? new VecBuilder().addVec(now).addVec(values[i]!).build() : values[i]!
