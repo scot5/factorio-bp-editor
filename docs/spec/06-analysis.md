@@ -107,7 +107,7 @@ This is steady-state rate math. It does **not** trace which belt carries what. B
 - Network graph: each connected red or green network as a list of members.
 - For each combinator: its conditions in readable form ("if [iron-plate] > 1000 then output [signal-A] = 1").
 - Lists of signals each network may carry (static analysis of constant combinators and readers).
-- Shown as a list plus the canvas overlay. A full circuit simulator is a non-goal.
+- Shown as a list plus the canvas overlay. This report is static. Tick-by-tick simulation is the circuit debugger ([09](09-circuit-debugger.md)), which reuses this parser.
 
 **Implemented in M4 plan step 6** (`src/core/analysis/circuits.ts`):
 

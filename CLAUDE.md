@@ -19,6 +19,8 @@ Status: 0.1.0 is released. M1–M8 are done: codec, viewer with game data and sp
 | Edit commands, undo/redo, inspector, export | [05-editing.md](docs/spec/05-editing.md) |
 | Rates, power, validation, diff | [06-analysis.md](docs/spec/06-analysis.md) |
 | ACP client, MCP blueprint tools, agent UI | [07-agent-acp.md](docs/spec/07-agent-acp.md) |
+| Blueprint library | [08-library.md](docs/spec/08-library.md) |
+| Circuit simulation, debugger, scenarios | [09-circuit-debugger.md](docs/spec/09-circuit-debugger.md) |
 
 **Keep the spec in sync.** If an implementation needs to differ from the spec, update the spec in the same change and say why in the commit message. Never leave code and spec disagreeing. If a spec point is ambiguous, ask instead of guessing. Record the answer in the spec.
 

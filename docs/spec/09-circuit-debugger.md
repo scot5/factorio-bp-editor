@@ -1,0 +1,374 @@
+# 09 — Circuit debugger
+
+A tick-by-tick simulator for a blueprint's circuit networks, with the controls of a code debugger: run, pause, step forward and back, breakpoints on signal values, watches with graphs, and probes on the canvas. The world outside the circuits (chest contents, tank levels, trains arriving at stops) is not simulated. A **scenario** that the user writes supplies it instead.
+
+Decided by the user on 2026-11-30 ([00](00-overview.md#decisions-formerly-open-questions)):
+
+- **Entity model: scenario-driven.** Combinators and the circuit side of every entity are simulated exactly. Readings of the world (contents, charge, levels, hand contents) are values the scenario sets or scripts over time. Nothing moves items, fluids or power.
+- **Trains: scripted timeline.** A scenario defines trains that arrive at stops at given ticks with cargo, and that leave on a tick, a condition or a click. The stops react to the circuit (enable/disable, train limit, priority) and output their readings. There is no rail pathing.
+- **Tools:** breakpoints (signal compares, AND/OR groups, change and edge triggers, hit counts, tracepoints), step forward and back, signal watches with a graph, canvas probes, and agent access.
+- **Persistence:** a blueprint's scenarios, breakpoints and watches are saved with its library entry. A scenario can also be saved to a shared **scenario library** and applied to other blueprints. Its entities are then matched to the new blueprint when it is applied (§ Scenario library).
+- **Live edits:** the blueprint stays editable while debugging. Edits take effect from the next tick and the simulation state is kept (hot reload).
+- **UI:** a debug mode with a **Debug** tool window in the right stripe, a timeline strip below the canvas, and canvas overlays.
+
+**Status:** specified, not built.
+
+## Principles
+
+- **The simulator is pure core code** (`src/core/sim/`): `compile(layout, lookup) → CircuitGraph` and `step(state, graph, inputs) → state`. It has no DOM, Node or Electron imports, and is deterministic: the same graph, scenario and seed always give the same ticks. Step back, the agent's runs and the tests all rely on that.
+- **It runs in a Web Worker** (`src/renderer/sim/`), like analysis (01 § Architecture rules), so a long run never blocks the canvas. The renderer only receives the state of the ticks it shows.
+- **The document is never changed by the simulator.** Scenario values, overrides and injections live in the debug session and its config, never in the blueprint string. Edits to the blueprint still go through commands (05).
+- **The reference is the game.** Every rule in § Circuit semantics has a golden unit test. Rules marked **(verify)** have not been confirmed in game yet. Each one needs an in-game check before the step that builds it lands, and the result is recorded here.
+- **Degrade gracefully.** Without game data, entity types come from the built-in size table, as in 06 § 5. Entities the simulator does not model still join their networks. They output nothing, and the Debug tool window lists them as "not simulated".
+
+## Tick model
+
+The game updates circuits once per tick (60 per second). The simulator follows it:
+
+1. At the start of tick *t*, every circuit network holds the **sum of the outputs** written to it at the end of tick *t − 1*. Red and green are separate networks. Each network is a connected set of wire connectors of one colour (02 § Wires). A combinator's input (connectors 1/2) and output (3/4) are different connectors, so they join different networks unless a wire joins them.
+2. Every simulated entity reads its inputs (the red and green networks on its input connectors) and computes its state and its output for tick *t*.
+3. Outputs become visible on the networks at tick *t + 1*. A combinator therefore adds **one tick of delay**, as in the game. A constant combinator and a reading also appear one tick after they are set **(verify** the exact tick on which a scenario value set at *t* is first seen by a combinator).
+4. Then breakpoints are evaluated against the finished tick (§ Breakpoints).
+
+Signals are keyed by `(type, name, quality)`, as 2.x signals are. Values are 32-bit signed integers. Sums and arithmetic **wrap** on overflow, and a signal whose value is 0 is absent from the network.
+
+## Circuit semantics
+
+What each entity does on the circuit side. Field names are the blueprint's (02). The 06 § 5 parser (`circuitBehaviour`, `conditionText`) is reused to read the settings.
+
+### Combinators
+
+- **Constant combinator:** outputs the sum of its enabled sections' signals while `control_behavior.is_on` is not false. Edits to it are document edits (hot reload).
+- **Arithmetic combinator:** `first_signal` or `first_constant` *op* `second_signal` or `second_constant`, each signal operand read from the networks chosen by `first_signal_networks` / `second_signal_networks` (red, green, or both summed; both by default). The ops are `*`, `/`, `+`, `-`, `%`, `^`, `<<`, `>>`, `AND`, `OR` and `XOR`. Results are 32-bit and wrap. Division truncates toward zero, and dividing by zero gives 0. `%` takes the dividend's sign. A negative exponent gives 0 **(verify)**. The shift count is masked to 5 bits **(verify)**.
+  - **Each** as an input runs the op once per input signal. With Each as the output, every result is output on its own signal. With a specific output signal, the results are summed into that signal.
+- **Decider combinator** (2.x): a list of conditions joined with AND/OR, where **AND binds tighter than OR**. Each condition compares a signal (or Each/Anything/Everything) with a constant or another signal, on the networks it selects. The outputs are a list of `{ signal, copy_count_from_input, networks, constant }` entries.
+  - **Everything** is true when every input signal passes, and also when there are no input signals. **Anything** is true when any signal passes. **Each** filters: the outputs apply per passing signal.
+  - "Input count" copies the input value from the selected networks; otherwise the output is the constant (1 by default).
+- **Selector combinator** (2.x): *select input* (sort ascending/descending, then take the given index, from a constant or a signal), *count inputs*, *random input* (a new pick every `random_update_interval` ticks), *stack size*, *rocket capacity* (both need game data), *quality filter* and *quality transfer*. Random uses the session's seeded PRNG, not the game's, so the same seed repeats the same picks but they will not match the game's. Unknown modes output nothing and are listed as not simulated.
+
+### Entities with conditions and settings
+
+Every entity with circuit settings in 06 § 5 gets its circuit side simulated. The condition is evaluated each tick, and its effect is shown as **state** (enabled, lamp on, gate open, the recipe or filters set from signals). It never changes the world: an enabled inserter moves nothing. The entity types:
+
+- Lamps (on/off, colour from signals in each colour mode)
+- Power switches
+- Inserters (enable, set filters, set stack size)
+- Belts and splitters
+- Pumps
+- Mining drills
+- Assemblers (set recipe)
+- Rail signals (close signal)
+- Gates
+- Display panels (which message shows)
+- Programmable speakers (which alert plays)
+- Agricultural towers
+- Turrets
+
+### Readings
+
+A **reading** is an output that reports the world: `read_contents` on containers, logistic, infinity, proxy and linked containers, landing pads and platform hubs; tank contents; accumulator charge; inserter hand and belt contents; roboport counts; rail signal state; mining drill resources; assembler contents and finished recipes; gate and wall state.
+
+- A reading outputs whatever the scenario's **source** for it says at that tick (§ Scenarios). Without a source it outputs nothing, and the Debug tool window marks it "no source".
+- A reading whose setting chooses a signal (for example accumulator charge on `output_signal`) is output on that signal.
+- **Pulse** modes (inserter hand pulse, belt read pulse) output the value for one tick when the source says the event happened. **Hold** modes keep the value.
+- Readings derived from settings, not the world, are computed: an assembler's recipe ingredients when reading ingredients, and a rail signal's state from its close condition when no train source overrides it.
+
+### Train stops
+
+Train stops are simulated together with the scenario's trains (§ Trains):
+
+- `circuit_enabled` with `circuit_condition`: the stop is disabled while the condition is false.
+- `set_trains_limit` from `trains_limit_signal` (L by default), else the stop's saved `manual_trains_limit`.
+- `set_priority` from `priority_signal`, else the saved `priority`.
+- Readings: `read_from_train` (the stopped train's cargo, items and fluids with quality), `read_stopped_train` (the train's id on `train_stopped_signal`, T by default), and `read_trains_count` (trains whose destination is this stop, both on the way and stopped, on `trains_count_signal`, C by default).
+- `send_to_train`: the stop's input signals are passed to the stopped train, where its leave conditions can use them (§ Trains).
+
+### Not simulated
+
+- Items, fluids and power moving: entities are always powered, even though in game an unpowered combinator freezes.
+- Logistic robots and network contents beyond what a source supplies.
+- Rail pathing, blocks and signals between stops.
+- Space platforms, mod scripting, and entity types the simulator does not know. Those entities still connect their networks.
+
+## Scenarios
+
+A scenario describes the world around the circuits for one debug run. It is JSON, validated with Zod (`src/core/sim/scenario.ts`). A blueprint can have several scenarios, for example "normal load" and "station starved", and one of them is active.
+
+```ts
+interface Scenario {
+  version: 1
+  id: string
+  name: string                 // 1–100 characters
+  description?: string
+  seed: number                 // for the selector combinator's random mode
+  end?: number                 // optional last tick; Run stops there
+  slots?: Slot[]               // only in the shared scenario library (§ Scenario library)
+  sources: Source[]            // values of readings over time
+  injections: Injection[]      // signals put on a network as if from an extra constant combinator
+  trains: TrainDef[]
+  arrivals: Arrival[]
+}
+
+type EntityRef = { entity: number } | { slot: string }   // entity_number, or a slot when shared
+type NetworkRef = { entity: EntityRef; connector: number } // the network through this connector
+
+interface Source { target: EntityRef; reading: ReadingKind; track: Track }
+interface Injection { network: NetworkRef; track: Track }
+
+type Track =
+  | { kind: 'constant'; signals: SignalValue[] }
+  | { kind: 'keyframes'; frames: { tick: number; signals: SignalValue[] }[]; interpolate: 'hold' | 'linear' }
+  | { kind: 'periodic'; period: number; frames: { tick: number; signals: SignalValue[] }[] } // ticks within the period
+  | { kind: 'pulse'; ticks: number[]; signals: SignalValue[] }
+  | { kind: 'rate'; start: SignalValue[]; perTick: SignalValue[]; while?: Condition; min?: number; max?: number }
+```
+
+- A `rate` track changes by `perTick` on every tick while its optional `while` condition holds, clamped to `min`/`max`. The condition can refer to entity state, for example "while inserter 12 is enabled". This lets a buffer chest fill or drain in response to the circuit, without simulating items.
+- Values that `linear` interpolation produces are rounded toward zero.
+- A network is named by an anchor connector, never by a network number. Network numbers change when wires change, and the anchor survives that.
+
+### Overrides
+
+While paused or running, the user can **set a reading's value** on any entity that has a reading, or **inject** signals on any network (Inspector → Debug section, or the canvas probe).
+
+- An override is recorded as an event at the current tick in the session's **manual track**. It replaces the source's value from that tick on, until it is cleared.
+- Stepping back past an override removes it from the replay, just as a debugger forgets a value set after the point you rewind to. The removed override is kept on a redo list until the next new tick runs.
+- **Save to scenario** turns the manual track into keyframes of the active scenario.
+
+## Trains
+
+```ts
+interface TrainDef {
+  id: number            // the train id the stop outputs on its stopped-train signal
+  name?: string
+  cargo: SignalValue[]  // items and fluids, with quality; what read_from_train outputs
+}
+
+interface Arrival {
+  train: number
+  station: string       // a train stop's station name (rich text kept as written)
+  stop?: EntityRef      // optional: one specific stop of that name
+  tick: number          // when the train sets off toward the stop
+  travel: number        // ticks on the way (default 0)
+  leave: LeaveCondition[]    // OR of AND groups, as in the game's wait conditions
+  load?: { perTick: SignalValue[]; min?: number; max?: number }  // cargo change while stopped
+}
+
+type LeaveCondition =
+  | { kind: 'time'; ticks: number }                     // since arrival
+  | { kind: 'inactivity'; ticks: number }               // no cargo change for that long
+  | { kind: 'full' } | { kind: 'empty' }                 // compared with capacity, when given
+  | { kind: 'item' | 'fluid'; condition: Condition }    // on the train's cargo
+  | { kind: 'circuit'; condition: Condition }           // on the signals the stop sends to the train
+  | { kind: 'manual' }                                  // a click in the Debug tool window
+```
+
+How an arrival plays out:
+
+- At `tick`, the train picks a **destination**: an enabled stop of that station name (or the given `stop`) that has a free slot (`trains count < limit`).
+  - Higher priority wins. Ties go to the stop with the lowest `entity_number`.
+  - This is a simplification: the game also weighs path length and blocks. The tool window says so next to the train.
+- If no stop qualifies, the train is **held** ("no free slot at Iron Unload"). It tries again every tick, and a held train does not count towards any stop. This is the main thing users debug: limits, disabled stops, priorities.
+- Once it has a destination, the train counts towards that stop's `read_trains_count` while it is on the way. It arrives after `travel` ticks.
+- A stop holds one stopped train. A train arriving while another is stopped waits in front of the stop: it still counts, but it is not read as stopped until the stop is free **(verify** what the game reads during this wait).
+- While stopped, `load` changes the cargo every tick. The leave conditions are evaluated every tick, with the game's precedence (AND before OR). Once they are met, the train leaves on the next tick and stops counting.
+- A stop that becomes disabled, or whose limit drops, does not send away trains already heading there **(verify** against the game's re-pathing).
+- Events (sets off, held, arrives, leaves) appear on the timeline and can trigger breakpoints.
+
+## Debug session
+
+A session is created when debug mode starts. It holds the compiled graph, the active scenario, the current tick and the history. There is one session per open blueprint, and it ends when debug mode is left or the document closes.
+
+### Controls
+
+| Control | Shortcut | Effect |
+| --- | --- | --- |
+| Run / Pause | F5 / F6 | Run in real time (60 ticks/s) at the chosen speed: ×0.1 to ×64, or "max" (as fast as the worker can go) |
+| Step | F10 | One tick forward |
+| Step N | Shift+F10 | N ticks forward (N in the toolbar, default 60) |
+| Step back | F9 | One tick back (Shift: N ticks) |
+| Run to tick | | Run until the given tick, or until a breakpoint hits |
+| Reset | Ctrl+F5 | Back to tick 0 with the scenario's start values |
+
+The shortcuts only apply in debug mode and do not collide with the editor's (05 § Tools).
+
+### History and step back
+
+- The worker keeps a **keyframe** (a full state copy) every 60 ticks, plus the scenario and manual tracks. To step back, it restores the nearest keyframe at or before the target and replays forward. This is exact because `step` is deterministic.
+- History covers the last 36,000 ticks (10 minutes of game time) by default. It is trimmed from the oldest end once its estimated memory goes over 256 MB, and the timeline shows the oldest tick still kept.
+- Running forward from a tick in the past discards the history after it, like a new branch.
+- **Performance target:** 2,000 simulated entities at ≥ 6,000 ticks/s, and 20,000 at ≥ 600 ticks/s, in the worker on the dev machine. The benchmark uses the corpus's large circuit blueprints. Only changed networks and entities are recomputed each tick (a dirty set). The renderer gets at most one state per animation frame.
+
+### Live edits (hot reload)
+
+- Any document edit (05) during a session recompiles the graph from the new layout. The next tick runs with it.
+- State is kept per `entity_number`, which edits never change (05 § Export renumbers only on export). New entities start with empty outputs, and deleted entities drop out. Network values are rebuilt from the kept outputs.
+- The timeline marks the tick of each edit. Stepping back over an edit shows the history as it ran, but replays from a tick before the edit use the **current** document, and say so ("Replaying with the edited blueprint").
+- Undo and redo are edits like any other and hot-reload the same way.
+- When the blueprint has entities that a source or arrival names but that no longer exist, those parts are shown as unbound and skipped.
+
+## Breakpoints
+
+A breakpoint pauses the run at the end of the tick on which it hits. All breakpoints that hit on the same tick are reported together.
+
+```ts
+interface Breakpoint {
+  id: string
+  enabled: boolean
+  label?: string
+  when: BreakCondition         // OR of AND groups
+  hit?: { mode: 'every' | 'nth' | 'from' | 'multiple'; n: number }  // default: every hit
+  log?: string                 // tracepoint: log this message and do not pause
+}
+
+type BreakCondition =
+  | { kind: 'compare'; left: SignalAt; op: '<' | '>' | '=' | '≠' | '≤' | '≥'; right: number | SignalAt }
+  | { kind: 'changed'; value: SignalAt }                                   // any change since the last tick
+  | { kind: 'crosses'; value: SignalAt; direction: 'up' | 'down' | 'either'; threshold: number }
+  | { kind: 'state'; entity: EntityRef; state: EntityStateKind; to?: boolean } // lamp on, enabled, gate open…
+  | { kind: 'train'; event: 'sets-off' | 'held' | 'arrives' | 'leaves'; train?: number; station?: string }
+  | { kind: 'all' | 'any'; of: BreakCondition[] }
+
+type SignalAt = {
+  signal: SignalId | 'anything' | 'everything'
+  at:
+    | { network: NetworkRef }
+    | { entity: EntityRef; side: 'input' | 'output'; wires: 'red' | 'green' | 'both' }
+}
+```
+
+- `anything` / `everything` in a compare follow the decider combinator's meaning.
+- **Hit counts:** `nth` breaks on the n-th hit only, `from` on every hit from the n-th on, and `multiple` on every n-th hit. The counts reset when the run resets, and stepping back rewinds them.
+- **Tracepoints:** `log` takes a message with `{signal}` placeholders (rich text signal tags, for example `{[item=iron-plate]}`). Each hit adds a line, with its tick, to the Debug tool window's log. At most 10,000 lines are kept.
+- **Pause:** when a breakpoint hits, the tool window shows which ones hit and why ("[item=iron-plate] on red network #4 crossed 1000 upwards: 950 → 1010"). The canvas highlights the entities and networks involved.
+- **Creating:** from the Breakpoints section of the tool window, or with right-click on an entity or wire in debug mode ("Break when …"), which fills in the target.
+
+## Watches and the timeline
+
+- A **watch** pins a `SignalAt` (or a whole network or entity side) to the Watches section of the tool window. The section shows each watch's value at the current tick.
+- The **timeline strip** sits below the canvas while debug mode is on (default 160 px, resizable like the side panels):
+  - Watched signals are plotted as step lines over the kept history, one row per watch, with a shared tick axis.
+  - Breakpoint hits, train events and edits are marked on the axis.
+  - Clicking or dragging on the axis moves to that tick, using step back or forward.
+  - The plot follows the dataviz guidance and the app's theme. Each watch's colour is fixed by the order it was added.
+- Watches and breakpoints keep their targets across hot reloads, because they use `entity_number`s and anchor connectors.
+
+## Canvas in debug mode
+
+These overlays are on while debug mode is on, and each one can be switched off (04 § Overlays):
+
+- **Wires:** wires carrying signals are drawn brighter and thicker; empty ones are dimmed.
+- **Probe:** hovering an entity shows its red input, green input and output signals as icon rows. Hovering a wire shows its network. Clicking pins the probe in the Debug tool window.
+- **Entity state:** lamps lit in their colour, enabled/disabled marks on entities with conditions, combinator output badges (the top signal and "+N"), and the stopped train's id and cargo icons on stops.
+- Hits and breakpoint targets get a highlight, in the colours of 04 § Theming.
+
+The canvas stays fully interactive. Edits made in debug mode hot-reload (§ Live edits).
+
+## UI
+
+- **Debug tool window** (right stripe, after Agent; `tab-debug`; `PANEL_TOOLS.right` gains `debug`). Its sections:
+  - Toolbar: the controls above, the tick, the speed, and the pause reason.
+  - Scenario: the active scenario, a picker, and an editor for sources, injections, trains and arrivals.
+  - Breakpoints
+  - Watches
+  - Probe
+  - Log
+  - Not simulated: entities without a model, and readings without a source.
+- **Entering debug mode:** opening the Debug tool window, or **Debug** in the toolbar (F5 when no session runs). Leaving debug mode ends the session; the scenario config stays.
+- **Inspector:** in debug mode the inspector gains a **Debug** section for the selected entity. It shows its live signals, lets the user set reading overrides, and adds a breakpoint or watch on it.
+
+## Persistence
+
+```
+userData/library/
+  entries/<id>.sim.json       { version: 1, scenarios: Scenario[], active?: id, breakpoints: Breakpoint[], watches: Watch[] }
+  scenarios/index.json        the shared scenario library: { version: 1, folders, entries } as in 08
+  scenarios/<id>.json         one shared Scenario (with slots)
+```
+
+- `<id>.sim.json` belongs to a library entry and follows 08 § Storage: atomic writes, Zod on read, and a broken file is reported, never fatal.
+  - For a book, each blueprint's config is keyed by its path in the book. A path that no longer resolves is shown as unbound.
+  - The file is written when the entry is saved, together with the string. Deleting the entry deletes the file.
+- A document that is not in the library keeps its scenarios for the session only. The Debug tool window says "Save to the library to keep scenarios".
+- Scenario edits are not steps in the document's undo history (05). They are config, not blueprint content.
+- **Export/import:** a scenario can be exported to a `.fbe-scenario.json` file and imported from one, through main's save and open dialogs. Imported JSON is untrusted and validated. Size limit: 8 MB.
+
+### Scenario library
+
+- **Save to scenario library** copies a blueprint's scenario into `scenarios/`. Every `{ entity }` reference becomes a **slot**:
+
+  ```ts
+  interface Slot {
+    id: string
+    label: string                    // "Iron Unload stop", "Buffer chest"
+    match: { station?: string; name?: string; type?: string }
+  }
+  ```
+
+  Train stops get `station` set to their station name. Other entities get their prototype `name` and `type`. The user can rename slots before saving.
+- **Apply to blueprint** (from the Library tool window's **Scenarios** list, which has the same folders and search as 08, or from the Debug tool window's scenario picker) binds the slots:
+  1. Stops are matched by station name: exact first, then case-insensitive with rich text tags stripped.
+  2. Other slots are matched by `name`, then `type`, only when exactly one unbound entity fits.
+  3. A **mapping dialog** shows every slot with its match. The user confirms, picks an entity on the canvas or in a list, or leaves the slot unbound. Unbound slots are skipped with a warning.
+- The result is an ordinary bound scenario in the blueprint's config, with `from: <shared id>` noted. Changing the shared scenario later does not change bound copies.
+- Arrivals name stations, not stops. So a train timeline applies to any blueprint with stops of those names, and only the stops chosen explicitly (`stop`) need slots.
+
+## Agent access
+
+Additions to 07's tools. Simulation results are derived from the blueprint, so they follow the same rules as the other read tools. The agent never controls the user's session.
+
+| Tool | Kind | Effect |
+| --- | --- | --- |
+| `sim_get_config(path?)` | read | The blueprint's scenarios, breakpoints and watches |
+| `sim_run({ scenario \| scenario_id, ticks, watches?, breakpoints?, overrides? })` | read | Runs a **separate headless session** in the worker, starting at tick 0, for at most 36,000 ticks. Returns the watch series as change points, the breakpoint hits, the train events, any entities not simulated and the final tick. Each list is capped at 2,000 entries (`truncated`). It must finish within the 30 s tool timeout (07), or it fails with `timeout`. |
+| `sim_get_session` | read | The user's session, if one is running: tick, pause reason, breakpoint hits, and the values of the watched and probed targets |
+| `propose_scenario(scenario, summary)` | write | A proposal to add or replace a scenario in the blueprint's config. The user accepts it like an edit proposal (07 § Proposal review) |
+| `propose_breakpoints(breakpoints, watches?, summary)` | write | A proposal to add breakpoints and watches |
+
+Accepting a scenario or breakpoint proposal changes the config, not the document, and adds no undo step.
+
+## Implementation layout
+
+- `src/core/sim/`:
+  - `graph.ts`: compiling the layout into connectors, networks, entity models and the dirty set
+  - `combinators.ts` and `entities.ts`: the semantics
+  - `scenario.ts`: the Zod schema, tracks and train logic
+  - `breakpoints.ts`
+  - `history.ts`: keyframes and replay
+  - `session.ts`: the step loop
+  - `shared.ts`: slots and binding
+- `src/renderer/sim/`: the worker and its client (as `src/renderer/analysis/`). `store/debug.ts` holds the session UI state, `panels/DebugPanel.tsx` the tool window, `components/Timeline.tsx` the timeline strip, and `src/renderer/canvas/` the overlays.
+- `src/main/library/`: storage for the `sim.json` files and the scenario library, reached through the existing `LibraryCall` channel with new call names (08).
+
+## Testing
+
+- **Golden tests per rule:** every combinator mode, each of Each/Anything/Everything, wrapping, operand network selection and the tick delay, each written as `(inputs, settings) → output`. Rules marked (verify) get their expected values from the in-game checks.
+- **Corpus circuits:** blueprints from `tests/corpus/` that have circuits (clocks, latches, SR flip-flops, train limit controllers), each with a scenario and an expected trace. Add new real-world circuit blueprints with a round-trip test, as 02 requires.
+- **Determinism:** run N ticks; then step back to random ticks and replay. Every state must equal the first run's.
+- **Hot reload:** edit mid-run and check that the kept state is unchanged and new entities start empty.
+- **Trains:** limits, disabled stops, priorities, held trains, waiting at a busy stop, and each leave condition.
+- **Shared scenarios:** saving makes slots, applying matches them, and the mapping dialog handles ambiguous and missing matches.
+- **E2E:** enter debug mode on a clock blueprint, step, hit a crossing breakpoint, step back, set a chest override, and check the probe and the timeline. A fake agent test covers `sim_run`.
+- **Benchmark** (not in CI): the performance target in § History and step back.
+
+## Build order
+
+Each step is one PR:
+
+1. Graph compile and combinator semantics, with golden tests.
+2. Entity conditions, readings and constant sources.
+3. Session, history and step back in the worker.
+4. Debug tool window controls, plus the probe and wire overlays.
+5. Breakpoints and the log.
+6. Watches and the timeline strip.
+7. Scenario editor, sources, injections and overrides.
+8. Trains and stops.
+9. Persistence with library entries, and export/import.
+10. The shared scenario library and binding.
+11. Agent tools.
+
+## Open questions
+
+- The **(verify)** points above, which need in-game checks by the user.
+- Whether the game's RNG for the selector combinator's random mode can be matched. Today it is out of scope.
+- Unpowered entities: should a scenario be able to switch an entity's power off (it freezes in game)? Not in v1.
