@@ -86,7 +86,7 @@ const COMPARATORS: Readonly<Record<SimComparator, Comparator>> = {
 }
 
 /** A specific signal's value at a place; 0 when absent or unbound. */
-function valueOf(s: SignalAt, graph: CircuitGraph, state: SimState): number {
+export function valueOf(s: SignalAt, graph: CircuitGraph, state: SimState): number {
   if (typeof s.signal === 'string') return 0
   const id = graph.signals.find(s.signal)
   const vec = valuesAt(s.at, graph, state)

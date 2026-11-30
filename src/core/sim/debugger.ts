@@ -5,6 +5,7 @@ import {
   type PrototypeDb,
   type PrototypeLookup
 } from '../prototypes'
+import { evaluateBreakpoints, MAX_LOG_LINES, type BreakHit, type Breakpoint } from './breakpoints'
 import { compile, type CircuitGraph } from './graph'
 import { History, type HistoryOptions } from './history'
 import { remapState, type Compiled } from './reload'
@@ -22,7 +23,16 @@ import { SignalTable } from './signals'
 export interface DebugSessionOptions {
   db?: PrototypeDb | null
   scenario?: Scenario
+  breakpoints?: readonly Breakpoint[]
   history?: Partial<HistoryOptions>
+}
+
+/** A tracepoint's line in the log. */
+export interface LogLine {
+  tick: number
+  /** The breakpoint that wrote it. */
+  id: string
+  text: string
 }
 
 export class DebugSession {
@@ -37,11 +47,16 @@ export class DebugSession {
   private stateValue!: SimState
   private headTick = 0
   private replayedValue = false
+  private breakpointsValue: readonly Breakpoint[]
+  private readonly logLines: LogLine[] = []
+  private logEpochValue = 0
+  private logTotalValue = 0
 
   constructor(blueprint: Blueprint, options: DebugSessionOptions = {}) {
     this.db = options.db ?? null
     this.lookup = this.db ? dbPrototypeLookup(this.db) : fallbackPrototypeLookup
     this.scenarioValue = options.scenario
+    this.breakpointsValue = options.breakpoints ?? []
     this.history = new History(options.history)
     this.compileFrom(blueprint)
     this.reset()
@@ -81,6 +96,30 @@ export class DebugSession {
     return this.replayedValue
   }
 
+  get breakpoints(): readonly Breakpoint[] {
+    return this.breakpointsValue
+  }
+
+  /** Replaces the breakpoints; counts already kept stay with their ids. */
+  setBreakpoints(breakpoints: readonly Breakpoint[]): void {
+    this.breakpointsValue = breakpoints
+  }
+
+  /** Tracepoint lines, oldest first; at most `MAX_LOG_LINES`. */
+  get log(): readonly LogLine[] {
+    return this.logLines
+  }
+
+  /** Changes when lines are removed other than from the front (a reset, or a new branch). */
+  get logEpoch(): number {
+    return this.logEpochValue
+  }
+
+  /** Lines written in this epoch, including those dropped from the front. */
+  get logTotal(): number {
+    return this.logTotalValue
+  }
+
   private get compiled(): Compiled {
     return { graph: this.graphValue, inputs: this.boundValue.inputs, scenario: this.scenarioValue }
   }
@@ -106,26 +145,80 @@ export class DebugSession {
     this.history.record(this.stateValue, this.compiled, true)
     this.headTick = 0
     this.replayedValue = false
+    this.clearLog()
+  }
+
+  private clearLog(): void {
+    this.logLines.length = 0
+    this.logEpochValue++
+    this.logTotalValue = 0
+  }
+
+  /** Drops the lines written after `tick` (a new branch from the past). */
+  private truncateLog(tick: number): void {
+    const keep = this.logLines.findIndex((l) => l.tick > tick)
+    if (keep < 0) return
+    this.logLines.length = keep
+    this.logEpochValue++
+    this.logTotalValue = keep
+  }
+
+  private writeLog(hits: readonly BreakHit[]): void {
+    for (const h of hits) {
+      if (h.log === undefined) continue
+      this.logLines.push({ tick: h.tick, id: h.id, text: h.log })
+      this.logTotalValue++
+    }
+    if (this.logLines.length > MAX_LOG_LINES)
+      this.logLines.splice(0, this.logLines.length - MAX_LOG_LINES)
+  }
+
+  /** One tick, with the breakpoints checked; `report` false for a replay (counts only). */
+  private advance(
+    s: SimState,
+    compiled: Compiled,
+    report: boolean
+  ): { state: SimState; hits: BreakHit[] } {
+    const next = step(s, compiled.graph, compiled.inputs)
+    if (this.breakpointsValue.length === 0) return { state: next, hits: [] }
+    const { counts, hits } = evaluateBreakpoints(
+      this.breakpointsValue,
+      compiled.graph,
+      s,
+      next,
+      report
+    )
+    return { state: { ...next, bp: counts }, hits }
   }
 
   /**
    * Runs `ticks` ticks from the current one. From a past tick this starts a
-   * new branch: the history after it is dropped first.
+   * new branch: the history after it is dropped first. Tracepoints write to
+   * the log. With `stop`, it stops after a tick on which breakpoints that
+   * pause hit, and returns them; otherwise it returns [].
    */
-  forward(ticks: number): void {
-    if (ticks <= 0) return
+  forward(ticks: number, stop = false): BreakHit[] {
+    if (ticks <= 0) return []
     if (this.tick < this.headTick) {
       this.history.truncateAfter(this.tick)
+      this.truncateLog(this.tick)
       this.headTick = this.tick
     }
     const compiled = this.compiled
     let s = this.stateValue
+    let paused: BreakHit[] = []
     for (let i = 0; i < ticks; i++) {
-      s = step(s, compiled.graph, compiled.inputs)
+      const r = this.advance(s, compiled, true)
+      s = r.state
       this.history.record(s, compiled)
+      if (r.hits.length === 0) continue
+      this.writeLog(r.hits)
+      paused = r.hits.filter((h) => h.log === undefined)
+      if (stop && paused.length > 0) break
     }
     this.stateValue = s
     this.headTick = s.tick
+    return stop ? paused : []
   }
 
   /** Steps back `ticks` ticks, not before the oldest kept tick. */
@@ -160,7 +253,7 @@ export class DebugSession {
       s = remapState(key.state, key.at, compiled)
       this.replayedValue = key.at.graph !== compiled.graph || key.at.inputs !== compiled.inputs
     }
-    while (s.tick < target) s = step(s, compiled.graph, compiled.inputs)
+    while (s.tick < target) s = this.advance(s, compiled, false).state
     this.stateValue = s
   }
 

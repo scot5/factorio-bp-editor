@@ -12,6 +12,7 @@ import {
   type EntitySources,
   type EntityState
 } from './entities'
+import type { HitCounts } from './breakpoints'
 import type { CircuitGraph, EntityModel } from './graph'
 import { toInt32 } from './int32'
 import type { ReadingKind, SourceValue } from './readings'
@@ -45,6 +46,8 @@ export interface SimState {
   readonly changed: readonly number[]
   /** Models that run in the next tick whatever their inputs (all of them at the start). */
   readonly pending: readonly number[]
+  /** Breakpoint hit counts so far (set by the debug session, not by `step`). */
+  readonly bp?: HitCounts
 }
 
 /** The state at tick 0: nothing written yet, every model due to run. */

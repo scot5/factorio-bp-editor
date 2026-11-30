@@ -172,4 +172,71 @@ describe('SimHost', () => {
     h.send({ kind: 'step', session: 's', ticks: 1 })
     expect(h.sent.at(-1)).toMatchObject({ kind: 'error' })
   })
+
+  it('pauses a run on a breakpoint, says why, and counts hits', () => {
+    const h = harness()
+    const { blueprint, d } = clock()
+    const at = { entity: { entity: d }, side: 'output', wires: 'both' } as const
+    h.send({
+      kind: 'open',
+      session: 's',
+      blueprint,
+      breakpoints: [
+        {
+          id: 'up',
+          enabled: true,
+          when: { kind: 'crosses', value: { signal: C, at }, direction: 'up', threshold: 30 }
+        }
+      ]
+    })
+    h.send({ kind: 'control', session: 's', op: 'run', speed: 'max' })
+    h.pump()
+    expect(h.frame()).toMatchObject({
+      tick: 31,
+      running: false,
+      pause: 'breakpoint',
+      breakpoints: [{ id: 'up', hits: 1, bound: true }]
+    })
+    expect(h.frame().hits?.[0]?.reason).toContain('crossed 30 upwards: 29 → 30')
+    // Running on clears the pause; a step that hits pauses again.
+    h.send({ kind: 'control', session: 's', op: 'run', speed: 'max', until: 40 })
+    h.pump()
+    expect(h.frame()).toMatchObject({ tick: 40, pause: 'until' })
+    expect(h.frame().hits).toBeUndefined()
+    h.send({ kind: 'step', session: 's', ticks: 1000 })
+    expect(h.frame()).toMatchObject({ tick: 91, pause: 'breakpoint' })
+  })
+
+  it('sends tracepoint lines once, and the whole log after a new branch', () => {
+    const h = harness()
+    const { blueprint, d } = clock()
+    const at = { entity: { entity: d }, side: 'output', wires: 'both' } as const
+    h.send({ kind: 'open', session: 's', blueprint })
+    expect(h.frame()).toMatchObject({ log: [], logReplace: true })
+    h.send({
+      kind: 'breakpoints',
+      session: 's',
+      breakpoints: [
+        {
+          id: 't',
+          enabled: true,
+          when: { kind: 'compare', left: { signal: C, at }, op: '>', right: 7 },
+          log: 'C={[virtual-signal=signal-C]}'
+        }
+      ]
+    })
+    h.send({ kind: 'step', session: 's', ticks: 10 })
+    expect(h.frame()).toMatchObject({ tick: 10, logReplace: false })
+    expect(h.frame().pause).toBeUndefined()
+    expect(h.frame().log.map((l) => l.text)).toEqual(['C=8', 'C=9'])
+    h.send({ kind: 'step', session: 's', ticks: 1 })
+    expect(h.frame().log.map((l) => l.text)).toEqual(['C=10'])
+    h.send({ kind: 'step', session: 's', ticks: -2 })
+    expect(h.frame().log).toEqual([])
+    h.send({ kind: 'step', session: 's', ticks: 1 })
+    expect(h.frame()).toMatchObject({ logReplace: true })
+    expect(h.frame().log.map((l) => l.text)).toEqual(['C=8', 'C=9'])
+    h.send({ kind: 'breakpoints', session: 's', breakpoints: [{ id: 'x' }] })
+    expect(h.sent.at(-1)).toMatchObject({ kind: 'error' })
+  })
 })

@@ -1,6 +1,6 @@
 import type { Blueprint } from '@core/model'
 import type { PrototypeDb } from '@core/prototypes'
-import type { NetworkRef } from '@core/sim'
+import type { Breakpoint, NetworkRef } from '@core/sim'
 import type { SimRequest, SimResponse, Speed } from './protocol'
 
 /**
@@ -37,6 +37,7 @@ export interface SimSessionHandle {
   edit(blueprint: Blueprint): void
   /** Scenario JSON (validated in the worker), or null for none. */
   setScenario(scenario: unknown): void
+  setBreakpoints(breakpoints: readonly Breakpoint[]): void
   run(speed: Speed, until?: number): void
   pause(): void
   reset(): void
@@ -65,6 +66,7 @@ export function openSimSession(
     id: session,
     edit: (bp) => post({ kind: 'edit', session, blueprint: bp }),
     setScenario: (s) => post({ kind: 'scenario', session, scenario: s }),
+    setBreakpoints: (b) => post({ kind: 'breakpoints', session, breakpoints: b }),
     run: (speed, until) =>
       post({
         kind: 'control',

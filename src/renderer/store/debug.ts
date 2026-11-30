@@ -1,7 +1,14 @@
 import { create } from 'zustand'
 import type { Blueprint } from '@core/model'
 import type { PrototypeDb } from '@core/prototypes'
-import type { NoSource, NotSimulated, Unbound } from '@core/sim'
+import {
+  MAX_LOG_LINES,
+  type Breakpoint,
+  type LogLine,
+  type NoSource,
+  type NotSimulated,
+  type Unbound
+} from '@core/sim'
 import { openSimSession, type SimSessionHandle } from '../sim/client'
 import type { EntityFrame, NetworkSummary, SimFrame, SimResponse, Speed } from '../sim/protocol'
 
@@ -41,6 +48,8 @@ export interface DebugSessionState {
   /** The frame's entities by `entity_number`. */
   entities: ReadonlyMap<number, EntityFrame>
   error: string | null
+  /** Tracepoint lines, oldest first (at most `MAX_LOG_LINES`). */
+  log: readonly LogLine[]
   /** The entity pinned to the Probe section. */
   probe: number | null
   /** What frames carry: entities in view, hovered and selected (plus the probe). */
@@ -57,8 +66,14 @@ export interface CanvasOverlays {
   states: boolean
 }
 
+/** Where a blueprint's debug config lives: its document and book path (09 § Persistence). */
+export const configKey = (docId: string, path: readonly number[]): string =>
+  `${docId}:${path.join('/')}`
+
 interface DebugStore {
   sessions: Readonly<Record<string, DebugSessionState>>
+  /** Breakpoints by `configKey`; kept when a session ends. */
+  breakpoints: Readonly<Record<string, readonly Breakpoint[]>>
   speed: Speed
   stepN: number
   overlays: CanvasOverlays
@@ -81,6 +96,27 @@ interface DebugStore {
   setView(docId: string, entities: readonly number[]): void
   setHover(docId: string, entity: number | null): void
   setSelected(docId: string, entities: readonly number[]): void
+  /** Replaces a blueprint's breakpoints, and sends them to its session. */
+  setBreakpoints(docId: string, path: readonly number[], breakpoints: readonly Breakpoint[]): void
+  clearLog(docId: string): void
+}
+
+/** The breakpoints of a document's session (or of the item it shows). */
+export function breakpointsOf(
+  state: Pick<DebugStore, 'breakpoints'>,
+  docId: string,
+  path: readonly number[]
+): readonly Breakpoint[] {
+  return state.breakpoints[configKey(docId, path)] ?? NO_BREAKPOINTS
+}
+
+const NO_BREAKPOINTS: readonly Breakpoint[] = []
+
+function nextLog(log: readonly LogLine[], frame: SimFrame): readonly LogLine[] {
+  if (frame.logReplace) return frame.log
+  if (frame.log.length === 0) return log
+  const all = [...log, ...frame.log]
+  return all.length > MAX_LOG_LINES ? all.slice(all.length - MAX_LOG_LINES) : all
 }
 
 const subscriptionOf = (s: DebugSessionState): number[] => {
@@ -117,8 +153,9 @@ export const useDebug = create<DebugStore>()((set, get) => {
     // A message from a session that was stopped or replaced meanwhile.
     if (get().sessions[docId]?.handle.id !== id) return
     if (response.kind === 'frame')
-      update(docId, () => ({
+      update(docId, (s) => ({
         frame: response,
+        log: nextLog(s.log, response),
         entities: new Map(response.entities.map((e) => [e.entity, e])),
         error: null
       }))
@@ -135,6 +172,7 @@ export const useDebug = create<DebugStore>()((set, get) => {
 
   return {
     sessions: {},
+    breakpoints: {},
     speed: 1,
     stepN: DEFAULT_STEP_N,
     overlays: { wires: true, states: true },
@@ -155,6 +193,7 @@ export const useDebug = create<DebugStore>()((set, get) => {
         frame: null,
         entities: new Map(),
         error: null,
+        log: [],
         probe: null,
         view: [],
         hover: null,
@@ -162,6 +201,8 @@ export const useDebug = create<DebugStore>()((set, get) => {
         subscribed: ''
       }
       set((state) => ({ sessions: { ...state.sessions, [docId]: session } }))
+      const breakpoints = breakpointsOf(get(), docId, path)
+      if (breakpoints.length) handle.setBreakpoints(breakpoints)
     },
 
     stop(docId) {
@@ -183,6 +224,18 @@ export const useDebug = create<DebugStore>()((set, get) => {
     },
 
     move(docId, path) {
+      const s = get().sessions[docId]
+      if (!s) return
+      // The config follows its blueprint to the new path.
+      const from = configKey(docId, s.path)
+      const to = configKey(docId, path)
+      set((state) => {
+        const breakpoints = { ...state.breakpoints }
+        const moved = breakpoints[from]
+        delete breakpoints[from]
+        if (moved) breakpoints[to] = moved
+        return { breakpoints }
+      })
       update(docId, () => ({ path }))
     },
 
@@ -232,6 +285,18 @@ export const useDebug = create<DebugStore>()((set, get) => {
     setSelected(docId, entities) {
       update(docId, () => ({ selected: entities }))
       resubscribe(docId)
+    },
+
+    setBreakpoints(docId, path, breakpoints) {
+      set((state) => ({
+        breakpoints: { ...state.breakpoints, [configKey(docId, path)]: breakpoints }
+      }))
+      const s = get().sessions[docId]
+      if (s && configKey(docId, s.path) === configKey(docId, path))
+        s.handle.setBreakpoints(breakpoints)
+    },
+    clearLog(docId) {
+      update(docId, () => ({ log: [] }))
     }
   }
 })

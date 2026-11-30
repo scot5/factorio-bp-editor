@@ -79,6 +79,7 @@ export function remapState(state: SimState, from: Compiled, to: Compiled): SimSt
     sources: keptSources(state, from, to),
     rng: state.rng,
     changed: [],
-    pending: to.graph.models.map((_, i) => i)
+    pending: to.graph.models.map((_, i) => i),
+    ...(state.bp ? { bp: state.bp } : {})
   }
 }

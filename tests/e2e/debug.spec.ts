@@ -171,3 +171,47 @@ test('switching book items asks first, then ends the session', async () => {
   await page.getByTestId('debug-switch-confirm-ok').click()
   await expect(page.getByTestId('debug-idle')).toBeVisible()
 })
+
+test('a crossing breakpoint pauses on its tick; a tracepoint logs; step back rewinds hits', async () => {
+  await page.getByTestId('import-button').click()
+  await page.getByTestId('import-text').fill(clock())
+  await page.getByTestId('import-submit').click()
+  await expect(page.getByTestId('entity-count')).toHaveText('3 entities')
+  await page.getByTestId('debug-button').click()
+  await page.getByTestId('debug-step-n').fill('5')
+  await page.getByTestId('debug-step-forward-n').click()
+  await expectTick(5)
+
+  // Probe the decider, then "Break when…" its output C crosses 30 upwards.
+  await page.mouse.click(...(await tileScreen(4.5)))
+  await page.getByTestId('probe-break').click()
+  await page.getByTestId('breakpoint-kind').selectOption('crosses')
+  await page.getByTestId('breakpoint-threshold').fill('30')
+  await page.getByTestId('breakpoint-save').click()
+  await expect(page.getByTestId('breakpoint-row')).toHaveCount(1)
+
+  await page.locator('body').press('F5')
+  await expectTick(31)
+  await expect(page.getByTestId('debug-hit')).toContainText('crossed 30 upwards: 29 → 30')
+  await expect(page.getByTestId('breakpoint-hits')).toHaveText('1')
+  await expect(canvas()).toHaveAttribute('data-sim-hits', '1')
+
+  // A tracepoint: C > 57 logs and does not pause; the crossing one is switched off.
+  await page.getByTestId('breakpoint-enabled').uncheck()
+  await page.getByTestId('probe-break').click()
+  await page.getByTestId('breakpoint-value').fill('57')
+  await page.getByTestId('breakpoint-log').fill('C is {[virtual-signal=signal-C]}')
+  await page.getByTestId('breakpoint-save').click()
+  await page.getByTestId('debug-until').fill('70')
+  await page.getByTestId('debug-run-to').click()
+  await expectTick(70)
+  await expect(page.getByTestId('debug-log-line')).toHaveText(['59C is 58', '60C is 59'])
+  await expect(page.getByTestId('breakpoint-hits').nth(1)).toHaveText('2')
+
+  // Back to tick 40: the hits after it are undone.
+  await page.getByTestId('debug-step-n').fill('30')
+  await page.getByTestId('debug-step-back-n').click()
+  await expectTick(40)
+  await expect(page.getByTestId('breakpoint-hits').first()).toHaveText('1')
+  await expect(page.getByTestId('breakpoint-hits').nth(1)).toHaveText('0')
+})

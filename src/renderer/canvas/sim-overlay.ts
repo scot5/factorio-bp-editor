@@ -18,12 +18,16 @@ export interface SimView {
   activeWires: ReadonlySet<number> | null
   /** By `entity_number`; null turns the entity overlays off. */
   entities: ReadonlyMap<number, SimEntityView> | null
+  /** What the breakpoints that paused the run read: entities and wires, highlighted. */
+  hit: { entities: ReadonlySet<number>; wires: ReadonlySet<number> } | null
   icon(signal: SignalId): string | null
 }
 
 const ENABLED_COLOR = 0x5ad15a
 const DISABLED_COLOR = 0xe0533f
 const MARK_OUTLINE = 0x101010
+/** Breakpoint hits: the app's accent (04 § Theming). */
+export const HIT_COLOR = 0xffa200
 const BADGE_BG = 0x14161a
 const BADGE_MIN_SCALE = 24 // px/tile: below this, badges are skipped
 const MAX_BADGES = 400
@@ -58,6 +62,7 @@ export class SimOverlay {
     texture: (url: string) => Texture | null
   ): number {
     this.world.clear()
+    if (view?.hit) this.drawHits(view.hit.entities, visible)
     const entities = view?.entities
     let lit = 0
     let used = 0
@@ -68,6 +73,18 @@ export class SimOverlay {
     }
     for (let i = used; i < this.badges.length; i++) this.badges[i]!.root.visible = false
     return lit
+  }
+
+  private drawHits(hit: ReadonlySet<number>, visible: readonly EntityLayout[]): void {
+    const g = this.world
+    let any = false
+    for (const e of visible) {
+      if (!hit.has(e.entity.entity_number)) continue
+      const { left, top, right, bottom } = e.box
+      g.rect(left - 0.1, top - 0.1, right - left + 0.2, bottom - top + 0.2)
+      any = true
+    }
+    if (any) g.fill({ color: HIT_COLOR, alpha: 0.18 }).stroke({ color: HIT_COLOR, width: 0.1 })
   }
 
   /** Lamps and enabled marks; returns how many lamps are lit. */
