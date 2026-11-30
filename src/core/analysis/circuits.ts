@@ -5,18 +5,17 @@ import {
   conditionGroups,
   CONDITIONS,
   constantFilters,
-  CONTENT_READERS,
   flag,
   integer,
   list,
   LOGISTIC_CONDITION,
   READS,
+  readOn,
   record,
   SETS,
   wildcardOf,
   type CircuitColor,
   type CircuitSignal,
-  type ReadRule,
   type Settings
 } from '../circuit/settings'
 import type { BlueprintLayout, EntityLayout } from '../model/layout'
@@ -242,15 +241,6 @@ interface Behaviour {
   sends: CarriedSignal[]
   /** Uses the network's values (conditions, set-from-signal settings, combinator inputs). */
   reads: boolean
-}
-
-/** Whether a read flag is on; contents default to on for containers, charge for accumulators. */
-function readOn(cb: Settings, rule: ReadRule, type: string | undefined): boolean {
-  const v = cb[rule.flag]
-  if (typeof v === 'boolean') return v
-  if (typeof v === 'number') return v !== 0 // roboport read_items_mode
-  if (rule.flag === 'read_contents') return type !== undefined && CONTENT_READERS.has(type)
-  return rule.flag === 'read_charge' && type === 'accumulator'
 }
 
 /** One reading: its line, and what it sends (its named signals, else the label). */

@@ -2,6 +2,7 @@ import { layoutBlueprint, type Blueprint, type BlueprintEntity, type WireTuple }
 import { WireConnectorId } from '../model/wires'
 import type { PrototypeDb, PrototypeLookup } from '../prototypes'
 import { compile, type CircuitGraph } from './graph'
+import { bindScenario, parseScenario, type BoundScenario, type Scenario } from './scenario'
 import { initialState, step, type SimState } from './session'
 import type { SignalId, SignalVec } from './types'
 
@@ -19,6 +20,10 @@ const TYPES: Readonly<Record<string, string>> = {
   'medium-electric-pole': 'electric-pole',
   'small-lamp': 'lamp',
   'iron-chest': 'container',
+  lab: 'lab',
+  accumulator: 'accumulator',
+  'storage-tank': 'storage-tank',
+  'train-stop': 'train-stop',
   inserter: 'inserter',
   'power-switch': 'power-switch',
   splitter: 'splitter',
@@ -131,19 +136,29 @@ export interface Simulation {
   graph: CircuitGraph
   /** `states[t]` is the state after tick `t` (`states[0]` is the start). */
   states: SimState[]
+  /** The bound scenario, when one was given. */
+  bound?: BoundScenario
+}
+
+/** A scenario with the required fields filled in; `parts` adds or overrides the rest. */
+export function scenario(parts: Record<string, unknown> = {}): Scenario {
+  const result = parseScenario({ version: 1, id: 'test', name: 'Test', seed: 0, ...parts })
+  if (!result.ok) throw new Error(result.message)
+  return result.scenario
 }
 
 export function simulate(
   blueprint: Blueprint,
   ticks: number,
-  options: { db?: PrototypeDb | null; seed?: number } = {}
+  options: { db?: PrototypeDb | null; seed?: number; scenario?: Scenario } = {}
 ): Simulation {
   const graph = compile(layoutBlueprint(blueprint, testLookup), testLookup, {
     db: options.db ?? null
   })
+  const bound = options.scenario ? bindScenario(options.scenario, graph) : undefined
   const states = [initialState(graph, options.seed)]
-  for (let t = 0; t < ticks; t++) states.push(step(states.at(-1)!, graph))
-  return { graph, states }
+  for (let t = 0; t < ticks; t++) states.push(step(states.at(-1)!, graph, bound?.inputs))
+  return { graph, states, ...(bound ? { bound } : {}) }
 }
 
 /** A vector as `{ name: value }` (`name@quality` for other qualities), for readable assertions. */

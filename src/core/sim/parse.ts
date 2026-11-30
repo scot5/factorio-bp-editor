@@ -212,7 +212,13 @@ function parseSelector(cb: Settings, ctx: ParseContext): ParseResult {
     case 'stack-size':
       return stackSizeLogic(ctx)
     case 'time':
-      logic = { kind: 'selector', mode: 'time', gameTick: signal('game_tick_signal') }
+      logic = {
+        kind: 'selector',
+        mode: 'time',
+        gameTick: signal('game_tick_signal'),
+        dayTick: signal('day_tick_signal'),
+        dayLength: signal('day_length_signal')
+      }
       break
     default:
       // rocket-capacity needs item weights; the quality modes are not confirmed in game yet.

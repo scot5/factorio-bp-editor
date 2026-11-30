@@ -80,8 +80,8 @@ describe('compile', () => {
   it('lists wired entities it does not simulate', () => {
     const b = new CircuitBuilder()
     const k = b.constant([[A, 1]])
-    // A chest reads its contents: readings come with step 2b.
-    const chest = b.add('iron-chest')
+    // "Set research" is not modelled.
+    const chest = b.add('lab', { control_behavior: { set_research: true } })
     const pole = b.add('small-electric-pole')
     const modded = b.add('modded-thing')
     const unwired = b.add('small-lamp', { control_behavior: { circuit_enabled: true } })
@@ -92,7 +92,7 @@ describe('compile', () => {
     bp.wires!.push([k, 9, pole, 9])
     const g = compiled(bp)
     expect(g.notSimulated).toEqual([
-      { entity: chest, name: 'iron-chest', reason: 'unsupported-type' },
+      { entity: chest, name: 'lab', reason: 'unsupported-type' },
       { entity: modded, name: 'modded-thing', reason: 'unknown-prototype' }
     ])
     expect(g.modelOf.has(unwired)).toBe(false)

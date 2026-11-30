@@ -211,7 +211,7 @@ export type SelectorLogic =
   | { kind: 'selector'; mode: 'count'; output?: number }
   | { kind: 'selector'; mode: 'random'; interval: number }
   | { kind: 'selector'; mode: 'stack-size'; stackSize: (id: number) => number | undefined }
-  | { kind: 'selector'; mode: 'time'; gameTick?: number }
+  | { kind: 'selector'; mode: 'time'; gameTick?: number; dayTick?: number; dayLength?: number }
 
 /** What a random selector keeps between ticks. */
 export interface RandomMemory {
@@ -225,6 +225,8 @@ export interface SelectorContext {
   tick: number
   rng: number
   memory: RandomMemory | undefined
+  /** The scenario's surface day (§ Scenarios), for the time mode. */
+  surface?: { dayLength: number; dayTick: number }
 }
 
 export interface SelectorResult {
@@ -293,6 +295,10 @@ export function evaluateSelector(
     case 'time': {
       const out = new VecBuilder()
       if (logic.gameTick !== undefined) out.add(logic.gameTick, toInt32(ctx.tick))
+      const day = ctx.surface
+      if (day && logic.dayTick !== undefined)
+        out.add(logic.dayTick, (day.dayTick + ctx.tick) % day.dayLength)
+      if (day && logic.dayLength !== undefined) out.add(logic.dayLength, day.dayLength)
       return { out: out.build() }
     }
   }
