@@ -1,0 +1,104 @@
+import type { Blueprint } from '@core/model'
+import type { PrototypeDb } from '@core/prototypes'
+import type {
+  EntityState,
+  NetworkRef,
+  NoSource,
+  NotSimulated,
+  SignalId,
+  SignalValue,
+  Unbound
+} from '@core/sim'
+
+/**
+ * Messages between the renderer and the circuit debugger's worker
+ * (docs/spec/09-circuit-debugger.md § Debug session). Each session is named
+ * by an id the renderer picks; one worker runs every session.
+ */
+
+export type Speed = number | 'max'
+
+export type SimRequest =
+  /** Sent once per database change. */
+  | { kind: 'db'; db: PrototypeDb | null }
+  /** Compiles the blueprint and starts at tick 0. `scenario` is untrusted JSON, validated in the worker. */
+  | { kind: 'open'; session: string; blueprint: Blueprint; scenario?: unknown }
+  /** Hot reload after a document edit. */
+  | { kind: 'edit'; session: string; blueprint: Blueprint }
+  /** Makes a scenario the active one; null for none. */
+  | { kind: 'scenario'; session: string; scenario: unknown }
+  /** Run (at `speed`, until tick `until` when given), pause or reset to tick 0. */
+  | { kind: 'control'; session: string; op: 'run'; speed: Speed; until?: number }
+  | { kind: 'control'; session: string; op: 'pause' | 'reset' }
+  /** `ticks` forward, or back when negative. Pauses a run first. */
+  | { kind: 'step'; session: string; ticks: number }
+  /** Moves to a tick (the timeline). Pauses a run first. */
+  | { kind: 'seek'; session: string; tick: number }
+  /** What frames carry: the values of these networks and entities. */
+  | { kind: 'subscribe'; session: string; entities: number[]; nets: NetworkRef[] }
+  | { kind: 'close'; session: string }
+
+export interface NetworkSummary {
+  color: 'red' | 'green'
+  anchor: { entity: number; connector: number }
+  displayId: number
+}
+
+/** One entity's values in a frame. Signal ids in `state` are resolved to signals. */
+export interface EntityFrame {
+  entity: number
+  red: SignalValue[]
+  green: SignalValue[]
+  output: SignalValue[]
+  state?: EntityStateView
+}
+
+/** `EntityState` with signals instead of the worker's interned ids. */
+export type EntityStateView = Omit<
+  EntityState,
+  'colorSignal' | 'filter' | 'recipe' | 'filters' | 'priorities'
+> & {
+  colorSignal?: SignalId
+  filter?: SignalId
+  recipe?: SignalId
+  filters?: SignalId[]
+  priorities?: SignalId[]
+}
+
+export interface NetworkFrame {
+  ref: NetworkRef
+  /** Absent when the reference names no network in the current graph. */
+  values?: SignalValue[]
+}
+
+/** Why a run stopped by itself. */
+export type PauseReason = 'until'
+
+export interface SimFrame {
+  kind: 'frame'
+  session: string
+  tick: number
+  /** The oldest tick that can be stepped back to, and the latest tick run. */
+  historyStart: number
+  head: number
+  running: boolean
+  speed: Speed
+  /** The state was replayed with the current blueprint across an edit. */
+  replayed: boolean
+  edits: readonly number[]
+  pause?: PauseReason
+  nets: NetworkFrame[]
+  entities: EntityFrame[]
+}
+
+export type SimResponse =
+  | {
+      kind: 'compiled'
+      session: string
+      networks: NetworkSummary[]
+      notSimulated: NotSimulated[]
+      unbound: Unbound[]
+      noSource: NoSource[]
+    }
+  | SimFrame
+  | { kind: 'error'; session?: string; message: string }
