@@ -78,6 +78,8 @@ The agent works on blueprints **only through tools**. It never receives the raw 
 
 Limits: `query_entities` pages hold at most 500 entities (default 100; `next_offset` when more match). `get_analysis` cuts every list over 200 entries and sets `truncated`. `get_ascii_map` covers at most 150 × 150 tiles (`too-large` otherwise); characters are `A`–`Z`, `a`–`z`, digits and a few symbols per entity name, most frequent first, `#` for names beyond those, `.` empty and `,` tile only; rows run top to bottom from `origin`. `get_document_info` lists at most 500 book nodes (`tree_truncated`). `query_entities` with `type` needs game data.
 
+The circuit debugger adds `sim_get_config`, `sim_run` and `sim_get_session` ([09](09-circuit-debugger.md#agent-access)).
+
 ### Write tools (create proposals)
 
 Write tools **never change the document directly**. They append to a **proposal**, a list of edit commands from [05](05-editing.md) applied to a draft copy:
@@ -87,6 +89,7 @@ Write tools **never change the document directly**. They append to a **proposal*
 | `propose_edits(commands[], summary)` | Validate and apply the commands to the draft. Returns the resulting diff summary and any new warnings. |
 | `propose_import(string, summary)` | Replace the draft with a new blueprint string (for whole redesigns) |
 | `discard_proposal` | |
+| `propose_scenario`, `propose_breakpoints` | Circuit debugger config proposals ([09](09-circuit-debugger.md#agent-access)); not built yet |
 
 The command schema is the same JSON used internally (`{ op: 'place', name, position, direction, … }`), described in the tool's input schema so the model can produce it directly.
 

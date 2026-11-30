@@ -14,7 +14,7 @@ Blueprint strings are opaque. Inside the game you can place them and look at the
 
 ## Non-goals (for now)
 
-- Running or simulating the factory tick by tick. Analysis is steady-state math only.
+- Simulating the factory tick by tick (items, fluids, power, rail pathing). Analysis is steady-state math only. The one exception is the circuit debugger ([09](09-circuit-debugger.md)), which simulates circuit networks tick by tick against a user-written scenario.
 - Reading or writing the game's binary `blueprint-storage-2.dat` library file. Strings only.
 - Full fidelity rendering for every mod's custom graphics. Mods are supported on a best-effort basis through the data dump (see [03](03-game-assets.md)).
 - Multiplayer or cloud sync.
@@ -45,6 +45,7 @@ Blueprint strings are opaque. Inside the game you can place them and look at the
 | **M6 — Agent** | ACP client, MCP blueprint tool server, chat panel, proposed-change review. |
 | **M7 — Polish** | Remaining sprite types, upgrade/deconstruction planners, blueprint diff view, settings, packaging and auto-update. |
 | **M8 — Library** | Local blueprint library with folders and search, persistent undo history and agent chat ([08](08-library.md)). |
+| **M9 — Circuit debugger** | Tick-by-tick circuit simulation with scenarios and scripted trains, breakpoints, step back, watches, canvas probes, shared scenario library, agent tools ([09](09-circuit-debugger.md)). |
 
 M1 is the foundation for everything else. M6 depends only on M1, M4 and M5, so it can start before M7.
 
@@ -60,3 +61,7 @@ Answered by the user on 2026-11-29:
 - **Packaging:** all platforms, no code signing, auto-update wanted ([01](01-architecture.md) § Tech stack).
 - **Side panels:** IntelliJ-style tool window stripes, one tool window per side, collapsible ([04](04-visualization.md#side-panels)).
 - **Settings:** no theme choice.
+
+Answered by the user on 2026-11-30:
+
+- **Circuit debugger:** yes ([09](09-circuit-debugger.md)). The world around the circuits comes from a scenario (no item physics). Trains follow a scripted timeline (no rail pathing). Breakpoints, step back, watches with a graph, canvas probes and agent access are all in scope. Scenarios are saved with the library entry and can also go into a shared scenario library, binding to another blueprint's entities when applied. The blueprint stays editable while debugging (hot reload). The UI is a Debug tool window plus a timeline strip.

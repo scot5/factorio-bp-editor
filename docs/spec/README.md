@@ -13,6 +13,7 @@ This folder describes what the Factorio Blueprint Editor should do and how it is
 | 06 | [Analysis](06-analysis.md) | Counts, ratios, throughput, power, validation |
 | 07 | [Agent integration (ACP)](07-agent-acp.md) | Claude via ACP, blueprint tools, permissions |
 | 08 | [Blueprint library](08-library.md) | Saved blueprints, folders, search, persistent undo and chat |
+| 09 | [Circuit debugger](09-circuit-debugger.md) | Tick-by-tick circuit simulation, scenarios, train stops, breakpoints, watches |
 
 ## Target game version
 
