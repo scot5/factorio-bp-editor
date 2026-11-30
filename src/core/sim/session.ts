@@ -5,6 +5,7 @@ import {
   type CombinatorInput,
   type RandomMemory
 } from './combinators'
+import { evaluateEntity, stateEqual, type EntityState } from './entities'
 import type { CircuitGraph, EntityModel } from './graph'
 import { toInt32 } from './int32'
 import { sumVecs, vecEqual } from './signals'
@@ -13,8 +14,8 @@ import { EMPTY_VEC, type SignalVec } from './types'
 /**
  * The simulator's state and its tick (docs/spec/09-circuit-debugger.md
  * § Tick model). `step` is pure: it returns a new state and shares every
- * network value, output and memory that did not change, so a tick costs
- * about as much as the entities and networks it changes.
+ * network value, output, memory and entity state that did not change, so a
+ * tick costs about as much as the entities and networks it changes.
  */
 
 export interface SimState {
@@ -26,6 +27,8 @@ export interface SimState {
   readonly out: readonly SignalVec[]
   /** What models keep between ticks (random selectors), by model index. */
   readonly memory: readonly (RandomMemory | undefined)[]
+  /** Entity states decided in `tick` (§ Entities with conditions and settings), by model index. */
+  readonly states: readonly (EntityState | undefined)[]
   /** The PRNG state (`rng.ts`). */
   readonly rng: number
   /** Networks whose value changed in `tick`: their readers run in the next tick. */
@@ -41,6 +44,7 @@ export function initialState(graph: CircuitGraph, seed = 0): SimState {
     nets: graph.networks.map(() => EMPTY_VEC),
     out: graph.models.map(() => EMPTY_VEC),
     memory: [],
+    states: [],
     rng: toInt32(seed),
     changed: [],
     pending: graph.models.map((_, i) => i)
@@ -64,29 +68,56 @@ interface ModelResult {
   out: SignalVec
   rng?: number
   memory?: RandomMemory
+  state?: EntityState
 }
 
 function evaluate(
   m: EntityModel,
+  graph: CircuitGraph,
   state: SimState,
   tick: number,
   index: number,
   rng: number
 ): ModelResult {
   const logic = m.logic
+  const input = inputOf(m, state.nets)
   switch (logic.kind) {
     case 'constant':
       return { out: logic.out }
     case 'arithmetic':
-      return { out: evaluateArithmetic(logic, inputOf(m, state.nets)) }
+      return { out: evaluateArithmetic(logic, input) }
     case 'decider':
-      return { out: evaluateDecider(logic, inputOf(m, state.nets)) }
+      return { out: evaluateDecider(logic, input) }
     case 'selector':
-      return evaluateSelector(logic, inputOf(m, state.nets), {
-        tick,
-        rng,
-        memory: state.memory[index]
-      })
+      return evaluateSelector(logic, input, { tick, rng, memory: state.memory[index] })
+    case 'entity':
+      return { out: EMPTY_VEC, state: evaluateEntity(logic, input, graph.signals) }
+  }
+}
+
+/** Copy-on-write arrays for one tick: only what changes is copied. */
+class Changes {
+  out: SignalVec[] | undefined
+  memory: (RandomMemory | undefined)[] | undefined
+  states: (EntityState | undefined)[] | undefined
+  readonly touched = new Set<number>()
+
+  constructor(private readonly prev: SimState) {}
+
+  apply(i: number, m: EntityModel, result: ModelResult): void {
+    if (result.memory !== undefined && result.memory !== this.prev.memory[i]) {
+      this.memory ??= [...this.prev.memory]
+      this.memory[i] = result.memory
+    }
+    if (result.state !== undefined && !stateEqual(result.state, this.prev.states[i])) {
+      this.states ??= [...this.prev.states]
+      this.states[i] = result.state
+    }
+    if (vecEqual(result.out, this.prev.out[i]!)) return
+    this.out ??= [...this.prev.out]
+    this.out[i] = result.out
+    if (m.output.red !== undefined) this.touched.add(m.output.red)
+    if (m.output.green !== undefined) this.touched.add(m.output.green)
   }
 }
 
@@ -97,28 +128,18 @@ function evaluate(
  */
 export function step(state: SimState, graph: CircuitGraph): SimState {
   const tick = state.tick + 1
-  let out: SignalVec[] | undefined
-  let memory: (RandomMemory | undefined)[] | undefined
+  const changes = new Changes(state)
   let rng = state.rng
-  const touched = new Set<number>()
   for (const i of dueModels(state, graph)) {
     const m = graph.models[i]!
-    const result = evaluate(m, state, tick, i, rng)
+    const result = evaluate(m, graph, state, tick, i, rng)
     if (result.rng !== undefined) rng = result.rng
-    if (result.memory !== undefined && result.memory !== state.memory[i]) {
-      memory ??= [...state.memory]
-      memory[i] = result.memory
-    }
-    if (vecEqual(result.out, state.out[i]!)) continue
-    out ??= [...state.out]
-    out[i] = result.out
-    if (m.output.red !== undefined) touched.add(m.output.red)
-    if (m.output.green !== undefined) touched.add(m.output.green)
+    changes.apply(i, m, result)
   }
-  const outputs = out ?? state.out
+  const outputs = changes.out ?? state.out
   let nets: SignalVec[] | undefined
   const changed: number[] = []
-  for (const n of [...touched].sort((a, b) => a - b)) {
+  for (const n of [...changes.touched].sort((a, b) => a - b)) {
     const value = sumVecs(graph.networks[n]!.writers.map((w) => outputs[w]!))
     if (vecEqual(value, state.nets[n]!)) continue
     nets ??= [...state.nets]
@@ -129,7 +150,8 @@ export function step(state: SimState, graph: CircuitGraph): SimState {
     tick,
     nets: nets ?? state.nets,
     out: outputs,
-    memory: memory ?? state.memory,
+    memory: changes.memory ?? state.memory,
+    states: changes.states ?? state.states,
     rng,
     changed,
     pending: []

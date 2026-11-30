@@ -1,9 +1,10 @@
 import { circuitBehaviour } from '../analysis/circuits'
-import { record, type CircuitColor } from '../circuit/settings'
+import { networkSelection, record, type CircuitColor } from '../circuit/settings'
 import type { BlueprintLayout, EntityLayout } from '../model/layout'
 import { WireConnectorId, wireNetworks, type WireEnd } from '../model/wires'
 import type { PrototypeDb, PrototypeLookup } from '../prototypes'
 import { parseCombinator, type Logic, type NotSimulatedReason, type ParseContext } from './parse'
+import { parseEntity } from './entities'
 import { SignalTable } from './signals'
 
 /**
@@ -178,7 +179,7 @@ function buildModel(
   const { entity_number: entity, name } = e.entity
   const type = typeOf(ctx, name)
   const parsed = parseCombinator(type, record(e.entity['control_behavior']) ?? {}, ctx.parse)
-  if (!parsed) return passive(e, type, ctx)
+  if (!parsed) return entityModel(e, type, ctx) ?? passive(e, type, ctx)
   if ('notSimulated' in parsed) return { skip: { entity, name, reason: parsed.notSimulated } }
   const pins = COMBINATOR_SIDES[type!]!
   const logic = parsed.logic
@@ -197,6 +198,47 @@ function buildModel(
 
 const typeOf = (ctx: ModelContext, name: string): string | undefined => ctx.lookup(name)?.type
 
+/**
+ * An entity with circuit settings: it reads connectors 1/2 of the colours in
+ * its `input_networks`. Only wired entities get one, except for a logistic
+ * condition, which needs no wire.
+ */
+function entityModel(
+  e: EntityLayout,
+  type: string | undefined,
+  ctx: ModelContext
+): { model: EntityModel } | undefined {
+  if (type === undefined) return undefined
+  const logic = parseEntity(type, e.entity, ctx.parse)
+  if (!logic) return undefined
+  const { entity_number: entity, name } = e.entity
+  if (!isWired(ctx, entity) && !logic.logistic) return undefined
+  const nets = networkSelection(record(e.entity['control_behavior'])?.['input_networks'])
+  const input = sides(ctx.netAt, entity, ENTITY_PINS)
+  return {
+    model: {
+      entity,
+      name,
+      layoutIndex: e.index,
+      input: {
+        ...(nets.red && input.red !== undefined ? { red: input.red } : {}),
+        ...(nets.green && input.green !== undefined ? { green: input.green } : {})
+      },
+      output: {},
+      logic,
+      everyTick: false
+    }
+  }
+}
+
+const ENTITY_PINS: readonly [number, number] = [
+  WireConnectorId.CircuitRed,
+  WireConnectorId.CircuitGreen
+]
+
+const isWired = (ctx: ModelContext, entity: number): boolean =>
+  [1, 2, 3, 4].some((c) => ctx.netAt.has(endKey(entity, c)))
+
 /** A wired entity without a model is listed when it does something on the circuit side. */
 function passive(
   e: EntityLayout,
@@ -204,7 +246,7 @@ function passive(
   ctx: ModelContext
 ): { skip: NotSimulated } | undefined {
   const { entity_number: entity, name } = e.entity
-  if (![1, 2, 3, 4].some((c) => ctx.netAt.has(endKey(entity, c)))) return undefined
+  if (!isWired(ctx, entity)) return undefined
   if (type === undefined) return { skip: { entity, name, reason: 'unknown-prototype' } }
   if (circuitBehaviour(e, type).lines.length > 0)
     return { skip: { entity, name, reason: 'unsupported-type' } }
