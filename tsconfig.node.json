@@ -3,6 +3,7 @@
   "include": [
     "electron.vite.config.*",
     "vitest.config.*",
+    "vitest.bench.config.*",
     "playwright.config.*",
     "src/main/**/*",
     "src/preload/**/*",

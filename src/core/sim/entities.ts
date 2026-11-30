@@ -625,9 +625,23 @@ export function entityOutput(
   return out.build()
 }
 
-/** Whether two states are the same (states are small, flat objects). */
+function fieldEqual(x: unknown, y: unknown): boolean {
+  if (x === y) return true
+  if (Array.isArray(x) && Array.isArray(y))
+    return x.length === y.length && x.every((v, i) => v === y[i])
+  if (typeof x === 'object' && typeof y === 'object' && x && y) {
+    const a = x as Rgb
+    const b = y as Rgb
+    return a.r === b.r && a.g === b.g && a.b === b.b
+  }
+  return false
+}
+
+/** Whether two states are the same (small, flat objects: arrays and colours one level deep). */
 export function stateEqual(a: EntityState | undefined, b: EntityState | undefined): boolean {
   if (a === b) return true
   if (!a || !b) return false
-  return JSON.stringify(a) === JSON.stringify(b)
+  const keys = Object.keys(a) as (keyof EntityState)[]
+  if (keys.length !== Object.keys(b).length) return false
+  return keys.every((k) => k in b && fieldEqual(a[k], b[k]))
 }

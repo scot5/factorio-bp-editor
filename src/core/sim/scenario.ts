@@ -243,6 +243,8 @@ export type BoundTrack =
     }
 
 export interface BoundSource {
+  /** Its index in the scenario's `sources`, so its value can follow it across a rebind. */
+  index: number
   model: number
   kind: ReadingKind
   track: BoundTrack
@@ -347,7 +349,8 @@ function bindSources(scenario: Scenario, graph: CircuitGraph, unbound: Unbound[]
     if (m === undefined) unbound.push({ part: 'source', index, reason: 'no-entity' })
     else if (!readingsOf(graph, m).includes(s.reading))
       unbound.push({ part: 'source', index, reason: 'no-reading' })
-    else sources.push({ model: m, kind: s.reading, track: bindTrack(s.track, graph.signals) })
+    else
+      sources.push({ index, model: m, kind: s.reading, track: bindTrack(s.track, graph.signals) })
   }
   return sources
 }

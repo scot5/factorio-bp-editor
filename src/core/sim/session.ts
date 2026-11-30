@@ -16,7 +16,7 @@ import type { CircuitGraph, EntityModel } from './graph'
 import { toInt32 } from './int32'
 import type { ReadingKind, SourceValue } from './readings'
 import { NO_INPUTS, trackAt, type StepInputs } from './scenario'
-import { sumVecs, VecBuilder, vecEqual } from './signals'
+import { VecBuilder, vecEqual } from './signals'
 import { EMPTY_VEC, type SignalVec } from './types'
 
 /**
@@ -53,8 +53,9 @@ export function initialState(graph: CircuitGraph, seed = 0): SimState {
     tick: 0,
     nets: graph.networks.map(() => EMPTY_VEC),
     out: graph.models.map(() => EMPTY_VEC),
-    memory: [],
-    states: [],
+    // Filled, not empty: writing far past an array's end makes it a slow sparse one.
+    memory: graph.models.map(() => undefined),
+    states: graph.models.map(() => undefined),
     sources: [],
     rng: toInt32(seed),
     changed: [],
@@ -62,13 +63,52 @@ export function initialState(graph: CircuitGraph, seed = 0): SimState {
   }
 }
 
+/** A reusable mark per index, so collecting a set of indexes allocates no Set. */
+class Marks {
+  private marks = new Uint32Array(0)
+  private generation = 0
+
+  /** Starts a new set over indexes below `size`. */
+  begin(size: number): void {
+    if (this.marks.length < size) this.marks = new Uint32Array(size)
+    this.generation++
+    if (this.generation === 0xffffffff) {
+      this.marks.fill(0)
+      this.generation = 1
+    }
+  }
+
+  /** Marks `i`; false when it was already marked. */
+  mark(i: number): boolean {
+    if (this.marks[i] === this.generation) return false
+    this.marks[i] = this.generation
+    return true
+  }
+
+  /** The marked indexes below `size`, ascending. */
+  scan(size: number): number[] {
+    const out: number[] = []
+    for (let i = 0; i < size; i++) if (this.marks[i] === this.generation) out.push(i)
+    return out
+  }
+}
+
+const marks = new Marks()
+
+/** Indexes marked in a pass over `lists`, in ascending order. */
+function collect(size: number, lists: readonly (readonly number[])[]): number[] {
+  marks.begin(size)
+  const out: number[] = []
+  for (const list of lists) for (const i of list) if (marks.mark(i)) out.push(i)
+  // Many marks: a scan in order is cheaper than a sort.
+  return out.length * 8 > size ? marks.scan(size) : out.sort((a, b) => a - b)
+}
+
 /** Models that run in the next tick, in model order. */
 function dueModels(state: SimState, graph: CircuitGraph, inputs: StepInputs): number[] {
-  const due = new Set<number>(state.pending)
-  for (const m of inputs.due) due.add(m)
-  for (const n of state.changed) for (const m of graph.networks[n]!.readers) due.add(m)
-  for (const m of graph.everyTick) due.add(m)
-  return [...due].sort((a, b) => a - b)
+  const lists: (readonly number[])[] = [state.pending, inputs.due, graph.everyTick]
+  for (const n of state.changed) lists.push(graph.networks[n]!.readers)
+  return collect(graph.models.length, lists)
 }
 
 const inputOf = (m: EntityModel, nets: readonly SignalVec[]): CombinatorInput => ({
@@ -131,24 +171,24 @@ class Changes {
   out: SignalVec[] | undefined
   memory: (RandomMemory | undefined)[] | undefined
   states: (EntityState | undefined)[] | undefined
-  readonly touched = new Set<number>()
+  readonly touched: number[] = []
 
   constructor(private readonly prev: SimState) {}
 
   apply(i: number, m: EntityModel, result: ModelResult): void {
     if (result.memory !== undefined && result.memory !== this.prev.memory[i]) {
-      this.memory ??= [...this.prev.memory]
+      this.memory ??= this.prev.memory.slice()
       this.memory[i] = result.memory
     }
     if (result.state !== undefined && !stateEqual(result.state, this.prev.states[i])) {
-      this.states ??= [...this.prev.states]
+      this.states ??= this.prev.states.slice()
       this.states[i] = result.state
     }
     if (vecEqual(result.out, this.prev.out[i]!)) return
-    this.out ??= [...this.prev.out]
+    this.out ??= this.prev.out.slice()
     this.out[i] = result.out
-    if (m.output.red !== undefined) this.touched.add(m.output.red)
-    if (m.output.green !== undefined) this.touched.add(m.output.green)
+    if (m.output.red !== undefined) this.touched.push(m.output.red)
+    if (m.output.green !== undefined) this.touched.push(m.output.green)
   }
 }
 
@@ -193,6 +233,19 @@ function injectionsAt(
   return out
 }
 
+/** A network's value: its writers' outputs and its injections, summed. */
+function netValue(
+  writers: readonly number[],
+  outputs: readonly SignalVec[],
+  injected: readonly SignalVec[] | undefined
+): SignalVec {
+  if (writers.length === 1 && !injected) return outputs[writers[0]!]!
+  const b = new VecBuilder()
+  for (const w of writers) b.addVec(outputs[w]!)
+  if (injected) for (const v of injected) b.addVec(v)
+  return b.build()
+}
+
 /**
  * Runs one tick: every due model reads the networks as they were after the
  * last tick and writes its output; then the networks it writes to are summed
@@ -214,14 +267,12 @@ export function step(
     if (result.rng !== undefined) ctx.rng = result.rng
     changes.apply(i, m, result)
   }
-  for (const n of inputs.injected) changes.touched.add(n)
   const injected = injectionsAt(inputs, graph, state, tick)
   const outputs = changes.out ?? state.out
   let nets: SignalVec[] | undefined
   const changed: number[] = []
-  for (const n of [...changes.touched].sort((a, b) => a - b)) {
-    const writers = graph.networks[n]!.writers.map((w) => outputs[w]!)
-    const value = sumVecs([...writers, ...(injected.get(n) ?? [])])
+  for (const n of collect(graph.networks.length, [changes.touched, inputs.injected])) {
+    const value = netValue(graph.networks[n]!.writers, outputs, injected.get(n))
     if (vecEqual(value, state.nets[n]!)) continue
     nets ??= [...state.nets]
     nets[n] = value

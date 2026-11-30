@@ -11,7 +11,7 @@ Decided by the user on 2026-11-30 ([00](00-overview.md#decisions-formerly-open-q
 - **Live edits:** the blueprint stays editable while debugging. Edits take effect from the next tick and the simulation state is kept (hot reload).
 - **UI:** a debug mode with a **Debug** tool window in the right stripe, a timeline strip below the canvas, and canvas overlays.
 
-**Status:** steps 1, 2a and 2b of § Build order are built (`src/core/sim/`): graph compile, combinator semantics, entity conditions and state, readings, and the scenario schema with sources and injections. The rest is specified, not built.
+**Status:** steps 1 to 3 of § Build order are built: graph compile, combinator semantics, entity conditions and state, readings, the scenario schema with sources and injections (`src/core/sim/`), and the session with history, step back and hot reload, run in a worker (`src/renderer/sim/`, no UI yet). The rest is specified, not built.
 
 ## Principles
 
@@ -280,7 +280,7 @@ How an arrival plays out:
 
 ## Debug session
 
-A session is created when debug mode starts. It holds the compiled graph, the active scenario, the current tick and the history. There is one session per open blueprint, and it ends when debug mode is left or the document closes.
+A session is created when debug mode starts. It holds the compiled graph, the active scenario, the current tick and the history. There is one session per open document, bound to the blueprint it started on (for a book, that item's path). Switching to another item of the book ends the session, after a confirmation when it has history. The session also ends when debug mode is left or the document closes. Config (scenarios, breakpoints, watches) stays keyed by the item's path.
 
 ### Controls
 
@@ -297,15 +297,19 @@ The shortcuts only apply in debug mode and do not collide with the editor's (05 
 
 ### History and step back
 
-- The worker keeps a **keyframe** (a full state copy) every 60 ticks, plus the scenario and manual tracks. To step back, it restores the nearest keyframe at or before the target and replays forward. This is exact because `step` is deterministic.
-- History covers the last 36,000 ticks (10 minutes of game time) by default. It is trimmed from the oldest end once its estimated memory goes over 256 MB, and the timeline shows the oldest tick still kept.
-- Running forward from a tick in the past discards the history after it, like a new branch.
-- **Performance target:** 2,000 simulated entities at ≥ 6,000 ticks/s, and 20,000 at ≥ 600 ticks/s, in the worker on the dev machine. The benchmark uses the corpus's large circuit blueprints. Only changed networks and entities are recomputed each tick (a dirty set). The renderer gets at most one state per animation frame.
+- The worker keeps a **keyframe** every 60 ticks, plus one at each edit and scenario change, with the scenario and manual tracks. States are immutable and share what did not change (structural sharing), so a keyframe is the state itself, not a copy. To step back, it restores the nearest keyframe at or before the target and replays forward. This is exact because `step` is deterministic.
+- History covers the last 36,000 ticks (10 minutes of game time) by default. It is trimmed from the oldest end once its estimated memory goes over 256 MB, and the timeline shows the oldest tick still kept. The estimate counts only what each keyframe does not share with the one before it, with per-Map and per-entry costs fitted to the measured heap growth (within about 5 % on the benchmark circuits, 2026-11-30).
+- Running forward from a tick in the past discards the history after it, like a new branch. Seeking past the latest tick runs on to it.
+- The worker runs ticks in slices of at most 8 ms and then yields, so pause and step get through. Real-time speeds pace by the clock (60 ticks/s × speed, catching up at most a quarter second after falling behind); `max` runs slice after slice. It posts at most one frame per 16 ms, with only the networks and entities the renderer subscribed to.
+- **Performance target:** 2,000 simulated entities at ≥ 6,000 ticks/s, and 20,000 at ≥ 600 ticks/s, in the worker on the dev machine, for circuits where about 10 % of the entities change each tick. Only changed networks and entities are recomputed each tick (a dirty set), so the cost follows the activity, not the size. The renderer gets at most one state per animation frame.
+  - The benchmark (`pnpm bench`, not in CI) uses seeded generated circuits (`src/core/sim/bench/fixtures.ts`: units of a clock, a gate, a multiplier, an Each filter, a memory cell, a lamp and an inserter, with a share of the clocks running), because no corpus blueprint comes near these sizes, plus the corpus station blueprints.
+  - Measured 2026-11-30, 10 % busy: 2,000 entities at about 22,000 ticks/s and 20,000 at about 1,500. The worst case, where every entity changes every tick, is about 2,100 and 130 ticks/s: still at least real time, which the benchmark checks. Profiling puts the rest of that cost in the Map-based signal vectors. Typed-array vectors are the next step if real blueprints turn out slow (decided by the user, 2026-11-30).
 
 ### Live edits (hot reload)
 
 - Any document edit (05) during a session recompiles the graph from the new layout. The next tick runs with it.
-- State is kept per `entity_number`, which edits never change (05 § Export renumbers only on export). New entities start with empty outputs, and deleted entities drop out. Network values are rebuilt from the kept outputs.
+- State (outputs, entity state, selector memory) is kept per `entity_number` **and** prototype `name`. Edits never change an `entity_number` (05 § Export renumbers only on export), but a deleted number can be reused by a new entity (05 gives a new entity the highest number + 1). If the name differs, the entity starts empty, so it never inherits another entity's state. New entities start with empty outputs, and deleted entities drop out. Network values are rebuilt from the kept outputs and the injections, and every entity runs on the next tick.
+- Scenario sources keep their values across an edit (a `rate` track goes on from where it was) while the same scenario source still feeds the same entity. Changing the active scenario starts its `rate` tracks again.
 - The timeline marks the tick of each edit. Stepping back over an edit shows the history as it ran, but replays from a tick before the edit use the **current** document, and say so ("Replaying with the edited blueprint").
 - Undo and redo are edits like any other and hot-reload the same way.
 - When the blueprint has entities that a source or arrival names but that no longer exist, those parts are shown as unbound and skipped.
@@ -442,11 +446,14 @@ Accepting a scenario or breakpoint proposal changes the config, not the document
   - `conditions.ts`: `EntityRef`, `NetworkRef`, `SignalAt` and `SimCondition`
   - `scenario.ts`: the Zod schema, binding, tracks and train logic
   - `breakpoints.ts`
-  - `history.ts`: keyframes and replay
+  - `history.ts`: keyframes, trimming and the size estimate
+  - `reload.ts`: carrying a state to a new compile (hot reload)
   - `session.ts`: the state and the step loop
+  - `debugger.ts`: the debug session (`DebugSession`): step, step back, seek, reset, edits and scenario changes
+  - `bench/fixtures.ts`: the seeded benchmark circuits
   - `test-circuits.ts`: builders for small circuit blueprints in tests
   - `shared.ts`: slots and binding
-- `src/renderer/sim/`: the worker and its client (as `src/renderer/analysis/`). `store/debug.ts` holds the session UI state, `panels/DebugPanel.tsx` the tool window, `components/Timeline.tsx` the timeline strip, and `src/renderer/canvas/` the overlays.
+- `src/renderer/sim/`: the worker (`sim.worker.ts`, its logic in `host.ts`: sessions, the run loop and frames), the message types (`protocol.ts`) and its client (`client.ts`), as `src/renderer/analysis/`. `store/debug.ts` holds the session UI state, `panels/DebugPanel.tsx` the tool window, `components/Timeline.tsx` the timeline strip, and `src/renderer/canvas/` the overlays.
 - `src/main/library/`: storage for the `sim.json` files and the scenario library, reached through the existing `LibraryCall` channel with new call names (08).
 
 ## Testing

@@ -26,6 +26,11 @@ export function read(input: CombinatorInput, id: number, nets: NetworkSelection)
 
 /** Signals present on the selected networks, in id order (a signal can cancel out to 0 and still count). */
 export function signalsOn(input: CombinatorInput, nets: NetworkSelection): number[] {
+  const red = nets.red && input.red.size > 0
+  const green = nets.green && input.green.size > 0
+  // One network: a vector never holds a 0, so its keys are the signals.
+  if (!green) return red ? sortedIds(input.red) : []
+  if (!red) return sortedIds(input.green)
   const ids = new Set<number>()
   if (nets.red) for (const id of input.red.keys()) ids.add(id)
   if (nets.green) for (const id of input.green.keys()) ids.add(id)
