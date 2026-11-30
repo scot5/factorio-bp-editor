@@ -57,30 +57,51 @@ export class SimOverlay {
     camera: Camera,
     texture: (url: string) => Texture | null
   ): number {
-    const g = this.world
-    g.clear()
-    let used = 0
-    let lit = 0
+    this.world.clear()
     const entities = view?.entities
+    let lit = 0
+    let used = 0
     if (view && entities) {
-      for (const e of visible) {
-        const v = entities.get(e.entity.entity_number)
-        if (!v) continue
-        if (v.lamp) {
-          drawLamp(g, e, v.lamp)
-          lit++
-        }
-        if (v.enabled !== undefined) drawMark(g, e, v.enabled)
-      }
+      lit = this.drawStates(entities, visible)
       if (camera.scale >= BADGE_MIN_SCALE)
-        for (const e of visible) {
-          const badge = entities.get(e.entity.entity_number)?.badge
-          if (!badge || used >= MAX_BADGES) continue
-          this.drawBadge(used++, e, badge, camera, view, texture)
-        }
+        used = this.drawBadges(entities, visible, camera, view, texture)
     }
     for (let i = used; i < this.badges.length; i++) this.badges[i]!.root.visible = false
     return lit
+  }
+
+  /** Lamps and enabled marks; returns how many lamps are lit. */
+  private drawStates(
+    entities: ReadonlyMap<number, SimEntityView>,
+    visible: readonly EntityLayout[]
+  ): number {
+    let lit = 0
+    for (const e of visible) {
+      const v = entities.get(e.entity.entity_number)
+      if (v?.lamp) {
+        drawLamp(this.world, e, v.lamp)
+        lit++
+      }
+      if (v?.enabled !== undefined) drawMark(this.world, e, v.enabled)
+    }
+    return lit
+  }
+
+  /** Output badges, at most MAX_BADGES; returns how many were drawn. */
+  private drawBadges(
+    entities: ReadonlyMap<number, SimEntityView>,
+    visible: readonly EntityLayout[],
+    camera: Camera,
+    view: SimView,
+    texture: (url: string) => Texture | null
+  ): number {
+    let used = 0
+    for (const e of visible) {
+      if (used >= MAX_BADGES) break
+      const badge = entities.get(e.entity.entity_number)?.badge
+      if (badge) this.drawBadge(used++, e, badge, camera, view, texture)
+    }
+    return used
   }
 
   private drawBadge(

@@ -98,6 +98,7 @@ function Controls({ session }: Readonly<{ session: DebugSessionState }>): React.
   const running = frame?.running ?? false
   const tick = frame?.tick ?? 0
   const untilTick = Number.parseInt(until, 10)
+  const canRunTo = Number.isFinite(untilTick) && untilTick > tick
 
   return (
     <div
@@ -207,7 +208,7 @@ function Controls({ session }: Readonly<{ session: DebugSessionState }>): React.
         className="flex items-center gap-1"
         onSubmit={(e) => {
           e.preventDefault()
-          if (untilTick > tick) store.run(docId, untilTick)
+          if (canRunTo) store.run(docId, untilTick)
         }}
       >
         <input
@@ -220,12 +221,7 @@ function Controls({ session }: Readonly<{ session: DebugSessionState }>): React.
           aria-label="Run to tick"
           data-testid="debug-until"
         />
-        <button
-          className="btn"
-          type="submit"
-          disabled={!(untilTick > tick)}
-          data-testid="debug-run-to"
-        >
+        <button className="btn" type="submit" disabled={!canRunTo} data-testid="debug-run-to">
           Run to tick
         </button>
       </form>

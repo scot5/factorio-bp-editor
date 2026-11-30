@@ -51,7 +51,6 @@ import { Palette } from './panels/Palette'
 import { useAgent } from './store/agent'
 import { useAnalysis } from './store/analysis'
 import { useAssets } from './store/assets'
-import { useDebug } from './store/debug'
 import { useDiff } from './store/diff'
 import { useActiveDocument, useDocuments, type CommandResult } from './store/documents'
 import {
@@ -494,7 +493,7 @@ export function App(): React.JSX.Element {
           <button
             className={clsx('btn', debug.active && 'border-accent')}
             disabled={!layout && !debug.active}
-            onClick={() => (debug.active && doc ? useDebug.getState().stop(doc.id) : debug.start())}
+            onClick={debug.toggle}
             title={
               debug.active
                 ? 'Stop debugging (Shift+F5)'
@@ -735,9 +734,8 @@ export function App(): React.JSX.Element {
           open={tools.right}
           onToggle={(tool) => {
             // Opening the Debug tool window enters debug mode (09 § UI).
-            if (tool === 'debug' && tools.right !== 'debug' && !debug.active && layout)
-              debug.start()
-            else usePanels.getState().toggle('right', tool)
+            if (tool !== 'debug' || !debug.openWindow(tools.right === 'debug'))
+              usePanels.getState().toggle('right', tool)
           }}
         />
       </div>

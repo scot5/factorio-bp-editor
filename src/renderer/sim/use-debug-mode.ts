@@ -28,6 +28,10 @@ export interface DebugMode {
   active: boolean
   sim: SimSource | null
   start(): void
+  /** The toolbar's Debug button: starts or stops. */
+  toggle(): void
+  /** A click on the Debug stripe button: enters debug mode when opening it; false when it did nothing. */
+  openWindow(open: boolean): boolean
   onView(box: Box): void
 }
 
@@ -48,6 +52,18 @@ export function useDebugMode(
     useDebug.getState().start(doc.id, doc.activePath, blueprint, db)
     usePanels.getState().show('right', 'debug')
   }, [doc, blueprint, db])
+  const toggle = useCallback(() => {
+    if (active && docId) useDebug.getState().stop(docId)
+    else start()
+  }, [active, docId, start])
+  const openWindow = useCallback(
+    (open: boolean) => {
+      if (open || active || !blueprint) return false
+      start()
+      return true
+    },
+    [active, blueprint, start]
+  )
 
   // Hot reload, or the session follows its blueprint (moved in the book), or ends.
   const path = doc?.activePath
@@ -174,32 +190,39 @@ export function useDebugMode(
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [docId])
 
-  return { active, sim, start, onView }
+  return { active, sim, start, toggle, openWindow, onView }
+}
+
+/** F5: starts debug mode, or runs; Ctrl resets, Shift stops. */
+function f5(event: KeyboardEvent, docId: string, start: () => void): void {
+  const store = useDebug.getState()
+  const s = store.sessions[docId]
+  if (!s) {
+    if (!event.ctrlKey && !event.shiftKey) start()
+  } else if (event.ctrlKey) store.reset(docId)
+  else if (event.shiftKey) store.stop(docId)
+  else if (!s.frame?.running) store.run(docId)
 }
 
 /** Handles a debugger key; returns whether it was one. */
 function debugKey(event: KeyboardEvent, docId: string, start: () => void): boolean {
+  if (event.key === 'F5') {
+    f5(event, docId, start)
+    return true
+  }
   const store = useDebug.getState()
-  const s = store.sessions[docId]
+  if (!store.sessions[docId]) return false
   const n = event.shiftKey ? store.stepN : 1
   switch (event.key) {
-    case 'F5':
-      if (event.ctrlKey) {
-        if (s) store.reset(docId)
-      } else if (event.shiftKey) {
-        if (s) store.stop(docId)
-      } else if (!s) start()
-      else if (!s.frame?.running) store.run(docId)
-      return true
     case 'F6':
-      if (s) store.pause(docId)
-      return s !== undefined
+      store.pause(docId)
+      return true
     case 'F10':
-      if (s) store.step(docId, n)
-      return s !== undefined
+      store.step(docId, n)
+      return true
     case 'F9':
-      if (s) store.step(docId, -n)
-      return s !== undefined
+      store.step(docId, -n)
+      return true
     default:
       return false
   }
