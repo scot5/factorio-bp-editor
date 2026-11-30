@@ -5,10 +5,18 @@ import {
   type CombinatorInput,
   type RandomMemory
 } from './combinators'
-import { evaluateEntity, stateEqual, type EntityState } from './entities'
+import {
+  entityOutput,
+  evaluateEntity,
+  stateEqual,
+  type EntitySources,
+  type EntityState
+} from './entities'
 import type { CircuitGraph, EntityModel } from './graph'
 import { toInt32 } from './int32'
-import { sumVecs, vecEqual } from './signals'
+import type { ReadingKind, SourceValue } from './readings'
+import { NO_INPUTS, trackAt, type StepInputs } from './scenario'
+import { sumVecs, VecBuilder, vecEqual } from './signals'
 import { EMPTY_VEC, type SignalVec } from './types'
 
 /**
@@ -29,6 +37,8 @@ export interface SimState {
   readonly memory: readonly (RandomMemory | undefined)[]
   /** Entity states decided in `tick` (§ Entities with conditions and settings), by model index. */
   readonly states: readonly (EntityState | undefined)[]
+  /** Each scenario source's value in `tick`, by source index (rate tracks continue from it). */
+  readonly sources: readonly SignalVec[]
   /** The PRNG state (`rng.ts`). */
   readonly rng: number
   /** Networks whose value changed in `tick`: their readers run in the next tick. */
@@ -45,6 +55,7 @@ export function initialState(graph: CircuitGraph, seed = 0): SimState {
     out: graph.models.map(() => EMPTY_VEC),
     memory: [],
     states: [],
+    sources: [],
     rng: toInt32(seed),
     changed: [],
     pending: graph.models.map((_, i) => i)
@@ -52,8 +63,9 @@ export function initialState(graph: CircuitGraph, seed = 0): SimState {
 }
 
 /** Models that run in the next tick, in model order. */
-function dueModels(state: SimState, graph: CircuitGraph): number[] {
+function dueModels(state: SimState, graph: CircuitGraph, inputs: StepInputs): number[] {
   const due = new Set<number>(state.pending)
+  for (const m of inputs.due) due.add(m)
   for (const n of state.changed) for (const m of graph.networks[n]!.readers) due.add(m)
   for (const m of graph.everyTick) due.add(m)
   return [...due].sort((a, b) => a - b)
@@ -71,14 +83,22 @@ interface ModelResult {
   state?: EntityState
 }
 
+/** What one tick needs besides the model: the scenario's values for it. */
+interface TickContext {
+  tick: number
+  rng: number
+  inputs: StepInputs
+  sources: ReadonlyMap<number, EntitySources>
+}
+
 function evaluate(
   m: EntityModel,
   graph: CircuitGraph,
   state: SimState,
-  tick: number,
   index: number,
-  rng: number
+  ctx: TickContext
 ): ModelResult {
+  const { tick, rng } = ctx
   const logic = m.logic
   const input = inputOf(m, state.nets)
   switch (logic.kind) {
@@ -89,12 +109,20 @@ function evaluate(
     case 'decider':
       return { out: evaluateDecider(logic, input) }
     case 'selector':
-      return evaluateSelector(logic, input, { tick, rng, memory: state.memory[index] })
-    case 'entity':
+      return evaluateSelector(logic, input, {
+        tick,
+        rng,
+        memory: state.memory[index],
+        ...(ctx.inputs.surface ? { surface: ctx.inputs.surface } : {})
+      })
+    case 'entity': {
+      const sources = ctx.sources.get(index)
+      const entityState = evaluateEntity(logic, input, graph.signals, state.states[index], sources)
       return {
-        out: EMPTY_VEC,
-        state: evaluateEntity(logic, input, graph.signals, state.states[index])
+        out: entityOutput(logic, entityState, graph.signals, sources),
+        state: entityState
       }
+    }
   }
 }
 
@@ -124,26 +152,76 @@ class Changes {
   }
 }
 
+/** The scenario's values for tick `t`: each source's value, grouped by model and reading. */
+function scenarioValues(
+  state: SimState,
+  graph: CircuitGraph,
+  inputs: StepInputs,
+  tick: number
+): { values: SignalVec[]; byModel: Map<number, Map<ReadingKind, SourceValue>> } {
+  const values = inputs.sources.map((s, i) =>
+    trackAt(s.track, tick, state.sources[i], graph, state)
+  )
+  const byModel = new Map<number, Map<ReadingKind, SourceValue>>()
+  for (const [i, s] of inputs.sources.entries()) {
+    let kinds = byModel.get(s.model)
+    if (!kinds) {
+      kinds = new Map()
+      byModel.set(s.model, kinds)
+    }
+    const now = kinds.get(s.kind)?.now
+    // Several sources for one reading add up.
+    const value = now ? new VecBuilder().addVec(now).addVec(values[i]!).build() : values[i]!
+    kinds.set(s.kind, { now: value, before: state.sources[i] })
+  }
+  return { values, byModel }
+}
+
+/** Injections on each network this tick. */
+function injectionsAt(
+  inputs: StepInputs,
+  graph: CircuitGraph,
+  state: SimState,
+  tick: number
+): Map<number, SignalVec[]> {
+  const out = new Map<number, SignalVec[]>()
+  for (const inj of inputs.injections) {
+    const list = out.get(inj.net) ?? []
+    list.push(trackAt(inj.track, tick, undefined, graph, state))
+    out.set(inj.net, list)
+  }
+  return out
+}
+
 /**
  * Runs one tick: every due model reads the networks as they were after the
  * last tick and writes its output; then the networks it writes to are summed
- * again. So each combinator adds one tick of delay, as in the game.
+ * again, with the scenario's injections. So each combinator adds one tick of
+ * delay, as in the game. `inputs` is the bound scenario (`bindScenario`).
  */
-export function step(state: SimState, graph: CircuitGraph): SimState {
+export function step(
+  state: SimState,
+  graph: CircuitGraph,
+  inputs: StepInputs = NO_INPUTS
+): SimState {
   const tick = state.tick + 1
+  const scenario = scenarioValues(state, graph, inputs, tick)
   const changes = new Changes(state)
-  let rng = state.rng
-  for (const i of dueModels(state, graph)) {
+  const ctx: TickContext = { tick, rng: state.rng, inputs, sources: scenario.byModel }
+  for (const i of dueModels(state, graph, inputs)) {
     const m = graph.models[i]!
-    const result = evaluate(m, graph, state, tick, i, rng)
-    if (result.rng !== undefined) rng = result.rng
+    const result = evaluate(m, graph, state, i, ctx)
+    if (result.rng !== undefined) ctx.rng = result.rng
     changes.apply(i, m, result)
   }
+  for (const n of inputs.injected) changes.touched.add(n)
+  const injected = injectionsAt(inputs, graph, state, tick)
   const outputs = changes.out ?? state.out
   let nets: SignalVec[] | undefined
   const changed: number[] = []
   for (const n of [...changes.touched].sort((a, b) => a - b)) {
-    const value = sumVecs(graph.networks[n]!.writers.map((w) => outputs[w]!))
+    const writers = graph.networks[n]!.writers.map((w) => outputs[w]!)
+    const value = sumVecs([...writers, ...(injected.get(n) ?? [])])
     if (vecEqual(value, state.nets[n]!)) continue
     nets ??= [...state.nets]
     nets[n] = value
@@ -155,15 +233,21 @@ export function step(state: SimState, graph: CircuitGraph): SimState {
     out: outputs,
     memory: changes.memory ?? state.memory,
     states: changes.states ?? state.states,
-    rng,
+    sources: scenario.values,
+    rng: ctx.rng,
     changed,
     pending: []
   }
 }
 
 /** Runs `ticks` ticks. */
-export function run(state: SimState, graph: CircuitGraph, ticks: number): SimState {
+export function run(
+  state: SimState,
+  graph: CircuitGraph,
+  ticks: number,
+  inputs: StepInputs = NO_INPUTS
+): SimState {
   let s = state
-  for (let i = 0; i < ticks; i++) s = step(s, graph)
+  for (let i = 0; i < ticks; i++) s = step(s, graph, inputs)
   return s
 }

@@ -209,6 +209,15 @@ export const READS: readonly ReadRule[] = [
   }
 ]
 
+/** Whether a read flag is on; contents default to on for containers, charge for accumulators. */
+export function readOn(cb: Settings, rule: ReadRule, type: string | undefined): boolean {
+  const v = cb[rule.flag]
+  if (typeof v === 'boolean') return v
+  if (typeof v === 'number') return v !== 0 // roboport read_items_mode
+  if (rule.flag === 'read_contents') return type !== undefined && CONTENT_READERS.has(type)
+  return rule.flag === 'read_charge' && type === 'accumulator'
+}
+
 /** A constant combinator section filter that sends a signal. */
 export interface SectionFilter {
   signal: CircuitSignal

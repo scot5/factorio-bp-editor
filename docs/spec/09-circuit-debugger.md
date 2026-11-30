@@ -11,7 +11,7 @@ Decided by the user on 2026-11-30 ([00](00-overview.md#decisions-formerly-open-q
 - **Live edits:** the blueprint stays editable while debugging. Edits take effect from the next tick and the simulation state is kept (hot reload).
 - **UI:** a debug mode with a **Debug** tool window in the right stripe, a timeline strip below the canvas, and canvas overlays.
 
-**Status:** steps 1 and 2a of § Build order are built (`src/core/sim/`): graph compile, combinator semantics, and entity conditions and state. The rest is specified, not built.
+**Status:** steps 1, 2a and 2b of § Build order are built (`src/core/sim/`): graph compile, combinator semantics, entity conditions and state, readings, and the scenario schema with sources and injections. The rest is specified, not built.
 
 ## Principles
 
@@ -19,7 +19,7 @@ Decided by the user on 2026-11-30 ([00](00-overview.md#decisions-formerly-open-q
   - `step` never changes the state it is given. It returns a new state that shares every network value, output and memory that did not change, so a tick costs about as much as what it changes, not the size of the blueprint.
   - Settings are parsed once per compile (`parse.ts`), never per tick. The settings tables (`src/core/circuit/settings.ts`) are shared with the circuit report (06 § 5), so the two read blueprints the same way.
   - Signals are interned per session (`SignalTable`): each signal gets a small integer id that stays the same across hot reloads.
-  - `inputs` (scenario values, injections, trains) arrive with § Scenarios. Until then `step(state, graph)` runs the circuits alone.
+  - `inputs` is the active scenario bound to the graph (`bindScenario`, § Scenarios): its sources and injections, and from § Trains its trains. Without one, `step(state, graph)` runs the circuits alone.
 - **It runs in a Web Worker** (`src/renderer/sim/`), like analysis (01 § Architecture rules), so a long run never blocks the canvas. The renderer only receives the state of the ticks it shows.
 - **The document is never changed by the simulator.** Scenario values, overrides and injections live in the debug session and its config, never in the blueprint string. Edits to the blueprint still go through commands (05).
 - **The reference is the game.** Every rule in § Circuit semantics has a golden unit test. Rules marked **(verify)** have not been confirmed in game yet. Each one needs an in-game check before the step that builds it lands, and the result is recorded here.
@@ -42,7 +42,7 @@ interface SignalId { type: string; name: string; quality?: string }  // type 'it
 interface SignalValue { signal: SignalId; count: number }
 ```
 
-The other types used below (`ReadingKind`, `Condition`, `Watch`) are defined by the step that builds them (`EntityStateKind` is in § Entities with conditions and settings) (§ Build order), and written here at that point.
+`EntityStateKind` is in § Entities with conditions and settings, `ReadingKind` in § Readings, and `SimCondition` in § Scenarios. `Watch` is defined with its step (§ Build order) and written here at that point.
 
 A network is named by its anchor: the lowest `(entity_number, connector)` end on it. Messages and the UI show the same network numbers as Analysis → Circuits (06 § 5: per colour, by size, then by first member).
 
@@ -74,7 +74,7 @@ What each entity does on the circuit side. Field names are the blueprint's (02).
   - *Count inputs*: the number of input signals, on `count_signal`.
   - *Random input*: a new pick every `random_update_interval` ticks, and every tick when it is 0 **(verify)**. A pick with no inputs tries again on the next tick. Random uses the session's seeded PRNG, not the game's, so the same seed repeats the same picks, but they will not match the game's.
   - *Stack size*: each input item's stack size, from game data. Without game data the combinator is listed as not simulated.
-  - *Time*: the session tick on `game_tick_signal`. `day_tick_signal` and `day_length_signal` need a surface. The scenario will supply them (the scenario schema, step 2b); until then they output nothing.
+  - *Time*: the session tick on `game_tick_signal`. `day_tick_signal` and `day_length_signal` come from the scenario's `surface` (§ Scenarios): the day tick is `(surface.dayTick + tick) % surface.dayLength`. Without a `surface` they output nothing.
   - **Not simulated yet**, and listed as such: *rocket capacity*, because it needs item weights that the prototype DB does not store; and *quality filter*, *quality select* and *quality transfer*, until their behaviour is checked in game. Unknown modes are listed too.
 
 ### Entities with conditions and settings
@@ -133,10 +133,27 @@ Every entity with circuit settings in 06 § 5 gets its circuit side simulated. T
 
 A **reading** is an output that reports the world: `read_contents` on containers, logistic, infinity, proxy and linked containers, landing pads and platform hubs; tank contents; accumulator charge; inserter hand and belt contents; roboport counts; rail signal state; mining drill resources; assembler contents and finished recipes; gate and wall state.
 
-- A reading outputs whatever the scenario's **source** for it says at that tick (§ Scenarios). Without a source it outputs nothing, and the Debug tool window marks it "no source".
-- A reading whose setting chooses a signal (for example accumulator charge on `output_signal`) is output on that signal.
-- **Pulse** modes (inserter hand pulse, belt read pulse) output the value for one tick when the source says the event happened. **Hold** modes keep the value.
-- Readings derived from settings, not the world, are computed: an assembler's recipe ingredients when reading ingredients, and a rail signal's state from its close condition when no train source overrides it.
+```ts
+type ReadingKind =
+  | 'contents' | 'resources' | 'fuel' | 'ingredients' | 'ammo' | 'train-contents' | 'transfers'
+  | 'research-cost' | 'logistic-network-contents' | 'recipe-finished' | 'working' | 'temperature'
+  | 'charge' | 'nearby-units' | 'stopped-train' | 'trains-on-the-way' | 'empty-slots'
+  | 'launched-rockets' | 'damage-taken' | 'speed' | 'technology-level' | 'signal-state'
+  | 'robot-counts' | 'hand-contents' | 'belt-contents'
+  | 'logistic-condition'   // not an output: the logistic network's contents, which the logistic condition reads
+```
+
+The kinds are the circuit report's reading labels (06 § 5) in kebab case, so the two name them alike. Which readings an entity has follows its settings and the game's defaults (contents are read by default on containers, accumulator charge on accumulators, a storage tank's contents in mode 0).
+
+- A reading outputs whatever the scenario's **source** for it says at that tick (§ Scenarios). Without a source it outputs nothing, and the Debug tool window marks it "no source". Several sources for one reading add up.
+- A source's value for tick *t* is on the network after tick *t*, as an item put into a chest is (§ Tick model).
+- Readings go out on connectors 1/2, on the colours in the entity's `output_networks` (both by default). An entity that only outputs readings reads nothing from its networks.
+- A reading whose setting chooses one signal (for example accumulator charge on `output_signal`) outputs the sum of the source's values on that signal. When the blueprint leaves the signal out, the game's default is used: `signal-A` for accumulator charge **(verify)**, `signal-T` and `signal-C` for a train stop's stopped train and train count. A reading with several chosen signals (robot counts) outputs the source's signals as given.
+- **Pulse** modes output the value only in the tick it changes; **hold** modes keep it. An inserter's hand contents pulse by default (`circuit_hand_read_mode` 1; 0 holds). A belt's contents pulse by default (`circuit_contents_read_mode` 0; 1 and 2 hold).
+- Readings derived from settings, not the world, are computed when no source gives them:
+  - An assembler's recipe ingredients when reading ingredients: the saved `recipe`, or the recipe set from signals. Needs game data.
+  - A rail signal's state from its close condition: `red_output_signal` = 1 while the circuit closes it, else `green_output_signal` = 1 (default signals `signal-red` and `signal-green`) **(verify)**. Trains are not simulated between stops, so a signal is never red because of a train.
+- The logistic condition reads the source of kind `logistic-condition`; without one it sees an empty logistic network.
 
 ### Train stops
 
@@ -167,6 +184,7 @@ interface Scenario {
   description?: string
   seed: number                 // for the selector combinator's random mode
   end?: number                 // optional last tick; Run stops there
+  surface?: { dayLength: number; dayTick: number }  // the day, for the selector's time mode; dayTick at tick 0 (default 0)
   slots?: Slot[]               // only in the shared scenario library (§ Scenario library)
   sources: Source[]            // values of readings over time
   injections: Injection[]      // signals put on a network as if from an extra constant combinator
@@ -180,16 +198,33 @@ type NetworkRef = { entity: EntityRef; connector: number } // the network throug
 interface Source { target: EntityRef; reading: ReadingKind; track: Track }
 interface Injection { network: NetworkRef; track: Track }
 
+type SignalAt = {
+  signal: SignalId | 'anything' | 'everything'
+  at:
+    | { network: NetworkRef }
+    | { entity: EntityRef; side: 'input' | 'output'; wires: 'red' | 'green' | 'both' }
+}
+
+type SimCondition =   // shared with breakpoints (§ Breakpoints)
+  | { kind: 'compare'; left: SignalAt; op: '<' | '>' | '=' | '≠' | '≤' | '≥'; right: number | SignalAt }
+  | { kind: 'state'; entity: EntityRef; state: EntityStateKind; to?: boolean }  // the field is truthy, or equals `to`
+  | { kind: 'all' | 'any'; of: SimCondition[] }
+
 type Track =
   | { kind: 'constant'; signals: SignalValue[] }
   | { kind: 'keyframes'; frames: { tick: number; signals: SignalValue[] }[]; interpolate: 'hold' | 'linear' }
   | { kind: 'periodic'; period: number; frames: { tick: number; signals: SignalValue[] }[] } // ticks within the period
   | { kind: 'pulse'; ticks: number[]; signals: SignalValue[] }
-  | { kind: 'rate'; start: SignalValue[]; perTick: SignalValue[]; while?: Condition; min?: number; max?: number }
+  | { kind: 'rate'; start: SignalValue[]; perTick: SignalValue[]; while?: SimCondition; min?: number; max?: number }
 ```
 
-- A `rate` track changes by `perTick` on every tick while its optional `while` condition holds, clamped to `min`/`max`. The condition can refer to entity state, for example "while inserter 12 is enabled". This lets a buffer chest fill or drain in response to the circuit, without simulating items.
-- Values that `linear` interpolation produces are rounded toward zero.
+- A `rate` track starts at `start` in tick 1, then changes by `perTick` on every tick while its optional `while` condition holds, each signal clamped to `min`/`max`. The condition can refer to entity state, for example "while inserter 12 is enabled". This lets a buffer chest fill or drain in response to the circuit, without simulating items.
+  - The condition reads the previous tick's state, so a reading and the state it depends on never form a loop within one tick. A buffer therefore reacts one tick late, as in the game: a chest filling by 10 per tick while an inserter is enabled below 50 stops at 60.
+- `keyframes` output nothing before the first frame, then hold each frame until the next. Values that `linear` interpolation produces are rounded toward zero.
+- `periodic` uses the tick modulo `period`: the last frame at or before it, wrapping to the period's last frame before the first one. Frames at or after `period` are ignored.
+- `pulse` outputs its signals only on the listed ticks.
+- **Binding** (`bindScenario`) resolves references against the compiled graph. A part that names a slot (outside the shared library), an entity that is not simulated, a reading the entity does not have, or a connector on no network is **unbound**: it is listed and skipped. Readings of simulated entities that no source feeds (and that are not computed) are listed as "no source".
+- Imported scenarios are untrusted: every list is limited (10,000 sources, frames and so on; 1,000 trains), and every value is checked (`int32` counts, non-negative ticks).
 - A network is named by an anchor connector, never by a network number. Network numbers change when wires change, and the anchor survives that.
 
 ### Overrides
@@ -215,7 +250,7 @@ interface Arrival {
   stop?: EntityRef      // optional: one specific stop of that name
   tick: number          // when the train sets off toward the stop
   travel: number        // ticks on the way (default 0)
-  leave: LeaveCondition[]    // OR of AND groups, as in the game's wait conditions
+  leave: LeaveCondition[]    // each with compare_type ('or' by default), joined as the game's wait conditions: AND before OR
   load?: { perTick: SignalValue[]; min?: number; max?: number }  // cargo change while stopped
 }
 
@@ -223,9 +258,12 @@ type LeaveCondition =
   | { kind: 'time'; ticks: number }                     // since arrival
   | { kind: 'inactivity'; ticks: number }               // no cargo change for that long
   | { kind: 'full' } | { kind: 'empty' }                 // compared with capacity, when given
-  | { kind: 'item' | 'fluid'; condition: Condition }    // on the train's cargo
-  | { kind: 'circuit'; condition: Condition }           // on the signals the stop sends to the train
+  | { kind: 'item' | 'fluid'; condition: SignalCondition }    // on the train's cargo
+  | { kind: 'circuit'; condition: SignalCondition }           // on the signals the stop sends to the train
   | { kind: 'manual' }                                  // a click in the Debug tool window
+
+// The blueprint's CircuitCondition shape, compared on the given signals
+type SignalCondition = { first_signal?: SignalId; comparator?: string; constant?: number; second_signal?: SignalId }
 ```
 
 How an arrival plays out:
@@ -400,7 +438,9 @@ Accepting a scenario or breakpoint proposal changes the config, not the document
   - `graph.ts`: compiling the layout into connectors, networks, entity models and the dirty set
   - `parse.ts`: combinator settings into the logic `step` runs
   - `combinators.ts` and `entities.ts`: the semantics
-  - `scenario.ts`: the Zod schema, tracks and train logic
+  - `readings.ts`: reading kinds, which readings an entity has, and how a source becomes output
+  - `conditions.ts`: `EntityRef`, `NetworkRef`, `SignalAt` and `SimCondition`
+  - `scenario.ts`: the Zod schema, binding, tracks and train logic
   - `breakpoints.ts`
   - `history.ts`: keyframes and replay
   - `session.ts`: the state and the step loop

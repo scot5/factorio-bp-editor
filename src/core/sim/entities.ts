@@ -11,6 +11,13 @@ import {
 import type { PrototypeDb } from '../prototypes'
 import { conditionHolds, type CombinatorInput, type DeciderCondition } from './combinators'
 import { comparatorOf, toInt32 } from './int32'
+import {
+  addReading,
+  parseReadings,
+  type ReadingDef,
+  type ReadingKind,
+  type SourceValue
+} from './readings'
 import { VecBuilder, type SignalTable } from './signals'
 import { EMPTY_VEC, type SignalVec } from './types'
 
@@ -79,6 +86,14 @@ type LampMode = 'mapping' | 'components' | 'packed'
 export interface EntityLogic {
   kind: 'entity'
   type: string
+  /** What the entity outputs (§ Readings). */
+  readings: ReadingDef[]
+  /** The recipe saved on the entity (`recipe`), for computed ingredient readings. */
+  recipe?: string
+  /** A recipe's ingredients as signal values, with game data. */
+  ingredients?: (recipe: string) => SignalVec | undefined
+  /** Rail signal: the signals its state is read on. */
+  signalState?: { red?: number; green?: number }
   enable?: DeciderCondition
   logistic?: DeciderCondition
   lamp?: {
@@ -292,12 +307,8 @@ const BUILDERS: Readonly<Record<string, Builder>> = {
     }
     logic.menu = menuOrder(ctx)
   },
-  'rail-signal': (logic, cb, ctx) => {
-    if (flag(cb, 'circuit_close_signal')) logic.close = condition(cb, 'circuit_condition', ctx)
-  },
-  'rail-chain-signal': (logic, cb, ctx) => {
-    if (flag(cb, 'circuit_close_signal')) logic.close = condition(cb, 'circuit_condition', ctx)
-  },
+  'rail-signal': railSignal,
+  'rail-chain-signal': railSignal,
   wall: (logic, cb, ctx) => {
     if (flag(cb, 'circuit_open_gate')) logic.openGate = condition(cb, 'circuit_condition', ctx)
   },
@@ -318,6 +329,32 @@ const BUILDERS: Readonly<Record<string, Builder>> = {
       logic.harvest = condition(cb, 'harvesting_condition', ctx)
     if (flag(cb, 'enable_planting_condition'))
       logic.plant = condition(cb, 'planting_condition', ctx)
+  }
+}
+
+function railSignal(logic: EntityLogic, cb: Settings, ctx: EntityParseContext): void {
+  if (flag(cb, 'circuit_close_signal')) logic.close = condition(cb, 'circuit_condition', ctx)
+  if (!flag(cb, 'circuit_read_signal')) return
+  // (verify) The game's signals when the blueprint leaves them out.
+  const pick = (key: string, fallback: string): number =>
+    signalId(cb, key, ctx) ?? ctx.signals.intern({ type: 'virtual', name: fallback })
+  logic.signalState = {
+    red: pick('red_output_signal', 'signal-red'),
+    green: pick('green_output_signal', 'signal-green')
+  }
+}
+
+/** With game data: a recipe's ingredients as signal values. */
+function ingredientsLookup(ctx: EntityParseContext): EntityLogic['ingredients'] {
+  const db = ctx.db
+  if (!db) return undefined
+  return (name) => {
+    const recipe = db.recipes[name]
+    if (!recipe) return undefined
+    const out = new VecBuilder()
+    for (const i of recipe.ingredients)
+      out.add(ctx.signals.intern({ type: i.type, name: i.name }), Math.round(i.amount))
+    return out.build()
   }
 }
 
@@ -365,13 +402,26 @@ export function parseEntity(
   ctx: EntityParseContext
 ): EntityLogic | undefined {
   const cb = record(entity['control_behavior']) ?? {}
-  const logic: EntityLogic = { kind: 'entity', type }
+  const logic: EntityLogic = {
+    kind: 'entity',
+    type,
+    readings: parseReadings(type, cb, ctx.signals)
+  }
+  if (typeof entity['recipe'] === 'string') logic.recipe = entity['recipe']
+  if (logic.readings.some((r) => r.kind === 'ingredients'))
+    logic.ingredients = ingredientsLookup(ctx)
   if (ENABLE.flags.some((f) => flag(cb, f))) logic.enable = condition(cb, ENABLE.field, ctx)
   if (flag(cb, 'connect_to_logistic_network'))
     logic.logistic = condition(cb, 'logistic_condition', ctx)
   BUILDERS[type]?.(logic, cb, ctx, entity)
   if (TURRET_TYPES.has(type)) turret(logic, cb, ctx)
-  return CONTROLS.some((k) => logic[k] !== undefined) ? logic : undefined
+  const controls = CONTROLS.some((k) => logic[k] !== undefined)
+  return controls || logic.readings.length > 0 ? logic : undefined
+}
+
+/** Whether an entity uses the networks on its input connectors (an entity that only outputs readings does not). */
+export function readsCircuit(logic: EntityLogic): boolean {
+  return CONTROLS.some((k) => k !== 'logistic' && logic[k] !== undefined)
 }
 
 const holds = (c: DeciderCondition, input: CombinatorInput): boolean =>
@@ -461,14 +511,26 @@ function setState(
   }
 }
 
+/** What the scenario's sources say for an entity this tick, by reading. */
+export type EntitySources = ReadonlyMap<ReadingKind, SourceValue>
+
+const NO_SOURCES: EntitySources = new Map()
+
 function conditionState(
   logic: EntityLogic,
   input: CombinatorInput,
   state: EntityState,
-  prev: EntityState | undefined
+  prev: EntityState | undefined,
+  sources: EntitySources
 ): void {
   if (logic.enable) state.enabled = holds(logic.enable, input)
-  if (logic.logistic) state.logistic = holds(logic.logistic, EMPTY_INPUT)
+  if (logic.logistic) {
+    const network = sources.get('logistic-condition')?.now
+    state.logistic = holds(
+      logic.logistic,
+      network ? { red: network, green: EMPTY_VEC } : EMPTY_INPUT
+    )
+  }
   if (logic.switchState !== undefined)
     state.closed =
       logic.enable || logic.logistic
@@ -504,20 +566,63 @@ function displayState(
   }
 }
 
-/** An entity's state from the networks on its input connectors and its state of the last tick. */
+/**
+ * An entity's state from the networks on its input connectors, its state of
+ * the last tick, and the logistic network's contents when a source gives them.
+ */
 export function evaluateEntity(
   logic: EntityLogic,
   input: CombinatorInput,
   signals: SignalTable,
-  prev?: EntityState
+  prev?: EntityState,
+  sources: EntitySources = NO_SOURCES
 ): EntityState {
   const state: EntityState = {}
   const sum = total(input)
-  conditionState(logic, input, state, prev)
+  conditionState(logic, input, state, prev, sources)
   if (logic.lamp) lampState(logic, state, sum)
   setState(logic, state, sum, signals)
   displayState(logic, input, state, sum)
   return state
+}
+
+/** A reading computed from settings and state, when no source gives it. */
+function computed(
+  def: ReadingDef,
+  logic: EntityLogic,
+  state: EntityState,
+  signals: SignalTable
+): SignalVec | undefined {
+  if (def.kind === 'signal-state' && logic.signalState) {
+    // (verify) A rail signal the circuit closes reads red; otherwise green (no trains are simulated).
+    const id = state.closed ? logic.signalState.red : logic.signalState.green
+    return id === undefined ? undefined : new Map([[id, 1]])
+  }
+  if (def.kind === 'ingredients' && logic.ingredients) {
+    const recipe = state.recipe === undefined ? logic.recipe : signals.signal(state.recipe).name
+    return recipe === undefined ? undefined : logic.ingredients(recipe)
+  }
+  return undefined
+}
+
+/** What an entity outputs this tick: its readings, from sources or computed. */
+export function entityOutput(
+  logic: EntityLogic,
+  state: EntityState,
+  signals: SignalTable,
+  sources: EntitySources = NO_SOURCES
+): SignalVec {
+  if (logic.readings.length === 0) return EMPTY_VEC
+  const out = new VecBuilder()
+  for (const def of logic.readings) {
+    const source = sources.get(def.kind)
+    if (source) addReading(def, source, out)
+    else {
+      const value = computed(def, logic, state, signals)
+      if (value) out.addVec(value)
+    }
+  }
+  return out.build()
 }
 
 /** Whether two states are the same (states are small, flat objects). */

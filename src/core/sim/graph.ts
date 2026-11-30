@@ -4,7 +4,7 @@ import type { BlueprintLayout, EntityLayout } from '../model/layout'
 import { WireConnectorId, wireNetworks, type WireEnd } from '../model/wires'
 import type { PrototypeDb, PrototypeLookup } from '../prototypes'
 import { parseCombinator, type Logic, type NotSimulatedReason, type ParseContext } from './parse'
-import { parseEntity } from './entities'
+import { parseEntity, readsCircuit } from './entities'
 import { SignalTable } from './signals'
 
 /**
@@ -213,18 +213,22 @@ function entityModel(
   if (!logic) return undefined
   const { entity_number: entity, name } = e.entity
   if (!isWired(ctx, entity) && !logic.logistic) return undefined
-  const nets = networkSelection(record(e.entity['control_behavior'])?.['input_networks'])
-  const input = sides(ctx.netAt, entity, ENTITY_PINS)
+  const cb = record(e.entity['control_behavior'])
+  const nets = networkSelection(cb?.['input_networks'])
+  const outNets = networkSelection(cb?.['output_networks'])
+  const pins = sides(ctx.netAt, entity, ENTITY_PINS)
+  const pick = (sel: { red: boolean; green: boolean }): Sides => ({
+    ...(sel.red && pins.red !== undefined ? { red: pins.red } : {}),
+    ...(sel.green && pins.green !== undefined ? { green: pins.green } : {})
+  })
   return {
     model: {
       entity,
       name,
       layoutIndex: e.index,
-      input: {
-        ...(nets.red && input.red !== undefined ? { red: input.red } : {}),
-        ...(nets.green && input.green !== undefined ? { green: input.green } : {})
-      },
-      output: {},
+      input: readsCircuit(logic) ? pick(nets) : {},
+      // Readings go out on the colours in `output_networks`.
+      output: logic.readings.length > 0 ? pick(outNets) : {},
       logic,
       everyTick: false
     }
