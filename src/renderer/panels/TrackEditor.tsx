@@ -23,14 +23,16 @@ const NUMBER = 'w-20 rounded border border-edge bg-panel-2 px-1.5 py-0.5 tabular
 const TEXT = 'min-w-0 flex-1 rounded border border-edge bg-panel-2 px-1.5 py-0.5'
 
 /** One signal: the picker with game data, else a typed key. */
-function SignalPick({
+export function SignalPick({
   row,
   onChange,
-  testId
+  testId,
+  placeholder = 'Signal'
 }: Readonly<{
   row: SignalRow
   onChange(row: SignalRow): void
   testId: string
+  placeholder?: string
 }>): React.JSX.Element {
   const db = useAssets((s) => s.db)
   if (db) {
@@ -50,7 +52,7 @@ function SignalPick({
             ...(s?.quality ? { quality: s.quality } : {})
           })
         }
-        placeholder="Signal"
+        placeholder={placeholder}
         testId={testId}
       />
     )
@@ -59,9 +61,9 @@ function SignalPick({
     <input
       className={TEXT}
       value={row.key}
-      placeholder="iron-plate, virtual/signal-A"
+      placeholder={placeholder === 'Signal' ? 'iron-plate, virtual/signal-A' : placeholder}
       onChange={(e) => onChange({ ...row, key: e.target.value })}
-      aria-label="Signal"
+      aria-label={placeholder}
       data-testid={testId}
     />
   )

@@ -332,3 +332,66 @@ test('a chest override shows on the probe and the timeline, and saves into the s
   await page.getByTestId('scenario-part-save').click()
   await expect(page.getByTestId('scenario-source')).toContainText('contents: iron-plate 5')
 })
+
+/** A constant combinator (1) sending L = 1 to a train stop "Iron" (2) that reads its trains. */
+function station(): string {
+  const b = new CircuitBuilder()
+  const k = b.constant([[sig('L'), 1]])
+  const stop = b.add('train-stop', {
+    station: 'Iron',
+    control_behavior: { set_trains_limit: true, read_stopped_train: true, read_trains_count: true }
+  })
+  b.wire('red', k, 'in', stop, 'in')
+  return encode({ blueprint: b.blueprint() as unknown as JsonObject })
+}
+
+test('a scenario train stops at its station, leaves on a click, and breaks on arrival', async () => {
+  await page.getByTestId('import-button').click()
+  await page.getByTestId('import-text').fill(station())
+  await page.getByTestId('import-submit').click()
+  await expect(page.getByTestId('entity-count')).toHaveText('2 entities')
+  await startDebug()
+
+  // A train with cargo, and an arrival at tick 5 that waits for Leave.
+  await page.getByTestId('scenario-new').click()
+  await page.getByTestId('scenario-train-add').click()
+  await page.getByTestId('train-name').fill('Ore')
+  await page.getByTestId('train-cargo-add').click()
+  await page.getByTestId('train-cargo-signal').fill('iron-plate')
+  await page.getByTestId('train-cargo-count').fill('40')
+  await page.getByTestId('scenario-train-save').click()
+  await expect(page.getByTestId('scenario-train')).toContainText('#1 Ore')
+  await page.getByTestId('scenario-arrival-add').click()
+  await expect(page.getByTestId('arrival-station')).toHaveValue('Iron')
+  await page.getByTestId('arrival-tick').fill('5')
+  await page.getByTestId('leave-kind').selectOption('manual')
+  await page.getByTestId('scenario-train-save').click()
+  await expect(page.getByTestId('scenario-arrival')).toContainText('tick 5: #1 Ore to Iron')
+
+  const train = page.getByTestId('debug-train')
+  await expect(train).toHaveAttribute('data-phase', 'idle')
+  for (let i = 0; i < 5; i++) await page.locator('body').press('F10')
+  await expectTick(5)
+  await expect(train).toHaveAttribute('data-phase', 'stopped')
+  await expect(page.getByTestId('debug-train-status')).toHaveText('stopped at Iron since tick 5')
+  await expect(page.getByTestId('debug-train-events')).toContainText('Train #1 arrived at Iron')
+
+  // Leave: recorded at the next tick; the train leaves the tick after.
+  await page.getByTestId('debug-train-leave').click()
+  await expect(page.getByTestId('scenario-manual')).toContainText('train #1 told to leave')
+  await page.locator('body').press('F10')
+  await page.locator('body').press('F10')
+  await expect(train).toHaveAttribute('data-phase', 'idle')
+  await expect(page.getByTestId('debug-train-events')).toContainText('Train #1 left at Iron')
+
+  // A breakpoint on arrival pauses the run at tick 5 after a reset.
+  await page.getByTestId('debug-train-break').click()
+  await expect(page.getByTestId('breakpoint-kind')).toHaveValue('train')
+  await page.getByTestId('breakpoint-save').click()
+  await expect(page.getByTestId('breakpoint-row')).toContainText('train arrives')
+  await page.locator('body').press('Control+F5')
+  await expectTick(0)
+  await page.locator('body').press('F5')
+  await expectTick(5)
+  await expect(page.getByTestId('debug-hit')).toHaveText('Train #1 arrived at Iron')
+})

@@ -14,7 +14,15 @@ const KINDS: readonly [DraftKind, string][] = [
   ['compare', 'compares'],
   ['crosses', 'crosses'],
   ['changed', 'changes'],
-  ['state', 'state']
+  ['state', 'state'],
+  ['train', 'train event']
+]
+
+const TRAIN_EVENTS: readonly [Draft['trainEvent'], string][] = [
+  ['sets-off', 'sets off'],
+  ['held', 'is held'],
+  ['arrives', 'arrives'],
+  ['leaves', 'leaves']
 ]
 
 const OPS: readonly SimComparator[] = ['<', '>', '=', '≠', '≤', '≥']
@@ -78,7 +86,7 @@ export function BreakpointEditor({
       data-testid="breakpoint-editor"
     >
       <div className="font-medium">
-        Break on {entityName} #{d.entity}
+        {d.kind === 'train' ? 'Break on a train event' : `Break on ${entityName} #${d.entity}`}
       </div>
       <label className="flex items-center gap-1.5">
         <span className="w-14 text-ink-muted">When</span>
@@ -89,94 +97,20 @@ export function BreakpointEditor({
           data-testid="breakpoint-kind"
         >
           {KINDS.map(([k, label]) => (
-            <option key={k} value={k} disabled={k === 'state' && states.length === 0}>
+            <option
+              key={k}
+              value={k}
+              disabled={(k === 'state' && states.length === 0) || (k !== 'train' && d.entity === 0)}
+            >
               {label}
             </option>
           ))}
         </select>
       </label>
-      {d.kind === 'state' ? (
-        <label className="flex items-center gap-1.5">
-          <span className="w-14 text-ink-muted">State</span>
-          <select
-            className={SELECT}
-            value={d.state}
-            onChange={(e) => set({ state: e.target.value })}
-            data-testid="breakpoint-state"
-          >
-            {stateChoices.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </select>
-          <select
-            className={SELECT}
-            value={d.stateTo}
-            onChange={(e) => set({ stateTo: e.target.value as Draft['stateTo'] })}
-            data-testid="breakpoint-state-to"
-          >
-            <option value="any">is set</option>
-            <option value="true">is true</option>
-            <option value="false">is false</option>
-          </select>
-        </label>
-      ) : (
-        <>
-          <SignalAtFields
-            draft={d}
-            set={set}
-            combinator={combinator}
-            modes={d.kind === 'crosses' ? SIGNAL_ONLY : ANY_SIGNAL}
-            testId="breakpoint"
-          />
-          {d.kind === 'compare' && (
-            <label className="flex items-center gap-1.5">
-              <span className="w-14 text-ink-muted">Is</span>
-              <select
-                className={SELECT}
-                value={d.op}
-                onChange={(e) => set({ op: e.target.value as SimComparator })}
-                data-testid="breakpoint-op"
-              >
-                {OPS.map((op) => (
-                  <option key={op} value={op}>
-                    {op}
-                  </option>
-                ))}
-              </select>
-              <input
-                className={INPUT}
-                value={d.value}
-                onChange={(e) => set({ value: e.target.value })}
-                aria-label="Value"
-                data-testid="breakpoint-value"
-              />
-            </label>
-          )}
-          {d.kind === 'crosses' && (
-            <label className="flex items-center gap-1.5">
-              <span className="w-14 text-ink-muted">Crosses</span>
-              <input
-                className={INPUT}
-                value={d.threshold}
-                onChange={(e) => set({ threshold: e.target.value })}
-                aria-label="Threshold"
-                data-testid="breakpoint-threshold"
-              />
-              <select
-                className={SELECT}
-                value={d.direction}
-                onChange={(e) => set({ direction: e.target.value as Draft['direction'] })}
-                data-testid="breakpoint-direction"
-              >
-                <option value="up">upwards</option>
-                <option value="down">downwards</option>
-                <option value="either">either way</option>
-              </select>
-            </label>
-          )}
-        </>
+      {d.kind === 'train' && <TrainFields d={d} set={set} />}
+      {d.kind === 'state' && <StateFields d={d} set={set} choices={stateChoices} />}
+      {d.kind !== 'train' && d.kind !== 'state' && (
+        <SignalFields d={d} set={set} combinator={combinator} />
       )}
       <label className="flex items-center gap-1.5">
         <span className="w-14 text-ink-muted">Hits</span>
@@ -236,5 +170,147 @@ export function BreakpointEditor({
         </button>
       </div>
     </form>
+  )
+}
+
+type SetDraft = (change: Partial<Draft>) => void
+
+function StateFields({
+  d,
+  set,
+  choices
+}: Readonly<{ d: Draft; set: SetDraft; choices: readonly string[] }>): React.JSX.Element {
+  return (
+    <label className="flex items-center gap-1.5">
+      <span className="w-14 text-ink-muted">State</span>
+      <select
+        className={SELECT}
+        value={d.state}
+        onChange={(e) => set({ state: e.target.value })}
+        data-testid="breakpoint-state"
+      >
+        {choices.map((s) => (
+          <option key={s} value={s}>
+            {s}
+          </option>
+        ))}
+      </select>
+      <select
+        className={SELECT}
+        value={d.stateTo}
+        onChange={(e) => set({ stateTo: e.target.value as Draft['stateTo'] })}
+        data-testid="breakpoint-state-to"
+      >
+        <option value="any">is set</option>
+        <option value="true">is true</option>
+        <option value="false">is false</option>
+      </select>
+    </label>
+  )
+}
+
+function SignalFields({
+  d,
+  set,
+  combinator
+}: Readonly<{ d: Draft; set: SetDraft; combinator: boolean }>): React.JSX.Element {
+  return (
+    <>
+      <SignalAtFields
+        draft={d}
+        set={set}
+        combinator={combinator}
+        modes={d.kind === 'crosses' ? SIGNAL_ONLY : ANY_SIGNAL}
+        testId="breakpoint"
+      />
+      {d.kind === 'compare' && (
+        <label className="flex items-center gap-1.5">
+          <span className="w-14 text-ink-muted">Is</span>
+          <select
+            className={SELECT}
+            value={d.op}
+            onChange={(e) => set({ op: e.target.value as SimComparator })}
+            data-testid="breakpoint-op"
+          >
+            {OPS.map((op) => (
+              <option key={op} value={op}>
+                {op}
+              </option>
+            ))}
+          </select>
+          <input
+            className={INPUT}
+            value={d.value}
+            onChange={(e) => set({ value: e.target.value })}
+            aria-label="Value"
+            data-testid="breakpoint-value"
+          />
+        </label>
+      )}
+      {d.kind === 'crosses' && (
+        <label className="flex items-center gap-1.5">
+          <span className="w-14 text-ink-muted">Crosses</span>
+          <input
+            className={INPUT}
+            value={d.threshold}
+            onChange={(e) => set({ threshold: e.target.value })}
+            aria-label="Threshold"
+            data-testid="breakpoint-threshold"
+          />
+          <select
+            className={SELECT}
+            value={d.direction}
+            onChange={(e) => set({ direction: e.target.value as Draft['direction'] })}
+            data-testid="breakpoint-direction"
+          >
+            <option value="up">upwards</option>
+            <option value="down">downwards</option>
+            <option value="either">either way</option>
+          </select>
+        </label>
+      )}
+    </>
+  )
+}
+
+function TrainFields({ d, set }: Readonly<{ d: Draft; set: SetDraft }>): React.JSX.Element {
+  return (
+    <>
+      <label className="flex items-center gap-1.5">
+        <span className="w-14 text-ink-muted">A train</span>
+        <select
+          className={SELECT}
+          value={d.trainEvent}
+          onChange={(e) => set({ trainEvent: e.target.value as Draft['trainEvent'] })}
+          data-testid="breakpoint-train-event"
+        >
+          {TRAIN_EVENTS.map(([k, label]) => (
+            <option key={k} value={k}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="flex items-center gap-1.5">
+        <span className="w-14 text-ink-muted">Train #</span>
+        <input
+          className={INPUT}
+          value={d.train}
+          placeholder="any"
+          onChange={(e) => set({ train: e.target.value })}
+          data-testid="breakpoint-train"
+        />
+      </label>
+      <label className="flex items-center gap-1.5">
+        <span className="w-14 text-ink-muted">Station</span>
+        <input
+          className="min-w-0 flex-1 rounded border border-edge bg-panel-2 px-1.5 py-0.5"
+          value={d.station}
+          placeholder="any"
+          onChange={(e) => set({ station: e.target.value })}
+          data-testid="breakpoint-station"
+        />
+      </label>
+    </>
   )
 }

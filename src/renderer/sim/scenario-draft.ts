@@ -98,18 +98,18 @@ export function newTrackDraft(kind: TrackKind = 'constant', signals: SignalRow[]
 
 const INT32_MIN = -2147483648
 const INT32_MAX = 2147483647
-const TICK_MAX = 2 ** 31 - 1
+export const TICK_MAX = 2 ** 31 - 1
 
 /** A whole number from a field within [min, max], or undefined. */
-function int(text: string, min = INT32_MIN, max = INT32_MAX): number | undefined {
+export function int(text: string, min = INT32_MIN, max = INT32_MAX): number | undefined {
   if (!/^\s*-?\d+\s*$/.test(text)) return undefined
   const n = Number(text)
   return n >= min && n <= max ? n : undefined
 }
 
-type Result<T> = { ok: true; value: T } | { ok: false; message: string }
+export type Result<T> = { ok: true; value: T } | { ok: false; message: string }
 
-function signalsOf(rows: readonly SignalRow[]): Result<SignalValue[]> {
+export function signalsOf(rows: readonly SignalRow[]): Result<SignalValue[]> {
   const out: SignalValue[] = []
   for (const row of rows) {
     const key = row.key.trim()
@@ -156,7 +156,7 @@ function whileOf(d: TrackDraft): Result<SimCondition | undefined> {
   }
 }
 
-function optionalInt(text: string, what: string): Result<number | undefined> {
+export function optionalInt(text: string, what: string): Result<number | undefined> {
   if (!text.trim()) return { ok: true, value: undefined }
   const n = int(text)
   return n === undefined
@@ -229,7 +229,7 @@ export function draftToTrack(d: TrackDraft): Result<Track> {
   }
 }
 
-const rows = (values: readonly SignalValue[]): SignalRow[] =>
+export const rows = (values: readonly SignalValue[]): SignalRow[] =>
   values.map((v) => signalRow(v.signal, v.count))
 
 /** The form for a track. */
@@ -285,7 +285,7 @@ export function signalsText(values: readonly SignalValue[]): string {
   return shown.join(', ') + more
 }
 
-const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`
+export const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`
 
 /** A track in a few words, as rich text. */
 export function trackText(t: Track): string {
@@ -307,6 +307,8 @@ export function trackText(t: Track): string {
 
 /** An override as rich text: "tick 6: #1 contents = [item=iron-plate] 20". */
 export function overrideText(o: Override, names?: (entity: number) => string | undefined): string {
+  if ('leave' in o.target)
+    return `tick ${o.tick.toLocaleString('en')}: train #${o.target.leave} told to leave`
   const target =
     'network' in o.target
       ? placeText({ network: o.target.network }, names)

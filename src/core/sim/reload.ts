@@ -80,6 +80,9 @@ export function remapState(state: SimState, from: Compiled, to: Compiled): SimSt
     rng: state.rng,
     changed: [],
     pending: to.graph.models.map((_, i) => i),
+    // Trains carry over within the same scenario; another one starts them again.
+    trains: from.scenario === to.scenario ? state.trains : [],
+    events: [],
     ...(state.bp ? { bp: state.bp } : {})
   }
 }

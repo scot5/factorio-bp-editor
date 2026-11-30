@@ -3,7 +3,7 @@ import type { BlueprintLayout } from '@core/model'
 import { TIMELINE_DEFAULT_HEIGHT, timelineHeight, PANEL_KEY_STEP } from '@core/panels'
 import { displayName } from '@core/prototypes'
 import type { Watch } from '@core/sim'
-import { HIT_SERIES, type SimFrame } from '../sim/protocol'
+import { HIT_SERIES, TRAIN_SERIES, type SimFrame } from '../sim/protocol'
 import {
   formatCount,
   pointAt,
@@ -21,8 +21,8 @@ import { RichText } from './RichText'
 /**
  * The debugger's timeline strip below the canvas (docs/spec/09-circuit-debugger.md
  * § Watches and the timeline): one row per watch, a step line over the kept
- * history on a shared tick axis, breakpoint hits and edits marked on the
- * axis, and the current tick. Click or drag to move to a tick; hover shows
+ * history on a shared tick axis, breakpoint hits, train events and edits
+ * marked on the axis, and the current tick. Click or drag to move to a tick; hover shows
  * every watch's value at the tick under the pointer.
  */
 
@@ -58,7 +58,8 @@ function drawAxis(
   g: CanvasRenderingContext2D,
   v: View,
   frame: SimFrame,
-  hits: SeriesData | undefined
+  hits: SeriesData | undefined,
+  trains: SeriesData | undefined
 ): void {
   const top = v.height - AXIS
   g.font = '10px system-ui, Segoe UI, sans-serif'
@@ -74,9 +75,16 @@ function drawAxis(
   }
   g.fillStyle = GRID
   g.fillRect(0, top, v.width, 1)
-  // Edits: a muted bar on the axis; breakpoint hits: an accent triangle.
+  // Edits: a muted bar on the axis; train events: a light one; breakpoint hits: an accent triangle.
   g.fillStyle = MUTED
   for (const t of frame.edits) if (t >= v.from) g.fillRect(Math.round(xOf(v, t)), top - 6, 2, 6)
+  if (trains) {
+    g.fillStyle = INK
+    for (let i = 0; i < trains.ticks.length; i++) {
+      const t = trains.ticks[i]!
+      if (trains.values[i] && t >= v.from) g.fillRect(Math.round(xOf(v, t)), top - 4, 2, 4)
+    }
+  }
   if (hits) {
     g.fillStyle = ACCENT
     for (let i = 0; i < hits.ticks.length; i++) {
@@ -160,7 +168,7 @@ function draw(
   g.fillRect(0, 0, v.width, v.height)
   const rows = Math.max(1, watches.length)
   const rowHeight = (v.height - AXIS) / rows
-  drawAxis(g, v, frame, series.get(HIT_SERIES))
+  drawAxis(g, v, frame, series.get(HIT_SERIES), series.get(TRAIN_SERIES))
   watches.forEach((w, i) => {
     const top = i * rowHeight
     if (i > 0) {
@@ -246,6 +254,8 @@ export function Timeline({
     return e ? displayName(db, 'entity', e.entity.name) : undefined
   }
   const shown = hover ?? frame.tick
+  const trainPoints = session.series.get(TRAIN_SERIES)
+  const trainEvents = (trainPoints && valueAt(trainPoints, shown)) || 0
   const rowHeight = (height - AXIS) / Math.max(1, watches.length)
 
   return (
@@ -310,6 +320,7 @@ export function Timeline({
         <canvas ref={canvasRef} className="absolute inset-0 size-full" />
         <span className="pointer-events-none absolute top-1 right-2 font-mono text-ink-muted tabular-nums">
           tick {shown.toLocaleString('en')}
+          {trainEvents > 0 && ` · ${trainEvents} train ${trainEvents === 1 ? 'event' : 'events'}`}
         </span>
       </div>
     </div>

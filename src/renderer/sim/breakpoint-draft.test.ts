@@ -83,13 +83,31 @@ describe('breakpointToDraft', () => {
       { value: '10', label: 'L', hitMode: 'from', hitN: '4' },
       { kind: 'changed', place: 'input', signalMode: 'everything' },
       { kind: 'crosses', place: 'net-2', threshold: '30', direction: 'either', log: 'm' },
-      { kind: 'state', state: 'enabled', stateTo: 'true' }
+      { kind: 'state', state: 'enabled', stateTo: 'true' },
+      { kind: 'train', trainEvent: 'held', train: '3', station: 'Iron' },
+      { kind: 'train', trainEvent: 'leaves' }
     ] as Partial<Draft>[]) {
       const result = made(d)
       if (!result.ok) throw new Error(result.message)
       const back = breakpointToDraft(result.breakpoint)!
       expect(draftToBreakpoint(back, 'b1')).toEqual(result)
     }
+  })
+
+  it('makes train event conditions, any train and station by default', () => {
+    const any = made({ kind: 'train', trainEvent: 'arrives' })
+    expect(any.ok && any.breakpoint.when).toEqual({ kind: 'train', event: 'arrives' })
+    const one = made({ kind: 'train', trainEvent: 'held', train: '3', station: 'Iron' })
+    expect(one.ok && one.breakpoint.when).toEqual({
+      kind: 'train',
+      event: 'held',
+      train: 3,
+      station: 'Iron'
+    })
+    expect(made({ kind: 'train', train: 'x' })).toEqual({
+      ok: false,
+      message: 'The train id must be a whole number, 1 or more.'
+    })
   })
 
   it('leaves groups to other editors', () => {

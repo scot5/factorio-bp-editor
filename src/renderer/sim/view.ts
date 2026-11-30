@@ -1,6 +1,6 @@
 import { signalTag } from '@core/analysis'
 import { placeText, type SignalId, type SignalValue, type Watch } from '@core/sim'
-import type { SimView } from '../canvas/sim-overlay'
+import type { SimView, StoppedTrain } from '../canvas/sim-overlay'
 import type { EntityFrame, EntityStateView, SimFrame } from './protocol'
 
 /**
@@ -102,7 +102,23 @@ export function simView(
   const entities = overlays.states
     ? new Map(frame.entities.map((e) => [e.entity, entityView(e)]))
     : null
-  return { tick: frame.tick, activeWires, entities, hit: hitsOf(frame, wireNets), icon }
+  const stopped = overlays.states ? stoppedTrains(frame) : null
+  return { tick: frame.tick, activeWires, entities, hit: hitsOf(frame, wireNets), stopped, icon }
+}
+
+/** The train stopped at each stop (stopped, or leaving on the next tick). */
+export function stoppedTrains(frame: SimFrame): Map<number, StoppedTrain> {
+  const out = new Map<number, StoppedTrain>()
+  for (const t of frame.trains) {
+    if (t.stop === undefined || (t.phase !== 'stopped' && t.phase !== 'leaving')) continue
+    const top = topSignal(t.cargo)
+    out.set(t.stop, {
+      train: t.id,
+      ...(top ? { cargo: { signal: top.signal, count: top.count } } : {}),
+      more: Math.max(0, t.cargo.length - 1)
+    })
+  }
+  return out
 }
 
 /** The entities and wires the breakpoints that paused the run read. */

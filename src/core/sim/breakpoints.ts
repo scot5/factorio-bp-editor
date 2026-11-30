@@ -14,6 +14,7 @@ import type { CircuitGraph } from './graph'
 import { EntityRefSchema, INT32, SignalAtSchema, STATE_KINDS } from './scenario'
 import type { SimState } from './session'
 import { vecEqual } from './signals'
+import { trainEventText, type TrainEvent } from './trains'
 import type { SignalId } from './types'
 
 /**
@@ -27,7 +28,7 @@ export type BreakCondition =
   /** Any change since the tick before. */
   | { kind: 'changed'; value: SignalAt }
   | { kind: 'crosses'; value: SignalAt; direction: 'up' | 'down' | 'either'; threshold: number }
-  /** Train events come with trains (§ Build order step 8); until then they never hit. */
+  /** A train event in the tick (§ Trains), of one train or station when given. */
   | {
       kind: 'train'
       event: 'sets-off' | 'held' | 'arrives' | 'leaves'
@@ -164,6 +165,19 @@ function changed(value: SignalAt, { graph, prev, next }: Step): boolean {
   return a !== undefined && b !== undefined && !vecEqual(a, b)
 }
 
+/** The tick's train events a `train` condition matches. */
+function trainEvents(
+  c: Extract<BreakCondition, { kind: 'train' }>,
+  events: readonly TrainEvent[]
+): TrainEvent[] {
+  return events.filter(
+    (e) =>
+      e.event === c.event &&
+      (c.train === undefined || e.train === c.train) &&
+      (c.station === undefined || e.station === c.station)
+  )
+}
+
 /** Whether a condition hits on the step `prev` → `next`. Unbound references never hit. */
 export function conditionHits(c: BreakCondition, s: Step): boolean {
   switch (c.kind) {
@@ -175,7 +189,7 @@ export function conditionHits(c: BreakCondition, s: Step): boolean {
     case 'crosses':
       return crossed(c, valueOf(c.value, s.graph, s.prev), valueOf(c.value, s.graph, s.next))
     case 'train':
-      return false
+      return trainEvents(c, s.next.events).length > 0
     case 'all':
       return c.of.length > 0 && c.of.every((x) => conditionHits(x, s))
     case 'any':
@@ -352,7 +366,7 @@ function describeHit(c: BreakCondition, s: Step): string {
       return `${entityText(c.entity, graph)} ${c.state}: ${JSON.stringify(value ?? false)}`
     }
     case 'train':
-      return conditionText(c, graph)
+      return trainEvents(c, next.events).map(trainEventText).join('; ')
     case 'all':
       return c.of.map((x) => describeHit(x, s)).join('; ')
     case 'any':

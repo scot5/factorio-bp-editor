@@ -8,6 +8,8 @@ import {
   parseScenario,
   parseWatches,
   readingsOf,
+  trainEventText,
+  trainsIn,
   valuesAt,
   watchValue,
   wholePlace,
@@ -23,8 +25,9 @@ import {
   type SignalVec,
   type SignalValue
 } from '@core/sim'
-import { HIT_SERIES } from './protocol'
+import { HIT_SERIES, TRAIN_SERIES } from './protocol'
 import type {
+  TrainFrame,
   EntityFrame,
   EntityStateView,
   NetworkFrame,
@@ -161,6 +164,29 @@ function entityFrame(session: DebugSession, entity: number): EntityFrame | undef
   }
 }
 
+function trainFrames(session: DebugSession): TrainFrame[] {
+  const { graph, state, scenario } = session
+  const bound = session.bound.inputs.trains
+  if (!scenario || !bound) return []
+  const defs = new Map(scenario.trains.map((t) => [t.id, t]))
+  return trainsIn(bound, state.trains).map((t) => {
+    const arrival = t.arrival === undefined ? undefined : scenario.arrivals[t.arrival]
+    const name = defs.get(t.id)?.name
+    const stopped = t.phase === 'stopped' || t.phase === 'leaving'
+    return {
+      id: t.id,
+      ...(name ? { name } : {}),
+      phase: t.phase,
+      ...(arrival ? { station: arrival.station } : {}),
+      ...(t.stop === undefined ? {} : { stop: t.stop }),
+      ...(t.held ? { held: t.held } : {}),
+      since: t.since,
+      cargo: listOf(graph, t.cargo),
+      manual: stopped && (arrival?.leave.some((c) => c.kind === 'manual') ?? false)
+    }
+  })
+}
+
 function networkFrame(session: DebugSession, ref: NetworkRef): NetworkFrame {
   const n = networkIndex(session.graph, ref)
   return n === undefined ? { ref } : { ref, values: listOf(session.graph, session.state.nets[n]!) }
@@ -294,6 +320,7 @@ export class SimHost {
         const readings = readingsOf(graph, i)
         return readings.length ? [{ entity: m.entity, readings }] : []
       }),
+      stops: graph.stops.map((st) => ({ entity: st.entity, station: st.station })),
       notSimulated: [...graph.notSimulated],
       unbound: bound.unbound,
       noSource: bound.noSource
@@ -406,7 +433,7 @@ export class SimHost {
       const series = session.series(w.id)
       return series ? [[w.id, series] as [string, Series]] : []
     })
-    all.push([HIT_SERIES, session.hits])
+    all.push([HIT_SERIES, session.hits], [TRAIN_SERIES, session.trainEvents])
     const data: SeriesDelta['data'] = []
     for (const [id, series] of all) {
       const points = newPoints(id, series, hosted.seriesSent.get(id))
@@ -440,6 +467,8 @@ export class SimHost {
       watches: session.watches.map((w) => watchFrame(session, w)),
       series: this.seriesDelta(hosted),
       manual: [...session.manual],
+      trains: trainFrames(session),
+      events: session.state.events.map(trainEventText),
       active: activeNetworks(session),
       nets: hosted.nets.map((ref) => networkFrame(session, ref)),
       entities: hosted.entities.flatMap((e) => entityFrame(session, e) ?? [])

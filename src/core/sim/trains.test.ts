@@ -1,0 +1,482 @@
+import { describe, expect, it } from 'vitest'
+import { DebugSession } from './debugger'
+import { evaluateBreakpoints, type Breakpoint } from './breakpoints'
+import { CircuitBuilder, item, scenario, sig, simulate, type Simulation } from './test-circuits'
+import { trainEventText, type TrainEvent } from './trains'
+
+const IRON = item('iron-plate')
+const L = sig('L')
+const P = sig('P')
+const T = sig('T')
+const C = sig('C')
+
+/** A train stop that reads its stopped train (T), its train count (C) and the train's cargo. */
+function stop(
+  b: CircuitBuilder,
+  station: string,
+  cb: Record<string, unknown> = {},
+  fields: Record<string, unknown> = {}
+): number {
+  return b.add('train-stop', {
+    ...fields,
+    station,
+    control_behavior: {
+      read_stopped_train: true,
+      read_trains_count: true,
+      read_from_train: true,
+      ...cb
+    }
+  })
+}
+
+/** Stops wired on green to a constant combinator that sends `values` (limits, priorities, enable). */
+function stations(
+  stops: readonly {
+    station: string
+    cb?: Record<string, unknown>
+    fields?: Record<string, unknown>
+  }[],
+  values: readonly (readonly [ReturnType<typeof sig>, number])[] = []
+): { blueprint: ReturnType<CircuitBuilder['blueprint']>; stops: number[]; constant: number } {
+  const b = new CircuitBuilder()
+  const constant = b.constant(values)
+  const out = stops.map((s) => {
+    const e = stop(b, s.station, s.cb, s.fields)
+    b.wire('green', constant, 'in', e, 'in')
+    return e
+  })
+  return { blueprint: b.blueprint(), stops: out, constant }
+}
+
+const train = (id: number, cargo: number = 0): Record<string, unknown> => ({
+  id,
+  cargo: cargo ? [{ signal: IRON, count: cargo }] : []
+})
+
+/** What a stop outputs on a signal after tick `t`. */
+function read(sim: Simulation, entity: number, signal: ReturnType<typeof sig>, t: number): number {
+  const m = sim.graph.modelOf.get(entity)!
+  const id = sim.graph.signals.find(signal)
+  return id === undefined ? 0 : (sim.states[t]!.out[m]!.get(id) ?? 0)
+}
+
+const phase = (sim: Simulation, id: number, t: number): string =>
+  sim.states[t]!.trains.find((x) => x.id === id)!.phase
+
+const events = (sim: Simulation): string[] =>
+  sim.states.flatMap((s) => s.events.map((e) => `${e.tick} ${trainEventText(e)}`))
+
+describe('trains', () => {
+  it('set off, arrive after travel, stop and leave on the tick after their condition', () => {
+    const { blueprint, stops } = stations([{ station: 'Iron' }])
+    const sim = simulate(blueprint, 20, {
+      scenario: scenario({
+        trains: [train(7, 40)],
+        arrivals: [
+          {
+            train: 7,
+            station: 'Iron',
+            tick: 5,
+            travel: 3,
+            leave: [{ kind: 'time', ticks: 4 }]
+          }
+        ]
+      })
+    })
+    expect(events(sim)).toEqual([
+      '5 Train #7 set off to Iron',
+      '8 Train #7 arrived at Iron',
+      '13 Train #7 left at Iron'
+    ])
+    const s = stops[0]!
+    // On the way it counts; stopped, the stop reads its id and cargo.
+    expect(read(sim, s, C, 5)).toBe(1)
+    expect(read(sim, s, T, 7)).toBe(0)
+    expect(read(sim, s, T, 8)).toBe(7)
+    expect(read(sim, s, IRON, 8)).toBe(40)
+    // Condition met at 12 (4 ticks after arriving), gone at 13.
+    expect(phase(sim, 7, 12)).toBe('leaving')
+    expect(read(sim, s, T, 12)).toBe(7)
+    expect(read(sim, s, T, 13)).toBe(0)
+    expect(read(sim, s, C, 13)).toBe(0)
+  })
+
+  it('are held while every stop is full, and retry every tick', () => {
+    // Limit 1 from the circuit: the second train is held until the first leaves.
+    const { blueprint, stops } = stations(
+      [{ station: 'Iron', cb: { set_trains_limit: true } }],
+      [[L, 1]]
+    )
+    const sim = simulate(blueprint, 30, {
+      scenario: scenario({
+        trains: [train(1), train(2)],
+        arrivals: [
+          { train: 1, station: 'Iron', tick: 5, leave: [{ kind: 'time', ticks: 10 }] },
+          { train: 2, station: 'Iron', tick: 6, leave: [{ kind: 'time', ticks: 10 }] }
+        ]
+      })
+    })
+    expect(events(sim).slice(0, 4)).toEqual([
+      '5 Train #1 set off to Iron',
+      '5 Train #1 arrived at Iron',
+      '6 Train #2 held at Iron: no free slot',
+      '16 Train #1 left at Iron'
+    ])
+    expect(phase(sim, 2, 15)).toBe('held')
+    expect(read(sim, stops[0]!, C, 15)).toBe(1)
+    // A held train does not count; it sets off in the tick the slot frees up.
+    expect(events(sim)[4]).toBe('16 Train #2 set off to Iron')
+  })
+
+  it('use the saved manual limit when the circuit does not set one', () => {
+    const { blueprint } = stations([{ station: 'Iron', fields: { manual_trains_limit: 0 } }])
+    const sim = simulate(blueprint, 10, {
+      scenario: scenario({
+        trains: [train(1)],
+        arrivals: [{ train: 1, station: 'Iron', tick: 5, leave: [] }]
+      })
+    })
+    expect(phase(sim, 1, 10)).toBe('held')
+  })
+
+  it('are held while every stop is disabled', () => {
+    const { blueprint } = stations([
+      {
+        station: 'Iron',
+        cb: {
+          circuit_enabled: true,
+          circuit_condition: { first_signal: sig('E'), comparator: '>', constant: 0 }
+        }
+      }
+    ])
+    const sim = simulate(blueprint, 10, {
+      scenario: scenario({
+        trains: [train(1)],
+        arrivals: [{ train: 1, station: 'Iron', tick: 5, leave: [] }]
+      })
+    })
+    expect(events(sim)).toEqual(['5 Train #1 held at Iron: every stop is disabled'])
+  })
+
+  it('pick the enabled stop with a free slot and the highest priority, then the lowest number', () => {
+    const { blueprint, stops } = stations(
+      [
+        { station: 'Iron', fields: { priority: 50 } },
+        { station: 'Iron', cb: { set_priority: true } },
+        { station: 'Iron', fields: { priority: 80 } },
+        { station: 'Iron', fields: { priority: 80 } }
+      ],
+      [[P, 200]]
+    )
+    const sim = simulate(blueprint, 12, {
+      scenario: scenario({
+        trains: [train(1), train(2), train(3)],
+        arrivals: [1, 2, 3].map((id) => ({
+          train: id,
+          station: 'Iron',
+          tick: 5,
+          travel: 2,
+          leave: []
+        }))
+      })
+    })
+    const dest = (id: number): number | undefined =>
+      sim.states[5]!.trains.find((x) => x.id === id)!.stop
+    // Stops have no limit: priority 200 (circuit) wins for all three.
+    expect([dest(1), dest(2), dest(3)]).toEqual([stops[1], stops[1], stops[1]])
+  })
+
+  it('fill stops by priority as slots run out, ties going to the lowest entity number', () => {
+    const { blueprint, stops } = stations([
+      { station: 'Iron', fields: { priority: 50, manual_trains_limit: 1 } },
+      { station: 'Iron', fields: { priority: 80, manual_trains_limit: 1 } },
+      { station: 'Iron', fields: { priority: 80, manual_trains_limit: 1 } }
+    ])
+    const sim = simulate(blueprint, 8, {
+      scenario: scenario({
+        trains: [train(1), train(2), train(3), train(4)],
+        arrivals: [1, 2, 3, 4].map((id) => ({
+          train: id,
+          station: 'Iron',
+          tick: 5,
+          travel: 10,
+          leave: []
+        }))
+      })
+    })
+    const t = sim.states[5]!.trains
+    expect(t.map((x) => x.stop)).toEqual([stops[1], stops[2], stops[0], undefined])
+    expect(t[3]!.phase).toBe('held')
+  })
+
+  it('go to the stop an arrival names', () => {
+    const { blueprint, stops } = stations([{ station: 'Iron' }, { station: 'Iron' }])
+    const sim = simulate(blueprint, 6, {
+      scenario: scenario({
+        trains: [train(1)],
+        arrivals: [{ train: 1, station: 'Iron', stop: { entity: stops[1] }, tick: 5, leave: [] }]
+      })
+    })
+    expect(sim.states[5]!.trains[0]!.stop).toBe(stops[1])
+  })
+
+  it('wait in front of a busy stop: they count, but the stop reads only the stopped one', () => {
+    const { blueprint, stops } = stations([{ station: 'Iron', fields: { manual_trains_limit: 2 } }])
+    const sim = simulate(blueprint, 30, {
+      scenario: scenario({
+        trains: [train(1), train(2)],
+        arrivals: [
+          { train: 1, station: 'Iron', tick: 5, leave: [{ kind: 'time', ticks: 5 }] },
+          {
+            train: 2,
+            station: 'Iron',
+            tick: 6,
+            approach: 3,
+            leave: [{ kind: 'time', ticks: 5 }]
+          }
+        ]
+      })
+    })
+    const s = stops[0]!
+    expect(phase(sim, 2, 8)).toBe('waiting')
+    expect(read(sim, s, C, 8)).toBe(2)
+    expect(read(sim, s, T, 8)).toBe(1)
+    // Train 1 leaves at 11; the stop reads no train until train 2 has pulled in, 3 ticks later.
+    expect(events(sim)).toContain('11 Train #1 left at Iron')
+    expect(read(sim, s, T, 11)).toBe(0)
+    expect(read(sim, s, C, 11)).toBe(1)
+    expect(read(sim, s, T, 13)).toBe(0)
+    expect(events(sim)).toContain('14 Train #2 arrived at Iron')
+    expect(read(sim, s, T, 14)).toBe(2)
+  })
+
+  it('keep going to a stop that is disabled or loses its slot on the way (checked in game)', () => {
+    // E turns the stop off from tick 2 on (the constant writes in tick 1, the stop decides in 2).
+    const { blueprint, stops } = stations(
+      [
+        {
+          station: 'Iron',
+          cb: {
+            circuit_enabled: true,
+            circuit_condition: { first_signal: sig('E'), comparator: '=', constant: 0 }
+          }
+        }
+      ],
+      [[sig('E'), 1]]
+    )
+    const sim = simulate(blueprint, 12, {
+      scenario: scenario({
+        trains: [train(1)],
+        // Sets off in tick 1, before the stop has read E.
+        arrivals: [{ train: 1, station: 'Iron', tick: 1, travel: 8, leave: [{ kind: 'manual' }] }]
+      })
+    })
+    expect(events(sim)).toEqual(['1 Train #1 set off to Iron', '9 Train #1 arrived at Iron'])
+    expect(read(sim, stops[0]!, T, 9)).toBe(1)
+  })
+
+  it('run their arrivals in tick order, each after the last one left', () => {
+    const { blueprint } = stations([{ station: 'Iron' }, { station: 'Copper' }])
+    const sim = simulate(blueprint, 20, {
+      scenario: scenario({
+        trains: [train(1)],
+        arrivals: [
+          { train: 1, station: 'Copper', tick: 6, travel: 2, leave: [] },
+          { train: 1, station: 'Iron', tick: 5, leave: [{ kind: 'time', ticks: 3 }] }
+        ]
+      })
+    })
+    expect(events(sim)).toEqual([
+      '5 Train #1 set off to Iron',
+      '5 Train #1 arrived at Iron',
+      '9 Train #1 left at Iron',
+      '9 Train #1 set off to Copper',
+      '11 Train #1 arrived at Copper',
+      '12 Train #1 left at Copper'
+    ])
+  })
+
+  it('list arrivals for unknown trains or stations as unbound', () => {
+    const { blueprint } = stations([{ station: 'Iron' }])
+    const sim = simulate(blueprint, 1, {
+      scenario: scenario({
+        trains: [train(1)],
+        arrivals: [
+          { train: 2, station: 'Iron', tick: 1, leave: [] },
+          { train: 1, station: 'Gold', tick: 1, leave: [] },
+          { train: 1, station: 'Iron', stop: { slot: 'a' }, tick: 1, leave: [] }
+        ]
+      })
+    })
+    expect(sim.bound!.unbound).toEqual([
+      { part: 'arrival', index: 0, reason: 'no-train' },
+      { part: 'arrival', index: 1, reason: 'no-stop' },
+      { part: 'arrival', index: 2, reason: 'slot' }
+    ])
+  })
+
+  it('stop readings need no source', () => {
+    const { blueprint } = stations([{ station: 'Iron' }])
+    const sim = simulate(blueprint, 1, { scenario: scenario() })
+    expect(sim.bound!.noSource).toEqual([])
+  })
+})
+
+describe('leave conditions', () => {
+  /** When train 1 leaves (its `leaves` event tick), stopped at tick 5 at a stop fed `values`. */
+  function leavesAt(
+    leave: unknown[],
+    opts: {
+      cargo?: number
+      capacity?: number
+      load?: Record<string, unknown>
+      values?: readonly (readonly [ReturnType<typeof sig>, number])[]
+      cb?: Record<string, unknown>
+    } = {}
+  ): number | undefined {
+    const { blueprint } = stations([{ station: 'Iron', cb: opts.cb }], opts.values)
+    const sim = simulate(blueprint, 40, {
+      scenario: scenario({
+        trains: [
+          {
+            ...train(1, opts.cargo),
+            ...(opts.capacity ? { capacity: opts.capacity } : {})
+          }
+        ],
+        arrivals: [
+          {
+            train: 1,
+            station: 'Iron',
+            tick: 5,
+            leave,
+            ...(opts.load ? { load: opts.load } : {})
+          }
+        ]
+      })
+    })
+    return sim.states.flatMap((s) => s.events).find((e: TrainEvent) => e.event === 'leaves')?.tick
+  }
+
+  it('none: leaves on the next tick', () => {
+    expect(leavesAt([])).toBe(6)
+  })
+
+  it('time since arrival', () => {
+    expect(leavesAt([{ kind: 'time', ticks: 10 }])).toBe(16)
+  })
+
+  it('inactivity: no cargo change for that long', () => {
+    // Loads 10 per tick up to 50: changes until tick 10, then inactive for 5.
+    expect(
+      leavesAt([{ kind: 'inactivity', ticks: 5 }], {
+        load: { perTick: [{ signal: IRON, count: 10 }], max: 50 }
+      })
+    ).toBe(16)
+  })
+
+  it('full: against the capacity, never without one', () => {
+    const load = { perTick: [{ signal: IRON, count: 10 }] }
+    expect(leavesAt([{ kind: 'full' }], { load, capacity: 30 })).toBe(9)
+    expect(leavesAt([{ kind: 'full' }], { load })).toBeUndefined()
+  })
+
+  it('empty', () => {
+    const load = { perTick: [{ signal: IRON, count: -10 }], min: 0 }
+    expect(leavesAt([{ kind: 'empty' }], { cargo: 30, load })).toBe(9)
+  })
+
+  it('item and fluid conditions on the cargo', () => {
+    const condition = { first_signal: IRON, comparator: '≥', constant: 20 }
+    const load = { perTick: [{ signal: IRON, count: 5 }] }
+    expect(leavesAt([{ kind: 'item', condition }], { load })).toBe(10)
+    // A fluid condition sees no items.
+    expect(leavesAt([{ kind: 'fluid', condition }], { load })).toBeUndefined()
+  })
+
+  it('circuit conditions on the signals the stop sends to the train', () => {
+    const condition = { first_signal: sig('G'), comparator: '>', constant: 0 }
+    expect(
+      leavesAt([{ kind: 'circuit', condition }], {
+        values: [[sig('G'), 1]],
+        cb: { send_to_train: true }
+      })
+    ).toBe(6)
+    expect(leavesAt([{ kind: 'circuit', condition }], { values: [[sig('G'), 1]] })).toBeUndefined()
+  })
+
+  it('AND binds before OR', () => {
+    const time = (ticks: number, compare_type?: string): Record<string, unknown> => ({
+      kind: 'time',
+      ticks,
+      ...(compare_type ? { compare_type } : {})
+    })
+    // (2 and 9) or 4: the second group holds first, at 4 ticks.
+    expect(leavesAt([time(2), time(9, 'and'), time(4, 'or')])).toBe(10)
+    // 2 or (9 and 4): 2 holds alone.
+    expect(leavesAt([time(2), time(9), time(4, 'and')])).toBe(8)
+    // 6 and 3 (no OR): the later one.
+    expect(leavesAt([time(6), time(3, 'and')])).toBe(12)
+  })
+})
+
+describe('trains in a debug session', () => {
+  function session(): { s: DebugSession; stop: number } {
+    const { blueprint, stops } = stations([{ station: 'Iron' }])
+    const s = new DebugSession(blueprint, {
+      scenario: scenario({
+        trains: [{ ...train(1), name: 'Ore 1' }],
+        arrivals: [{ train: 1, station: 'Iron', tick: 2, leave: [{ kind: 'manual' }] }]
+      })
+    })
+    return { s, stop: stops[0]! }
+  }
+
+  it('leave by hand on the tick after the click, and replay it', () => {
+    const { s } = session()
+    s.forward(10)
+    expect(s.state.trains[0]!.phase).toBe('stopped')
+    s.leave(1)
+    expect(s.manual).toEqual([{ tick: 11, target: { leave: 1 }, signals: null }])
+    s.forward(2)
+    expect(s.state.events).toEqual([
+      { tick: 12, train: 1, event: 'leaves', station: 'Iron', stop: expect.any(Number) }
+    ])
+    // Stepping back and forward replays the click.
+    s.seek(5)
+    expect(s.state.trains[0]!.phase).toBe('stopped')
+    s.seek(12)
+    expect(s.state.trains[0]!.phase).toBe('idle')
+    // A reset forgets it.
+    s.reset()
+    s.forward(12)
+    expect(s.state.trains[0]!.phase).toBe('stopped')
+  })
+
+  it('mark the ticks with train events', () => {
+    const { s } = session()
+    s.forward(5)
+    expect([...s.trainEvents.ticks]).toEqual([0, 2, 3])
+    expect([...s.trainEvents.values]).toEqual([0, 2, 0])
+  })
+
+  it('trigger train breakpoints', () => {
+    const { s } = session()
+    const bp: Breakpoint = {
+      id: 'a',
+      enabled: true,
+      when: { kind: 'train', event: 'arrives', station: 'Iron' }
+    }
+    s.setBreakpoints([bp])
+    const hits = s.forward(10, true)
+    expect(s.tick).toBe(2)
+    expect(hits.map((h) => h.reason)).toEqual(['Train #1 arrived at Iron'])
+    const other = evaluateBreakpoints(
+      [{ ...bp, when: { kind: 'train', event: 'arrives', train: 2 } }],
+      s.graph,
+      s.state,
+      s.state,
+      true
+    )
+    expect(other.hits).toEqual([])
+  })
+})

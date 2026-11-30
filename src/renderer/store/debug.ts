@@ -37,6 +37,7 @@ export interface Compiled {
   networks: NetworkSummary[]
   wireNets: number[]
   readings: { entity: number; readings: ReadingKind[] }[]
+  stops: { entity: number; station: string }[]
   notSimulated: NotSimulated[]
   unbound: Unbound[]
   noSource: NoSource[]
@@ -275,9 +276,9 @@ export const useDebug = create<DebugStore>()((set, get) => {
         error: null
       }))
     else if (response.kind === 'compiled') {
-      const { networks, wireNets, readings, notSimulated, unbound, noSource } = response
+      const { networks, wireNets, readings, stops, notSimulated, unbound, noSource } = response
       update(docId, () => ({
-        compiled: { networks, wireNets, readings, notSimulated, unbound, noSource }
+        compiled: { networks, wireNets, readings, stops, notSimulated, unbound, noSource }
       }))
     } else update(docId, () => ({ error: response.message }))
   }

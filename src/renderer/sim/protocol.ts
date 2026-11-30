@@ -11,6 +11,8 @@ import type {
   ReadingKind,
   SignalId,
   SignalValue,
+  TrainPhase,
+  HeldReason,
   Unbound
 } from '@core/sim'
 
@@ -111,12 +113,32 @@ export interface WatchFrame {
 /** Change points (see `Series`) added since the last frame, or all of them with `replace`. */
 export interface SeriesDelta {
   replace: boolean
-  /** By watch id, plus `HIT_SERIES` for breakpoint hits. */
+  /** By watch id, plus `HIT_SERIES` for breakpoint hits and `TRAIN_SERIES` for train events. */
   data: { id: string; ticks: number[]; values: (number | null)[] }[]
 }
 
 /** The series id of how many breakpoints fired on each tick (timeline markers). */
 export const HIT_SERIES = '#hits'
+
+/** The series id of how many train events happened on each tick (timeline markers). */
+export const TRAIN_SERIES = '#trains'
+
+/** A scenario train at the frame's tick (§ Trains). */
+export interface TrainFrame {
+  id: number
+  name?: string
+  phase: TrainPhase
+  /** The station of the arrival it runs. */
+  station?: string
+  /** Its destination stop's `entity_number`. */
+  stop?: number
+  held?: HeldReason
+  /** The tick its phase began. */
+  since: number
+  cargo: SignalValue[]
+  /** Stopped with a `manual` leave condition: the Leave button applies. */
+  manual: boolean
+}
 
 export interface SimFrame {
   kind: 'frame'
@@ -141,6 +163,10 @@ export interface SimFrame {
   series: SeriesDelta
   /** The manual track: values set by hand during this run. */
   manual: Override[]
+  /** The scenario's trains; empty without any. */
+  trains: TrainFrame[]
+  /** Train events in this tick, as text. */
+  events: string[]
   /** Indexes in the last `compiled` message's `networks` of the networks carrying signals (the wire overlay). */
   active: number[]
   nets: NetworkFrame[]
@@ -156,6 +182,8 @@ export type SimResponse =
       wireNets: number[]
       /** The readings of each simulated entity that has any (what sources and overrides can set). */
       readings: { entity: number; readings: ReadingKind[] }[]
+      /** Train stops and their station names (arrivals name stations). */
+      stops: { entity: number; station: string }[]
       notSimulated: NotSimulated[]
       unbound: Unbound[]
       noSource: NoSource[]

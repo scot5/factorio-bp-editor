@@ -93,6 +93,8 @@ describe('simView', () => {
     watches: [],
     series: { replace: false, data: [] },
     manual: [],
+    trains: [],
+    events: [],
     active: [1],
     nets: [],
     entities: [{ entity: 4, red: [], green: [], output: [{ signal: A, count: 2 }] }]
@@ -110,6 +112,30 @@ describe('simView', () => {
     const v = simView(frame, [1], { wires: false, states: false }, icon)
     expect(v.activeWires).toBeNull()
     expect(v.entities).toBeNull()
+    expect(v.stopped).toBeNull()
+  })
+
+  it('shows the train stopped at each stop with its largest cargo', () => {
+    const trains: SimFrame['trains'] = [
+      {
+        id: 3,
+        phase: 'stopped',
+        stop: 9,
+        since: 2,
+        cargo: [
+          { signal: A, count: 5 },
+          { signal: B, count: -40 }
+        ],
+        manual: false
+      },
+      { id: 4, phase: 'waiting', stop: 9, since: 2, cargo: [], manual: false },
+      { id: 5, phase: 'leaving', stop: 10, since: 1, cargo: [], manual: false }
+    ]
+    const v = simView({ ...frame, trains }, [], { wires: false, states: true }, icon)
+    expect([...v.stopped!]).toEqual([
+      [9, { train: 3, cargo: { signal: B, count: -40 }, more: 1 }],
+      [10, { train: 5, more: 0 }]
+    ])
   })
 })
 

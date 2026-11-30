@@ -11,7 +11,7 @@ Decided by the user on 2026-11-30 ([00](00-overview.md#decisions-formerly-open-q
 - **Live edits:** the blueprint stays editable while debugging. Edits take effect from the next tick and the simulation state is kept (hot reload).
 - **UI:** a debug mode with a **Debug** tool window in the right stripe, a timeline strip below the canvas, and canvas overlays.
 
-**Status:** steps 1 to 7 of § Build order are built: graph compile, combinator semantics, entity conditions and state, readings, the scenario schema with sources and injections (`src/core/sim/`), the session with history, step back and hot reload, run in a worker (`src/renderer/sim/`), and debug mode: the Debug tool window with the controls, the probe and the "Not simulated" list, the canvas overlays for wires and entity state, the inspector's Debug section, breakpoints with tracepoints and the log, watches with the timeline strip, and the scenario editor with sources, injections and overrides. The rest is specified, not built.
+**Status:** steps 1 to 8 of § Build order are built: graph compile, combinator semantics, entity conditions and state, readings, the scenario schema with sources and injections (`src/core/sim/`), the session with history, step back and hot reload, run in a worker (`src/renderer/sim/`), and debug mode: the Debug tool window with the controls, the probe and the "Not simulated" list, the canvas overlays for wires and entity state, the inspector's Debug section, breakpoints with tracepoints and the log, watches with the timeline strip, the scenario editor with sources, injections and overrides, and trains and stops. The rest is specified, not built.
 
 ## Principles
 
@@ -107,6 +107,8 @@ Every entity with circuit settings in 06 § 5 gets its circuit side simulated. T
     plant?: boolean
     ignoreUnlisted?: boolean // turret
     priorities?: SignalId[]  // turret target priorities
+    trainLimit?: number      // train stop: the limit set from a signal
+    stopPriority?: number    // train stop: the priority set from a signal
   }
   type EntityStateKind = keyof EntityState
   ```
@@ -126,7 +128,7 @@ Every entity with circuit settings in 06 § 5 gets its circuit side simulated. T
   - **Programmable speakers:** playing while the condition holds. With "signal value is pitch", the pitch is the value of the condition's first signal **(verify)**.
   - **Agricultural towers:** harvest and plant conditions.
   - **Turrets:** "ignore unlisted targets" by its condition. "Set priority list" takes the entity signals with a positive value, highest first **(verify)**.
-  - **Train stops:** only `enabled` so far; limits, priority and readings come with § Trains.
+  - **Train stops:** see § Train stops.
 - Not modelled: "set requests" (logistic containers, landing pads, platform hubs), "set research" (labs). An entity whose only circuit use is a reading is listed as not simulated until readings are built (step 2b).
 
 ### Readings
@@ -157,13 +159,14 @@ The kinds are the circuit report's reading labels (06 § 5) in kebab case, so th
 
 ### Train stops
 
-Train stops are simulated together with the scenario's trains (§ Trains):
+Train stops are simulated together with the scenario's trains (§ Trains). Every stop is a destination, wired or not. An unwired stop uses its saved settings.
 
 - `circuit_enabled` with `circuit_condition`: the stop is disabled while the condition is false.
-- `set_trains_limit` from `trains_limit_signal` (L by default), else the stop's saved `manual_trains_limit`.
-- `set_priority` from `priority_signal`, else the saved `priority`.
-- Readings: `read_from_train` (the stopped train's cargo, items and fluids with quality), `read_stopped_train` (the train's id on `train_stopped_signal`, T by default), and `read_trains_count` (trains whose destination is this stop, both on the way and stopped, on `trains_count_signal`, C by default).
+- `set_trains_limit` from `trains_limit_signal` (`signal-L` by default): the signal's value, 0 when it is absent, and never below 0 (state `trainLimit`). Without it, the stop's saved `manual_trains_limit`, and no limit when that is absent.
+- `set_priority` from `priority_signal` (`signal-P` by default **(verify)**): the signal's value clamped to 0–255 (state `stopPriority`). Without it, the saved `priority` (50 by default).
+- Readings: `read_from_train` (the stopped train's cargo, items and fluids with quality), `read_stopped_train` (the train's id on `train_stopped_signal`, T by default), and `read_trains_count` (trains whose destination is this stop, both on the way and stopped, on `trains_count_signal`, C by default). The trains supply them, so they need no source. A source or an override for one still replaces it.
 - `send_to_train`: the stop's input signals are passed to the stopped train, where its leave conditions can use them (§ Trains).
+- Trains read a stop's state as it was after the last tick, as every entity reads its inputs (§ Tick model). A limit or priority signal written in tick *t* is read by the stop in *t + 1*, and the trains act on it in *t + 2*. Before the stop's first tick, its conditions are evaluated on empty networks.
 
 ### Not simulated
 
@@ -200,7 +203,10 @@ interface Source { target: EntityRef; reading: ReadingKind; track: Track }
 interface Injection { network: NetworkRef; track: Track }
 interface Override {           // from `tick` on, until a later event for the same target clears it (signals: null)
   tick: number
-  target: { entity: EntityRef; reading: ReadingKind } | { network: NetworkRef }
+  target:
+    | { entity: EntityRef; reading: ReadingKind }
+    | { network: NetworkRef }
+    | { leave: number }        // a click on Leave for this train id (§ Trains); signals: null
   signals: SignalValue[] | null
 }
 
@@ -252,6 +258,7 @@ interface TrainDef {
   id: number            // the train id the stop outputs on its stopped-train signal
   name?: string
   cargo: SignalValue[]  // items and fluids, with quality; what read_from_train outputs
+  capacity?: number     // total cargo when full, for the `full` leave condition
 }
 
 interface Arrival {
@@ -260,6 +267,7 @@ interface Arrival {
   stop?: EntityRef      // optional: one specific stop of that name
   tick: number          // when the train sets off toward the stop
   travel: number        // ticks on the way (default 0)
+  approach: number      // ticks to pull in after waiting for the stop to free up (at least 1, default 1)
   leave: LeaveCondition[]    // each with compare_type ('or' by default), joined as the game's wait conditions: AND before OR
   load?: { perTick: SignalValue[]; min?: number; max?: number }  // cargo change while stopped
 }
@@ -267,26 +275,30 @@ interface Arrival {
 type LeaveCondition =
   | { kind: 'time'; ticks: number }                     // since arrival
   | { kind: 'inactivity'; ticks: number }               // no cargo change for that long
-  | { kind: 'full' } | { kind: 'empty' }                 // compared with capacity, when given
+  | { kind: 'full' }                                    // total cargo ≥ the train's capacity; never without one
+  | { kind: 'empty' }                                   // no cargo signal above 0
   | { kind: 'item' | 'fluid'; condition: SignalCondition }    // on the train's cargo
   | { kind: 'circuit'; condition: SignalCondition }           // on the signals the stop sends to the train
-  | { kind: 'manual' }                                  // a click in the Debug tool window
+  | { kind: 'manual' }                                  // a click on Leave in the Debug tool window
 
 // The blueprint's CircuitCondition shape, compared on the given signals
 type SignalCondition = { first_signal?: SignalId; comparator?: string; constant?: number; second_signal?: SignalId }
 ```
 
-How an arrival plays out:
+How an arrival plays out (`src/core/sim/trains.ts`):
 
+- Each train runs its arrivals in tick order (list order on a tie), one at a time: an arrival starts at its `tick`, or later, once the train has left from the one before.
 - At `tick`, the train picks a **destination**: an enabled stop of that station name (or the given `stop`) that has a free slot (`trains count < limit`).
   - Higher priority wins. Ties go to the stop with the lowest `entity_number`.
   - This is a simplification: the game also weighs path length and blocks. The tool window says so next to the train.
-- If no stop qualifies, the train is **held** ("no free slot at Iron Unload"). It tries again every tick, and a held train does not count towards any stop. This is the main thing users debug: limits, disabled stops, priorities.
-- Once it has a destination, the train counts towards that stop's `read_trains_count` while it is on the way. It arrives after `travel` ticks.
-- A stop holds one stopped train. A train arriving while another is stopped waits in front of the stop: it still counts, but it is not read as stopped until the stop is free **(verify** what the game reads during this wait).
-- While stopped, `load` changes the cargo every tick. The leave conditions are evaluated every tick, with the game's precedence (AND before OR). Once they are met, the train leaves on the next tick and stops counting.
-- A stop that becomes disabled, or whose limit drops, does not send away trains already heading there **(verify** against the game's re-pathing).
-- Events (sets off, held, arrives, leaves) appear on the timeline and can trigger breakpoints.
+- If no stop qualifies, the train is **held**: "every stop is disabled" when no stop of the station is enabled, else "no free slot". It tries again every tick, and a held train does not count towards any stop. This is the main thing users debug: limits, disabled stops, priorities.
+- Once it has a destination, the train counts towards that stop's `read_trains_count` while it is on the way. It arrives `travel` ticks after it set off (in the same tick with 0).
+- A stop holds one stopped train. A train arriving while another is stopped waits in front of the stop: it counts (C), but the stop reads only the stopped train (T), never the waiting one. When the stopped train leaves, T is 0 until the waiting train has pulled in, `approach` ticks later and at least one tick (checked in game, 2026-11-30; the time to pull in depends on the track, so the scenario gives it). Waiting trains pull in in the order they arrived.
+- While stopped, `load` changes the cargo every tick after the one it stopped in, each signal clamped to `min`/`max`. The leave conditions are evaluated every tick, from the tick it stops, with the game's precedence (AND before OR). Without conditions it leaves at once. Once they are met, the train leaves on the next tick and stops counting.
+  - `time` counts from the tick it stopped, `inactivity` from the last cargo change (or the stop). `item` and `fluid` compare the train's items or fluids; `circuit` compares what the stop sends (`send_to_train`; nothing without it). `manual` holds from a click on **Leave**, which is recorded in the manual track like a value set by hand (an override with target `{ leave: trainId }`), so a replay repeats it and Save to scenario keeps it.
+- A stop that becomes disabled, whose limit drops to 0, or that has another free stop of the same name, does not send away trains already heading there; they keep going (checked in game, 2026-11-30).
+- Events (sets off, held, arrives, leaves) appear on the timeline and can trigger breakpoints. A held train reports `held` when it is first held and when the reason changes, not every tick it retries.
+- An arrival is unbound when the scenario defines no train with its id, when no stop has its station name (or the stop it names is not a stop of that name), or when it names a slot outside the shared library.
 
 ## Debug session
 
@@ -357,7 +369,7 @@ type SignalAt = {
 ```
 
 - `anything` / `everything` in a compare follow the decider combinator's meaning.
-- **When a condition hits:** `compare` and `state` hit on every tick they hold. `changed` hits when the value differs from the tick before; with `anything` / `everything` it hits when any signal at the place changed. `crosses` compares the tick before with this one: upwards means before < threshold ≤ after, downwards before > threshold ≥ after, and it needs a specific signal. `all` with no conditions never hits. A condition whose entity or network no longer exists never hits, and the list marks it "target missing". `train` conditions never hit until trains are built (§ Build order step 8).
+- **When a condition hits:** `compare` and `state` hit on every tick they hold. `changed` hits when the value differs from the tick before; with `anything` / `everything` it hits when any signal at the place changed. `crosses` compares the tick before with this one: upwards means before < threshold ≤ after, downwards before > threshold ≥ after, and it needs a specific signal. `all` with no conditions never hits. A condition whose entity or network no longer exists never hits, and the list marks it "target missing". `train` hits on a tick with a matching train event (of that train and station when given); its reason lists the events, as "Train #3 held at Iron Unload: no free slot".
 - **Hit counts:** `nth` breaks on the n-th hit only, `from` on every hit from the n-th on, and `multiple` on every n-th hit. The counts are kept in the state (`SimState.bp`), so they reset when the run resets and stepping back rewinds them. A disabled breakpoint keeps counting but never pauses or logs, so switching it off and on does not change the counts a replay finds. Editing a breakpoint's condition changes what replays count from the nearest keyframe on (decided 2026-11-30).
 - **Tracepoints:** `log` takes a message with `{signal}` placeholders (rich text signal tags, for example `{[item=iron-plate]}`). Each placeholder becomes that signal's value at the first place the condition reads. Each hit adds a line, with its tick, to the Debug tool window's log. At most 10,000 lines are kept, and the list renders only the rows in view. Lines written after a tick that a new branch replaces (running on from a past tick, or a reset) are dropped. **Clear** empties the list on screen.
 - **Pause:** when a breakpoint hits, the tool window shows which ones hit and why ("[item=iron-plate] on red network #4 crossed 1000 upwards: 950 → 1010"). The canvas highlights the entities and networks involved.
@@ -380,7 +392,7 @@ type SignalAt = {
   - The worker records each watch as change points while the run goes forward, so the plot shows the run as it happened, also after stepping back across an edit. A new watch is filled in by replaying the kept history with the current blueprint. Running on from a past tick drops the points after it, like the history. Points older than the oldest kept tick are dropped with it. Frames carry the new points only (the whole series after a reset, a new branch or a change of watches).
 - The **timeline strip** sits below the canvas while debug mode is on (default 160 px, resizable like the side panels):
   - Watched signals are plotted as step lines over the kept history, one row per watch, with a shared tick axis. Each row has its own scale (its smallest and largest value in view, shown at its left edge), so rows are small multiples, and a label gutter names each row with its colour and its value at the current tick, or at the tick under the pointer while hovering.
-  - Breakpoint hits (accent triangles), train events and edits (muted bars) are marked on the axis. The current tick is an accent line; the pointer shows a hairline.
+  - Breakpoint hits (accent triangles), train events (light bars) and edits (muted bars) are marked on the axis; while hovering, the tick label also counts that tick's train events. The current tick is an accent line; the pointer shows a hairline.
   - Clicking or dragging on the plot moves to that tick, using step back or forward. The axis spans the oldest kept tick to the latest (at least 60 ticks).
   - The plot follows the dataviz guidance and the app's theme. The colours are the reference palette's dark steps in their fixed order, validated against the strip's surface `#232220` (adjacent CVD ΔE ≥ 10.1, normal-vision ΔE ≥ 21.1, contrast ≥ 3:1; 2026-11-30). The app has only a dark theme (04 § Theming).
   - The strip's height is saved with the panel layout (`timeline` in `settings.json`, 80 px up to the room above the canvas's 160 px minimum). Drag its top edge, use the arrow keys on it, or double-click it for the default.
@@ -392,7 +404,7 @@ These overlays are on while debug mode is on. Two checkboxes in the Debug tool w
 
 - **Wires:** wires carrying signals are drawn brighter and thicker; empty ones are dimmed.
 - **Probe:** hovering an entity shows its red input, green input and output signals as icon rows, and its state ("enabled", "lit", the recipe…). Clicking an entity (a selection of one) pins it to the Probe section of the Debug tool window. **Not yet:** hovering a wire to show its network.
-- **Entity state:** lamps lit in their colour, enabled/disabled marks on entities with conditions (a green or red dot at the top right), output badges (the signal with the largest absolute value, its count shortened to 1.2k / 3.4M, and "+N" for the rest; from 24 px/tile, at most 400), and the stopped train's id and cargo icons on stops (step 8). Badges show on every entity with an output, readings included, not only combinators.
+- **Entity state:** lamps lit in their colour, enabled/disabled marks on entities with conditions (a green or red dot at the top right), output badges (the signal with the largest absolute value, its count shortened to 1.2k / 3.4M, and "+N" for the rest; from 24 px/tile, at most 400), and under each stop with a stopped train a badge with the train's id and its largest cargo signal ("#3 [item=iron-plate] 4k +1"). Badges show on every entity with an output, readings included, not only combinators.
 - Hits and breakpoint targets get a highlight, in the colours of 04 § Theming.
 
 The canvas stays fully interactive. Edits made in debug mode hot-reload (§ Live edits).
@@ -405,7 +417,9 @@ The canvas stays fully interactive. Edits made in debug mode hot-reload (§ Live
     - Built: the picker ("None: circuits only" or one of the blueprint's scenarios) with New, Duplicate and Delete; name, description, seed and end tick, saved when a field is left; the sources and injections, each with Edit and remove, the saved overrides with remove (they are edited by setting values again), and "target missing" for unbound parts; the manual track with **Save to scenario**. **Add source…** on the probe opens the source form (a reading of the entity and a track); **Edit** opens the same form, and injections use it with a network instead of a reading.
     - The track form covers every kind: a signal list (constant), frames with their ticks (keyframes, hold or linear; repeating, with a period), a tick list (pulses), and start, per tick, min, max and a "while entity N's state" condition (rate). A `while` the form cannot show (a compare or a group) is kept as it is. Without game data, signals are typed as picker keys (`iron-plate`, `virtual/signal-A`, `fluid/water`).
     - Renaming a scenario or changing its description does not restart its rate tracks; any other change of the active scenario does. A form stays bound to the scenario and the row it was opened on: changing the active scenario closes it, and a row removed meanwhile is not overwritten.
-    - Scenarios are kept per blueprint (document and book path) until the app closes; § Persistence saves them with library entries (step 9). Trains and arrivals come with step 8.
+    - Built: trains (id, name, cargo, capacity) and arrivals (train, station from the blueprint's stops or typed, one stop or any, tick, travel, pull-in time, leave conditions joined with and/or, cargo change while stopped), each with Edit and remove. A new train id carries its arrivals with it.
+    - Scenarios are kept per blueprint (document and book path) until the app closes; § Persistence saves them with library entries (step 9).
+  - Trains (when the scenario has any): each train's id and name, what it does ("on the way to Iron Unload", "held for Iron Unload: no free slot", "stopped at Iron Unload since tick 1,200"), its cargo, and **Leave** for a stopped train with a `manual` condition. Clicking a train selects its stop. The tick's train events are listed below, with the note that destinations are simplified (§ Trains). **Break on…** opens the breakpoint form on a train event.
   - Breakpoints
   - Watches
   - Probe
@@ -413,7 +427,7 @@ The canvas stays fully interactive. Edits made in debug mode hot-reload (§ Live
   - Not simulated: entities without a model, and readings without a source.
 - **Entering debug mode:** opening the Debug tool window, or **Debug** in the toolbar (F5 when no session runs). Leaving debug mode ends the session; the scenario config stays.
 - **Inspector:** in debug mode the inspector gains a **Debug** section for the selected entity. It shows its live signals, lets the user set reading overrides, and adds a breakpoint or watch on it. Built so far: the live signals.
-- **What frames carry:** the entities in view (when at most 2,000 are), the hovered and selected ones, and the probe. The canvas changes its subscription 120 ms after the camera stops. Frames also list the networks that carry signals, and `compiled` maps each wire to its network, so the wire overlay covers every network.
+- **What frames carry:** the entities in view (when at most 2,000 are), the hovered and selected ones, and the probe. The canvas changes its subscription 120 ms after the camera stops. Frames also list the networks that carry signals, and `compiled` maps each wire to its network, so the wire overlay covers every network. Frames carry every train and the tick's train events; `compiled` lists the stops with their station names.
 
 ## Persistence
 

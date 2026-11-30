@@ -23,13 +23,16 @@ import {
   type DebugSessionState
 } from '../store/debug'
 import { SELECT, SMALL_BUTTON } from './form-styles'
+import { PartRow } from './PartRow'
+import { ScenarioTrains } from './ScenarioTrains'
 import { Section } from './Section'
 import { TrackEditor } from './TrackEditor'
 
 /**
  * The Scenario section of the Debug tool window (09 § Scenarios,
- * § Overrides): the blueprint's scenarios and the active one, its sources,
- * injections and saved overrides, and the values set by hand in this run.
+ * § Overrides, § Trains): the blueprint's scenarios and the active one, its
+ * sources, injections, saved overrides, trains and arrivals, and the values
+ * set by hand in this run.
  */
 
 /** A source or injection being edited (see `applyPart`). */
@@ -138,6 +141,15 @@ export function DebugScenario({
             names={names}
             unbound={unbound}
             onEdit={onEdit}
+            onChange={update}
+          />
+        )}
+        {active && (
+          <ScenarioTrains
+            key={active.id}
+            scenario={active}
+            stops={compiled?.stops ?? []}
+            missing={(i) => unbound('arrival', i)}
             onChange={update}
           />
         )}
@@ -260,49 +272,6 @@ function ScenarioFields({
           aria-label="End tick"
         />
       </div>
-    </div>
-  )
-}
-
-function PartRow({
-  text,
-  missing,
-  onEdit,
-  onRemove,
-  testId
-}: Readonly<{
-  text: string
-  missing: boolean
-  onEdit?: () => void
-  onRemove(): void
-  testId: string
-}>): React.JSX.Element {
-  return (
-    <div className="flex items-start gap-1.5" data-testid={testId}>
-      <span className="min-w-0 flex-1 break-words">
-        <RichText text={text} />
-        {missing && <span className="text-danger"> · target missing</span>}
-      </span>
-      {onEdit && (
-        <button
-          type="button"
-          className={SMALL_BUTTON}
-          onClick={onEdit}
-          data-testid={`${testId}-edit`}
-        >
-          Edit
-        </button>
-      )}
-      <button
-        type="button"
-        className={SMALL_BUTTON}
-        onClick={onRemove}
-        aria-label="Remove"
-        title="Remove"
-        data-testid={`${testId}-remove`}
-      >
-        ×
-      </button>
     </div>
   )
 }

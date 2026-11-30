@@ -307,4 +307,50 @@ describe('SimHost', () => {
       expect.objectContaining({ entity: lamp })
     )
   })
+
+  it('sends the trains, their events and the stops, and takes Leave clicks', () => {
+    const h = harness()
+    const b = new CircuitBuilder()
+    const k = b.constant([[C, 1]])
+    const stop = b.add('train-stop', {
+      station: 'Iron',
+      control_behavior: { read_stopped_train: true }
+    })
+    b.wire('red', k, 'in', stop, 'in')
+    h.send({
+      kind: 'open',
+      session: 's',
+      blueprint: b.blueprint(),
+      scenario: {
+        version: 1,
+        id: 'x',
+        name: 'X',
+        seed: 0,
+        trains: [{ id: 4, name: 'Ore', cargo: [] }],
+        arrivals: [{ train: 4, station: 'Iron', tick: 2, leave: [{ kind: 'manual' }] }]
+      }
+    })
+    const compiled = h.sent.find((m) => m.kind === 'compiled')
+    expect(compiled && 'stops' in compiled && compiled.stops).toEqual([
+      { entity: stop, station: 'Iron' }
+    ])
+    expect(h.frame().trains).toEqual([
+      { id: 4, name: 'Ore', phase: 'idle', since: 0, cargo: [], manual: false }
+    ])
+    h.send({ kind: 'step', session: 's', ticks: 2 })
+    expect(h.frame().events).toEqual(['Train #4 set off to Iron', 'Train #4 arrived at Iron'])
+    expect(h.frame().trains[0]).toMatchObject({
+      phase: 'stopped',
+      station: 'Iron',
+      stop,
+      since: 2,
+      manual: true
+    })
+    h.send({ kind: 'override', session: 's', target: { leave: 4 }, signals: null })
+    h.send({ kind: 'step', session: 's', ticks: 2 })
+    expect(h.frame().events).toEqual(['Train #4 left at Iron'])
+    expect(h.frame().series.data).toContainEqual(
+      expect.objectContaining({ id: '#trains', ticks: [3, 4], values: [0, 1] })
+    )
+  })
 })

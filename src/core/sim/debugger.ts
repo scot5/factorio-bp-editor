@@ -73,6 +73,8 @@ export class DebugSession {
   private readonly seriesById = new Map<string, Series>()
   /** How many breakpoints fired (paused or logged) on each tick, as change points. */
   private hitSeries = new Series()
+  /** How many train events happened on each tick, as change points. */
+  private trainSeries = new Series()
   private seriesEpochValue = 0
 
   constructor(blueprint: Blueprint, options: DebugSessionOptions = {}) {
@@ -159,6 +161,11 @@ export class DebugSession {
     return this.hitSeries
   }
 
+  /** Ticks with train events (§ Trains), as change points of how many there were. */
+  get trainEvents(): Series {
+    return this.trainSeries
+  }
+
   /** Changes when series lose points other than from the front (reset, new branch, new watches). */
   get seriesEpoch(): number {
     return this.seriesEpochValue
@@ -239,6 +246,11 @@ export class DebugSession {
     this.setManual([...this.manualValue, { tick: this.tick + 1, target, signals }])
   }
 
+  /** A click on Leave: the train's `manual` leave condition holds from the next tick. */
+  leave(train: number): void {
+    this.override({ leave: train }, null)
+  }
+
   /** Removes these events from the manual track (the ones Save to scenario stored), each once. */
   removeManual(events: readonly Override[]): void {
     const pending = events.map((e) => JSON.stringify(e))
@@ -262,6 +274,7 @@ export class DebugSession {
     this.dropLaterOverrides()
     for (const series of this.seriesById.values()) series.truncateAfter(this.tick)
     this.hitSeries.truncateAfter(this.tick)
+    this.trainSeries.truncateAfter(this.tick)
     this.seriesEpochValue++
     this.headTick = this.tick
   }
@@ -298,6 +311,8 @@ export class DebugSession {
     for (const id of this.seriesById.keys()) this.seriesById.set(id, new Series())
     this.hitSeries = new Series()
     this.hitSeries.add(0, 0)
+    this.trainSeries = new Series()
+    this.trainSeries.add(0, 0)
     this.recordWatches(this.stateValue, this.graphValue)
     this.seriesEpochValue++
   }
@@ -363,6 +378,7 @@ export class DebugSession {
       this.history.record(s, compiled)
       this.recordWatches(s, compiled.graph)
       this.hitSeries.add(s.tick, r.hits.length)
+      this.trainSeries.add(s.tick, s.events.length)
       if (r.hits.length === 0) continue
       this.writeLog(r.hits)
       paused = r.hits.filter((h) => h.log === undefined)
@@ -379,6 +395,7 @@ export class DebugSession {
     const start = this.history.start
     for (const series of this.seriesById.values()) series.trimBefore(start)
     this.hitSeries.trimBefore(start)
+    this.trainSeries.trimBefore(start)
   }
 
   /** Steps back `ticks` ticks, not before the oldest kept tick. */

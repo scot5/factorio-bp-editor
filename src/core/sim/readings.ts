@@ -153,5 +153,11 @@ export function addReading(def: ReadingDef, value: SourceValue, out: VecBuilder)
   out.add(def.signals[0]!, total)
 }
 
-/** Readings without a source that the simulator computes from settings and state. */
-export const COMPUTED: ReadonlySet<ReadingKind> = new Set(['ingredients', 'signal-state'])
+/** Readings without a source that the simulator computes from settings, state and trains. */
+export const COMPUTED: ReadonlySet<ReadingKind> = new Set([
+  'ingredients',
+  'signal-state',
+  'train-contents',
+  'stopped-train',
+  'trains-on-the-way'
+])
