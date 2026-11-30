@@ -55,6 +55,13 @@ async function expectTick(tick: number): Promise<void> {
   await expect(canvas()).toHaveAttribute('data-sim-tick', String(tick))
 }
 
+/** Enters debug mode and fits the view again, since the timeline takes room from the canvas. */
+async function startDebug(): Promise<void> {
+  await page.getByTestId('debug-button').click()
+  await expect(page.getByTestId('timeline')).toBeVisible()
+  await page.getByRole('button', { name: 'Fit', exact: true }).click()
+}
+
 /** Screen point of tile x (on y = 0.5) in the fitted view of the clock (bounds 2..7 × -0.5..1.5). */
 async function tileScreen(x: number): Promise<[number, number]> {
   const view = (await page.getByTestId('blueprint-canvas').boundingBox())!
@@ -68,7 +75,7 @@ test('debug mode steps, probes, runs to a tick, steps back and resets', async ()
   await page.getByTestId('import-submit').click()
   await expect(page.getByTestId('entity-count')).toHaveText('3 entities')
 
-  await page.getByTestId('debug-button').click()
+  await startDebug()
   await expect(page.getByTestId('debug-panel')).toBeVisible()
   await expectTick(0)
   // Everything is simulated, so that section starts collapsed.
@@ -127,6 +134,7 @@ test('debug mode steps, probes, runs to a tick, steps back and resets', async ()
 test('an edit hot-reloads the running session and keeps the tick', async () => {
   await page.locator('body').press('F5')
   await expect(page.getByTestId('debug-panel')).toBeVisible()
+  await page.getByRole('button', { name: 'Fit', exact: true }).click()
   await page.getByTestId('debug-step-n').fill('20')
   await page.getByTestId('debug-step-forward-n').click()
   await expectTick(20)
@@ -158,7 +166,7 @@ test('switching book items asks first, then ends the session', async () => {
   const row = (path: string): ReturnType<Page['locator']> =>
     page.locator(`[data-testid="book-tree"] [data-path="${path}"]`)
   await openPanel(page, 'blueprint')
-  await page.getByTestId('debug-button').click()
+  await startDebug()
   await page.locator('body').press('F10')
   await expectTick(1)
 
@@ -177,7 +185,7 @@ test('a crossing breakpoint pauses on its tick; a tracepoint logs; step back rew
   await page.getByTestId('import-text').fill(clock())
   await page.getByTestId('import-submit').click()
   await expect(page.getByTestId('entity-count')).toHaveText('3 entities')
-  await page.getByTestId('debug-button').click()
+  await startDebug()
   await page.getByTestId('debug-step-n').fill('5')
   await page.getByTestId('debug-step-forward-n').click()
   await expectTick(5)
@@ -214,4 +222,47 @@ test('a crossing breakpoint pauses on its tick; a tracepoint logs; step back rew
   await expectTick(40)
   await expect(page.getByTestId('breakpoint-hits').first()).toHaveText('1')
   await expect(page.getByTestId('breakpoint-hits').nth(1)).toHaveText('0')
+})
+
+test('a watch follows a signal on the timeline; clicking the timeline seeks', async () => {
+  await page.getByTestId('import-button').click()
+  await page.getByTestId('import-text').fill(clock())
+  await page.getByTestId('import-submit').click()
+  await expect(page.getByTestId('entity-count')).toHaveText('3 entities')
+  await startDebug()
+  await expect(page.getByTestId('timeline')).toBeVisible()
+  await page.getByTestId('debug-step-n').fill('5')
+  await page.getByTestId('debug-step-forward-n').click()
+  await expectTick(5)
+
+  // Watch the decider's output C from the probe.
+  await page.mouse.click(...(await tileScreen(4.5)))
+  await page.getByTestId('probe-watch').click()
+  await page.getByTestId('watch-label').fill('Clock')
+  await page.getByTestId('watch-save').click()
+  await expect(page.getByTestId('watch-value')).toHaveText('4')
+  await expect(page.getByTestId('timeline')).toHaveAttribute('data-rows', '1')
+  await expect(page.getByTestId('timeline-row')).toContainText('Clock')
+
+  await page.getByTestId('debug-until').fill('100')
+  await page.getByTestId('debug-run-to').click()
+  await expectTick(100)
+  await expect(page.getByTestId('watch-value')).toHaveText('39')
+  await expect(page.getByTestId('timeline')).toHaveAttribute('data-to', '100')
+
+  // Click the middle of the plot: tick 50 (the axis spans 0…100).
+  const plot = (await page.getByTestId('timeline-plot').boundingBox())!
+  await page.mouse.click(plot.x + plot.width / 2, plot.y + plot.height / 2)
+  await expectTick(50)
+  await expect(page.getByTestId('watch-value')).toHaveText('49')
+
+  // The strip resizes from its top edge.
+  const before = (await page.getByTestId('timeline').boundingBox())!.height
+  await page.getByTestId('timeline-resizer').focus()
+  await page.keyboard.press('ArrowUp')
+  await expect
+    .poll(async () => (await page.getByTestId('timeline').boundingBox())!.height)
+    .toBe(before + 16)
+  await page.getByTestId('watch-remove').click()
+  await expect(page.getByTestId('timeline')).toHaveAttribute('data-rows', '0')
 })

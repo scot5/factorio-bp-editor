@@ -1,8 +1,7 @@
 import { useState } from 'react'
 import type { Breakpoint, SimComparator } from '@core/sim'
-import { useAssets } from '../store/assets'
-import { draftToBreakpoint, type Draft, type DraftKind, type Place } from '../sim/breakpoint-draft'
-import { SignalField } from './FormParts'
+import { draftToBreakpoint, type Draft, type DraftKind } from '../sim/breakpoint-draft'
+import { SignalAtFields, type SignalMode } from './SignalAtFields'
 import { SELECT } from './form-styles'
 
 /**
@@ -27,27 +26,12 @@ const HIT_MODES: readonly [Draft['hitMode'], string][] = [
   ['multiple', 'every n-th hit']
 ]
 
-/** Places of an entity; combinators have separate output networks on connectors 3 and 4. */
-function placesOf(combinator: boolean): [Place, string][] {
-  const nets: [Place, string][] = combinator
-    ? [
-        ['net-1', 'red input network'],
-        ['net-2', 'green input network'],
-        ['net-3', 'red output network'],
-        ['net-4', 'green output network']
-      ]
-    : [
-        ['net-1', 'red network'],
-        ['net-2', 'green network']
-      ]
-  return [
-    ['output', 'output'],
-    ['input', 'input (red + green)'],
-    ['input-red', 'red input'],
-    ['input-green', 'green input'],
-    ...nets
-  ]
-}
+const SIGNAL_ONLY: readonly SignalMode[] = [['signal', 'signal']]
+const ANY_SIGNAL: readonly SignalMode[] = [
+  ['signal', 'signal'],
+  ['anything', 'anything'],
+  ['everything', 'everything']
+]
 
 const INPUT = 'w-20 rounded border border-edge bg-panel-2 px-1.5 py-0.5 tabular-nums'
 
@@ -71,7 +55,6 @@ export function BreakpointEditor({
   onSave(bp: Breakpoint): void
   onCancel(): void
 }>): React.JSX.Element {
-  const db = useAssets((s) => s.db)
   const [d, setD] = useState(initial)
   const [error, setError] = useState<string | null>(null)
   const set = (change: Partial<Draft>): void => {
@@ -140,43 +123,13 @@ export function BreakpointEditor({
         </label>
       ) : (
         <>
-          <label className="flex items-center gap-1.5">
-            <span className="w-14 text-ink-muted">On</span>
-            <select
-              className={SELECT}
-              value={d.place}
-              onChange={(e) => set({ place: e.target.value as Place })}
-              data-testid="breakpoint-place"
-            >
-              {placesOf(combinator).map(([p, label]) => (
-                <option key={p} value={p}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="w-14 text-ink-muted">Signal</span>
-            <select
-              className={SELECT}
-              value={d.signalMode}
-              onChange={(e) => set({ signalMode: e.target.value as Draft['signalMode'] })}
-              data-testid="breakpoint-signal-mode"
-            >
-              <option value="signal">signal</option>
-              {d.kind !== 'crosses' && <option value="anything">anything</option>}
-              {d.kind !== 'crosses' && <option value="everything">everything</option>}
-            </select>
-            {d.signalMode === 'signal' && (
-              <SignalField
-                db={db}
-                value={d.signal}
-                onPick={(s) => set({ signal: s ? { ...s, type: s.type ?? 'item' } : undefined })}
-                placeholder="Pick a signal"
-                testId="breakpoint-signal"
-              />
-            )}
-          </div>
+          <SignalAtFields
+            draft={d}
+            set={set}
+            combinator={combinator}
+            modes={d.kind === 'crosses' ? SIGNAL_ONLY : ANY_SIGNAL}
+            testId="breakpoint"
+          />
           {d.kind === 'compare' && (
             <label className="flex items-center gap-1.5">
               <span className="w-14 text-ink-muted">Is</span>

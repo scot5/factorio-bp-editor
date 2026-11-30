@@ -3,15 +3,16 @@ import { useState } from 'react'
 import { RichText } from '../components/RichText'
 import type { BlueprintLayout } from '@core/model'
 import { displayName } from '@core/prototypes'
-import type { NotSimulated } from '@core/sim'
+import { freeColor, type NotSimulated } from '@core/sim'
 import { useAssets } from '../store/assets'
-import { SPEEDS, useDebug, type DebugSessionState } from '../store/debug'
+import { SPEEDS, useDebug, watchesOf, type DebugSessionState } from '../store/debug'
 import type { Speed } from '../sim/protocol'
 import { newDraft } from '../sim/breakpoint-draft'
 import { topSignal } from '../sim/view'
 import { DebugBreakpoints, type Editing } from './DebugBreakpoints'
 import { DebugLog } from './DebugLog'
 import { DebugProbe } from './DebugProbe'
+import { DebugWatches, type WatchEditing } from './DebugWatches'
 import { Section } from './Section'
 
 /**
@@ -36,6 +37,7 @@ export function DebugPanel({
 }: Readonly<Props>): React.JSX.Element {
   const session = useDebug((s) => (docId ? s.sessions[docId] : undefined))
   const [editing, setEditing] = useState<Editing | null>(null)
+  const [watchEditing, setWatchEditing] = useState<WatchEditing | null>(null)
   if (!session)
     return (
       <div className="flex flex-col gap-2 p-3" data-testid="debug-idle">
@@ -73,17 +75,26 @@ export function DebugPanel({
             <>
               <ProbeHeader layout={layout} entity={probe} />
               <DebugProbe docId={session.docId} entity={probe} />
-              <button
-                className="btn mt-1.5"
-                onClick={() => setEditing(breakHere(session, probe))}
-                data-testid="probe-break"
-              >
-                Break when…
-              </button>
+              <div className="mt-1.5 flex gap-1.5">
+                <button
+                  className="btn"
+                  onClick={() => setEditing(breakHere(session, probe))}
+                  data-testid="probe-break"
+                >
+                  Break when…
+                </button>
+                <WatchButton session={session} entity={probe} onEdit={setWatchEditing} />
+              </div>
             </>
           )}
         </div>
       </Section>
+      <DebugWatches
+        session={session}
+        layout={layout}
+        editing={watchEditing}
+        onEdit={setWatchEditing}
+      />
       <DebugBreakpoints session={session} layout={layout} editing={editing} onEdit={setEditing} />
       <Section
         id="debug.log"
@@ -118,8 +129,42 @@ function breakHere(session: DebugSessionState, entity: number): Editing {
   return {
     id: crypto.randomUUID(),
     enabled: true,
-    draft: frame?.output.length ? draft : { ...draft, place: 'input' }
+    // The input only when the entity has values there and none on its output.
+    draft: frame && frame.output.length === 0 && top ? { ...draft, place: 'input' } : draft
   }
+}
+
+/** "Watch…" on the probe: a new watch of the entity's largest signal, in the next free colour. */
+function WatchButton({
+  session,
+  entity,
+  onEdit
+}: Readonly<{
+  session: DebugSessionState
+  entity: number
+  onEdit(editing: WatchEditing): void
+}>): React.JSX.Element {
+  const color = useDebug((s) => freeColor(watchesOf(s, session.docId, session.path)))
+  const watch = (c: number): void => {
+    // Built on click: the entity's values arrive a moment after it is probed.
+    const { draft } = breakHere(useDebug.getState().sessions[session.docId] ?? session, entity)
+    onEdit({
+      id: crypto.randomUUID(),
+      color: c,
+      draft: draft.signal ? draft : { ...draft, signalMode: 'everything' }
+    })
+  }
+  return (
+    <button
+      className="btn"
+      disabled={color === undefined}
+      title={color === undefined ? 'At most 8 watches' : 'Watch a signal here and on the timeline'}
+      onClick={() => color !== undefined && watch(color)}
+      data-testid="probe-watch"
+    >
+      Watch…
+    </button>
+  )
 }
 
 function ProbeHeader({

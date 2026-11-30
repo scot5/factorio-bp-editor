@@ -5,6 +5,12 @@ import {
   networkIndex,
   parseBreakpoints,
   parseScenario,
+  parseWatches,
+  valuesAt,
+  watchValue,
+  wholePlace,
+  type Series,
+  type Watch,
   type BreakHit,
   type Breakpoint,
   type CircuitGraph,
@@ -15,14 +21,17 @@ import {
   type SignalVec,
   type SignalValue
 } from '@core/sim'
+import { HIT_SERIES } from './protocol'
 import type {
   EntityFrame,
   EntityStateView,
   NetworkFrame,
   PauseReason,
+  SeriesDelta,
   SimRequest,
   SimResponse,
-  Speed
+  Speed,
+  WatchFrame
 } from './protocol'
 
 /**
@@ -67,10 +76,40 @@ interface Hosted {
   /** The log epoch and line total the last frame carried. */
   logEpoch: number
   logTotal: number
+  /** The series epoch, and the point totals per series, the last frame carried. */
+  seriesEpoch: number
+  seriesSent: Map<string, number>
   scheduled: boolean
   lastFrame: number
   entities: number[]
   nets: NetworkRef[]
+}
+
+function watchesOf(value: unknown): Watch[] {
+  if (value === null || value === undefined) return []
+  const parsed = parseWatches(value)
+  if (!parsed.ok) throw new Error(`Invalid watches: ${parsed.message}`)
+  return parsed.watches
+}
+
+function watchFrame(session: DebugSession, w: Watch): WatchFrame {
+  const { graph, state } = session
+  const value = watchValue(w, graph, state)
+  if (!wholePlace(w) || value === null) return { id: w.id, value }
+  return { id: w.id, value, values: listOf(graph, valuesAt(w.target.at, graph, state)!) }
+}
+
+/** Points of `series` not sent yet (all when `sent` is undefined). */
+function newPoints(
+  id: string,
+  series: Series,
+  sent: number | undefined
+): SeriesDelta['data'][number] | undefined {
+  const fresh =
+    sent === undefined ? series.ticks.length : Math.min(series.ticks.length, series.total - sent)
+  if (fresh <= 0) return undefined
+  const from = series.ticks.length - fresh
+  return { id, ticks: series.ticks.slice(from), values: series.values.slice(from) }
 }
 
 function breakpointsOf(value: unknown): Breakpoint[] {
@@ -174,6 +213,9 @@ export class SimHost {
       case 'control':
         this.control(request.session, hosted, request)
         return
+      case 'watches':
+        hosted.session.setWatches(watchesOf(request.watches))
+        break
       case 'breakpoints':
         hosted.session.setBreakpoints(breakpointsOf(request.breakpoints))
         break
@@ -202,6 +244,7 @@ export class SimHost {
     const session = new DebugSession(request.blueprint, {
       db: this.db,
       breakpoints: breakpointsOf(request.breakpoints),
+      watches: watchesOf(request.watches),
       ...(scenario ? { scenario } : {})
     })
     const hosted: Hosted = {
@@ -211,7 +254,9 @@ export class SimHost {
       entities: [],
       nets: [],
       logEpoch: -1,
-      logTotal: 0
+      logTotal: 0,
+      seriesEpoch: -1,
+      seriesSent: new Map()
     }
     this.sessions.set(id, hosted)
     this.compiled(id, hosted)
@@ -331,6 +376,26 @@ export class SimHost {
     return { log: fresh > 0 ? log.slice(log.length - fresh) : [], logReplace: replace }
   }
 
+  /** Series points the renderer has not had yet, or all of them after a reset, new branch or watch change. */
+  private seriesDelta(hosted: Hosted): SeriesDelta {
+    const { session } = hosted
+    const replace = session.seriesEpoch !== hosted.seriesEpoch
+    if (replace) hosted.seriesSent.clear()
+    hosted.seriesEpoch = session.seriesEpoch
+    const all: [string, Series][] = session.watches.flatMap((w) => {
+      const series = session.series(w.id)
+      return series ? [[w.id, series] as [string, Series]] : []
+    })
+    all.push([HIT_SERIES, session.hits])
+    const data: SeriesDelta['data'] = []
+    for (const [id, series] of all) {
+      const points = newPoints(id, series, hosted.seriesSent.get(id))
+      hosted.seriesSent.set(id, series.total)
+      if (points) data.push(points)
+    }
+    return { replace, data }
+  }
+
   private frame(id: string, hosted: Hosted): void {
     const { session } = hosted
     hosted.lastFrame = this.env.now()
@@ -352,6 +417,8 @@ export class SimHost {
         bound: breakpointBound(bp, session.graph)
       })),
       ...this.logDelta(hosted),
+      watches: session.watches.map((w) => watchFrame(session, w)),
+      series: this.seriesDelta(hosted),
       active: activeNetworks(session),
       nets: hosted.nets.map((ref) => networkFrame(session, ref)),
       entities: hosted.entities.flatMap((e) => entityFrame(session, e) ?? [])

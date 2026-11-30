@@ -7,6 +7,7 @@ import {
 } from '../prototypes'
 import { evaluateBreakpoints, MAX_LOG_LINES, type BreakHit, type Breakpoint } from './breakpoints'
 import { compile, type CircuitGraph } from './graph'
+import { Series, watchValue, type Watch } from './watches'
 import { History, type HistoryOptions } from './history'
 import { remapState, type Compiled } from './reload'
 import { bindScenario, NO_INPUTS, type BoundScenario, type Scenario } from './scenario'
@@ -24,6 +25,7 @@ export interface DebugSessionOptions {
   db?: PrototypeDb | null
   scenario?: Scenario
   breakpoints?: readonly Breakpoint[]
+  watches?: readonly Watch[]
   history?: Partial<HistoryOptions>
 }
 
@@ -51,12 +53,19 @@ export class DebugSession {
   private readonly logLines: LogLine[] = []
   private logEpochValue = 0
   private logTotalValue = 0
+  private watchesValue: readonly Watch[]
+  private readonly seriesById = new Map<string, Series>()
+  /** How many breakpoints fired (paused or logged) on each tick, as change points. */
+  private hitSeries = new Series()
+  private seriesEpochValue = 0
 
   constructor(blueprint: Blueprint, options: DebugSessionOptions = {}) {
     this.db = options.db ?? null
     this.lookup = this.db ? dbPrototypeLookup(this.db) : fallbackPrototypeLookup
     this.scenarioValue = options.scenario
     this.breakpointsValue = options.breakpoints ?? []
+    this.watchesValue = options.watches ?? []
+    for (const w of this.watchesValue) this.seriesById.set(w.id, new Series())
     this.history = new History(options.history)
     this.compileFrom(blueprint)
     this.reset()
@@ -105,6 +114,56 @@ export class DebugSession {
     this.breakpointsValue = breakpoints
   }
 
+  get watches(): readonly Watch[] {
+    return this.watchesValue
+  }
+
+  /**
+   * Replaces the watches. A new watch's series is filled in by replaying the
+   * kept history with the current blueprint; kept watches keep theirs.
+   */
+  setWatches(watches: readonly Watch[]): void {
+    const fresh = watches.filter((w) => !this.seriesById.has(w.id))
+    const ids = new Set(watches.map((w) => w.id))
+    for (const id of [...this.seriesById.keys()]) if (!ids.has(id)) this.seriesById.delete(id)
+    this.watchesValue = watches
+    for (const w of fresh) this.seriesById.set(w.id, new Series())
+    if (fresh.length) this.backfill(fresh)
+    this.seriesEpochValue++
+  }
+
+  /** A watch's change points; undefined for an unknown id. */
+  series(id: string): Series | undefined {
+    return this.seriesById.get(id)
+  }
+
+  /** Ticks on which breakpoints fired, as change points of how many did. */
+  get hits(): Series {
+    return this.hitSeries
+  }
+
+  /** Changes when series lose points other than from the front (reset, new branch, new watches). */
+  get seriesEpoch(): number {
+    return this.seriesEpochValue
+  }
+
+  private recordWatches(state: SimState, graph: CircuitGraph, watches = this.watchesValue): void {
+    for (const w of watches) this.seriesById.get(w.id)?.add(state.tick, watchValue(w, graph, state))
+  }
+
+  /** Fills in new watches' series by replaying the kept history (report off). */
+  private backfill(watches: readonly Watch[]): void {
+    const key = this.history.keyframes[0]
+    if (!key) return
+    const compiled = this.compiled
+    let s = remapState(key.state, key.at, compiled)
+    this.recordWatches(s, compiled.graph, watches)
+    while (s.tick < this.headTick) {
+      s = this.advance(s, compiled, false).state
+      this.recordWatches(s, compiled.graph, watches)
+    }
+  }
+
   /** Tracepoint lines, oldest first; at most `MAX_LOG_LINES`. */
   get log(): readonly LogLine[] {
     return this.logLines
@@ -146,6 +205,11 @@ export class DebugSession {
     this.headTick = 0
     this.replayedValue = false
     this.clearLog()
+    for (const id of this.seriesById.keys()) this.seriesById.set(id, new Series())
+    this.hitSeries = new Series()
+    this.hitSeries.add(0, 0)
+    this.recordWatches(this.stateValue, this.graphValue)
+    this.seriesEpochValue++
   }
 
   private clearLog(): void {
@@ -202,6 +266,9 @@ export class DebugSession {
     if (this.tick < this.headTick) {
       this.history.truncateAfter(this.tick)
       this.truncateLog(this.tick)
+      for (const series of this.seriesById.values()) series.truncateAfter(this.tick)
+      this.hitSeries.truncateAfter(this.tick)
+      this.seriesEpochValue++
       this.headTick = this.tick
     }
     const compiled = this.compiled
@@ -211,6 +278,8 @@ export class DebugSession {
       const r = this.advance(s, compiled, true)
       s = r.state
       this.history.record(s, compiled)
+      this.recordWatches(s, compiled.graph)
+      this.hitSeries.add(s.tick, r.hits.length)
       if (r.hits.length === 0) continue
       this.writeLog(r.hits)
       paused = r.hits.filter((h) => h.log === undefined)
@@ -218,7 +287,15 @@ export class DebugSession {
     }
     this.stateValue = s
     this.headTick = s.tick
+    this.trimSeries()
     return stop ? paused : []
+  }
+
+  /** Drops series points before the oldest kept tick. */
+  private trimSeries(): void {
+    const start = this.history.start
+    for (const series of this.seriesById.values()) series.trimBefore(start)
+    this.hitSeries.trimBefore(start)
   }
 
   /** Steps back `ticks` ticks, not before the oldest kept tick. */
@@ -267,6 +344,7 @@ export class DebugSession {
     this.stateValue = remapState(this.stateValue, from, this.compiled)
     this.history.markEdit(this.tick)
     this.history.record(this.stateValue, this.compiled, true)
+    if (this.tick === this.headTick) this.recordWatches(this.stateValue, this.graphValue)
   }
 
   /** Makes `scenario` the active one from the current tick. Rate tracks start again. */

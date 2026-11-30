@@ -30,9 +30,12 @@ export type SimRequest =
       blueprint: Blueprint
       scenario?: unknown
       breakpoints?: unknown
+      watches?: unknown
     }
   /** Hot reload after a document edit. */
   | { kind: 'edit'; session: string; blueprint: Blueprint }
+  /** Replaces the watches (untrusted JSON, validated in the worker). */
+  | { kind: 'watches'; session: string; watches: unknown }
   /** Replaces the breakpoints (untrusted JSON, validated in the worker). */
   | { kind: 'breakpoints'; session: string; breakpoints: unknown }
   /** Makes a scenario the active one; null for none. */
@@ -91,6 +94,23 @@ export interface BreakpointStatus {
   bound: boolean
 }
 
+/** A watch's value at the frame's tick; a whole-place watch also lists its signals. Null when unbound. */
+export interface WatchFrame {
+  id: string
+  value: number | null
+  values?: SignalValue[]
+}
+
+/** Change points (see `Series`) added since the last frame, or all of them with `replace`. */
+export interface SeriesDelta {
+  replace: boolean
+  /** By watch id, plus `HIT_SERIES` for breakpoint hits. */
+  data: { id: string; ticks: number[]; values: (number | null)[] }[]
+}
+
+/** The series id of how many breakpoints fired on each tick (timeline markers). */
+export const HIT_SERIES = '#hits'
+
 export interface SimFrame {
   kind: 'frame'
   session: string
@@ -110,6 +130,8 @@ export interface SimFrame {
   /** Tracepoint lines since the last frame; with `logReplace`, the whole log instead. */
   log: LogLine[]
   logReplace: boolean
+  watches: WatchFrame[]
+  series: SeriesDelta
   /** Indexes in the last `compiled` message's `networks` of the networks carrying signals (the wire overlay). */
   active: number[]
   nets: NetworkFrame[]

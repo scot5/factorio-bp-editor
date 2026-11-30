@@ -1,4 +1,5 @@
-import type { SignalId, SignalValue } from '@core/sim'
+import { signalTag } from '@core/analysis'
+import { placeText, type SignalId, type SignalValue, type Watch } from '@core/sim'
 import type { SimView } from '../canvas/sim-overlay'
 import type { EntityFrame, EntityStateView, SimFrame } from './protocol'
 
@@ -114,4 +115,73 @@ function hitsOf(frame: SimFrame, wireNets: readonly number[] | undefined): SimVi
     if (nets.has(net)) wires.add(wire)
   })
   return { entities, wires }
+}
+
+/**
+ * Watch colours by slot: the dataviz reference palette's dark steps, in its
+ * fixed order, validated against the timeline surface (#232220): adjacent CVD
+ * ΔE ≥ 10.1, normal-vision ΔE ≥ 21.1, contrast ≥ 3:1 (2026-11-30).
+ */
+export const WATCH_COLORS: readonly string[] = [
+  '#338ced',
+  '#e76624',
+  '#00a888',
+  '#d28e05',
+  '#e24d8b',
+  '#0aac23',
+  '#9887ef',
+  '#eb6263'
+]
+
+/** A watch's name: its label, or its signal and place. */
+export function watchText(w: Watch, names?: (entity: number) => string | undefined): string {
+  if (w.label) return w.label
+  const what = typeof w.target.signal === 'string' ? 'Signals' : signalTag(w.target.signal)
+  return `${what} on ${placeText(w.target.at, names)}`
+}
+
+/** Change points: `values[i]` holds from `ticks[i]` until the next point. */
+interface Points {
+  ticks: readonly number[]
+  values: readonly (number | null)[]
+}
+
+/** The index of the last point at or before `tick`; -1 when none. */
+export function pointAt(points: Points, tick: number): number {
+  let lo = 0
+  let hi = points.ticks.length
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2)
+    if (points.ticks[mid]! <= tick) lo = mid + 1
+    else hi = mid
+  }
+  return lo - 1
+}
+
+/** The value at `tick`; undefined before the first point. */
+export function valueAt(points: Points, tick: number): number | null | undefined {
+  const i = pointAt(points, tick)
+  return i < 0 ? undefined : points.values[i]
+}
+
+/** The smallest and largest value in force anywhere in [from, to]; undefined when none. */
+export function rangeOf(points: Points, from: number, to: number): [number, number] | undefined {
+  let min = Infinity
+  let max = -Infinity
+  for (let i = Math.max(0, pointAt(points, from)); i < points.ticks.length; i++) {
+    if (points.ticks[i]! > to) break
+    const v = points.values[i]
+    if (v === null || v === undefined) continue
+    min = Math.min(min, v)
+    max = Math.max(max, v)
+  }
+  return min <= max ? [min, max] : undefined
+}
+
+/** A step of 1, 2 or 5 × 10^k ticks, so that `span` ticks get about `count` labels. */
+export function tickStep(span: number, count: number): number {
+  const raw = Math.max(1, span / Math.max(1, count))
+  const pow = 10 ** Math.floor(Math.log10(raw))
+  for (const m of [1, 2, 5]) if (m * pow >= raw) return m * pow
+  return 10 * pow
 }
