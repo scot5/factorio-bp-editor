@@ -3,6 +3,7 @@ import type { Blueprint } from '@core/model'
 import type { PrototypeDb } from '@core/prototypes'
 import {
   MAX_LOG_LINES,
+  parseScenario,
   type Breakpoint,
   type Override,
   type ReadingKind,
@@ -175,6 +176,12 @@ export function blankScenario(name: string): Scenario {
     trains: [],
     arrivals: []
   }
+}
+
+/** Whether two versions of a scenario differ only in what the run does not use (name, description). */
+export function sameRun(a: Scenario, b: Scenario): boolean {
+  const runOf = (s: Scenario): string => JSON.stringify({ ...s, name: '', description: '' })
+  return a.id === b.id && runOf(a) === runOf(b)
 }
 
 /** "Scenario N" with the first N not taken. */
@@ -406,8 +413,10 @@ export const useDebug = create<DebugStore>()((set, get) => {
       set((state) => ({ scenarios: { ...state.scenarios, [configKey(docId, path)]: config } }))
       const after = activeScenario(config)
       const s = get().sessions[docId]
-      if (s && configKey(docId, s.path) === configKey(docId, path) && before !== after)
-        s.handle.setScenario(after ?? null)
+      if (!s || configKey(docId, s.path) !== configKey(docId, path) || before === after) return
+      // A new name or description changes nothing the run uses: rate tracks keep going.
+      if (before && after && sameRun(before, after)) return
+      s.handle.setScenario(after ?? null)
     },
 
     override(docId, target, signals) {
@@ -420,14 +429,20 @@ export const useDebug = create<DebugStore>()((set, get) => {
       if (!s || !manual?.length) return
       const config = scenariosOf(get(), docId, s.path)
       const base = activeScenario(config) ?? blankScenario(nextScenarioName(config.list))
-      const saved: Scenario = { ...base, overrides: [...base.overrides, ...manual] }
+      const parsed = parseScenario({ ...base, overrides: [...base.overrides, ...manual] })
+      if (!parsed.ok) {
+        update(docId, () => ({ error: `Could not save to the scenario: ${parsed.message}` }))
+        return
+      }
+      const saved = parsed.scenario
       const list = config.list.some((x) => x.id === saved.id)
         ? config.list.map((x) => (x.id === saved.id ? saved : x))
         : [...config.list, saved]
       set((state) => ({
         scenarios: { ...state.scenarios, [configKey(docId, s.path)]: { list, active: saved.id } }
       }))
-      s.handle.setScenario(saved, true)
+      // Only these events leave the manual track: one set meanwhile stays there.
+      s.handle.setScenario(saved, manual)
     },
 
     setWatches(docId, path, watches) {

@@ -4,6 +4,8 @@ import {
   placeText,
   STATE_KINDS,
   type Override,
+  type ReadingKind,
+  type Scenario,
   type SignalId,
   type SignalValue,
   type SimCondition,
@@ -116,6 +118,7 @@ function signalsOf(rows: readonly SignalRow[]): Result<SignalValue[]> {
     if (count === undefined)
       return { ok: false, message: `The count of ${key} must be a whole number.` }
     const { type, name } = signalOfKey(key)
+    if (!name) return { ok: false, message: `${key} is not a complete signal.` }
     out.push({ signal: { type, name, ...(row.quality ? { quality: row.quality } : {}) }, count })
   }
   return { ok: true, value: out }
@@ -310,4 +313,50 @@ export function overrideText(o: Override, names?: (entity: number) => string | u
       : `${placeText({ entity: o.target.entity, side: 'output', wires: 'both' }, names).replace(/ output$/, '')} ${o.target.reading}`
   const value = o.signals === null ? 'cleared' : `= ${signalsText(o.signals)}`
   return `tick ${o.tick.toLocaleString('en')}: ${target} ${value}`
+}
+
+type Source = Scenario['sources'][number]
+type Injection = Scenario['injections'][number]
+
+/**
+ * What a source or injection form edits: the scenario it belongs to (null:
+ * a new scenario) and, when editing, the part as it was, found again by
+ * identity so a removed or moved row is never overwritten.
+ */
+export type PartDraft =
+  | {
+      part: 'source'
+      scenario: string | null
+      original?: Source
+      entity: number
+      reading: ReadingKind
+    }
+  | {
+      part: 'injection'
+      scenario: string | null
+      original?: Injection
+      entity: number
+      connector: number
+    }
+
+/** The scenario with the part added or replaced, or why it cannot be. */
+export function applyPart(s: Scenario, d: PartDraft, track: Track): Scenario | string {
+  if (d.part === 'source') {
+    const part: Source = { target: { entity: d.entity }, reading: d.reading, track }
+    const sources = replaced(s.sources, d.original, part)
+    return sources ? { ...s, sources } : 'This source was removed meanwhile.'
+  }
+  const part: Injection = {
+    network: { entity: { entity: d.entity }, connector: d.connector },
+    track
+  }
+  const injections = replaced(s.injections, d.original, part)
+  return injections ? { ...s, injections } : 'This injection was removed meanwhile.'
+}
+
+/** The list with `original` replaced by `part` (appended when there is no original); undefined when it is gone. */
+function replaced<T>(list: readonly T[], original: T | undefined, part: T): T[] | undefined {
+  if (original === undefined) return [...list, part]
+  const i = list.indexOf(original)
+  return i < 0 ? undefined : list.map((x, j) => (j === i ? part : x))
 }

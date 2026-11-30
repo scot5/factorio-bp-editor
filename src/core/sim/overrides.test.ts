@@ -139,4 +139,27 @@ describe('overrides', () => {
       parse([{ tick: 1, target: { entity: { entity: 1 }, reading: 'nope' }, signals: [] }])
     ).toBe(false)
   })
+
+  it('set at a past tick start a new branch, so no stale keyframe comes back', () => {
+    const { blueprint, chest } = chestAndLamp()
+    const s = new DebugSession(blueprint, { history: { interval: 1 } })
+    s.forward(20)
+    s.seek(5)
+    s.override(contents(chest), [{ signal: IRON, count: 20 }])
+    expect(s.head).toBe(5)
+    s.seek(18)
+    expect(chestOut(s, chest)).toBe(20)
+    expect(s.head).toBe(18)
+  })
+
+  it('remove only the events Save to scenario stored', () => {
+    const { blueprint, chest } = chestAndLamp()
+    const s = new DebugSession(blueprint)
+    s.override(contents(chest), [{ signal: IRON, count: 1 }])
+    const saved = [...s.manual]
+    s.forward(1)
+    s.override(contents(chest), null)
+    s.removeManual(saved)
+    expect(s.manual).toEqual([{ tick: 2, target: contents(chest), signals: null }])
+  })
 })

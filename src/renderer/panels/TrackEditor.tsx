@@ -42,8 +42,10 @@ function SignalPick({
         db={db}
         value={value}
         onPick={(s) =>
+          // The pick replaces the whole signal, quality included.
           onChange({
-            ...row,
+            id: row.id,
+            count: row.count,
             key: s ? signalKey(s.type, s.name) : '',
             ...(s?.quality ? { quality: s.quality } : {})
           })
@@ -218,6 +220,7 @@ function RateFields({
             className={SELECT}
             value={d.whileState}
             onChange={(e) => set({ whileState: e.target.value })}
+            aria-label="While state"
           >
             {STATE_KINDS.map((k) => (
               <option key={k} value={k}>
@@ -229,6 +232,7 @@ function RateFields({
             className={SELECT}
             value={d.whileTo}
             onChange={(e) => set({ whileTo: e.target.value as TrackDraft['whileTo'] })}
+            aria-label="While state value"
           >
             <option value="any">is set</option>
             <option value="true">is true</option>
@@ -276,6 +280,7 @@ export function TrackEditor({
               className={SELECT}
               value={d.interpolate}
               onChange={(e) => set({ interpolate: e.target.value as TrackDraft['interpolate'] })}
+              aria-label="Between keyframes"
             >
               <option value="hold">hold each frame</option>
               <option value="linear">linear between frames</option>

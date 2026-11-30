@@ -287,7 +287,7 @@ describe('SimHost', () => {
       kind: 'scenario',
       session: 's',
       scenario: { version: 1, id: 'x', name: 'X', seed: 0, overrides: h.frame().manual },
-      clearManual: true
+      saved: h.frame().manual
     })
     expect(h.frame().manual).toEqual([])
     h.send({ kind: 'step', session: 's', ticks: 1 })

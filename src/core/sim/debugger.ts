@@ -231,10 +231,39 @@ export class DebugSession {
 
   /**
    * Sets a reading's value, or injects signals on a network, from the next
-   * tick on; `null` clears it. The next tick runs with it.
+   * tick on; `null` clears it. The next tick runs with it. Set at a past
+   * tick, it starts a new branch there: the ticks after it ran without it.
    */
   override(target: Override['target'], signals: SignalValue[] | null): void {
+    this.branch()
     this.setManual([...this.manualValue, { tick: this.tick + 1, target, signals }])
+  }
+
+  /** Removes these events from the manual track (the ones Save to scenario stored), each once. */
+  removeManual(events: readonly Override[]): void {
+    const pending = events.map((e) => JSON.stringify(e))
+    const kept = this.manualValue.filter((e) => {
+      const i = pending.indexOf(JSON.stringify(e))
+      if (i < 0) return true
+      pending.splice(i, 1)
+      return false
+    })
+    if (kept.length !== this.manualValue.length) this.setManual(kept)
+  }
+
+  /**
+   * From a past tick, discards what came after it (history, log lines,
+   * series points, overrides set later): the run goes on as a new branch.
+   */
+  private branch(): void {
+    if (this.tick >= this.headTick) return
+    this.history.truncateAfter(this.tick)
+    this.truncateLog(this.tick)
+    this.dropLaterOverrides()
+    for (const series of this.seriesById.values()) series.truncateAfter(this.tick)
+    this.hitSeries.truncateAfter(this.tick)
+    this.seriesEpochValue++
+    this.headTick = this.tick
   }
 
   /** Replaces the manual track (after Save to scenario, an empty one). */
@@ -324,15 +353,7 @@ export class DebugSession {
    */
   forward(ticks: number, stop = false): BreakHit[] {
     if (ticks <= 0) return []
-    if (this.tick < this.headTick) {
-      this.history.truncateAfter(this.tick)
-      this.truncateLog(this.tick)
-      this.dropLaterOverrides()
-      for (const series of this.seriesById.values()) series.truncateAfter(this.tick)
-      this.hitSeries.truncateAfter(this.tick)
-      this.seriesEpochValue++
-      this.headTick = this.tick
-    }
+    this.branch()
     const compiled = this.compiled
     let s = this.stateValue
     let paused: BreakHit[] = []

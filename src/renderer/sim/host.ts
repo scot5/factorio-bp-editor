@@ -210,7 +210,13 @@ export class SimHost {
         break
       case 'scenario':
         hosted.session.setScenario(scenarioOf(request.scenario))
-        if (request.clearManual) hosted.session.setManual([])
+        if (Array.isArray(request.saved))
+          hosted.session.removeManual(
+            request.saved.flatMap((e: unknown) => {
+              const parsed = parseOverride(e)
+              return parsed.ok ? [parsed.override] : []
+            })
+          )
         this.compiled(request.session, hosted)
         break
       case 'override': {

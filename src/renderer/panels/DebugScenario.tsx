@@ -1,10 +1,12 @@
 import { useState } from 'react'
 import type { BlueprintLayout } from '@core/model'
 import { displayName } from '@core/prototypes'
-import { placeText, type ReadingKind, type Scenario, type Unbound } from '@core/sim'
+import { placeText, type ReadingKind, type Scenario, type Track, type Unbound } from '@core/sim'
 import { RichText } from '../components/RichText'
 import {
+  applyPart,
   draftToTrack,
+  type PartDraft,
   overrideText,
   trackText,
   trackToDraft,
@@ -30,22 +32,8 @@ import { TrackEditor } from './TrackEditor'
  * injections and saved overrides, and the values set by hand in this run.
  */
 
-/** A source or injection being edited: `index` null for a new one. */
-export type PartEditing =
-  | {
-      part: 'source'
-      index: number | null
-      entity: number
-      reading: ReadingKind
-      track: TrackDraft
-    }
-  | {
-      part: 'injection'
-      index: number | null
-      entity: number
-      connector: number
-      track: TrackDraft
-    }
+/** A source or injection being edited (see `applyPart`). */
+export type PartEditing = PartDraft & { track: TrackDraft }
 
 const NUMBER = 'w-24 rounded border border-edge bg-panel-2 px-1.5 py-0.5 tabular-nums'
 
@@ -88,7 +76,11 @@ export function DebugScenario({
           <select
             className={SELECT}
             value={config.active ?? ''}
-            onChange={(e) => saveConfig(config.list, e.target.value || null)}
+            onChange={(e) => {
+              // An open form belongs to the scenario it was opened on.
+              onEdit(null)
+              saveConfig(config.list, e.target.value || null)
+            }}
             aria-label="Active scenario"
             data-testid="scenario-select"
           >
@@ -149,16 +141,21 @@ export function DebugScenario({
             onChange={update}
           />
         )}
-        {editing && (
+        {editing && editing.scenario === (active?.id ?? null) && (
           <PartEditor
-            key={`${editing.part}:${editing.index ?? 'new'}:${editing.entity}`}
+            key={`${editing.part}:${editing.original ? 'edit' : 'new'}:${editing.entity}`}
             editing={editing}
             entityName={names(editing.entity) ?? 'entity'}
             readings={compiled?.readings.find((r) => r.entity === editing.entity)?.readings ?? []}
             connectors={connectorsOf(byNumber.get(editing.entity) ?? '')}
-            onSave={(next) => {
-              const base = active ?? blankScenario(nextScenarioName(config.list))
-              const s = applyPart(base, next)
+            onSave={(next, track) => {
+              const base =
+                next.scenario === null
+                  ? blankScenario(nextScenarioName(config.list))
+                  : config.list.find((x) => x.id === next.scenario)
+              if (!base) return 'This scenario was deleted.'
+              const s = applyPart(base, next, track)
+              if (typeof s === 'string') return s
               saveConfig(
                 config.list.some((x) => x.id === s.id)
                   ? config.list.map((x) => (x.id === s.id ? s : x))
@@ -166,6 +163,7 @@ export function DebugScenario({
                 s.id
               )
               onEdit(null)
+              return undefined
             }}
             onCancel={() => onEdit(null)}
           />
@@ -199,31 +197,6 @@ export function DebugScenario({
       </div>
     </Section>
   )
-}
-
-/** The scenario with a source or injection added or replaced. */
-function applyPart(
-  s: Scenario,
-  e: { editing: PartEditing; track: Scenario['sources'][number]['track'] }
-): Scenario {
-  const { editing, track } = e
-  if (editing.part === 'source') {
-    const part = { target: { entity: editing.entity }, reading: editing.reading, track }
-    const sources =
-      editing.index === null
-        ? [...s.sources, part]
-        : s.sources.map((x, i) => (i === editing.index ? part : x))
-    return { ...s, sources }
-  }
-  const part = {
-    network: { entity: { entity: editing.entity }, connector: editing.connector },
-    track
-  }
-  const injections =
-    editing.index === null
-      ? [...s.injections, part]
-      : s.injections.map((x, i) => (i === editing.index ? part : x))
-  return { ...s, injections }
 }
 
 /** Name, description, seed and end: each saved when the field is left. */
@@ -362,7 +335,8 @@ function PartsList({
                 onEdit: () =>
                   onEdit({
                     part: 'source',
-                    index: i,
+                    scenario: s.id,
+                    original: src,
                     entity: (src.target as { entity: number }).entity,
                     reading: src.reading,
                     track: trackToDraft(src.track)
@@ -384,7 +358,8 @@ function PartsList({
                 onEdit: () =>
                   onEdit({
                     part: 'injection',
-                    index: i,
+                    scenario: s.id,
+                    original: inj,
                     entity: (inj.network.entity as { entity: number }).entity,
                     connector: inj.network.connector,
                     track: trackToDraft(inj.track)
@@ -423,14 +398,15 @@ function PartEditor({
   entityName: string
   readings: readonly ReadingKind[]
   connectors: readonly [number, string][]
-  onSave(e: { editing: PartEditing; track: Scenario['sources'][number]['track'] }): void
+  /** Returns why it could not be saved, or undefined. */
+  onSave(editing: PartEditing, track: Track): string | undefined
   onCancel(): void
 }>): React.JSX.Element {
   const [e, setE] = useState(editing)
   const [error, setError] = useState<string | null>(null)
   const save = (): void => {
     const track = draftToTrack(e.track)
-    if (track.ok) onSave({ editing: e, track: track.value })
+    if (track.ok) setError(onSave(e, track.value) ?? null)
     else setError(track.message)
   }
   return (

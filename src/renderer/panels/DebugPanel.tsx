@@ -5,7 +5,7 @@ import type { BlueprintLayout } from '@core/model'
 import { displayName } from '@core/prototypes'
 import { freeColor, type NotSimulated } from '@core/sim'
 import { useAssets } from '../store/assets'
-import { SPEEDS, useDebug, watchesOf, type DebugSessionState } from '../store/debug'
+import { scenariosOf, SPEEDS, useDebug, watchesOf, type DebugSessionState } from '../store/debug'
 import type { Speed } from '../sim/protocol'
 import { newDraft } from '../sim/breakpoint-draft'
 import { connectorsOf, topSignal } from '../sim/view'
@@ -198,7 +198,7 @@ function ProbeSection({
               onClick={() =>
                 onPart({
                   part: 'source',
-                  index: null,
+                  scenario: scenariosOf(useDebug.getState(), session.docId, session.path).active,
                   entity: probe,
                   reading: readings[0]!,
                   track: newTrackDraft('constant', rowsNow())

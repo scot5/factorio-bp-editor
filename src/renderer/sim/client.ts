@@ -35,8 +35,8 @@ function post(request: SimRequest): void {
 export interface SimSessionHandle {
   readonly id: string
   edit(blueprint: Blueprint): void
-  /** Scenario JSON (validated in the worker), or null for none; `clearManual` after saving the manual track into it. */
-  setScenario(scenario: unknown, clearManual?: boolean): void
+  /** Scenario JSON (validated in the worker), or null for none; `saved`: the manual events Save to scenario stored in it. */
+  setScenario(scenario: unknown, saved?: readonly Override[]): void
   /** Sets a reading or injects on a network from the next tick; null clears it. */
   override(target: Override['target'], signals: SignalValue[] | null): void
   setBreakpoints(breakpoints: readonly Breakpoint[]): void
@@ -68,8 +68,8 @@ export function openSimSession(
   return {
     id: session,
     edit: (bp) => post({ kind: 'edit', session, blueprint: bp }),
-    setScenario: (s, clearManual) =>
-      post({ kind: 'scenario', session, scenario: s, ...(clearManual ? { clearManual } : {}) }),
+    setScenario: (s, saved) =>
+      post({ kind: 'scenario', session, scenario: s, ...(saved ? { saved } : {}) }),
     override: (target, signals) => post({ kind: 'override', session, target, signals }),
     setBreakpoints: (b) => post({ kind: 'breakpoints', session, breakpoints: b }),
     setWatches: (w) => post({ kind: 'watches', session, watches: w }),

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import type { Track } from '@core/sim'
+import { parseScenario, type Scenario, type Track } from '@core/sim'
 import {
+  applyPart,
   draftToTrack,
   newTrackDraft,
   overrideText,
@@ -129,5 +130,65 @@ describe('texts', () => {
       })
     ).toBe('tick 9: the network at #2 connector 1 cleared')
     expect(signalRow(A, 4)).toMatchObject({ key: 'virtual/signal-A', count: '4' })
+  })
+})
+
+describe('signal keys', () => {
+  it('reject a type without a name', () => {
+    expect(
+      draftToTrack(newTrackDraft('constant', [{ id: 0, key: 'virtual/', count: '1' }]))
+    ).toEqual({
+      ok: false,
+      message: 'virtual/ is not a complete signal.'
+    })
+  })
+})
+
+describe('applyPart', () => {
+  const track: Track = { kind: 'constant', signals: [] }
+  const scenario = (): Scenario => {
+    const parsed = parseScenario({
+      version: 1,
+      id: 's',
+      name: 'S',
+      seed: 0,
+      sources: ['a', 'b', 'c'].map((n, i) => ({
+        target: { entity: i + 1 },
+        reading: 'contents',
+        track: { kind: 'constant', signals: [{ signal: { type: 'item', name: n }, count: 1 }] }
+      }))
+    })
+    if (!parsed.ok) throw new Error(parsed.message)
+    return parsed.scenario
+  }
+
+  it('replaces the row it was opened on, found by identity', () => {
+    const s = scenario()
+    const b = s.sources[1]!
+    // Row A is removed while B's form is open: C must stay.
+    const without = { ...s, sources: s.sources.filter((_, i) => i !== 0) }
+    const out = applyPart(
+      without,
+      { part: 'source', scenario: 's', original: b, entity: 9, reading: 'contents' },
+      track
+    )
+    expect(
+      typeof out !== 'string' &&
+        out.sources.map((x) => ('entity' in x.target ? x.target.entity : 0))
+    ).toEqual([9, 3])
+  })
+
+  it('refuses a row that is gone, and appends a new one', () => {
+    const s = scenario()
+    const gone = { ...s.sources[0]! }
+    expect(
+      applyPart(
+        s,
+        { part: 'source', scenario: 's', original: gone, entity: 1, reading: 'contents' },
+        track
+      )
+    ).toBe('This source was removed meanwhile.')
+    const out = applyPart(s, { part: 'injection', scenario: 's', entity: 2, connector: 1 }, track)
+    expect(typeof out !== 'string' && out.injections).toHaveLength(1)
   })
 })

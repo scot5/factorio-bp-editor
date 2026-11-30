@@ -40,8 +40,11 @@ export type SimRequest =
   | { kind: 'watches'; session: string; watches: unknown }
   /** Replaces the breakpoints (untrusted JSON, validated in the worker). */
   | { kind: 'breakpoints'; session: string; breakpoints: unknown }
-  /** Makes a scenario the active one; null for none. `clearManual` after saving the manual track into it. */
-  | { kind: 'scenario'; session: string; scenario: unknown; clearManual?: boolean }
+  /**
+   * Makes a scenario the active one; null for none. After Save to scenario,
+   * `saved` lists the manual events it stored: only those leave the manual track.
+   */
+  | { kind: 'scenario'; session: string; scenario: unknown; saved?: unknown }
   /** Sets a reading or injects on a network from the next tick (§ Overrides); null signals clear it. */
   | { kind: 'override'; session: string; target: unknown; signals: unknown }
   /** Run (at `speed`, until tick `until` when given), pause or reset to tick 0. */
