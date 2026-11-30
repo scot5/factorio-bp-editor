@@ -109,6 +109,14 @@ function networkFrame(session: DebugSession, ref: NetworkRef): NetworkFrame {
   return n === undefined ? { ref } : { ref, values: listOf(session.graph, session.state.nets[n]!) }
 }
 
+function activeNetworks(session: DebugSession): number[] {
+  const out: number[] = []
+  session.state.nets.forEach((vec, i) => {
+    if (vec && vec.size > 0) out.push(i)
+  })
+  return out
+}
+
 export class SimHost {
   private db: PrototypeDb | null = null
   private readonly sessions = new Map<string, Hosted>()
@@ -192,6 +200,7 @@ export class SimHost {
         anchor: { entity: n.anchor.entity, connector: n.anchor.connector },
         displayId: n.displayId
       })),
+      wireNets: [...graph.wireNets],
       notSimulated: [...graph.notSimulated],
       unbound: bound.unbound,
       noSource: bound.noSource
@@ -282,6 +291,7 @@ export class SimHost {
       replayed: session.replayed,
       edits: [...session.history.editTicks],
       ...(hosted.pause ? { pause: hosted.pause } : {}),
+      active: activeNetworks(session),
       nets: hosted.nets.map((ref) => networkFrame(session, ref)),
       entities: hosted.entities.flatMap((e) => entityFrame(session, e) ?? [])
     })

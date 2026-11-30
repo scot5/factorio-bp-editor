@@ -66,6 +66,8 @@ export interface CircuitGraph {
   notSimulated: readonly NotSimulated[]
   /** Indexes of wires whose connectors are not known circuit connectors. */
   ignoredWires: readonly number[]
+  /** The network of each wire, by its index in the blueprint's `wires`; -1 for copper and ignored wires. */
+  wireNets: readonly number[]
 }
 
 export interface CompileOptions {
@@ -292,6 +294,11 @@ export function compile(
   const index = new Map(models.map((m, i) => [m.entity, i]))
   const everyTick = models.flatMap((m, i) => (m.everyTick ? [i] : []))
   const ignoredWires = layout.wires.filter((w) => w.color === null).map((w) => w.index)
+  const wireCount = layout.wires.reduce((n, w) => Math.max(n, w.index + 1), 0)
+  const wireNets = Array.from({ length: wireCount }, () => -1)
+  for (const w of layout.wires)
+    if (w.color !== null && w.color !== 'copper')
+      wireNets[w.index] = netAt.get(endKey(w.a.entity, w.a.connector)) ?? -1
   return {
     signals,
     networks,
@@ -300,7 +307,8 @@ export function compile(
     modelOf: index,
     everyTick,
     notSimulated,
-    ignoredWires
+    ignoredWires,
+    wireNets
   }
 }
 

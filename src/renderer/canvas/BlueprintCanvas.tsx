@@ -3,7 +3,7 @@ import { boxCells } from '@core/edit'
 import { boxesOverlap, type Box, type Position } from '@core/geometry'
 import type { BlueprintLayout, EntityLayout } from '@core/model'
 import type { WireSegment } from '@core/sprites'
-import { fitBox, screenToWorld, zoomAt, type Camera } from './camera'
+import { fitBox, screenToWorld, visibleBox, zoomAt, type Camera } from './camera'
 import { setCanvasCapture } from './capture'
 import {
   Scene,
@@ -14,6 +14,16 @@ import {
   type SpriteSource,
   type WireDraft
 } from './scene'
+import type { SimView } from './sim-overlay'
+
+/**
+ * The circuit debugger's view (09 § Canvas in debug mode). The canvas
+ * listens itself, so the frames of a run never re-render the app.
+ */
+export interface SimSource {
+  view(): SimView | null
+  subscribe(listener: () => void): () => void
+}
 
 /** The place tool (05 § Tools): the ghost for a cursor position, and placing it. */
 export interface PlaceTool {
@@ -96,6 +106,10 @@ interface Props {
   pasteTool: PasteTool | null
   /** The tile brush, or null when it is not held. */
   tileTool: TileTool | null
+  /** Debug mode's overlays, or null outside debug mode. */
+  sim?: SimSource | null
+  /** The world box in view, after each camera change. */
+  onView?(box: Box): void
 }
 
 interface MoveDrag {
@@ -147,7 +161,8 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     placeTool,
     wireTool,
     pasteTool,
-    tileTool
+    tileTool,
+    sim = null
   } = props
   const hostRef = useRef<HTMLDivElement>(null)
   const sceneRef = useRef<Scene | null>(null)
@@ -160,8 +175,10 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
 
   const setCamera = useCallback((camera: Camera) => {
     cameraRef.current = camera
-    sceneRef.current?.setCamera(camera)
+    const scene = sceneRef.current
+    scene?.setCamera(camera)
     propsRef.current.onZoom(camera.scale)
+    if (scene) propsRef.current.onView?.(visibleBox(camera, scene.width, scene.height))
   }, [])
 
   const fit = useCallback(() => {
@@ -220,6 +237,24 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
   useEffect(() => {
     if (ready) sceneRef.current?.setDiff(diff)
   }, [ready, diff])
+
+  useEffect(() => {
+    const scene = sceneRef.current
+    if (!ready || !scene) return
+    let last = sim?.view() ?? null
+    scene.setSimView(last)
+    if (!sim) return
+    const unsubscribe = sim.subscribe(() => {
+      const next = sim.view()
+      if (next === last) return
+      last = next
+      scene.setSimView(next)
+    })
+    return () => {
+      unsubscribe()
+      scene.setSimView(null)
+    }
+  }, [ready, sim])
 
   // The ghost follows the cursor; it is rebuilt when the tool, its direction or the blueprint change.
   const cursorWorld = useRef<Position | null>(null)

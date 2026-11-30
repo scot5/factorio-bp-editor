@@ -17,6 +17,7 @@ import {
   pasteIntoBook
 } from '../store/book-actions'
 import { useDocuments, type CommandResult, type OpenDocument } from '../store/documents'
+import { hasHistory, useDebug } from '../store/debug'
 
 /** Drag data type of a tree row (its book path, `/`-joined). */
 const DRAG_TYPE = 'application/x-fbe-book-path'
@@ -40,6 +41,16 @@ export function BookTree({
   const root = rootNode(doc.envelope)
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
   const [drop, setDrop] = useState<DropHint | null>(null)
+  // Switching items ends a debug session; with history, ask first (09 § Debug session).
+  const [pending, setPending] = useState<BookPath | null>(null)
+  const debugTick = useDebug((s) => {
+    const session = s.sessions[doc.id]
+    return hasHistory(session) ? (session?.frame?.tick ?? 0) : null
+  })
+  const select = (path: BookPath): void => {
+    if (debugTick !== null && path.join('/') !== doc.activePath.join('/')) setPending(path)
+    else setActivePath(path)
+  }
 
   const toggle = (key: string): void =>
     setCollapsed((prev) => {
@@ -73,10 +84,37 @@ export function BookTree({
           activePath={doc.activePath}
           collapsed={collapsed}
           onToggle={toggle}
-          onSelect={setActivePath}
+          onSelect={select}
           drag={drag}
         />
       </div>
+      {pending && (
+        <div
+          className="mx-2 mb-2 rounded border border-accent/60 bg-panel-3 p-2 text-[12px]"
+          role="alertdialog"
+          data-testid="debug-switch-confirm"
+        >
+          <p className="m-0 pb-1.5">
+            Switching to another item ends the debug session (at tick{' '}
+            {(debugTick ?? 0).toLocaleString('en')}) and its history.
+          </p>
+          <div className="flex justify-end gap-1.5">
+            <button className="btn" onClick={() => setPending(null)}>
+              Cancel
+            </button>
+            <button
+              className="btn btn-primary"
+              onClick={() => {
+                setActivePath(pending)
+                setPending(null)
+              }}
+              data-testid="debug-switch-confirm-ok"
+            >
+              Switch
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

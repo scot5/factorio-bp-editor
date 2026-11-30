@@ -97,6 +97,8 @@ describe('compile', () => {
     ])
     expect(g.modelOf.has(unwired)).toBe(false)
     expect(g.ignoredWires).toEqual([3])
+    // The three red wires share one network; the unknown connector has none.
+    expect(g.wireNets).toEqual([0, 0, 0, -1])
   })
 
   it('compiles unwired combinators and orders models by entity_number', () => {

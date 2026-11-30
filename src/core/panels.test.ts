@@ -78,6 +78,7 @@ describe('sanitizePanels and openTools', () => {
       left: 300,
       open: { left: null, right: 'agent' }
     })
+    expect(sanitizePanels({ open: { right: 'debug' } })).toEqual({ open: { right: 'debug' } })
   })
 
   it('drops unknown tools, tools of the other side and a bad open value', () => {

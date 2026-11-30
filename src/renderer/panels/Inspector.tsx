@@ -14,6 +14,8 @@ import { EditableText } from '../components/EditableText'
 import { Icon } from '../components/Icon'
 import { kindLabel } from '../components/kinds'
 import { useAssets } from '../store/assets'
+import { useDebug } from '../store/debug'
+import { DebugProbe } from './DebugProbe'
 import { useDocuments, type CommandResult, type OpenDocument } from '../store/documents'
 import { EntityForms } from './EntityForms'
 import { IconsEditor, SnappingEditor } from './ItemForms'
@@ -64,7 +66,7 @@ export function Inspector({
 
   const path = doc.activePath
   if (selected.length === 1)
-    return <EntityDetails entity={selected[0]!} path={path} onResult={onResult} />
+    return <EntityDetails entity={selected[0]!} docId={doc.id} path={path} onResult={onResult} />
   if (selected.length > 1)
     return <SelectionSummary entities={selected} path={path} onResult={onResult} />
   if (!node) return <p className="p-3 text-ink-muted">Nothing selected.</p>
@@ -78,9 +80,11 @@ interface EditProps {
 
 function EntityDetails({
   entity: e,
+  docId,
   path,
   onResult
-}: Readonly<{ entity: EntityLayout } & EditProps>): React.JSX.Element {
+}: Readonly<{ entity: EntityLayout; docId: string } & EditProps>): React.JSX.Element {
+  const debugging = useDebug((s) => s.sessions[docId] !== undefined)
   // Assembling machines show the recipe in the recipe form; others read-only here.
   const recipeForm = useAssets((s) => s.lookup(e.entity.name)?.type === 'assembling-machine')
   const db = useAssets((s) => s.db)
@@ -142,6 +146,14 @@ function EntityDetails({
           </>
         )}
       </dl>
+      {debugging && (
+        <>
+          <div className="panel-title mt-2">Debug</div>
+          <div className="px-3 text-[12px]" data-testid="inspector-debug">
+            <DebugProbe docId={docId} entity={e.entity.entity_number} />
+          </div>
+        </>
+      )}
       <div className="panel-title mt-2">Settings</div>
       <EntityForms entities={[e]} path={path} onResult={onResult} />
       <RawJsonEditor key={e.index} entity={e} path={path} onResult={onResult} />
