@@ -698,15 +698,18 @@ export class Scene {
    * any zoom (a network is worth seeing when zoomed out). The count is on the
    * canvas as `data-wire-highlight`, for tests.
    */
+  /** The network picked in Analysis, plus the wires a breakpoint hit reads. */
+  private highlightedWires(): readonly number[] {
+    const hitWires = this.sim?.hit?.wires
+    if (!hitWires?.size) return this.wireHighlight
+    return [...new Set([...this.wireHighlight, ...hitWires])]
+  }
+
   private drawWireHighlight(): void {
     const g = this.wireHighlightLayer
     g.clear()
     const { scale } = this.camera
-    const hitWires = this.sim?.hit?.wires
-    const indexes = hitWires?.size
-      ? [...new Set([...this.wireHighlight, ...hitWires])]
-      : this.wireHighlight
-    const wires = indexes
+    const wires = this.highlightedWires()
       .slice(0, MAX_WIRES)
       .map((i) => this.wiresByIndex.get(i))
       .filter((w) => w !== undefined)

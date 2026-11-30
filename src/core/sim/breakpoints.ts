@@ -285,6 +285,18 @@ export function placeText(at: SignalAt['at'], names?: EntityNames): string {
   return `${entityText(at.entity, names)} ${wires}${at.side}`
 }
 
+const DIRECTIONS: Readonly<Record<'up' | 'down' | 'either', string>> = {
+  up: ' upwards',
+  down: ' downwards',
+  either: ''
+}
+
+function trainText(c: Extract<BreakCondition, { kind: 'train' }>): string {
+  const train = c.train === undefined ? '' : ' #' + String(c.train)
+  const station = c.station ? ' at ' + c.station : ''
+  return `train ${c.event}${train}${station}`
+}
+
 /** A condition as text, without values: for the Breakpoints list. */
 export function conditionText(c: BreakCondition, graph?: EntityNames): string {
   switch (c.kind) {
@@ -297,15 +309,14 @@ export function conditionText(c: BreakCondition, graph?: EntityNames): string {
     }
     case 'changed':
       return `${signalText(c.value.signal)} on ${placeText(c.value.at, graph)} changes`
-    case 'crosses': {
-      const dir =
-        c.direction === 'either' ? '' : ` ${c.direction === 'up' ? 'upwards' : 'downwards'}`
-      return `${signalText(c.value.signal)} on ${placeText(c.value.at, graph)} crosses ${fmt(c.threshold)}${dir}`
+    case 'crosses':
+      return `${signalText(c.value.signal)} on ${placeText(c.value.at, graph)} crosses ${fmt(c.threshold)}${DIRECTIONS[c.direction]}`
+    case 'state': {
+      const to = c.to === undefined ? '' : ' is ' + String(c.to)
+      return `${entityText(c.entity, graph)} ${c.state}${to}`
     }
-    case 'state':
-      return `${entityText(c.entity, graph)} ${c.state}${c.to === undefined ? '' : ` is ${c.to}`}`
     case 'train':
-      return `train ${c.event}${c.train === undefined ? '' : ` #${c.train}`}${c.station ? ` at ${c.station}` : ''}`
+      return trainText(c)
     case 'all':
     case 'any':
       return c.of
@@ -381,18 +392,23 @@ export function involved(
     if ('network' in at) {
       const n = networkIndex(graph, at.network)
       if (n !== undefined) nets.add(n)
-      continue
-    }
-    if (!('entity' in at.entity)) continue
-    entities.add(at.entity.entity)
-    const m = modelIndex(graph, at.entity)
-    const model = m === undefined ? undefined : graph.models[m]
-    if (model && at.side === 'input') {
-      if (at.wires !== 'green' && model.input.red !== undefined) nets.add(model.input.red)
-      if (at.wires !== 'red' && model.input.green !== undefined) nets.add(model.input.green)
+    } else if ('entity' in at.entity) {
+      entities.add(at.entity.entity)
+      for (const n of inputNets(at, graph)) nets.add(n)
     }
   }
   return { entities: [...entities], nets: [...nets] }
+}
+
+/** The networks an entity's input side reads (none for its output). */
+function inputNets(at: Extract<SignalAt['at'], { side: string }>, graph: CircuitGraph): number[] {
+  const m = modelIndex(graph, at.entity)
+  const model = m === undefined ? undefined : graph.models[m]
+  if (!model || at.side !== 'input') return []
+  const out: number[] = []
+  if (at.wires !== 'green' && model.input.red !== undefined) out.push(model.input.red)
+  if (at.wires !== 'red' && model.input.green !== undefined) out.push(model.input.green)
+  return out
 }
 
 const TAG_TYPES: Readonly<Record<string, string>> = {

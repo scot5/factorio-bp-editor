@@ -1,8 +1,7 @@
 import { useState } from 'react'
-import type { SimComparator } from '@core/sim'
+import type { Breakpoint, SimComparator } from '@core/sim'
 import { useAssets } from '../store/assets'
 import { draftToBreakpoint, type Draft, type DraftKind, type Place } from '../sim/breakpoint-draft'
-import type { Breakpoint } from '@core/sim'
 import { SignalField } from './FormParts'
 import { SELECT } from './form-styles'
 
