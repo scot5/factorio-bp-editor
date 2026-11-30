@@ -125,7 +125,8 @@ export class DebugSession {
   setWatches(watches: readonly Watch[]): void {
     const fresh = watches.filter((w) => !this.seriesById.has(w.id))
     const ids = new Set(watches.map((w) => w.id))
-    for (const id of [...this.seriesById.keys()]) if (!ids.has(id)) this.seriesById.delete(id)
+    // Deleting the current entry while iterating a Map is safe.
+    for (const id of this.seriesById.keys()) if (!ids.has(id)) this.seriesById.delete(id)
     this.watchesValue = watches
     for (const w of fresh) this.seriesById.set(w.id, new Series())
     if (fresh.length) this.backfill(fresh)

@@ -1,11 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { BlueprintLayout } from '@core/model'
-import {
-  TIMELINE_DEFAULT_HEIGHT,
-  TIMELINE_MIN_HEIGHT,
-  timelineHeight,
-  PANEL_KEY_STEP
-} from '@core/panels'
+import { TIMELINE_DEFAULT_HEIGHT, timelineHeight, PANEL_KEY_STEP } from '@core/panels'
 import { displayName } from '@core/prototypes'
 import type { Watch } from '@core/sim'
 import { HIT_SERIES, type SimFrame } from '../sim/protocol'
@@ -330,14 +325,12 @@ function ResizeHandle({
   const panels = usePanels.getState()
   const resize = (h: number): void => panels.resizeTimeline(timelineHeight(h, room))
   return (
-    <div
-      role="separator"
-      aria-orientation="horizontal"
-      aria-label="Resize the timeline"
-      aria-valuenow={height}
-      aria-valuemin={TIMELINE_MIN_HEIGHT}
-      tabIndex={0}
-      className="absolute inset-x-0 -top-0.5 z-10 h-1.5 cursor-row-resize hover:bg-accent/40 focus-visible:bg-accent/60 focus-visible:outline-none"
+    // A button, as PanelResizer: natively focusable; the label carries the height.
+    <button
+      type="button"
+      aria-label={`Resize the timeline (${height} px)`}
+      title="Drag or use the arrow keys to resize · double-click to reset"
+      className="absolute inset-x-0 -top-0.5 z-10 h-1.5 cursor-row-resize touch-none p-0 hover:bg-accent/40 focus-visible:bg-accent/60 focus-visible:outline-none"
       onPointerDown={(e) => {
         e.currentTarget.setPointerCapture(e.pointerId)
         start.current = { y: e.clientY, height }

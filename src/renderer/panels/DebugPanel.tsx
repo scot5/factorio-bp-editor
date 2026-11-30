@@ -130,7 +130,7 @@ function breakHere(session: DebugSessionState, entity: number): Editing {
     id: crypto.randomUUID(),
     enabled: true,
     // The input only when the entity has values there and none on its output.
-    draft: frame && frame.output.length === 0 && top ? { ...draft, place: 'input' } : draft
+    draft: frame?.output.length === 0 && top ? { ...draft, place: 'input' } : draft
   }
 }
 
