@@ -3,7 +3,12 @@ import type { Blueprint } from '@core/model'
 import type { PrototypeDb } from '@core/prototypes'
 import {
   MAX_LOG_LINES,
+  parseScenario,
   type Breakpoint,
+  type Override,
+  type ReadingKind,
+  type Scenario,
+  type SignalValue,
   type Watch,
   type LogLine,
   type NoSource,
@@ -31,6 +36,7 @@ export const MAX_VIEW_ENTITIES = 2000
 export interface Compiled {
   networks: NetworkSummary[]
   wireNets: number[]
+  readings: { entity: number; readings: ReadingKind[] }[]
   notSimulated: NotSimulated[]
   unbound: Unbound[]
   noSource: NoSource[]
@@ -79,6 +85,8 @@ interface DebugStore {
   breakpoints: Readonly<Record<string, readonly Breakpoint[]>>
   /** Watches by `configKey`; kept when a session ends. */
   watches: Readonly<Record<string, readonly Watch[]>>
+  /** Scenarios by `configKey`; kept when a session ends. */
+  scenarios: Readonly<Record<string, ScenarioConfig>>
   speed: Speed
   stepN: number
   overlays: CanvasOverlays
@@ -101,6 +109,12 @@ interface DebugStore {
   setView(docId: string, entities: readonly number[]): void
   setHover(docId: string, entity: number | null): void
   setSelected(docId: string, entities: readonly number[]): void
+  /** Replaces a blueprint's scenarios; the active one goes to its session when it changed. */
+  setScenarios(docId: string, path: readonly number[], config: ScenarioConfig): void
+  /** Sets a reading or injects on a network from the next tick (§ Overrides); null clears it. */
+  override(docId: string, target: Override['target'], signals: SignalValue[] | null): void
+  /** Save to scenario: the manual track becomes the active scenario's overrides (a new scenario when none is active). */
+  saveManual(docId: string): void
   /** Replaces a blueprint's watches, and sends them to its session. */
   setWatches(docId: string, path: readonly number[], watches: readonly Watch[]): void
   /** Replaces a blueprint's breakpoints, and sends them to its session. */
@@ -129,6 +143,54 @@ export function watchesOf(
 }
 
 const NO_WATCHES: readonly Watch[] = []
+
+/** A blueprint's scenarios and the active one (09 § Scenarios). */
+export interface ScenarioConfig {
+  list: readonly Scenario[]
+  active: string | null
+}
+
+const NO_SCENARIOS: ScenarioConfig = { list: [], active: null }
+
+export function scenariosOf(
+  state: Pick<DebugStore, 'scenarios'>,
+  docId: string,
+  path: readonly number[]
+): ScenarioConfig {
+  return state.scenarios[configKey(docId, path)] ?? NO_SCENARIOS
+}
+
+export const activeScenario = (config: ScenarioConfig): Scenario | undefined =>
+  config.list.find((s) => s.id === config.active)
+
+/** A new, empty scenario. */
+export function blankScenario(name: string): Scenario {
+  return {
+    version: 1,
+    id: crypto.randomUUID(),
+    name,
+    seed: 0,
+    sources: [],
+    injections: [],
+    overrides: [],
+    trains: [],
+    arrivals: []
+  }
+}
+
+/** Whether two versions of a scenario differ only in what the run does not use (name, description). */
+export function sameRun(a: Scenario, b: Scenario): boolean {
+  const runOf = (s: Scenario): string => JSON.stringify({ ...s, name: '', description: '' })
+  return a.id === b.id && runOf(a) === runOf(b)
+}
+
+/** "Scenario N" with the first N not taken. */
+export function nextScenarioName(list: readonly Scenario[]): string {
+  const names = new Set(list.map((s) => s.name))
+  let n = list.length + 1
+  while (names.has(`Scenario ${n}`)) n++
+  return `Scenario ${n}`
+}
 
 /** A watch's (or the hit markers') change points, as the worker recorded them. */
 export interface SeriesData {
@@ -213,8 +275,10 @@ export const useDebug = create<DebugStore>()((set, get) => {
         error: null
       }))
     else if (response.kind === 'compiled') {
-      const { networks, wireNets, notSimulated, unbound, noSource } = response
-      update(docId, () => ({ compiled: { networks, wireNets, notSimulated, unbound, noSource } }))
+      const { networks, wireNets, readings, notSimulated, unbound, noSource } = response
+      update(docId, () => ({
+        compiled: { networks, wireNets, readings, notSimulated, unbound, noSource }
+      }))
     } else update(docId, () => ({ error: response.message }))
   }
 
@@ -227,6 +291,7 @@ export const useDebug = create<DebugStore>()((set, get) => {
     sessions: {},
     breakpoints: {},
     watches: {},
+    scenarios: {},
     speed: 1,
     stepN: DEFAULT_STEP_N,
     overlays: { wires: true, states: true },
@@ -234,7 +299,8 @@ export const useDebug = create<DebugStore>()((set, get) => {
     start(docId, path, blueprint, db) {
       get().sessions[docId]?.handle.close()
       // Worker messages arrive asynchronously, after `handle` is set.
-      const handle: SimSessionHandle = openSimSession(blueprint, db, null, (r) =>
+      const active = activeScenario(scenariosOf(get(), docId, path)) ?? null
+      const handle: SimSessionHandle = openSimSession(blueprint, db, active, (r) =>
         onMessage(docId, handle.id, r)
       )
       const session: DebugSessionState = {
@@ -288,7 +354,8 @@ export const useDebug = create<DebugStore>()((set, get) => {
       const to = configKey(docId, path)
       set((state) => ({
         breakpoints: moveKey(state.breakpoints, from, to),
-        watches: moveKey(state.watches, from, to)
+        watches: moveKey(state.watches, from, to),
+        scenarios: moveKey(state.scenarios, from, to)
       }))
       update(docId, () => ({ path }))
     },
@@ -339,6 +406,43 @@ export const useDebug = create<DebugStore>()((set, get) => {
     setSelected(docId, entities) {
       update(docId, () => ({ selected: entities }))
       resubscribe(docId)
+    },
+
+    setScenarios(docId, path, config) {
+      const before = activeScenario(scenariosOf(get(), docId, path))
+      set((state) => ({ scenarios: { ...state.scenarios, [configKey(docId, path)]: config } }))
+      const after = activeScenario(config)
+      const s = get().sessions[docId]
+      if (!s || configKey(docId, s.path) !== configKey(docId, path) || before === after) return
+      // A new name or description changes nothing the run uses: rate tracks keep going.
+      if (before && after && sameRun(before, after)) return
+      s.handle.setScenario(after ?? null)
+    },
+
+    override(docId, target, signals) {
+      withHandle(docId, (h) => h.override(target, signals))
+    },
+
+    saveManual(docId) {
+      const s = get().sessions[docId]
+      const manual = s?.frame?.manual
+      if (!s || !manual?.length) return
+      const config = scenariosOf(get(), docId, s.path)
+      const base = activeScenario(config) ?? blankScenario(nextScenarioName(config.list))
+      const parsed = parseScenario({ ...base, overrides: [...base.overrides, ...manual] })
+      if (!parsed.ok) {
+        update(docId, () => ({ error: `Could not save to the scenario: ${parsed.message}` }))
+        return
+      }
+      const saved = parsed.scenario
+      const list = config.list.some((x) => x.id === saved.id)
+        ? config.list.map((x) => (x.id === saved.id ? saved : x))
+        : [...config.list, saved]
+      set((state) => ({
+        scenarios: { ...state.scenarios, [configKey(docId, s.path)]: { list, active: saved.id } }
+      }))
+      // Only these events leave the manual track: one set meanwhile stays there.
+      s.handle.setScenario(saved, manual)
     },
 
     setWatches(docId, path, watches) {

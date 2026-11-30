@@ -11,7 +11,7 @@ Decided by the user on 2026-11-30 ([00](00-overview.md#decisions-formerly-open-q
 - **Live edits:** the blueprint stays editable while debugging. Edits take effect from the next tick and the simulation state is kept (hot reload).
 - **UI:** a debug mode with a **Debug** tool window in the right stripe, a timeline strip below the canvas, and canvas overlays.
 
-**Status:** steps 1 to 6 of § Build order are built: graph compile, combinator semantics, entity conditions and state, readings, the scenario schema with sources and injections (`src/core/sim/`), the session with history, step back and hot reload, run in a worker (`src/renderer/sim/`), and debug mode: the Debug tool window with the controls, the probe and the "Not simulated" list, the canvas overlays for wires and entity state, the inspector's Debug section, breakpoints with tracepoints and the log, and watches with the timeline strip. The rest is specified, not built.
+**Status:** steps 1 to 7 of § Build order are built: graph compile, combinator semantics, entity conditions and state, readings, the scenario schema with sources and injections (`src/core/sim/`), the session with history, step back and hot reload, run in a worker (`src/renderer/sim/`), and debug mode: the Debug tool window with the controls, the probe and the "Not simulated" list, the canvas overlays for wires and entity state, the inspector's Debug section, breakpoints with tracepoints and the log, watches with the timeline strip, and the scenario editor with sources, injections and overrides. The rest is specified, not built.
 
 ## Principles
 
@@ -188,6 +188,7 @@ interface Scenario {
   slots?: Slot[]               // only in the shared scenario library (§ Scenario library)
   sources: Source[]            // values of readings over time
   injections: Injection[]      // signals put on a network as if from an extra constant combinator
+  overrides: Override[]        // values set by hand and saved (§ Overrides)
   trains: TrainDef[]
   arrivals: Arrival[]
 }
@@ -197,6 +198,11 @@ type NetworkRef = { entity: EntityRef; connector: number } // the network throug
 
 interface Source { target: EntityRef; reading: ReadingKind; track: Track }
 interface Injection { network: NetworkRef; track: Track }
+interface Override {           // from `tick` on, until a later event for the same target clears it (signals: null)
+  tick: number
+  target: { entity: EntityRef; reading: ReadingKind } | { network: NetworkRef }
+  signals: SignalValue[] | null
+}
 
 type SignalAt = {
   signal: SignalId | 'anything' | 'everything'
@@ -231,9 +237,13 @@ type Track =
 
 While paused or running, the user can **set a reading's value** on any entity that has a reading, or **inject** signals on any network (Inspector → Debug section, or the canvas probe).
 
-- An override is recorded as an event at the current tick in the session's **manual track**. It replaces the source's value from that tick on, until it is cleared.
+- An override is recorded as an event in the session's **manual track**, at the next tick: set while paused after tick *t*, it applies from tick *t + 1*, as any value set between ticks does (§ Tick model). A reading's override replaces the value of its sources from that tick on, until it is cleared, and the sources take over again. An injection adds its signals to the network until cleared.
 - Stepping back past an override removes it from the replay, just as a debugger forgets a value set after the point you rewind to. The removed override is kept on a redo list until the next new tick runs.
-- **Save to scenario** turns the manual track into keyframes of the active scenario.
+  - Built as: replays to a tick only use the events up to it, so stepping back needs no removal, and seeking forward again within the history replays with the override (the redo). Running a new tick from a point before an override drops it, and so does Reset.
+  - Setting a value at a past tick starts a new branch there, as running on from it does: the history, log lines and series points after it are dropped, since they ran without the value (2026-11-30).
+  - Save to scenario takes the manual track the window last showed, and only those events leave the worker's track; a value set meanwhile stays there.
+- **Save to scenario** adds the manual track to the active scenario's `overrides` (a new scenario when none is active) and empties the manual track. A reset then replays them exactly. Changed from "keyframes of the active scenario" (2026-11-30): sources of one reading add up and keyframes hold their last value, so keyframes cannot say "replace the sources until cleared".
+- Built: **Set value…** (a reading of the probed entity) and **Inject…** (the network on one of its connectors) on the Probe section, with the signals of the entity's output filled in. The Scenario section lists the run's manual track. **Not yet:** the same actions in the inspector's Debug section.
 
 ## Trains
 
@@ -392,6 +402,10 @@ The canvas stays fully interactive. Edits made in debug mode hot-reload (§ Live
 - **Debug tool window** (right stripe, after Agent; `tab-debug`; `PANEL_TOOLS.right` gains `debug`). Its sections:
   - Toolbar: the controls above, the tick, the speed, and the pause reason.
   - Scenario: the active scenario, a picker, and an editor for sources, injections, trains and arrivals.
+    - Built: the picker ("None: circuits only" or one of the blueprint's scenarios) with New, Duplicate and Delete; name, description, seed and end tick, saved when a field is left; the sources and injections, each with Edit and remove, the saved overrides with remove (they are edited by setting values again), and "target missing" for unbound parts; the manual track with **Save to scenario**. **Add source…** on the probe opens the source form (a reading of the entity and a track); **Edit** opens the same form, and injections use it with a network instead of a reading.
+    - The track form covers every kind: a signal list (constant), frames with their ticks (keyframes, hold or linear; repeating, with a period), a tick list (pulses), and start, per tick, min, max and a "while entity N's state" condition (rate). A `while` the form cannot show (a compare or a group) is kept as it is. Without game data, signals are typed as picker keys (`iron-plate`, `virtual/signal-A`, `fluid/water`).
+    - Renaming a scenario or changing its description does not restart its rate tracks; any other change of the active scenario does. A form stays bound to the scenario and the row it was opened on: changing the active scenario closes it, and a row removed meanwhile is not overwritten.
+    - Scenarios are kept per blueprint (document and book path) until the app closes; § Persistence saves them with library entries (step 9). Trains and arrivals come with step 8.
   - Breakpoints
   - Watches
   - Probe

@@ -106,3 +106,7 @@ From [07-agent-acp.md](docs/spec/07-agent-acp.md):
 
 - Branch from `main`. Keep commits focused, and include spec updates in the same commit as the code they describe.
 - Never commit `.env` files, Claude settings that hold secrets, or anything from the Factorio install.
+
+## Review bots
+
+After opening or pushing to a PR, wait for CI, then fix every open SonarCloud issue, not only gate failures, until `total` is 0: `curl -s "https://sonarcloud.io/api/issues/search?componentKeys=scot5_factorio-bp-editor&pullRequest=<n>&resolved=false"`. Repeat after every push.

@@ -5,14 +5,17 @@ import type { BlueprintLayout } from '@core/model'
 import { displayName } from '@core/prototypes'
 import { freeColor, type NotSimulated } from '@core/sim'
 import { useAssets } from '../store/assets'
-import { SPEEDS, useDebug, watchesOf, type DebugSessionState } from '../store/debug'
+import { scenariosOf, SPEEDS, useDebug, watchesOf, type DebugSessionState } from '../store/debug'
 import type { Speed } from '../sim/protocol'
 import { newDraft } from '../sim/breakpoint-draft'
-import { topSignal } from '../sim/view'
+import { connectorsOf, topSignal } from '../sim/view'
+import { newTrackDraft, rowId, signalRow, type SignalRow } from '../sim/scenario-draft'
 import { DebugBreakpoints, type Editing } from './DebugBreakpoints'
 import { DebugLog } from './DebugLog'
 import { DebugProbe } from './DebugProbe'
 import { DebugWatches, type WatchEditing } from './DebugWatches'
+import { DebugOverride, type OverrideEditing } from './DebugOverride'
+import { DebugScenario, type PartEditing } from './DebugScenario'
 import { Section } from './Section'
 
 /**
@@ -38,6 +41,7 @@ export function DebugPanel({
   const session = useDebug((s) => (docId ? s.sessions[docId] : undefined))
   const [editing, setEditing] = useState<Editing | null>(null)
   const [watchEditing, setWatchEditing] = useState<WatchEditing | null>(null)
+  const [partEditing, setPartEditing] = useState<PartEditing | null>(null)
   if (!session)
     return (
       <div className="flex flex-col gap-2 p-3" data-testid="debug-idle">
@@ -61,34 +65,22 @@ export function DebugPanel({
         {!layout && <p className="m-0 text-ink-muted">Select a blueprint to debug.</p>}
       </div>
     )
-  const probe = session.probe
   return (
     <div className="flex flex-col pb-3" data-testid="debug-panel">
       <Controls session={session} />
-      <Section id="debug.probe" title="Probe">
-        <div className="px-3 text-[12px]">
-          {probe === null ? (
-            <p className="m-0 text-ink-muted">
-              Click an entity to probe it. Hover shows its signals too.
-            </p>
-          ) : (
-            <>
-              <ProbeHeader layout={layout} entity={probe} />
-              <DebugProbe docId={session.docId} entity={probe} />
-              <div className="mt-1.5 flex gap-1.5">
-                <button
-                  className="btn"
-                  onClick={() => setEditing(breakHere(session, probe))}
-                  data-testid="probe-break"
-                >
-                  Break when…
-                </button>
-                <WatchButton session={session} entity={probe} onEdit={setWatchEditing} />
-              </div>
-            </>
-          )}
-        </div>
-      </Section>
+      <ProbeSection
+        session={session}
+        layout={layout}
+        onBreak={setEditing}
+        onWatch={setWatchEditing}
+        onPart={setPartEditing}
+      />
+      <DebugScenario
+        session={session}
+        layout={layout}
+        editing={partEditing}
+        onEdit={setPartEditing}
+      />
       <DebugWatches
         session={session}
         layout={layout}
@@ -132,6 +124,105 @@ function breakHere(session: DebugSessionState, entity: number): Editing {
     // The input only when the entity has values there and none on its output.
     draft: frame?.output.length === 0 && top ? { ...draft, place: 'input' } : draft
   }
+}
+
+/** The Probe section: the pinned entity's signals and what can be done with them. */
+function ProbeSection({
+  session,
+  layout,
+  onBreak,
+  onWatch,
+  onPart
+}: Readonly<{
+  session: DebugSessionState
+  layout: BlueprintLayout | null
+  onBreak(editing: Editing): void
+  onWatch(editing: WatchEditing): void
+  onPart(editing: PartEditing): void
+}>): React.JSX.Element {
+  const [override, setOverride] = useState<OverrideEditing | null>(null)
+  const probe = session.probe
+  if (probe === null)
+    return (
+      <Section id="debug.probe" title="Probe">
+        <p className="m-0 px-3 text-[12px] text-ink-muted">
+          Click an entity to probe it. Hover shows its signals too.
+        </p>
+      </Section>
+    )
+  const name = layout?.entities.find((e) => e.entity.entity_number === probe)?.entity.name ?? ''
+  const readings = session.compiled?.readings.find((r) => r.entity === probe)?.readings ?? []
+  const rowsNow = (): SignalRow[] =>
+    (useDebug.getState().sessions[session.docId]?.entities.get(probe)?.output ?? []).map((v) =>
+      signalRow(v.signal, v.count)
+    )
+  return (
+    <Section id="debug.probe" title="Probe">
+      <div className="px-3 text-[12px]">
+        <ProbeHeader layout={layout} entity={probe} />
+        <DebugProbe docId={session.docId} entity={probe} />
+        <div className="mt-1.5 flex flex-wrap gap-1.5">
+          <button
+            className="btn"
+            onClick={() => onBreak(breakHere(session, probe))}
+            data-testid="probe-break"
+          >
+            Break when…
+          </button>
+          <WatchButton session={session} entity={probe} onEdit={onWatch} />
+          {readings.length > 0 && (
+            <button
+              className="btn"
+              onClick={() => setOverride({ mode: 'reading', entity: probe, rows: rowsNow() })}
+              data-testid="probe-set"
+            >
+              Set value…
+            </button>
+          )}
+          <button
+            className="btn"
+            onClick={() =>
+              setOverride({
+                mode: 'inject',
+                entity: probe,
+                rows: [{ id: rowId(), key: '', count: '1' }]
+              })
+            }
+            data-testid="probe-inject"
+          >
+            Inject…
+          </button>
+          {readings.length > 0 && (
+            <button
+              className="btn"
+              onClick={() =>
+                onPart({
+                  part: 'source',
+                  scenario: scenariosOf(useDebug.getState(), session.docId, session.path).active,
+                  entity: probe,
+                  reading: readings[0]!,
+                  track: newTrackDraft('constant', rowsNow())
+                })
+              }
+              data-testid="probe-source"
+            >
+              Add source…
+            </button>
+          )}
+        </div>
+        {override?.entity === probe && (
+          <DebugOverride
+            key={`${override.mode}:${probe}`}
+            docId={session.docId}
+            editing={override}
+            readings={readings}
+            connectors={connectorsOf(name)}
+            onClose={() => setOverride(null)}
+          />
+        )}
+      </div>
+    </Section>
+  )
 }
 
 /** "Watch…" on the probe: a new watch of the entity's largest signal, in the next free colour. */

@@ -10,7 +10,15 @@ import { compile, type CircuitGraph } from './graph'
 import { Series, watchValue, type Watch } from './watches'
 import { History, type HistoryOptions } from './history'
 import { remapState, type Compiled } from './reload'
-import { bindScenario, NO_INPUTS, type BoundScenario, type Scenario } from './scenario'
+import {
+  bindScenario,
+  NO_INPUTS,
+  parseScenario,
+  type BoundScenario,
+  type Override,
+  type Scenario
+} from './scenario'
+import type { SignalValue } from './types'
 import { initialState, step, type SimState } from './session'
 import { SignalTable } from './signals'
 
@@ -37,6 +45,13 @@ export interface LogLine {
   text: string
 }
 
+/** The scenario a manual track binds to when no scenario is active. */
+const BLANK_SCENARIO: Scenario = (() => {
+  const parsed = parseScenario({ version: 1, id: 'blank', name: 'None', seed: 0 })
+  if (!parsed.ok) throw new Error(parsed.message)
+  return parsed.scenario
+})()
+
 export class DebugSession {
   /** Interned signals, shared by every compile of this session. */
   readonly signals = new SignalTable()
@@ -49,6 +64,7 @@ export class DebugSession {
   private stateValue!: SimState
   private headTick = 0
   private replayedValue = false
+  private manualValue: readonly Override[] = []
   private breakpointsValue: readonly Breakpoint[]
   private readonly logLines: LogLine[] = []
   private logEpochValue = 0
@@ -192,14 +208,87 @@ export class DebugSession {
     this.bind()
   }
 
+  /** Binds the active scenario with the manual track's overrides added. */
   private bind(): void {
-    this.boundValue = this.scenarioValue
-      ? bindScenario(this.scenarioValue, this.graphValue)
-      : { inputs: NO_INPUTS, unbound: [], noSource: [] }
+    const scenario = this.scenarioValue
+    if (!scenario && this.manualValue.length === 0) {
+      this.boundValue = { inputs: NO_INPUTS, unbound: [], noSource: [] }
+      return
+    }
+    const base = scenario ?? BLANK_SCENARIO
+    this.boundValue = bindScenario(
+      this.manualValue.length
+        ? { ...base, overrides: [...base.overrides, ...this.manualValue] }
+        : base,
+      this.graphValue
+    )
   }
 
-  /** Back to tick 0 with the scenario's start values; the history is cleared. */
+  /** Values set by hand during this run (§ Overrides), in the order they were set. */
+  get manual(): readonly Override[] {
+    return this.manualValue
+  }
+
+  /**
+   * Sets a reading's value, or injects signals on a network, from the next
+   * tick on; `null` clears it. The next tick runs with it. Set at a past
+   * tick, it starts a new branch there: the ticks after it ran without it.
+   */
+  override(target: Override['target'], signals: SignalValue[] | null): void {
+    this.branch()
+    this.setManual([...this.manualValue, { tick: this.tick + 1, target, signals }])
+  }
+
+  /** Removes these events from the manual track (the ones Save to scenario stored), each once. */
+  removeManual(events: readonly Override[]): void {
+    const pending = events.map((e) => JSON.stringify(e))
+    const kept = this.manualValue.filter((e) => {
+      const i = pending.indexOf(JSON.stringify(e))
+      if (i < 0) return true
+      pending.splice(i, 1)
+      return false
+    })
+    if (kept.length !== this.manualValue.length) this.setManual(kept)
+  }
+
+  /**
+   * From a past tick, discards what came after it (history, log lines,
+   * series points, overrides set later): the run goes on as a new branch.
+   */
+  private branch(): void {
+    if (this.tick >= this.headTick) return
+    this.history.truncateAfter(this.tick)
+    this.truncateLog(this.tick)
+    this.dropLaterOverrides()
+    for (const series of this.seriesById.values()) series.truncateAfter(this.tick)
+    this.hitSeries.truncateAfter(this.tick)
+    this.seriesEpochValue++
+    this.headTick = this.tick
+  }
+
+  /** Replaces the manual track (after Save to scenario, an empty one). */
+  setManual(manual: readonly Override[]): void {
+    const from = this.compiled
+    this.manualValue = manual
+    this.bind()
+    this.stateValue = remapState(this.stateValue, from, this.compiled)
+    this.history.record(this.stateValue, this.compiled, true)
+  }
+
+  /** Drops overrides set after the current tick: they belonged to the discarded branch. */
+  private dropLaterOverrides(): void {
+    const kept = this.manualValue.filter((o) => o.tick <= this.tick + 1)
+    if (kept.length === this.manualValue.length) return
+    this.manualValue = kept
+    this.bind()
+  }
+
+  /** Back to tick 0 with the scenario's start values; the history and the manual track are cleared. */
   reset(): void {
+    if (this.manualValue.length) {
+      this.manualValue = []
+      this.bind()
+    }
     this.stateValue = initialState(this.graphValue, this.scenarioValue?.seed ?? 0)
     this.history.clear()
     this.history.record(this.stateValue, this.compiled, true)
@@ -264,14 +353,7 @@ export class DebugSession {
    */
   forward(ticks: number, stop = false): BreakHit[] {
     if (ticks <= 0) return []
-    if (this.tick < this.headTick) {
-      this.history.truncateAfter(this.tick)
-      this.truncateLog(this.tick)
-      for (const series of this.seriesById.values()) series.truncateAfter(this.tick)
-      this.hitSeries.truncateAfter(this.tick)
-      this.seriesEpochValue++
-      this.headTick = this.tick
-    }
+    this.branch()
     const compiled = this.compiled
     let s = this.stateValue
     let paused: BreakHit[] = []

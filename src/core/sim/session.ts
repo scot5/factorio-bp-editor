@@ -16,7 +16,7 @@ import type { HitCounts } from './breakpoints'
 import type { CircuitGraph, EntityModel } from './graph'
 import { toInt32 } from './int32'
 import type { ReadingKind, SourceValue } from './readings'
-import { NO_INPUTS, trackAt, type StepInputs } from './scenario'
+import { NO_INPUTS, overrideAt, trackAt, type StepInputs } from './scenario'
 import { VecBuilder, vecEqual } from './signals'
 import { EMPTY_VEC, type SignalVec } from './types'
 
@@ -216,6 +216,18 @@ function scenarioValues(
     // Several sources for one reading add up.
     const value = now ? new VecBuilder().addVec(now).addVec(values[i]!).build() : values[i]!
     kinds.set(s.kind, { now: value, before: state.sources[i] })
+  }
+  // An override replaces the reading's sources while it is in force (§ Overrides).
+  for (const o of inputs.overrides) {
+    const now = overrideAt(o, tick)
+    if (!now) continue
+    let kinds = byModel.get(o.model)
+    if (!kinds) {
+      kinds = new Map()
+      byModel.set(o.model, kinds)
+    }
+    const before = overrideAt(o, tick - 1) ?? kinds.get(o.kind)?.before
+    kinds.set(o.kind, { now, before })
   }
   return { values, byModel }
 }

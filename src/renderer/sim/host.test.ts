@@ -268,4 +268,43 @@ describe('SimHost', () => {
     h.send({ kind: 'watches', session: 's', watches: [{ id: 'x' }] })
     expect(h.sent.at(-1)).toMatchObject({ kind: 'error' })
   })
+
+  it('sets overrides, reports them in frames, and clears them when saved into the scenario', () => {
+    const h = harness()
+    const { blueprint, d } = clock()
+    h.send({ kind: 'open', session: 's', blueprint })
+    const network = { network: { entity: { entity: d }, connector: 1 } }
+    h.send({
+      kind: 'override',
+      session: 's',
+      target: network,
+      signals: [{ signal: C, count: 100 }]
+    })
+    expect(h.frame().manual).toEqual([
+      { tick: 1, target: network, signals: [{ signal: C, count: 100 }] }
+    ])
+    h.send({
+      kind: 'scenario',
+      session: 's',
+      scenario: { version: 1, id: 'x', name: 'X', seed: 0, overrides: h.frame().manual },
+      saved: h.frame().manual
+    })
+    expect(h.frame().manual).toEqual([])
+    h.send({ kind: 'step', session: 's', ticks: 1 })
+    h.send({ kind: 'subscribe', session: 's', entities: [], nets: [network.network] })
+    // The injection adds to the constant combinator's C = 1.
+    expect(h.frame().nets[0]!.values).toEqual([{ signal: C, count: 101 }])
+    h.send({ kind: 'override', session: 's', target: { network: 3 }, signals: null })
+    expect(h.sent.at(-1)).toMatchObject({ kind: 'error' })
+  })
+
+  it('lists the readings of each entity that has any', () => {
+    const h = harness()
+    const { blueprint, lamp } = clock()
+    h.send({ kind: 'open', session: 's', blueprint })
+    const compiled = h.sent.find((m) => m.kind === 'compiled')
+    expect(compiled && 'readings' in compiled && compiled.readings).not.toContainEqual(
+      expect.objectContaining({ entity: lamp })
+    )
+  })
 })

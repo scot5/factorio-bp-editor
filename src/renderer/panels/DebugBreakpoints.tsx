@@ -4,6 +4,7 @@ import { displayName } from '@core/prototypes'
 import { conditionText, type Breakpoint } from '@core/sim'
 import { RichText } from '../components/RichText'
 import { breakpointToDraft, type Draft } from '../sim/breakpoint-draft'
+import { isCombinator } from '../sim/view'
 import { useAssets } from '../store/assets'
 import { breakpointsOf, useDebug, type DebugSessionState } from '../store/debug'
 import { BreakpointEditor } from './BreakpointEditor'
@@ -33,10 +34,6 @@ function hitText(bp: Breakpoint): string {
       return ''
   }
 }
-
-/** Whether an entity's output has its own networks (connectors 3 and 4). */
-const isCombinator = (name: string): boolean =>
-  name.endsWith('-combinator') && name !== 'constant-combinator'
 
 export function DebugBreakpoints({
   session,

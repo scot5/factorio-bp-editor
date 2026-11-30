@@ -4,8 +4,10 @@ import {
   DebugSession,
   networkIndex,
   parseBreakpoints,
+  parseOverride,
   parseScenario,
   parseWatches,
+  readingsOf,
   valuesAt,
   watchValue,
   wholePlace,
@@ -208,8 +210,22 @@ export class SimHost {
         break
       case 'scenario':
         hosted.session.setScenario(scenarioOf(request.scenario))
+        if (Array.isArray(request.saved))
+          hosted.session.removeManual(
+            request.saved.flatMap((e: unknown) => {
+              const parsed = parseOverride(e)
+              return parsed.ok ? [parsed.override] : []
+            })
+          )
         this.compiled(request.session, hosted)
         break
+      case 'override': {
+        const parsed = parseOverride({ tick: 0, target: request.target, signals: request.signals })
+        if (!parsed.ok) throw new Error(`Invalid override: ${parsed.message}`)
+        hosted.session.override(parsed.override.target, parsed.override.signals)
+        this.compiled(request.session, hosted)
+        break
+      }
       case 'control':
         this.control(request.session, hosted, request)
         return
@@ -274,6 +290,10 @@ export class SimHost {
         displayId: n.displayId
       })),
       wireNets: [...graph.wireNets],
+      readings: graph.models.flatMap((m, i) => {
+        const readings = readingsOf(graph, i)
+        return readings.length ? [{ entity: m.entity, readings }] : []
+      }),
       notSimulated: [...graph.notSimulated],
       unbound: bound.unbound,
       noSource: bound.noSource
@@ -419,6 +439,7 @@ export class SimHost {
       ...this.logDelta(hosted),
       watches: session.watches.map((w) => watchFrame(session, w)),
       series: this.seriesDelta(hosted),
+      manual: [...session.manual],
       active: activeNetworks(session),
       nets: hosted.nets.map((ref) => networkFrame(session, ref)),
       entities: hosted.entities.flatMap((e) => entityFrame(session, e) ?? [])

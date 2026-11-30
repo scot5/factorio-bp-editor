@@ -4,7 +4,7 @@ import { displayName } from '@core/prototypes'
 import { MAX_WATCHES, type Watch } from '@core/sim'
 import { RichText } from '../components/RichText'
 import { draftToWatch, type Draft } from '../sim/breakpoint-draft'
-import { WATCH_COLORS, watchText } from '../sim/view'
+import { WATCH_COLORS, watchText, isCombinator } from '../sim/view'
 import { useAssets } from '../store/assets'
 import { useDebug, watchesOf, type DebugSessionState } from '../store/debug'
 import { SignalRow } from './DebugProbe'
@@ -28,10 +28,6 @@ const MODES: readonly SignalMode[] = [
   ['signal', 'signal'],
   ['everything', 'all signals']
 ]
-
-/** Whether an entity's output has its own networks (connectors 3 and 4). */
-const isCombinator = (name: string): boolean =>
-  name.endsWith('-combinator') && name !== 'constant-combinator'
 
 export function DebugWatches({
   session,
