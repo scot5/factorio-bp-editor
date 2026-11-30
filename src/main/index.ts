@@ -10,6 +10,7 @@ import { handleAssetProtocol, registerAssetScheme } from './assets/protocol'
 import { AssetService } from './assets/service'
 import { AGENT_INSTRUCTIONS, WEB_TOOLS } from '@core/agent'
 import { agentPreferences, registerIpcHandlers } from './ipc'
+import { Updater, registerUpdateHandlers, updatesEnabled } from './updater'
 import { registerLibraryHandlers } from './library/ipc'
 import { LibraryStore } from './library/store'
 import { secureWebPreferences } from './security'
@@ -118,7 +119,10 @@ void app.whenReady().then(() => {
   })
   registerIpcHandlers(assets, settings, agent, tools)
   registerLibraryHandlers(new LibraryStore(join(app.getPath('userData'), 'library')))
+  const updater = new Updater(updatesEnabled())
+  registerUpdateHandlers(updater)
   createWindow()
+  updater.start() // packaged builds only
   void assets.detect() // reads files only; the game is never started without a click
 
   app.on('activate', () => {

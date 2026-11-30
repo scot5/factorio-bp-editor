@@ -1,5 +1,6 @@
 appId: dev.factorio-bp-editor
 productName: Factorio Blueprint Editor
+# Packaging and updates: docs/spec/01-architecture.md § Packaging and updates.
 directories:
   buildResources: build
 files:
@@ -13,30 +14,42 @@ asarUnpack:
   - resources/**
   # The Claude Code binary: no process can run a file inside app.asar (src/main/agent/command.ts).
   - node_modules/@anthropic-ai/claude-agent-sdk-*/**
+# Releases go to GitHub as drafts; electron-updater reads the published ones.
+publish:
+  provider: github
+  owner: scot5
+  repo: factorio-bp-editor
+  releaseType: draft
 win:
   executableName: factorio-bp-editor
+  target:
+    - nsis
 nsis:
   artifactName: ${name}-${version}-setup.${ext}
   shortcutName: ${productName}
   uninstallDisplayName: ${productName}
   createDesktopShortcut: always
 mac:
+  category: public.app-category.developer-tools
   entitlementsInherit: build/entitlements.mac.plist
-  extendInfo:
-    - NSCameraUsageDescription: Application requests access to the device's camera.
-    - NSMicrophoneUsageDescription: Application requests access to the device's microphone.
-    - NSDocumentsFolderUsageDescription: Application requests access to the user's Documents folder.
-    - NSDownloadsFolderUsageDescription: Application requests access to the user's Downloads folder.
+  # No certificate (user decision): unsigned, not notarised. Users open it with right-click > Open.
+  identity: null
   notarize: false
+  # The zip carries latest-mac.yml, which the app reads to notice new versions.
+  target:
+    - dmg
+    - zip
 dmg:
-  artifactName: ${name}-${version}.${ext}
+  artifactName: ${name}-${version}-${arch}.${ext}
 linux:
   target:
     - AppImage
-    - snap
     - deb
-  maintainer: factorio-bp-editor
-  category: Utility
+  maintainer: Factorio Blueprint Editor <noreply@github.com>
+  category: Development
+  synopsis: Analyse, visualise and edit Factorio blueprints
 appImage:
-  artifactName: ${name}-${version}.${ext}
+  artifactName: ${name}-${version}-${arch}.${ext}
+deb:
+  artifactName: ${name}-${version}-${arch}.${ext}
 npmRebuild: false

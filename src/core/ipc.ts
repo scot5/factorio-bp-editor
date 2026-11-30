@@ -25,6 +25,7 @@ import type {
   NewLibraryEntry
 } from './library'
 import type { SavedPanels } from './panels'
+import type { UpdateStatus } from './updates'
 import type { PrototypeDb } from './prototypes/db'
 
 export const IpcChannel = {
@@ -41,6 +42,9 @@ export const IpcChannel = {
   UiSetSections: 'ui:set-sections',
   UiGetPanels: 'ui:get-panels',
   UiSetPanels: 'ui:set-panels',
+  UpdatesGetStatus: 'updates:get-status',
+  UpdatesInstall: 'updates:install',
+  UpdatesOpenDownload: 'updates:open-download',
   /** One channel for the library's calls: the first argument names the call (08). */
   LibraryCall: 'library:call',
   AgentGetStatus: 'agent:get-status',
@@ -56,6 +60,8 @@ export const IpcChannel = {
   AgentSetPreferences: 'agent:set-preferences',
   /** main → renderer event */
   AssetsStatusChanged: 'assets:status-changed',
+  /** main → renderer event (01 § Packaging and updates) */
+  UpdatesStatusChanged: 'updates:status-changed',
   /** main → renderer event (docs/spec/07-agent-acp.md) */
   AgentEvent: 'agent:event',
   /** main → renderer: the agent called a blueprint tool; answered with AgentToolResult */
@@ -144,6 +150,15 @@ export interface BridgeApi {
     /** The prototype database, or null when not ready. */
     getDb(): Promise<PrototypeDb | null>
     onStatus(listener: (status: AssetStatus) => void): () => void
+  }
+  /** App updates from GitHub Releases (01 § Packaging and updates). */
+  updates: {
+    getStatus(): Promise<UpdateStatus>
+    /** Restarts into a downloaded update. */
+    install(): Promise<void>
+    /** Opens the new version's release page in the browser. */
+    openDownload(): Promise<void>
+    onStatus(listener: (status: UpdateStatus) => void): () => void
   }
   ui: {
     /** Saved open/closed state of collapsible panel sections. */

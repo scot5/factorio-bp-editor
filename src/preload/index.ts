@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { AgentEvent, AgentToolCall, ToolResult } from '@core/agent'
 import { IpcChannel, type AssetStatus, type BridgeApi } from '@core/ipc'
+import type { UpdateStatus } from '@core/updates'
 
 /** A readable message for a thrown value, which need not be an `Error`. */
 function errorMessage(error: unknown): string {
@@ -39,6 +40,18 @@ const api: BridgeApi = {
       ipcRenderer.on(IpcChannel.AssetsStatusChanged, handler)
       return () => {
         ipcRenderer.removeListener(IpcChannel.AssetsStatusChanged, handler)
+      }
+    }
+  },
+  updates: {
+    getStatus: () => ipcRenderer.invoke(IpcChannel.UpdatesGetStatus),
+    install: () => ipcRenderer.invoke(IpcChannel.UpdatesInstall),
+    openDownload: () => ipcRenderer.invoke(IpcChannel.UpdatesOpenDownload),
+    onStatus: (listener) => {
+      const handler = (_event: unknown, status: UpdateStatus): void => listener(status)
+      ipcRenderer.on(IpcChannel.UpdatesStatusChanged, handler)
+      return () => {
+        ipcRenderer.removeListener(IpcChannel.UpdatesStatusChanged, handler)
       }
     }
   },
