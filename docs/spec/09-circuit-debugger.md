@@ -11,11 +11,15 @@ Decided by the user on 2026-11-30 ([00](00-overview.md#decisions-formerly-open-q
 - **Live edits:** the blueprint stays editable while debugging. Edits take effect from the next tick and the simulation state is kept (hot reload).
 - **UI:** a debug mode with a **Debug** tool window in the right stripe, a timeline strip below the canvas, and canvas overlays.
 
-**Status:** specified, not built.
+**Status:** step 1 of § Build order is built: graph compile and combinator semantics (`src/core/sim/`). The rest is specified, not built.
 
 ## Principles
 
-- **The simulator is pure core code** (`src/core/sim/`): `compile(layout, lookup) → CircuitGraph` and `step(state, graph, inputs) → state`. It has no DOM, Node or Electron imports, and is deterministic: the same graph, scenario and seed always give the same ticks. Step back, the agent's runs and the tests all rely on that.
+- **The simulator is pure core code** (`src/core/sim/`): `compile(layout, lookup, { signals?, db? }) → CircuitGraph` and `step(state, graph, inputs) → state`. It has no DOM, Node or Electron imports, and is deterministic: the same graph, scenario and seed always give the same ticks. Step back, the agent's runs and the tests all rely on that.
+  - `step` never changes the state it is given. It returns a new state that shares every network value, output and memory that did not change, so a tick costs about as much as what it changes, not the size of the blueprint.
+  - Settings are parsed once per compile (`parse.ts`), never per tick. The settings tables (`src/core/circuit/settings.ts`) are shared with the circuit report (06 § 5), so the two read blueprints the same way.
+  - Signals are interned per session (`SignalTable`): each signal gets a small integer id that stays the same across hot reloads.
+  - `inputs` (scenario values, injections, trains) arrive with § Scenarios. Until then `step(state, graph)` runs the circuits alone.
 - **It runs in a Web Worker** (`src/renderer/sim/`), like analysis (01 § Architecture rules), so a long run never blocks the canvas. The renderer only receives the state of the ticks it shows.
 - **The document is never changed by the simulator.** Scenario values, overrides and injections live in the debug session and its config, never in the blueprint string. Edits to the blueprint still go through commands (05).
 - **The reference is the game.** Every rule in § Circuit semantics has a golden unit test. Rules marked **(verify)** have not been confirmed in game yet. Each one needs an in-game check before the step that builds it lands, and the result is recorded here.
@@ -27,10 +31,20 @@ The game updates circuits once per tick (60 per second). The simulator follows i
 
 1. At the start of tick *t*, every circuit network holds the **sum of the outputs** written to it at the end of tick *t − 1*. Red and green are separate networks. Each network is a connected set of wire connectors of one colour (02 § Wires). A combinator's input (connectors 1/2) and output (3/4) are different connectors, so they join different networks unless a wire joins them.
 2. Every simulated entity reads its inputs (the red and green networks on its input connectors) and computes its state and its output for tick *t*.
-3. Outputs become visible on the networks at tick *t + 1*. A combinator therefore adds **one tick of delay**, as in the game. A constant combinator and a reading also appear one tick after they are set **(verify** the exact tick on which a scenario value set at *t* is first seen by a combinator).
+3. Outputs become visible on the networks at tick *t + 1*. A combinator therefore adds **one tick of delay**, as in the game.
+   - Checked in game (2.1.25, 2026-11-30): a value set while paused after tick *t* (a constant combinator switched on, an item put into a chest that reads its contents) is on the network after tick *t + 1*. A decider reading it outputs after *t + 2*, and a lamp reading that output lights after *t + 3*. Every hop is one tick, and scenario values follow the same rule.
 4. Then breakpoints are evaluated against the finished tick (§ Breakpoints).
 
-Signals are keyed by `(type, name, quality)`, as 2.x signals are. Values are 32-bit signed integers. Sums and arithmetic **wrap** on overflow, and a signal whose value is 0 is absent from the network.
+Signals are keyed by `(type, name, quality)`, as 2.x signals are. Normal quality and no quality are the same signal. Values are 32-bit signed integers. Sums and arithmetic **wrap** on overflow, and a signal whose value is 0 is absent from the network.
+
+```ts
+interface SignalId { type: string; name: string; quality?: string }  // type 'item' when the blueprint omits it
+interface SignalValue { signal: SignalId; count: number }
+```
+
+The other types used below (`ReadingKind`, `EntityStateKind`, `Condition`, `Watch`) are defined by the step that builds them (§ Build order), and written here at that point.
+
+A network is named by its anchor: the lowest `(entity_number, connector)` end on it. Messages and the UI show the same network numbers as Analysis → Circuits (06 § 5: per colour, by size, then by first member).
 
 ## Circuit semantics
 
@@ -38,13 +52,30 @@ What each entity does on the circuit side. Field names are the blueprint's (02).
 
 ### Combinators
 
-- **Constant combinator:** outputs the sum of its enabled sections' signals while `control_behavior.is_on` is not false. Edits to it are document edits (hot reload).
-- **Arithmetic combinator:** `first_signal` or `first_constant` *op* `second_signal` or `second_constant`, each signal operand read from the networks chosen by `first_signal_networks` / `second_signal_networks` (red, green, or both summed; both by default). The ops are `*`, `/`, `+`, `-`, `%`, `^`, `<<`, `>>`, `AND`, `OR` and `XOR`. Results are 32-bit and wrap. Division truncates toward zero, and dividing by zero gives 0. `%` takes the dividend's sign. A negative exponent gives 0 **(verify)**. The shift count is masked to 5 bits **(verify)**.
-  - **Each** as an input runs the op once per input signal. With Each as the output, every result is output on its own signal. With a specific output signal, the results are summed into that signal.
-- **Decider combinator** (2.x): a list of conditions joined with AND/OR, where **AND binds tighter than OR**. Each condition compares a signal (or Each/Anything/Everything) with a constant or another signal, on the networks it selects. The outputs are a list of `{ signal, copy_count_from_input, networks, constant }` entries.
-  - **Everything** is true when every input signal passes, and also when there are no input signals. **Anything** is true when any signal passes. **Each** filters: the outputs apply per passing signal.
-  - "Input count" copies the input value from the selected networks; otherwise the output is the constant (1 by default).
-- **Selector combinator** (2.x): *select input* (sort ascending/descending, then take the given index, from a constant or a signal), *count inputs*, *random input* (a new pick every `random_update_interval` ticks), *stack size*, *rocket capacity* (both need game data), *quality filter* and *quality transfer*. Random uses the session's seeded PRNG, not the game's, so the same seed repeats the same picks but they will not match the game's. Unknown modes output nothing and are listed as not simulated.
+- **Constant combinator:** outputs the sum of its enabled sections' signals while `control_behavior.is_on` is not false. A section's `multiplier` (default 1) scales its counts, rounded toward zero **(verify)**. Edits to it are document edits (hot reload).
+- **Arithmetic combinator:** `first_signal` or `first_constant` *op* `second_signal` or `second_constant`, each signal operand read from the networks chosen by `first_signal_networks` / `second_signal_networks` (red, green, or both summed; both by default). The ops are `*`, `/`, `+`, `-`, `%`, `^`, `<<`, `>>`, `AND`, `OR` and `XOR`. Results are 32-bit and wrap. A missing operand signal reads as 0, and an absent operation means `*`. Checked in game (2.1.25, 2026-11-30):
+  - Division truncates toward zero (`-7 / 2 = -3`). Dividing by zero gives 0, and so does `-2147483648 / -1`: a special case, not the wrapped value.
+  - `%` takes the dividend's sign (`-7 % 3 = -1`, `7 % -3 = 1`), and `x % 0 = 0`.
+  - A negative exponent gives 0 (`2 ^ -1 = 0`, `0 ^ -1 = 0`).
+  - The shift count is masked to 5 bits (`1 << 32 = 1`, `1 << 33 = 2`, `1 << -1 = -2147483648`), and `>>` keeps the sign (`-8 >> 1 = -4`).
+  - `2147483647 + 1 = -2147483648`.
+  - **Each** as an input (first or second operand) runs the op once per signal on that operand's networks. With Each as the output, every result is output on its own signal. With a specific output signal, the results are summed into that signal. Each as the output without Each as an input outputs nothing.
+  - Everything and Anything are not arithmetic operands. A combinator using them, or an unknown operation, is listed as not simulated.
+- **Decider combinator** (2.x): a list of conditions joined with AND/OR, where **AND binds tighter than OR** (`compare_type` joins a condition to the one before it and defaults to `or`). Each condition compares a signal (or Each/Anything/Everything) with a constant or another signal, on the networks it selects. The comparator defaults to `<` and the constant to 0, and a condition without a first signal is false. The outputs are a list of `{ signal, copy_count_from_input, networks, constant }` entries. `else_outputs` apply when the conditions are false. Several outputs of one signal add up.
+  - **Everything** is true when every input signal passes, and also when there are no input signals. **Anything** is true when any signal passes, so it is false without inputs (both checked in game). **Each** filters: the outputs apply per passing signal.
+  - "Input count" copies the input value from the networks the output selects; otherwise the output is the constant (1 by default). Checked in game: red only gives the red value, also with Each.
+  - Rules not checked in game yet **(verify)**:
+    - With Each in the conditions, a specific output signal outputs the sum of the passing signals' input values ("input count"), or the constant times the number of passing signals.
+    - Each as an output without Each in the conditions outputs every input signal, as Everything does.
+    - Anything as an output outputs one signal: the first passing (or input) signal in signal-id order.
+    - With Each in the conditions and no signal passing, the else outputs apply as they would without Each.
+- **Selector combinator** (2.x): its settings are flat on `control_behavior`, and `operation` defaults to `select`. It reads red and green summed.
+  - *Select input*: sort descending (`select_max`, the default) or ascending, then take the given index, from `index_constant` or `index_signal`. An index out of range outputs nothing. Ties are taken in signal-id order **(verify** the game's order). An `index_comparator` other than `=` is not simulated.
+  - *Count inputs*: the number of input signals, on `count_signal`.
+  - *Random input*: a new pick every `random_update_interval` ticks, and every tick when it is 0 **(verify)**. A pick with no inputs tries again on the next tick. Random uses the session's seeded PRNG, not the game's, so the same seed repeats the same picks, but they will not match the game's.
+  - *Stack size*: each input item's stack size, from game data. Without game data the combinator is listed as not simulated.
+  - *Time*: the session tick on `game_tick_signal`. `day_tick_signal` and `day_length_signal` need a surface. The scenario will supply them (the scenario schema, step 2b); until then they output nothing.
+  - **Not simulated yet**, and listed as such: *rocket capacity*, because it needs item weights that the prototype DB does not store; and *quality filter*, *quality select* and *quality transfer*, until their behaviour is checked in game. Unknown modes are listed too.
 
 ### Entities with conditions and settings
 
@@ -329,20 +360,24 @@ Accepting a scenario or breakpoint proposal changes the config, not the document
 
 ## Implementation layout
 
+- `src/core/circuit/settings.ts`: reading circuit settings from blueprint JSON, shared with the circuit report (06 § 5)
 - `src/core/sim/`:
+  - `types.ts`, `signals.ts` (the signal table and vectors), `int32.ts` (wrapping arithmetic and comparators), `rng.ts` (the seeded PRNG)
   - `graph.ts`: compiling the layout into connectors, networks, entity models and the dirty set
+  - `parse.ts`: combinator settings into the logic `step` runs
   - `combinators.ts` and `entities.ts`: the semantics
   - `scenario.ts`: the Zod schema, tracks and train logic
   - `breakpoints.ts`
   - `history.ts`: keyframes and replay
-  - `session.ts`: the step loop
+  - `session.ts`: the state and the step loop
+  - `test-circuits.ts`: builders for small circuit blueprints in tests
   - `shared.ts`: slots and binding
 - `src/renderer/sim/`: the worker and its client (as `src/renderer/analysis/`). `store/debug.ts` holds the session UI state, `panels/DebugPanel.tsx` the tool window, `components/Timeline.tsx` the timeline strip, and `src/renderer/canvas/` the overlays.
 - `src/main/library/`: storage for the `sim.json` files and the scenario library, reached through the existing `LibraryCall` channel with new call names (08).
 
 ## Testing
 
-- **Golden tests per rule:** every combinator mode, each of Each/Anything/Everything, wrapping, operand network selection and the tick delay, each written as `(inputs, settings) → output`. Rules marked (verify) get their expected values from the in-game checks.
+- **Golden tests per rule:** every combinator mode, each of Each/Anything/Everything, wrapping, operand network selection and the tick delay, each written as `(inputs, settings) → output` with the builders in `src/core/sim/test-circuits.ts`. Rules marked (verify) get their expected values from the in-game checks, and their test names say "(verify)" until then.
 - **Corpus circuits:** blueprints from `tests/corpus/` that have circuits (clocks, latches, SR flip-flops, train limit controllers), each with a scenario and an expected trace. Add new real-world circuit blueprints with a round-trip test, as 02 requires.
 - **Determinism:** run N ticks; then step back to random ticks and replay. Every state must equal the first run's.
 - **Hot reload:** edit mid-run and check that the kept state is unchanged and new entities start empty.

@@ -1,6 +1,29 @@
+import {
+  anyCombinator,
+  circuitSignal,
+  COMBINATOR_TYPES,
+  conditionGroups,
+  CONDITIONS,
+  constantFilters,
+  CONTENT_READERS,
+  flag,
+  integer,
+  list,
+  LOGISTIC_CONDITION,
+  READS,
+  record,
+  SETS,
+  wildcardOf,
+  type CircuitColor,
+  type CircuitSignal,
+  type ReadRule,
+  type Settings
+} from '../circuit/settings'
 import type { BlueprintLayout, EntityLayout } from '../model/layout'
 import { WireConnectorId, wireNetworks, type WireEnd } from '../model/wires'
 import type { PrototypeLookup } from '../prototypes'
+
+export { circuitSignal, type CircuitColor, type CircuitSignal } from '../circuit/settings'
 
 /**
  * Circuit networks (docs/spec/06-analysis.md § 5): red and green networks
@@ -11,15 +34,6 @@ import type { PrototypeLookup } from '../prototypes'
  * Lines are Factorio rich text (`[item=iron-plate] > 1000`), so the UI shows
  * icons through the rich text parser and the text reads as in game.
  */
-
-export type CircuitColor = 'red' | 'green'
-
-/** A signal as blueprints write it (`type` absent = item). */
-export interface CircuitSignal {
-  type: string
-  name: string
-  quality?: string
-}
 
 /** A signal a network may carry, or a dynamic reading (`label`, e.g. `contents`). */
 export interface CarriedSignal {
@@ -60,56 +74,6 @@ export interface CircuitReport {
   networks: CircuitNetwork[]
   /** Combinators first, then other entities by name. */
   entities: CircuitEntityRow[]
-}
-
-const COMBINATOR_TYPES: ReadonlySet<string> = new Set([
-  'decider-combinator',
-  'arithmetic-combinator',
-  'selector-combinator'
-])
-
-/** Types whose contents are read by default (`read_contents` defaults to true). */
-const CONTENT_READERS: ReadonlySet<string> = new Set([
-  'container',
-  'logistic-container',
-  'infinity-container',
-  'proxy-container',
-  'linked-container',
-  'cargo-landing-pad',
-  'space-platform-hub'
-])
-
-/** Combinators with input and output connectors, or the constant combinator. */
-const anyCombinator = (type: string | undefined): boolean =>
-  type !== undefined && (COMBINATOR_TYPES.has(type) || type === 'constant-combinator')
-
-const LOGISTIC_CONDITION = 'enabled when the logistic network has'
-
-const WILDCARDS: ReadonlySet<string> = new Set([
-  'signal-each',
-  'signal-everything',
-  'signal-anything'
-])
-
-type Settings = Readonly<Record<string, unknown>>
-
-const record = (v: unknown): Settings | undefined =>
-  v && typeof v === 'object' && !Array.isArray(v) ? (v as Settings) : undefined
-
-const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : [])
-
-const flag = (o: Settings, key: string, fallback = false): boolean =>
-  typeof o[key] === 'boolean' ? o[key] : fallback
-
-const integer = (v: unknown, fallback: number): number => (typeof v === 'number' ? v : fallback)
-
-/** A `SignalID`, or undefined when absent or nameless. */
-export function circuitSignal(v: unknown): CircuitSignal | undefined {
-  const o = record(v)
-  if (!o || typeof o['name'] !== 'string' || o['name'] === '') return undefined
-  const type = typeof o['type'] === 'string' ? o['type'] : 'item'
-  const quality = typeof o['quality'] === 'string' ? o['quality'] : undefined
-  return { type, name: o['name'], ...(quality ? { quality } : {}) }
 }
 
 /** Rich text tag per signal type; other types are written as plain names. */
@@ -169,12 +133,7 @@ export function conditionText(v: unknown): string {
 
 /** Decider conditions: `and` binds tighter than `or` (the default `compare_type`). */
 function deciderConditions(conditions: unknown[]): string {
-  const groups: string[][] = []
-  for (const [i, c] of conditions.entries()) {
-    const type = record(c)?.['compare_type']
-    if (i === 0 || type !== 'and') groups.push([])
-    groups.at(-1)!.push(conditionText(c))
-  }
+  const groups = conditionGroups(conditions, conditionText)
   return groups.length ? groups.map((g) => g.join(' and ')).join(' or ') : 'always'
 }
 
@@ -266,26 +225,6 @@ function selectorLines(p: Settings): string[] {
   }
 }
 
-interface SectionFilter {
-  signal: CircuitSignal
-  count: number
-}
-
-/** Filters of the active sections (a section's `active` defaults to true). */
-function constantFilters(cb: Settings): SectionFilter[] {
-  if (!flag(cb, 'is_on', true)) return []
-  const out: SectionFilter[] = []
-  for (const s of list(record(cb['sections'])?.['sections'])) {
-    const section = record(s)
-    if (!section || !flag(section, 'active', true)) continue
-    for (const f of list(section['filters'])) {
-      const signal = circuitSignal(f)
-      if (signal) out.push({ signal, count: integer(record(f)?.['count'], 0) })
-    }
-  }
-  return out
-}
-
 const MAX_CONSTANTS = 12
 
 function constantLines(cb: Settings): string[] {
@@ -295,116 +234,6 @@ function constantLines(cb: Settings): string[] {
   const text = shown.length ? shown.join(', ') : 'no signals'
   return [flag(cb, 'is_on', true) ? text : 'switched off']
 }
-
-/** A condition that is active when one of its flags is set. */
-interface ConditionRule {
-  flags: readonly string[]
-  field: string
-  text: string
-}
-
-const CONDITIONS: readonly ConditionRule[] = [
-  {
-    flags: ['circuit_enabled', 'circuit_enable_disable', 'circuit_condition_enabled'],
-    field: 'circuit_condition',
-    text: 'enabled when'
-  },
-  { flags: ['circuit_close_signal'], field: 'circuit_condition', text: 'closes when' },
-  { flags: ['circuit_open_gate'], field: 'circuit_condition', text: 'opens when' },
-  {
-    flags: ['connect_to_logistic_network'],
-    field: 'logistic_condition',
-    text: LOGISTIC_CONDITION
-  },
-  { flags: ['enable_harvesting_condition'], field: 'harvesting_condition', text: 'harvests when' },
-  { flags: ['enable_planting_condition'], field: 'planting_condition', text: 'plants when' },
-  {
-    flags: ['set_ignore_unlisted_targets'],
-    field: 'ignore_unlisted_targets_condition',
-    text: 'ignores unlisted targets when'
-  }
-]
-
-/** Settings that take values from the network. */
-interface SetRule {
-  flag: string
-  text: string
-  signal?: string
-}
-
-const SETS: readonly SetRule[] = [
-  { flag: 'set_recipe', text: 'sets its recipe from signals' },
-  { flag: 'set_requests', text: 'sets requests from signals' },
-  { flag: 'circuit_set_filters', text: 'sets filters from signals' },
-  { flag: 'set_filter', text: 'sets its filter from signals' },
-  { flag: 'set_research', text: 'sets research from signals' },
-  { flag: 'set_priority_list', text: 'sets target priorities from signals' },
-  {
-    flag: 'circuit_set_stack_size',
-    text: 'sets hand size from',
-    signal: 'stack_control_input_signal'
-  },
-  { flag: 'set_trains_limit', text: 'sets the train limit from', signal: 'trains_limit_signal' },
-  { flag: 'set_priority', text: 'sets priority from', signal: 'priority_signal' },
-  { flag: 'use_colors', text: 'sets its colour from signals' }
-]
-
-/** Readings an entity sends: a label, or named signal fields. */
-interface ReadRule {
-  flag: string
-  label: string
-  signals?: readonly string[]
-}
-
-const READS: readonly ReadRule[] = [
-  { flag: 'read_contents', label: 'contents' },
-  { flag: 'circuit_read_contents', label: 'contents' },
-  { flag: 'circuit_read_resources', label: 'resources' },
-  { flag: 'read_fuel', label: 'fuel' },
-  { flag: 'read_ingredients', label: 'ingredients' },
-  { flag: 'read_ammo', label: 'ammo' },
-  { flag: 'read_from_train', label: 'train contents' },
-  { flag: 'circuit_read_transfers', label: 'transfers' },
-  { flag: 'read_research_cost', label: 'research cost' },
-  { flag: 'read_items_mode', label: 'logistic network contents' },
-  { flag: 'read_recipe_finished', label: 'recipe finished', signals: ['recipe_finished_signal'] },
-  { flag: 'read_working', label: 'working', signals: ['working_signal'] },
-  { flag: 'read_temperature', label: 'temperature', signals: ['temperature_signal'] },
-  { flag: 'read_charge', label: 'charge', signals: ['output_signal'] },
-  { flag: 'circuit_read_sensor', label: 'nearby units', signals: ['output_signal'] },
-  { flag: 'read_stopped_train', label: 'stopped train', signals: ['train_stopped_signal'] },
-  { flag: 'read_trains_count', label: 'trains on the way', signals: ['trains_count_signal'] },
-  { flag: 'read_empty_slots', label: 'empty slots', signals: ['empty_slots_signal'] },
-  { flag: 'read_launched', label: 'launched rockets', signals: ['launched_signal'] },
-  { flag: 'read_damage_taken', label: 'damage taken', signals: ['damage_taken_signal'] },
-  { flag: 'read_speed', label: 'speed', signals: ['speed_signal'] },
-  {
-    flag: 'read_technology_level',
-    label: 'technology level',
-    signals: ['technology_level_signal']
-  },
-  {
-    flag: 'circuit_read_signal',
-    label: 'signal state',
-    signals: [
-      'red_output_signal',
-      'orange_output_signal',
-      'green_output_signal',
-      'blue_output_signal'
-    ]
-  },
-  {
-    flag: 'read_robot_stats',
-    label: 'robot counts',
-    signals: [
-      'available_logistic_output_signal',
-      'total_logistic_output_signal',
-      'available_construction_output_signal',
-      'total_construction_output_signal',
-      'roboport_count_output_signal'
-    ]
-  }
-]
 
 /** What one entity does on the circuit network. */
 interface Behaviour {
@@ -502,8 +331,7 @@ function setLines(cb: Settings): string[] {
 /** Signals a combinator sends on its output: wildcards become `input signals`. */
 function outputSignal(s: CircuitSignal | undefined, index: number): CarriedSignal | undefined {
   if (!s) return undefined
-  if (s.type === 'virtual' && WILDCARDS.has(s.name))
-    return { label: 'input signals', sources: [index] }
+  if (wildcardOf(s)) return { label: 'input signals', sources: [index] }
   return { signal: s, sources: [index] }
 }
 
