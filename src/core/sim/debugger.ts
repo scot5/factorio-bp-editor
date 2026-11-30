@@ -21,7 +21,7 @@ import { SignalTable } from './signals'
 
 export interface DebugSessionOptions {
   db?: PrototypeDb | null
-  scenario?: Scenario | undefined
+  scenario?: Scenario
   history?: Partial<HistoryOptions>
 }
 

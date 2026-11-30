@@ -19,7 +19,7 @@ export interface Compiled {
   graph: CircuitGraph
   inputs: StepInputs
   /** The scenario `inputs` was bound from; source values carry over only within the same one. */
-  scenario?: Scenario | undefined
+  scenario: Scenario | undefined
 }
 
 /** For each model of `to`, the model of `from` whose state it keeps (same number and name). */
@@ -36,7 +36,7 @@ function keptSources(state: SimState, from: Compiled, to: Compiled): SignalVec[]
   const before = new Map(from.inputs.sources.map((s, i) => [s.index, { s, i }]))
   return to.inputs.sources.map((s) => {
     const old = before.get(s.index)
-    if (!old || old.s.kind !== s.kind) return EMPTY_VEC
+    if (old?.s.kind !== s.kind) return EMPTY_VEC
     const a = from.graph.models[old.s.model]!
     const b = to.graph.models[s.model]!
     return a.entity === b.entity && a.name === b.name

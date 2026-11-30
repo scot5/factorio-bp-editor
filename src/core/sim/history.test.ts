@@ -23,7 +23,7 @@ function clockGraph(): CircuitGraph {
 /** Runs `ticks` ticks, recording each state in `history`. */
 function runInto(history: History, ticks: number): { at: Compiled; states: SimState[] } {
   const graph = clockGraph()
-  const at: Compiled = { graph, inputs: NO_INPUTS }
+  const at: Compiled = { graph, inputs: NO_INPUTS, scenario: undefined }
   let s = initialState(graph)
   const states = [s]
   history.record(s, at, true)

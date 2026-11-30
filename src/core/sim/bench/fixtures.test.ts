@@ -11,7 +11,7 @@ describe('benchBlueprint', () => {
     expect(bp).toEqual(benchBlueprint(2000, 7))
     expect(bp).not.toEqual(benchBlueprint(2000, 8))
     const graph = compile(layoutBlueprint(bp, testLookup), testLookup)
-    expect(graph.models.length).toBe(Math.round(2000 / UNIT_SIZE) * UNIT_SIZE)
+    expect(graph.models).toHaveLength(Math.round(2000 / UNIT_SIZE) * UNIT_SIZE)
     expect(graph.notSimulated).toEqual([])
   })
 

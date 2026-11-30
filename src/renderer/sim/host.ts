@@ -171,9 +171,10 @@ export class SimHost {
   }
 
   private open(id: string, request: Extract<SimRequest, { kind: 'open' }>): void {
+    const scenario = scenarioOf(request.scenario)
     const session = new DebugSession(request.blueprint, {
       db: this.db,
-      scenario: scenarioOf(request.scenario)
+      ...(scenario ? { scenario } : {})
     })
     const hosted: Hosted = { session, scheduled: false, lastFrame: 0, entities: [], nets: [] }
     this.sessions.set(id, hosted)
