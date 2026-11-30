@@ -18,7 +18,7 @@ Blueprint strings are opaque. Inside the game you can place them and look at the
 - Reading or writing the game's binary `blueprint-storage-2.dat` library file. Strings only.
 - Full fidelity rendering for every mod's custom graphics. Mods are supported on a best-effort basis through the data dump (see [03](03-game-assets.md)).
 - Multiplayer or cloud sync.
-- Mobile or web builds. Desktop (Windows first, then macOS and Linux) only.
+- Mobile or web builds. Desktop only: Windows, macOS and Linux ([01](01-architecture.md#packaging-and-updates)).
 
 ## Users
 
@@ -44,8 +44,11 @@ Blueprint strings are opaque. Inside the game you can place them and look at the
 | **M5 — Editor** | Selection, move/rotate/mirror/delete, palette placement, property editing, wires, undo/redo, export. |
 | **M6 — Agent** | ACP client, MCP blueprint tool server, chat panel, proposed-change review. |
 | **M7 — Polish** | Remaining sprite types, upgrade/deconstruction planners, blueprint diff view, settings, packaging and auto-update. |
+| **M8 — Library** | Local blueprint library with folders and search, persistent undo history and agent chat ([08](08-library.md)). |
 
 M1 is the foundation for everything else. M6 depends only on M1, M4 and M5, so it can start before M7.
+
+**Status:** M1–M8 are done and shipped in 0.1.0, the first release. Gaps that remain are listed as "Not yet" in the area specs.
 
 ## Decisions (formerly open questions)
 
