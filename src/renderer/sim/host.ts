@@ -169,7 +169,7 @@ function trainFrames(session: DebugSession): TrainFrame[] {
   const bound = session.bound.inputs.trains
   if (!scenario || !bound) return []
   const defs = new Map(scenario.trains.map((t) => [t.id, t]))
-  return trainsIn(bound, state.trains).map((t) => {
+  return trainsIn(bound, state.trains, graph).map((t) => {
     const arrival = t.arrival === undefined ? undefined : scenario.arrivals[t.arrival]
     const name = defs.get(t.id)?.name
     const stopped = t.phase === 'stopped' || t.phase === 'leaving'

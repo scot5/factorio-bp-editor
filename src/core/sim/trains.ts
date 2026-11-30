@@ -1,7 +1,6 @@
 import { conditionHolds, type DeciderCondition } from './combinators'
 import { entityCondition, evaluateEntity } from './entities'
 import type { CircuitGraph, StopDef } from './graph'
-import { add } from './int32'
 import type { ReadingKind } from './readings'
 import { VecBuilder, vecEqual, type SignalTable } from './signals'
 import { EMPTY_VEC, type SignalValue, type SignalVec } from './types'
@@ -23,8 +22,8 @@ export interface TrainState {
   id: number
   phase: TrainPhase
   cargo: SignalVec
-  /** How many of its arrivals it has started. */
-  started: number
+  /** The last arrival it started, by tick and index in the scenario's `arrivals`: the next one comes after it. */
+  last?: { tick: number; index: number }
   /** The arrival it runs: its index in the scenario's `arrivals`. */
   arrival?: number
   /** Its destination stop's `entity_number`. */
@@ -264,8 +263,11 @@ const occupies = (t: TrainState): boolean =>
   (t.phase === 'waiting' && t.pullIn !== undefined)
 
 function initialTrain(t: BoundTrain): TrainState {
-  return { id: t.id, phase: 'idle', cargo: t.cargo, started: 0, since: 0, changed: 0 }
+  return { id: t.id, phase: 'idle', cargo: t.cargo, since: 0, changed: 0 }
 }
+
+const INT32_MIN = -2147483648
+const INT32_MAX = 2147483647
 
 const clamp = (v: number, min?: number, max?: number): number => {
   if (min !== undefined && v < min) return min
@@ -273,10 +275,13 @@ const clamp = (v: number, min?: number, max?: number): number => {
   return v
 }
 
+/** Cargo after one tick of loading: each count clamped to min/max and to what a signal can hold, never wrapped. */
 function loadStep(cargo: SignalVec, load: NonNullable<BoundArrival['load']>): SignalVec {
   const out = new VecBuilder()
-  for (const id of new Set([...cargo.keys(), ...load.perTick.keys()]))
-    out.add(id, clamp(add(cargo.get(id) ?? 0, load.perTick.get(id) ?? 0), load.min, load.max))
+  for (const id of new Set([...cargo.keys(), ...load.perTick.keys()])) {
+    const sum = (cargo.get(id) ?? 0) + (load.perTick.get(id) ?? 0)
+    out.add(id, clamp(clamp(sum, load.min, load.max), INT32_MIN, INT32_MAX))
+  }
   return out.build()
 }
 
@@ -286,9 +291,10 @@ function ofType(cargo: SignalVec, type: string, signals: SignalTable): SignalVec
   return out.build()
 }
 
+/** The cargo's total count, not wrapped to 32 bits. */
 function total(cargo: SignalVec): number {
   let n = 0
-  for (const v of cargo.values()) n = add(n, v)
+  for (const v of cargo.values()) n += v
   return n
 }
 
@@ -340,7 +346,8 @@ function leaveHolds(c: BoundLeave, k: LeaveCheck): boolean {
 /**
  * The game's wait conditions: AND binds before OR, so the list splits into
  * groups at each OR, and the train leaves when every condition of one group
- * holds. With no conditions it leaves at once.
+ * holds. With no conditions they are met at once (it leaves on the next tick,
+ * as with any condition met).
  */
 export function leaveMet(conditions: readonly BoundLeave[], k: LeaveCheck): boolean {
   if (conditions.length === 0) return true
@@ -358,6 +365,8 @@ export function leaveMet(conditions: readonly BoundLeave[], k: LeaveCheck): bool
 class TrainTick {
   readonly events: TrainEvent[] = []
   private readonly stopIndex: Map<number, number>
+  /** Trains counting towards each stop (`COUNTS`), kept up to date as trains change. */
+  private readonly counts = new Map<number, number>()
 
   constructor(
     readonly bound: BoundTrains,
@@ -366,6 +375,12 @@ class TrainTick {
     readonly ctx: TrainContext
   ) {
     this.stopIndex = new Map(ctx.graph.stops.map((s, i) => [s.entity, i]))
+    for (const t of trains) this.recount(t, 1)
+  }
+
+  private recount(t: TrainState, by: number): void {
+    if (t.stop !== undefined && COUNTS.has(t.phase))
+      this.counts.set(t.stop, (this.counts.get(t.stop) ?? 0) + by)
   }
 
   private stop(entity: number | undefined): StopDef | undefined {
@@ -393,12 +408,14 @@ class TrainTick {
     const next = { ...this.trains[i]!, ...change }
     for (const k of Object.keys(change) as (keyof TrainState)[])
       if (change[k] === undefined) delete next[k]
+    this.recount(this.trains[i]!, -1)
+    this.recount(next, 1)
     this.trains[i] = next
     return next
   }
 
   private count(entity: number): number {
-    return this.trains.filter((t) => t.stop === entity && COUNTS.has(t.phase)).length
+    return this.counts.get(entity) ?? 0
   }
 
   private occupied(entity: number, except: number): boolean {
@@ -505,9 +522,9 @@ class TrainTick {
     for (const [i, t] of this.trains.entries()) {
       const def = this.bound.trains[i]!
       if (t.phase === 'idle') {
-        const next = def.arrivals[t.started]
+        const next = nextArrival(def, t)
         if (!next || next.tick > this.tick) continue
-        this.set(i, { started: t.started + 1, arrival: next.index })
+        this.set(i, { last: { tick: next.tick, index: next.index }, arrival: next.index })
         this.depart(i, next)
         continue
       }
@@ -539,7 +556,7 @@ export function stepTrains(
   tick: number,
   ctx: TrainContext
 ): { trains: TrainState[]; events: TrainEvent[] } {
-  const trains = trainsIn(bound, prev)
+  const trains = trainsIn(bound, prev, ctx.graph)
   const run = new TrainTick(bound, trains, tick, ctx)
   run.leave()
   run.wait()
@@ -547,10 +564,55 @@ export function stepTrains(
   return { trains, events: run.events }
 }
 
-/** Every bound train's state: from `prev`, or idle with its start cargo before its first tick. */
-export function trainsIn(bound: BoundTrains, prev: readonly TrainState[]): TrainState[] {
+/** The train's next arrival: the first after the last one it started (by tick, then index). */
+function nextArrival(def: BoundTrain, t: TrainState): BoundArrival | undefined {
+  const last = t.last
+  if (!last) return def.arrivals[0]
+  return def.arrivals.find(
+    (a) => a.tick > last.tick || (a.tick === last.tick && a.index > last.index)
+  )
+}
+
+/**
+ * Every bound train's state: from `prev` (matched by id), or idle with its
+ * start cargo before its first tick. A kept train whose arrival no longer
+ * binds (removed, or its stops gone) ends it and is idle; one whose stop
+ * left the blueprint while another of the station remains picks again
+ * (held) when it was on the way or waiting, and is idle when it had stopped.
+ */
+export function trainsIn(
+  bound: BoundTrains,
+  prev: readonly TrainState[],
+  graph: CircuitGraph
+): TrainState[] {
   const byId = new Map(prev.map((t) => [t.id, t]))
-  return bound.trains.map((t) => byId.get(t.id) ?? initialTrain(t))
+  return bound.trains.map((def) => {
+    const t = byId.get(def.id)
+    return t ? reconciled(t, def, graph) : initialTrain(def)
+  })
+}
+
+const IDLE: Partial<TrainState> = {
+  phase: 'idle',
+  arrival: undefined,
+  stop: undefined,
+  pullIn: undefined,
+  held: undefined
+}
+
+function reconciled(t: TrainState, def: BoundTrain, graph: CircuitGraph): TrainState {
+  if (t.arrival === undefined) return t
+  const a = def.arrivals.find((x) => x.index === t.arrival)
+  if (!a) return without({ ...t, ...IDLE })
+  if (t.stop === undefined || a.stops.some((si) => graph.stops[si]!.entity === t.stop)) return t
+  if (t.phase === 'stopped' || t.phase === 'leaving') return without({ ...t, ...IDLE })
+  return without({ ...t, phase: 'held', stop: undefined, pullIn: undefined, held: 'full' })
+}
+
+/** Drops the fields set to undefined. */
+function without(t: TrainState): TrainState {
+  for (const k of Object.keys(t) as (keyof TrainState)[]) if (t[k] === undefined) delete t[k]
+  return t
 }
 
 /** What a stop reads from the trains: the stopped one, and how many head there. */

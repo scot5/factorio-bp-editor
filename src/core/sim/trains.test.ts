@@ -480,3 +480,168 @@ describe('trains in a debug session', () => {
     expect(other.hits).toEqual([])
   })
 })
+
+describe('trains across edits', () => {
+  type Blueprint = ReturnType<CircuitBuilder['blueprint']>
+  /** The blueprint without one entity and its wires. */
+  const without = (bp: Blueprint, entity: number): Blueprint => ({
+    ...bp,
+    entities: bp.entities!.filter((e) => e.entity_number !== entity),
+    wires: (bp.wires ?? []).filter((w) => w[0] !== entity && w[2] !== entity)
+  })
+  const at = (s: DebugSession, id: number): Record<string, unknown> => {
+    const t = s.state.trains.find((x) => x.id === id)!
+    return { phase: t.phase, stop: t.stop }
+  }
+
+  it('pick again when their stop is deleted on the way, or go idle when none is left', () => {
+    const { blueprint, stops } = stations([{ station: 'Iron' }, { station: 'Iron' }])
+    const run = scenario({
+      trains: [train(1)],
+      arrivals: [{ train: 1, station: 'Iron', tick: 2, travel: 50, leave: [] }]
+    })
+    const s = new DebugSession(blueprint, { scenario: run })
+    s.forward(5)
+    expect(at(s, 1)).toEqual({ phase: 'travelling', stop: stops[0] })
+    s.edit(without(blueprint, stops[0]!))
+    s.forward(1)
+    expect(at(s, 1)).toEqual({ phase: 'travelling', stop: stops[1] })
+    // With no stop of the station left, the arrival no longer binds: the train is idle.
+    s.edit(without(without(blueprint, stops[0]!), stops[1]!))
+    s.forward(1)
+    expect(at(s, 1)).toEqual({ phase: 'idle', stop: undefined })
+  })
+
+  it('go idle when the stop they stopped at is deleted', () => {
+    const { blueprint, stops } = stations([{ station: 'Iron' }, { station: 'Iron' }])
+    const s = new DebugSession(blueprint, {
+      scenario: scenario({
+        trains: [train(1)],
+        arrivals: [{ train: 1, station: 'Iron', tick: 2, leave: [{ kind: 'manual' }] }]
+      })
+    })
+    s.forward(5)
+    expect(at(s, 1)).toEqual({ phase: 'stopped', stop: stops[0] })
+    s.edit(without(blueprint, stops[0]!))
+    s.forward(1)
+    expect(at(s, 1)).toEqual({ phase: 'idle', stop: undefined })
+  })
+
+  it('run their next arrival after an edit unbinds one they already ran', () => {
+    const { blueprint, stops } = stations([{ station: 'Iron' }, { station: 'Copper' }])
+    const s = new DebugSession(blueprint, {
+      scenario: scenario({
+        trains: [train(1)],
+        arrivals: [
+          { train: 1, station: 'Iron', tick: 2, leave: [] },
+          { train: 1, station: 'Copper', tick: 20, leave: [{ kind: 'manual' }] }
+        ]
+      })
+    })
+    s.forward(10)
+    expect(at(s, 1)).toEqual({ phase: 'idle', stop: undefined })
+    s.edit(without(blueprint, stops[0]!))
+    s.forward(15)
+    expect(at(s, 1)).toEqual({ phase: 'stopped', stop: stops[1] })
+  })
+
+  it('keep their state when the same scenario changes, and start again with another one', () => {
+    const { blueprint, stops } = stations([{ station: 'Iron' }])
+    const first = scenario({
+      trains: [train(1, 40)],
+      arrivals: [
+        {
+          train: 1,
+          station: 'Iron',
+          tick: 2,
+          leave: [{ kind: 'manual' }],
+          load: { perTick: [{ signal: IRON, count: 1 }] }
+        }
+      ]
+    })
+    const s = new DebugSession(blueprint, { scenario: first })
+    s.forward(10)
+    const cargo = s.state.trains[0]!.cargo
+    // An edited copy (another object, same id): the stopped train goes on loading.
+    s.setScenario({ ...first, name: 'Renamed', seed: 3 })
+    s.forward(1)
+    expect(at(s, 1)).toEqual({ phase: 'stopped', stop: stops[0] })
+    expect(s.state.events).toEqual([])
+    expect(s.state.trains[0]!.cargo.get(s.graph.signals.find(IRON)!)).toBe(
+      cargo.get(s.graph.signals.find(IRON)!)! + 1
+    )
+    // Another scenario starts its trains again.
+    s.setScenario({ ...first, id: 'other' })
+    s.forward(1)
+    expect(s.state.events.map((e) => e.event)).toEqual(['sets-off', 'arrives'])
+  })
+
+  it('keep the events of the tick a Leave click is set on', () => {
+    const { blueprint } = stations([{ station: 'Iron' }])
+    const s = new DebugSession(blueprint, {
+      scenario: scenario({
+        trains: [train(1)],
+        arrivals: [{ train: 1, station: 'Iron', tick: 2, leave: [{ kind: 'manual' }] }]
+      })
+    })
+    s.forward(2)
+    s.leave(1)
+    expect(s.state.events.map((e) => e.event)).toEqual(['sets-off', 'arrives'])
+  })
+})
+
+describe('train limits', () => {
+  const run = (cargo: number, perTick: number, capacity?: number): Simulation => {
+    const { blueprint } = stations([{ station: 'Iron' }])
+    return simulate(blueprint, 8, {
+      scenario: scenario({
+        trains: [{ ...train(1, cargo), ...(capacity ? { capacity } : {}) }],
+        arrivals: [
+          {
+            train: 1,
+            station: 'Iron',
+            tick: 2,
+            leave: [{ kind: 'full' }],
+            load: { perTick: [{ signal: IRON, count: perTick }], min: 0 }
+          }
+        ]
+      })
+    })
+  }
+
+  it('cargo stops at the largest count instead of wrapping', () => {
+    const sim = run(2147483640, 5)
+    const id = sim.graph.signals.find(IRON)!
+    expect(sim.states[8]!.trains[0]!.cargo.get(id)).toBe(2147483647)
+  })
+
+  it('full compares the whole cargo, beyond 32 bits', () => {
+    const { blueprint } = stations([{ station: 'Iron' }])
+    const sim = simulate(blueprint, 4, {
+      scenario: scenario({
+        trains: [
+          {
+            id: 1,
+            capacity: 2000000000,
+            cargo: [
+              { signal: IRON, count: 1500000000 },
+              { signal: item('copper-plate'), count: 1500000000 }
+            ]
+          }
+        ],
+        arrivals: [{ train: 1, station: 'Iron', tick: 2, leave: [{ kind: 'full' }] }]
+      })
+    })
+    expect(sim.states[2]!.trains[0]!.phase).toBe('leaving')
+  })
+
+  it('train ids are positive 32-bit numbers, and Leave clicks carry no signals', () => {
+    expect(() => scenario({ trains: [{ id: 2147483648, cargo: [] }] })).toThrow()
+    expect(() => scenario({ overrides: [{ tick: 1, target: { leave: 1 }, signals: [] }] })).toThrow(
+      /signals/
+    )
+    expect(
+      scenario({ overrides: [{ tick: 1, target: { leave: 1 }, signals: null }] }).overrides
+    ).toHaveLength(1)
+  })
+})

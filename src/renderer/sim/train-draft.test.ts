@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseScenario } from '@core/sim'
+import { parseScenario, type Scenario } from '@core/sim'
 import { rowId } from './scenario-draft'
 import {
   arrivalText,
@@ -10,6 +10,7 @@ import {
   newArrivalDraft,
   newLeaveDraft,
   newTrainDraft,
+  renamed,
   trainStatus,
   trainText,
   trainToDraft,
@@ -172,5 +173,42 @@ describe('trainStatus', () => {
       'stopped at Iron since tick 1,200'
     )
     expect(trainStatus({ ...base, phase: 'travelling' })).toBe('on the way to Iron')
+  })
+})
+
+describe('slot stops and renamed trains', () => {
+  it('keep a slot stop when the form is saved unchanged', () => {
+    const a: Arrival = {
+      train: 1,
+      station: 'Iron',
+      stop: { slot: 'unload' },
+      tick: 0,
+      travel: 0,
+      approach: 1,
+      leave: []
+    }
+    expect(draftToArrival(arrivalToDraft(a))).toEqual({ ok: true, value: a })
+    expect(arrivalText(a)).toContain('(slot unload)')
+  })
+
+  it('carry arrivals and saved Leave clicks to a new train id', () => {
+    const base = parseScenario({ version: 1, id: 'x', name: 'X', seed: 0 })
+    if (!base.ok) throw new Error(base.message)
+    const s: Scenario = {
+      ...base.scenario,
+      trains: [{ id: 4, cargo: [] }],
+      arrivals: [
+        { train: 4, station: 'Iron', tick: 0, travel: 0, approach: 1, leave: [] },
+        { train: 5, station: 'Iron', tick: 0, travel: 0, approach: 1, leave: [] }
+      ],
+      overrides: [
+        { tick: 3, target: { leave: 4 }, signals: null },
+        { tick: 4, target: { leave: 9 }, signals: null }
+      ]
+    }
+    const next = renamed(s, 4, 7)
+    expect(next.arrivals.map((a) => a.train)).toEqual([7, 5])
+    expect(next.overrides.map((o) => o.target)).toEqual([{ leave: 7 }, { leave: 9 }])
+    expect(renamed(s, 4, 4)).toBe(s)
   })
 })

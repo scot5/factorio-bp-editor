@@ -11,6 +11,8 @@ import {
   newArrivalDraft,
   newLeaveDraft,
   newTrainDraft,
+  renamed,
+  SLOT_PREFIX,
   trainText,
   trainToDraft,
   type Arrival,
@@ -72,13 +74,7 @@ export function ScenarioTrains({
     if (!parsed.ok) return setError(parsed.message)
     const trains = replaced(s.trains, e.original, parsed.value)
     if (!trains) return setError('This train was removed meanwhile.')
-    // A new id carries the train's arrivals with it.
-    const from = e.original?.id
-    const arrivals =
-      from === undefined || from === parsed.value.id
-        ? s.arrivals
-        : s.arrivals.map((a) => (a.train === from ? { ...a, train: parsed.value.id } : a))
-    onChange({ ...s, trains, arrivals })
+    onChange(renamed({ ...s, trains }, e.original?.id, parsed.value.id))
     edit(null)
   }
   const saveArrival = (e: Extract<Editing, { kind: 'arrival' }>): void => {
@@ -328,6 +324,9 @@ function ArrivalForm({
           data-testid="arrival-stop"
         >
           <option value="">any stop of that name</option>
+          {d.stop && !stops.some((x) => String(x.entity) === d.stop) && (
+            <option value={d.stop}>{stopLabel(d.stop)} (missing)</option>
+          )}
           {stops
             .filter((x) => x.station === d.station || String(x.entity) === d.stop)
             .map((x) => (
@@ -386,6 +385,10 @@ function ArrivalForm({
     </>
   )
 }
+
+/** A stored stop: "stop #12", or a shared scenario's "slot a". */
+const stopLabel = (stop: string): string =>
+  stop.startsWith(SLOT_PREFIX) ? `slot ${stop.slice(SLOT_PREFIX.length)}` : `stop #${stop}`
 
 const COUNT_KINDS: ReadonlySet<LeaveKind> = new Set(['item', 'fluid', 'circuit'])
 

@@ -206,7 +206,7 @@ interface Override {           // from `tick` on, until a later event for the sa
   target:
     | { entity: EntityRef; reading: ReadingKind }
     | { network: NetworkRef }
-    | { leave: number }        // a click on Leave for this train id (§ Trains); signals: null
+    | { leave: number }        // a click on Leave for this train id (§ Trains); signals must be null
   signals: SignalValue[] | null
 }
 
@@ -287,17 +287,19 @@ type SignalCondition = { first_signal?: SignalId; comparator?: string; constant?
 
 How an arrival plays out (`src/core/sim/trains.ts`):
 
-- Each train runs its arrivals in tick order (list order on a tie), one at a time: an arrival starts at its `tick`, or later, once the train has left from the one before.
+- Each train runs its arrivals in tick order (list order on a tie), one at a time: an arrival starts at its `tick`, or later, once the train has left from the one before. The train remembers the last arrival it started, so an edit that unbinds an earlier arrival does not skip or repeat the next one.
+- Train ids are positive 32-bit numbers, since a stop outputs them as a signal.
 - At `tick`, the train picks a **destination**: an enabled stop of that station name (or the given `stop`) that has a free slot (`trains count < limit`).
   - Higher priority wins. Ties go to the stop with the lowest `entity_number`.
   - This is a simplification: the game also weighs path length and blocks. The tool window says so next to the train.
 - If no stop qualifies, the train is **held**: "every stop is disabled" when no stop of the station is enabled, else "no free slot". It tries again every tick, and a held train does not count towards any stop. This is the main thing users debug: limits, disabled stops, priorities.
 - Once it has a destination, the train counts towards that stop's `read_trains_count` while it is on the way. It arrives `travel` ticks after it set off (in the same tick with 0).
 - A stop holds one stopped train. A train arriving while another is stopped waits in front of the stop: it counts (C), but the stop reads only the stopped train (T), never the waiting one. When the stopped train leaves, T is 0 until the waiting train has pulled in, `approach` ticks later and at least one tick (checked in game, 2026-11-30; the time to pull in depends on the track, so the scenario gives it). Waiting trains pull in in the order they arrived.
-- While stopped, `load` changes the cargo every tick after the one it stopped in, each signal clamped to `min`/`max`. The leave conditions are evaluated every tick, from the tick it stops, with the game's precedence (AND before OR). Without conditions it leaves at once. Once they are met, the train leaves on the next tick and stops counting.
+- While stopped, `load` changes the cargo every tick after the one it stopped in, each signal clamped to `min`/`max`. The leave conditions are evaluated every tick, from the tick it stops, with the game's precedence (AND before OR). Without conditions they are met at once. Once they are met, the train leaves on the next tick and stops counting, so a train always stays stopped for at least one tick.
   - `time` counts from the tick it stopped, `inactivity` from the last cargo change (or the stop). `item` and `fluid` compare the train's items or fluids; `circuit` compares what the stop sends (`send_to_train`; nothing without it). `manual` holds from a click on **Leave**, which is recorded in the manual track like a value set by hand (an override with target `{ leave: trainId }`), so a replay repeats it and Save to scenario keeps it.
 - A stop that becomes disabled, whose limit drops to 0, or that has another free stop of the same name, does not send away trains already heading there; they keep going (checked in game, 2026-11-30).
 - Events (sets off, held, arrives, leaves) appear on the timeline and can trigger breakpoints. A held train reports `held` when it is first held and when the reason changes, not every tick it retries.
+- **Across edits:** trains keep their state through blueprint edits and edits of the active scenario (the same scenario id); switching to another scenario starts them again. A train whose arrival no longer binds after an edit (removed, or no stop of its station left) ends it and is idle. One whose stop was deleted while other stops of the station remain picks again (held) when it was on the way or waiting, and is idle when it had stopped there.
 - An arrival is unbound when the scenario defines no train with its id, when no stop has its station name (or the stop it names is not a stop of that name), or when it names a slot outside the shared library.
 
 ## Debug session

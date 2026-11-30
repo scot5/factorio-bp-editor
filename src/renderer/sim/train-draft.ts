@@ -64,7 +64,7 @@ export interface LeaveDraft {
 export interface ArrivalDraft {
   train: string
   station: string
-  /** A stop's `entity_number`, or empty for any stop of the station. */
+  /** A stop's `entity_number`, `slot:<id>` for a shared scenario's slot, or empty for any stop of the station. */
   stop: string
   tick: string
   travel: string
@@ -190,6 +190,24 @@ function draftToLeave(d: LeaveDraft, first: boolean): Result<LeaveCondition> {
   }
 }
 
+/** How a slot stop is kept in `ArrivalDraft.stop`, so saving the form does not drop it. */
+export const SLOT_PREFIX = 'slot:'
+
+function stopField(stop: Arrival['stop']): string {
+  if (!stop) return ''
+  return 'entity' in stop ? String(stop.entity) : SLOT_PREFIX + stop.slot
+}
+
+function stopOf(text: string): Result<Arrival['stop']> {
+  const t = text.trim()
+  if (!t) return { ok: true, value: undefined }
+  if (t.startsWith(SLOT_PREFIX)) return { ok: true, value: { slot: t.slice(SLOT_PREFIX.length) } }
+  const entity = int(t, 1)
+  return entity === undefined
+    ? { ok: false, message: 'Pick a stop.' }
+    : { ok: true, value: { entity } }
+}
+
 export const newArrivalDraft = (train: number, station: string, tick: number): ArrivalDraft => ({
   train: String(train),
   station,
@@ -207,7 +225,7 @@ export const newArrivalDraft = (train: number, station: string, tick: number): A
 export const arrivalToDraft = (a: Arrival): ArrivalDraft => ({
   train: String(a.train),
   station: a.station,
-  stop: a.stop && 'entity' in a.stop ? String(a.stop.entity) : '',
+  stop: stopField(a.stop),
   tick: String(a.tick),
   travel: String(a.travel),
   approach: String(a.approach),
@@ -253,8 +271,8 @@ export function draftToArrival(d: ArrivalDraft): Result<Arrival> {
   if (train === undefined) return { ok: false, message: 'Pick a train.' }
   const station = d.station
   if (!station.trim()) return { ok: false, message: 'Name the station it goes to.' }
-  const stop = d.stop.trim() ? int(d.stop, 1) : undefined
-  if (d.stop.trim() && stop === undefined) return { ok: false, message: 'Pick a stop.' }
+  const stop = stopOf(d.stop)
+  if (!stop.ok) return stop
   const ticks = ticksOf(d)
   if (!ticks.ok) return ticks
   const leave: LeaveCondition[] = []
@@ -270,11 +288,23 @@ export function draftToArrival(d: ArrivalDraft): Result<Arrival> {
     value: {
       train,
       station,
-      ...(stop === undefined ? {} : { stop: { entity: stop } }),
+      ...(stop.value ? { stop: stop.value } : {}),
       ...ticks.value,
       leave,
       ...(load.value ? { load: load.value } : {})
     }
+  }
+}
+
+export /** A new train id carries the train's arrivals and saved Leave clicks with it. */
+function renamed(s: Scenario, from: number | undefined, to: number): Scenario {
+  if (from === undefined || from === to) return s
+  return {
+    ...s,
+    arrivals: s.arrivals.map((a) => (a.train === from ? { ...a, train: to } : a)),
+    overrides: s.overrides.map((o) =>
+      'leave' in o.target && o.target.leave === from ? { ...o, target: { leave: to } } : o
+    )
   }
 }
 
@@ -320,10 +350,14 @@ export function leaveListText(list: readonly LeaveCondition[]): string {
   return list.map((c, i) => (i === 0 ? '' : ` ${c.compare_type ?? 'or'} `) + leaveText(c)).join('')
 }
 
+function stopText(stop: NonNullable<Arrival['stop']>): string {
+  return 'entity' in stop ? `stop #${stop.entity}` : `slot ${stop.slot}`
+}
+
 /** An arrival in a few words, as rich text. */
 export function arrivalText(a: Arrival, trainName?: string): string {
   const train = trainName ? `#${a.train} ${trainName}` : `#${a.train}`
-  const stop = a.stop && 'entity' in a.stop ? ` (stop #${a.stop.entity})` : ''
+  const stop = a.stop ? ' (' + stopText(a.stop) + ')' : ''
   const travel = a.travel ? `, ${plural(a.travel, 'tick')} on the way` : ''
   return `tick ${a.tick.toLocaleString('en')}: ${train} to ${a.station}${stop}${travel}; leaves ${leaveListText(a.leave)}`
 }

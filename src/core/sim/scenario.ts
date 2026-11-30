@@ -160,16 +160,25 @@ export const LeaveConditionSchema = z
  * `signals` instead of its sources' (or signals are added to a network),
  * until a later event for the same target with `signals: null` clears it.
  */
-export const OverrideSchema = z.object({
-  tick: TICK,
-  target: z.union([
-    z.object({ entity: EntityRefSchema, reading: z.enum(READING_KINDS) }),
-    z.object({ network: NetworkRefSchema }),
-    /** A click on Leave: the train's `manual` leave condition holds from `tick` (§ Trains). */
-    z.object({ leave: z.int().positive() })
-  ]),
-  signals: Signals.nullable()
-})
+/** A train id: what a stop outputs on its stopped-train signal, so a positive int32. */
+const TRAIN_ID = z.int().positive().max(2147483647)
+
+export const OverrideSchema = z
+  .object({
+    tick: TICK,
+    target: z.union([
+      z.object({ entity: EntityRefSchema, reading: z.enum(READING_KINDS) }),
+      z.object({ network: NetworkRefSchema }),
+      /** A click on Leave: the train's `manual` leave condition holds from `tick` (§ Trains). */
+      z.object({ leave: TRAIN_ID })
+    ]),
+    signals: Signals.nullable()
+  })
+  // A Leave click carries no signals.
+  .refine((o) => !('leave' in o.target) || o.signals === null, {
+    message: 'a Leave override has signals: null',
+    path: ['signals']
+  })
 
 export type Override = z.infer<typeof OverrideSchema>
 
@@ -236,7 +245,7 @@ export const ScenarioSchema = z.object({
   trains: z
     .array(
       z.object({
-        id: z.int().positive(),
+        id: TRAIN_ID,
         name: z.string().max(200).optional(),
         cargo: Signals,
         /** Total cargo for the `full` leave condition. */
@@ -248,7 +257,7 @@ export const ScenarioSchema = z.object({
   arrivals: z
     .array(
       z.object({
-        train: z.int().positive(),
+        train: TRAIN_ID,
         station: z.string().max(500),
         stop: EntityRefSchema.optional(),
         tick: TICK,

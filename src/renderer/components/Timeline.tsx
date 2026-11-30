@@ -78,29 +78,40 @@ function drawAxis(
   // Edits: a muted bar on the axis; train events: a light one; breakpoint hits: an accent triangle.
   g.fillStyle = MUTED
   for (const t of frame.edits) if (t >= v.from) g.fillRect(Math.round(xOf(v, t)), top - 6, 2, 6)
+  // A bar or triangle at the start of each run of ticks with a count, and a bar along the run.
   if (trains) {
     g.fillStyle = INK
-    for (const t of markedTicks(trains, v.from)) g.fillRect(Math.round(xOf(v, t)), top - 4, 2, 4)
+    for (const [a, b] of markedRuns(trains, v.from, frame.head)) {
+      const x0 = Math.round(xOf(v, a))
+      g.fillRect(x0, top - 4, Math.max(2, Math.round(xOf(v, b + 1)) - x0), 4)
+    }
   }
   if (hits) {
     g.fillStyle = ACCENT
-    for (const t of markedTicks(hits, v.from)) {
-      const x = xOf(v, t)
+    for (const [a, b] of markedRuns(hits, v.from, frame.head)) {
+      const x = xOf(v, a)
       g.beginPath()
       g.moveTo(x - 4, top + 1)
       g.lineTo(x + 4, top + 1)
       g.lineTo(x, top + 7)
       g.fill()
+      if (b > a) g.fillRect(Math.round(x), top + 1, Math.round(xOf(v, b + 1) - x), 2)
     }
   }
 }
 
-/** The ticks from `from` on where a count series is above 0. */
-function markedTicks(points: SeriesData, from: number): number[] {
-  const out: number[] = []
+/**
+ * The runs of ticks, within [from, head], where a count series is above 0.
+ * The series holds change points, so a count that stays the same on the
+ * next ticks is one run.
+ */
+function markedRuns(points: SeriesData, from: number, head: number): [number, number][] {
+  const out: [number, number][] = []
   for (let i = 0; i < points.ticks.length; i++) {
-    const t = points.ticks[i]!
-    if (points.values[i] && t >= from) out.push(t)
+    if (!points.values[i]) continue
+    const start = Math.max(points.ticks[i]!, from)
+    const end = Math.min((points.ticks[i + 1] ?? head + 1) - 1, head)
+    if (end >= start) out.push([start, end])
   }
   return out
 }
