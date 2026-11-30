@@ -149,6 +149,44 @@ function stopsFor(a: ArrivalInput, graph: CircuitGraph): number[] | ArrivalUnbou
   return out.length ? out : 'no-stop'
 }
 
+function boundTrain(t: TrainDefInput, signals: SignalTable): BoundTrain {
+  return {
+    id: t.id,
+    cargo: vecOf(t.cargo, signals),
+    ...(t.capacity === undefined ? {} : { capacity: t.capacity }),
+    arrivals: []
+  }
+}
+
+function boundLoad(
+  load: NonNullable<ArrivalInput['load']>,
+  signals: SignalTable
+): BoundArrival['load'] {
+  return {
+    perTick: vecOf(load.perTick, signals),
+    ...(load.min === undefined ? {} : { min: load.min }),
+    ...(load.max === undefined ? {} : { max: load.max })
+  }
+}
+
+function boundArrival(
+  a: ArrivalInput,
+  index: number,
+  stops: number[],
+  signals: SignalTable
+): BoundArrival {
+  return {
+    index,
+    station: a.station,
+    stops,
+    tick: a.tick,
+    travel: a.travel,
+    approach: Math.max(1, a.approach),
+    leave: a.leave.map((c) => bindLeave(c, signals)),
+    ...(a.load ? { load: boundLoad(a.load, signals) } : {})
+  }
+}
+
 /**
  * Binds trains and arrivals to the graph's stops. An arrival for a train the
  * scenario does not define, or with no stop of its station (or not the stop
@@ -163,14 +201,8 @@ export function bindTrains(
 ): BoundTrains | undefined {
   if (trains.length === 0 && arrivals.length === 0) return undefined
   const byId = new Map<number, BoundTrain>()
-  for (const t of trains)
-    if (!byId.has(t.id))
-      byId.set(t.id, {
-        id: t.id,
-        cargo: vecOf(t.cargo, graph.signals),
-        ...(t.capacity === undefined ? {} : { capacity: t.capacity }),
-        arrivals: []
-      })
+  // The first definition of an id wins.
+  for (const t of trains) if (!byId.has(t.id)) byId.set(t.id, boundTrain(t, graph.signals))
   for (const [index, a] of arrivals.entries()) {
     const train = byId.get(a.train)
     const stops = stopsFor(a, graph)
@@ -178,24 +210,7 @@ export function bindTrains(
       unbound(index, train ? (stops as ArrivalUnbound) : 'no-train')
       continue
     }
-    train.arrivals.push({
-      index,
-      station: a.station,
-      stops,
-      tick: a.tick,
-      travel: a.travel,
-      approach: Math.max(1, a.approach),
-      leave: a.leave.map((c) => bindLeave(c, graph.signals)),
-      ...(a.load
-        ? {
-            load: {
-              perTick: vecOf(a.load.perTick, graph.signals),
-              ...(a.load.min === undefined ? {} : { min: a.load.min }),
-              ...(a.load.max === undefined ? {} : { max: a.load.max })
-            }
-          }
-        : {})
-    })
+    train.arrivals.push(boundArrival(a, index, stops, graph.signals))
   }
   for (const t of byId.values()) t.arrivals.sort((x, y) => x.tick - y.tick || x.index - y.index)
   const leaves = new Map<number, number[]>()

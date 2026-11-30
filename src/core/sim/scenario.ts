@@ -1,5 +1,12 @@
 import { z } from 'zod'
-import { holds, modelIndex, networkIndex, type SimCondition } from './conditions'
+import {
+  holds,
+  modelIndex,
+  networkIndex,
+  type EntityRef,
+  type NetworkRef,
+  type SimCondition
+} from './conditions'
 import type { CircuitGraph } from './graph'
 import { add, toInt32 } from './int32'
 import { COMPUTED, READING_KINDS, type ReadingKind } from './readings'
@@ -520,25 +527,40 @@ function bindOverrides(
       tick: e.tick,
       value: e.signals === null ? null : vecOf(e.signals, graph.signals)
     }))
-    if ('network' in target) {
-      const net = networkIndex(graph, target.network)
-      if (net === undefined) unbound.push({ part: 'override', index, reason: 'no-network' })
-      else {
-        const frames = bound.map((e) => ({ tick: e.tick, value: e.value ?? EMPTY_VEC }))
-        injections.push({ net, track: { kind: 'keyframes', frames, linear: false } })
-      }
-      continue
-    }
-    const m = modelIndex(graph, target.entity)
-    if (m === undefined || !readingsOf(graph, m).includes(target.reading))
-      unbound.push({
-        part: 'override',
-        index,
-        reason: m === undefined ? 'no-entity' : 'no-reading'
-      })
-    else overrides.push({ model: m, kind: target.reading, events: bound })
+    const result =
+      'network' in target
+        ? bindNetworkOverride(target.network, bound, graph)
+        : bindReadingOverride(target, bound, graph)
+    if ('reason' in result) unbound.push({ part: 'override', index, reason: result.reason })
+    else if ('net' in result) injections.push(result)
+    else overrides.push(result)
   }
   return { overrides, injections, leaves }
+}
+
+type OverrideEvents = { tick: number; value: SignalVec | null }[]
+
+/** A network's override events as an injection that holds each one's signals. */
+function bindNetworkOverride(
+  ref: NetworkRef,
+  events: OverrideEvents,
+  graph: CircuitGraph
+): BoundInjection | { reason: Unbound['reason'] } {
+  const net = networkIndex(graph, ref)
+  if (net === undefined) return { reason: 'no-network' }
+  const frames = events.map((e) => ({ tick: e.tick, value: e.value ?? EMPTY_VEC }))
+  return { net, track: { kind: 'keyframes', frames, linear: false } }
+}
+
+function bindReadingOverride(
+  target: { entity: EntityRef; reading: ReadingKind },
+  events: OverrideEvents,
+  graph: CircuitGraph
+): BoundOverride | { reason: Unbound['reason'] } {
+  const m = modelIndex(graph, target.entity)
+  if (m === undefined) return { reason: 'no-entity' }
+  if (!readingsOf(graph, m).includes(target.reading)) return { reason: 'no-reading' }
+  return { model: m, kind: target.reading, events }
 }
 
 /** An override's value in tick `t`: undefined when none is in force. */

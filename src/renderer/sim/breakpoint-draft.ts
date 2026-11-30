@@ -174,6 +174,16 @@ function signalFields(at: SignalAt): Pick<Draft, 'signalMode' | 'signal'> {
     : { signalMode: 'signal', signal: at.signal }
 }
 
+function trainDraft(c: Extract<BreakCondition, { kind: 'train' }>, base: Draft): Draft {
+  return {
+    ...base,
+    kind: 'train',
+    trainEvent: c.event,
+    train: c.train === undefined ? '' : String(c.train),
+    station: c.station ?? ''
+  }
+}
+
 /** The form for an existing breakpoint, or undefined when the form cannot show it (groups, slots, signal operands). */
 export function breakpointToDraft(bp: Breakpoint): Draft | undefined {
   const c = bp.when
@@ -184,14 +194,7 @@ export function breakpointToDraft(bp: Breakpoint): Draft | undefined {
     log: bp.log ?? '',
     label: bp.label ?? ''
   })
-  if (c.kind === 'train')
-    return {
-      ...base(0),
-      kind: 'train',
-      trainEvent: c.event,
-      train: c.train === undefined ? '' : String(c.train),
-      station: c.station ?? ''
-    }
+  if (c.kind === 'train') return trainDraft(c, base(0))
   if (c.kind === 'state') {
     if (!('entity' in c.entity)) return undefined
     const to = c.to === undefined ? 'any' : String(c.to)

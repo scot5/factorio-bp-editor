@@ -322,7 +322,7 @@ export function leaveListText(list: readonly LeaveCondition[]): string {
 
 /** An arrival in a few words, as rich text. */
 export function arrivalText(a: Arrival, trainName?: string): string {
-  const train = `#${a.train}${trainName ? ` ${trainName}` : ''}`
+  const train = trainName ? `#${a.train} ${trainName}` : `#${a.train}`
   const stop = a.stop && 'entity' in a.stop ? ` (stop #${a.stop.entity})` : ''
   const travel = a.travel ? `, ${plural(a.travel, 'tick')} on the way` : ''
   return `tick ${a.tick.toLocaleString('en')}: ${train} to ${a.station}${stop}${travel}; leaves ${leaveListText(a.leave)}`

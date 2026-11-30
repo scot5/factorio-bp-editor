@@ -80,16 +80,11 @@ function drawAxis(
   for (const t of frame.edits) if (t >= v.from) g.fillRect(Math.round(xOf(v, t)), top - 6, 2, 6)
   if (trains) {
     g.fillStyle = INK
-    for (let i = 0; i < trains.ticks.length; i++) {
-      const t = trains.ticks[i]!
-      if (trains.values[i] && t >= v.from) g.fillRect(Math.round(xOf(v, t)), top - 4, 2, 4)
-    }
+    for (const t of markedTicks(trains, v.from)) g.fillRect(Math.round(xOf(v, t)), top - 4, 2, 4)
   }
   if (hits) {
     g.fillStyle = ACCENT
-    for (let i = 0; i < hits.ticks.length; i++) {
-      const t = hits.ticks[i]!
-      if (!hits.values[i] || t < v.from) continue
+    for (const t of markedTicks(hits, v.from)) {
       const x = xOf(v, t)
       g.beginPath()
       g.moveTo(x - 4, top + 1)
@@ -98,6 +93,16 @@ function drawAxis(
       g.fill()
     }
   }
+}
+
+/** The ticks from `from` on where a count series is above 0. */
+function markedTicks(points: SeriesData, from: number): number[] {
+  const out: number[] = []
+  for (let i = 0; i < points.ticks.length; i++) {
+    const t = points.ticks[i]!
+    if (points.values[i] && t >= from) out.push(t)
+  }
+  return out
 }
 
 /** One watch's step line in its row, with its range at the left edge. */
