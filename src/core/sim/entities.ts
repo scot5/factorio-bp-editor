@@ -99,6 +99,8 @@ export interface EntityLogic {
   setFilter?: 'item' | 'fluid'
   stackSize?: number
   setRecipe?: (id: number) => boolean
+  /** Signal order in the game's menus (filters, recipe). */
+  menu?: (a: number, b: number) => number
   messages?: DeciderCondition[]
   speaker?: { condition: DeciderCondition; pitch: boolean }
   splitterInput?: [DeciderCondition, DeciderCondition]
@@ -115,7 +117,7 @@ const BOTH = { red: true, green: true }
  * A `CircuitCondition`: comparator `<` and constant 0 by default. The
  * networks are the entity's (`input_networks`, applied by the graph), so the
  * condition reads both of the connectors it is given. Each is not allowed
- * here and is false. Without a first signal the condition is false (verify).
+ * here and is false. Without a first signal the condition is false (checked in game).
  */
 export function entityCondition(v: unknown, signals: SignalTable): DeciderCondition {
   const c = record(v) ?? {}
@@ -134,7 +136,7 @@ export function entityCondition(v: unknown, signals: SignalTable): DeciderCondit
   return { left, comparator, right }
 }
 
-/** The lamp's colour signals, in the order the colour mapping mode prefers them (verify). */
+/** The lamp's colour signals, in the order the colour mapping mode prefers them (red before blue checked in game). */
 const LAMP_COLORS = [
   'signal-red',
   'signal-green',
@@ -185,6 +187,51 @@ function lamp(logic: EntityLogic, cb: Settings, ctx: EntityParseContext): void {
   }
 }
 
+const compareText = (a: string, b: string): number => {
+  if (a < b) return -1
+  return a > b ? 1 : 0
+}
+
+/** Sorts last among known signals. */
+const UNKNOWN_RANK = ['\uffff']
+
+/**
+ * A comparator for signal ids in the game's menu order: item group, then
+ * subgroup, then the prototype's `order`, then its name (as the game sorts,
+ * 03 § palette). Recipe signals use the item of the same name (verify for
+ * recipes whose menu place differs). Without game data, or for signals the
+ * data does not know, signal-id order.
+ */
+function menuOrder(ctx: EntityParseContext): (a: number, b: number) => number {
+  const db = ctx.db
+  if (!db) return (a, b) => a - b
+  const ranks = new Map<number, readonly string[]>()
+  const rank = (id: number): readonly string[] => {
+    const known = ranks.get(id)
+    if (known) return known
+    const s = ctx.signals.signal(id)
+    const proto =
+      s.type === 'fluid' || s.type === 'virtual' ? db.signals?.[s.type][s.name] : db.items[s.name]
+    const subgroup = proto?.subgroup === undefined ? undefined : db.itemSubgroups[proto.subgroup]
+    const group = subgroup === undefined ? undefined : db.itemGroups[subgroup.group]
+    const key =
+      proto && subgroup && group
+        ? [group.order, subgroup.group, subgroup.order, proto.subgroup!, proto.order ?? '', s.name]
+        : UNKNOWN_RANK
+    ranks.set(id, key)
+    return key
+  }
+  return (a, b) => {
+    const ka = rank(a)
+    const kb = rank(b)
+    for (let i = 0; i < Math.max(ka.length, kb.length); i++) {
+      const c = compareText(ka[i] ?? '', kb[i] ?? '')
+      if (c !== 0) return c
+    }
+    return a - b
+  }
+}
+
 /** Per prototype type: the settings beyond the shared conditions. */
 const BUILDERS: Readonly<Record<string, Builder>> = {
   lamp,
@@ -192,24 +239,38 @@ const BUILDERS: Readonly<Record<string, Builder>> = {
     logic.switchState = entity['switch_state'] === true
   },
   inserter: (logic, cb, ctx) => {
-    if (flag(cb, 'circuit_set_filters')) logic.setFilters = 'item'
+    if (flag(cb, 'circuit_set_filters')) {
+      logic.setFilters = 'item'
+      logic.menu = menuOrder(ctx)
+    }
     if (flag(cb, 'circuit_set_stack_size'))
       logic.stackSize = signalId(cb, 'stack_control_input_signal', ctx)
   },
-  loader: (logic, cb) => {
-    if (flag(cb, 'circuit_set_filters')) logic.setFilters = 'item'
+  loader: (logic, cb, ctx) => {
+    if (!flag(cb, 'circuit_set_filters')) return
+    logic.setFilters = 'item'
+    logic.menu = menuOrder(ctx)
   },
-  'loader-1x1': (logic, cb) => {
-    if (flag(cb, 'circuit_set_filters')) logic.setFilters = 'item'
+  'loader-1x1': (logic, cb, ctx) => {
+    if (!flag(cb, 'circuit_set_filters')) return
+    logic.setFilters = 'item'
+    logic.menu = menuOrder(ctx)
   },
-  'asteroid-collector': (logic, cb) => {
-    if (flag(cb, 'circuit_set_filters')) logic.setFilters = 'item'
+  'asteroid-collector': (logic, cb, ctx) => {
+    if (!flag(cb, 'circuit_set_filters')) return
+    logic.setFilters = 'item'
+    logic.menu = menuOrder(ctx)
   },
-  pump: (logic, cb) => {
-    if (flag(cb, 'set_filter')) logic.setFilter = 'fluid'
+  pump: (logic, cb, ctx) => {
+    if (!flag(cb, 'set_filter')) return
+    logic.setFilter = 'fluid'
+    logic.menu = menuOrder(ctx)
   },
   splitter: (logic, cb, ctx) => {
-    if (flag(cb, 'set_filter')) logic.setFilter = 'item'
+    if (flag(cb, 'set_filter')) {
+      logic.setFilter = 'item'
+      logic.menu = menuOrder(ctx)
+    }
     if (flag(cb, 'set_input_side'))
       logic.splitterInput = [
         condition(cb, 'input_left_condition', ctx),
@@ -229,6 +290,7 @@ const BUILDERS: Readonly<Record<string, Builder>> = {
       if (db) return db.recipes[s.name] !== undefined
       return s.type === 'item' || s.type === 'fluid' || s.type === 'recipe'
     }
+    logic.menu = menuOrder(ctx)
   },
   'rail-signal': (logic, cb, ctx) => {
     if (flag(cb, 'circuit_close_signal')) logic.close = condition(cb, 'circuit_condition', ctx)
@@ -321,26 +383,38 @@ const EMPTY_INPUT: CombinatorInput = { red: EMPTY_VEC, green: EMPTY_VEC }
 const total = (input: CombinatorInput): SignalVec =>
   new VecBuilder().addVec(input.red).addVec(input.green).build()
 
-/** Signal ids of one type with a non-zero value, in id order (verify the game's order). */
-function signalsOfType(vec: SignalVec, type: string, signals: SignalTable): number[] {
-  return [...vec.keys()].filter((id) => signals.signal(id).type === type).sort((a, b) => a - b)
+/** Signal ids with a positive value that pass `accept`, in the given order. */
+function positive(
+  vec: SignalVec,
+  accept: (id: number) => boolean,
+  order: (a: number, b: number) => number
+): number[] {
+  return [...vec.keys()].filter((id) => vec.get(id)! > 0 && accept(id)).sort(order)
 }
 
-/** The highest positive value among the accepted signals, ties by id (verify). */
-function highest(vec: SignalVec, accept: (id: number) => boolean): number | undefined {
-  let best: number | undefined
-  for (const [id, value] of vec) {
-    if (value <= 0 || !accept(id)) continue
-    const known = best === undefined ? undefined : vec.get(best)!
-    if (known === undefined || value > known || (value === known && id < best!)) best = id
-  }
-  return best
-}
+const ofType =
+  (type: string, signals: SignalTable) =>
+  (id: number): boolean =>
+    signals.signal(id).type === type
 
-/** Left when its condition holds, else right when its condition holds, else none (verify). */
-function side(pair: [DeciderCondition, DeciderCondition], input: CombinatorInput): SplitterSide {
-  if (holds(pair[0], input)) return 'left'
-  return holds(pair[1], input) ? 'right' : 'none'
+const idOrder = (a: number, b: number): number => a - b
+
+/**
+ * A splitter side (checked in game): the side whose condition became true
+ * first keeps priority while its condition holds; when both become true in
+ * the same tick, neither side has it.
+ */
+function side(
+  pair: [DeciderCondition, DeciderCondition],
+  input: CombinatorInput,
+  prev: SplitterSide | undefined
+): SplitterSide {
+  const left = holds(pair[0], input)
+  const right = holds(pair[1], input)
+  if (prev === 'left' && left) return 'left'
+  if (prev === 'right' && right) return 'right'
+  if (left === right) return 'none'
+  return left ? 'left' : 'right'
 }
 
 const byte = (v: number): number => Math.min(255, Math.max(0, v))
@@ -369,25 +443,30 @@ function setState(
   sum: SignalVec,
   signals: SignalTable
 ): void {
-  if (logic.setFilters)
-    state.filters = signalsOfType(sum, logic.setFilters, signals).filter((id) => sum.get(id)! > 0)
+  const menu = logic.menu ?? idOrder
+  if (logic.setFilters) state.filters = positive(sum, ofType(logic.setFilters, signals), menu)
   if (logic.setFilter) {
-    const first = signalsOfType(sum, logic.setFilter, signals).find((id) => sum.get(id)! > 0)
+    const first = positive(sum, ofType(logic.setFilter, signals), menu)[0]
     if (first !== undefined) state.filter = first
   }
   if (logic.stackSize !== undefined) state.stackSize = sum.get(logic.stackSize) ?? 0
   if (logic.setRecipe) {
-    const recipe = highest(sum, logic.setRecipe)
+    const recipe = positive(sum, logic.setRecipe, menu)[0]
     if (recipe !== undefined) state.recipe = recipe
   }
   if (logic.priorityList) {
-    state.priorities = signalsOfType(sum, 'entity', signals)
-      .filter((id) => sum.get(id)! > 0)
-      .sort((a, b) => sum.get(b)! - sum.get(a)! || a - b)
+    state.priorities = positive(sum, ofType('entity', signals), idOrder).sort(
+      (a, b) => sum.get(b)! - sum.get(a)! || a - b
+    )
   }
 }
 
-function conditionState(logic: EntityLogic, input: CombinatorInput, state: EntityState): void {
+function conditionState(
+  logic: EntityLogic,
+  input: CombinatorInput,
+  state: EntityState,
+  prev: EntityState | undefined
+): void {
   if (logic.enable) state.enabled = holds(logic.enable, input)
   if (logic.logistic) state.logistic = holds(logic.logistic, EMPTY_INPUT)
   if (logic.switchState !== undefined)
@@ -400,11 +479,13 @@ function conditionState(logic: EntityLogic, input: CombinatorInput, state: Entit
   if (logic.harvest) state.harvest = holds(logic.harvest, input)
   if (logic.plant) state.plant = holds(logic.plant, input)
   if (logic.ignoreUnlisted) state.ignoreUnlisted = holds(logic.ignoreUnlisted, input)
-  if (logic.splitterInput) state.inputPriority = side(logic.splitterInput, input)
-  if (logic.splitterOutput) state.outputPriority = side(logic.splitterOutput, input)
+  if (logic.splitterInput)
+    state.inputPriority = side(logic.splitterInput, input, prev?.inputPriority)
+  if (logic.splitterOutput)
+    state.outputPriority = side(logic.splitterOutput, input, prev?.outputPriority)
 }
 
-/** Display panels show the first message whose condition holds (verify); speakers play while theirs holds. */
+/** Display panels show the first message whose condition holds (checked in game); speakers play while theirs holds. */
 function displayState(
   logic: EntityLogic,
   input: CombinatorInput,
@@ -423,15 +504,16 @@ function displayState(
   }
 }
 
-/** An entity's state from the networks on its input connectors. */
+/** An entity's state from the networks on its input connectors and its state of the last tick. */
 export function evaluateEntity(
   logic: EntityLogic,
   input: CombinatorInput,
-  signals: SignalTable
+  signals: SignalTable,
+  prev?: EntityState
 ): EntityState {
   const state: EntityState = {}
   const sum = total(input)
-  conditionState(logic, input, state)
+  conditionState(logic, input, state, prev)
   if (logic.lamp) lampState(logic, state, sum)
   setState(logic, state, sum, signals)
   displayState(logic, input, state, sum)

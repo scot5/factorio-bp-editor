@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { buildPrototypeDb } from '../prototypes'
+import { buildPrototypeDb, type PrototypeDb } from '../prototypes'
+import { parseEntity, evaluateEntity, type SplitterSide } from './entities'
+import { SignalTable } from './signals'
 import {
   ANYTHING,
   CircuitBuilder,
@@ -32,6 +34,28 @@ const with_ =
     b.add(name, { control_behavior: cb, ...fields })
 const enabledBy = (name: string): ((b: CircuitBuilder) => number) =>
   with_(name, { circuit_enabled: true, circuit_condition: gt0(A) })
+
+/** Items in one menu row: copper-plate, iron-plate, pipe, iron-gear-wheel; recipes for the last two. */
+const menuDb: PrototypeDb = buildPrototypeDb(
+  {
+    'item-group': { intermediates: { name: 'intermediates', order: 'c' } },
+    'item-subgroup': {
+      plates: { name: 'plates', group: 'intermediates', order: 'a' },
+      parts: { name: 'parts', group: 'intermediates', order: 'b' }
+    },
+    item: {
+      'iron-plate': { name: 'iron-plate', type: 'item', subgroup: 'plates', order: 'b' },
+      'copper-plate': { name: 'copper-plate', type: 'item', subgroup: 'plates', order: 'a' },
+      pipe: { name: 'pipe', type: 'item', subgroup: 'parts', order: 'a' },
+      'iron-gear-wheel': { name: 'iron-gear-wheel', type: 'item', subgroup: 'parts', order: 'b' }
+    },
+    recipe: {
+      pipe: { name: 'pipe', ingredients: [], results: [] },
+      'iron-gear-wheel': { name: 'iron-gear-wheel', ingredients: [], results: [] }
+    }
+  },
+  { gameVersion: '2.1.25', mods: [] }
+)
 
 describe('enable conditions', () => {
   it.each([
@@ -68,7 +92,7 @@ describe('enable conditions', () => {
     expect(entityState(cond(EACH), [])).toEqual({ enabled: false })
   })
 
-  it('is false without a first signal (verify)', () => {
+  it('is false without a first signal (checked in game)', () => {
     const blank = with_('inserter', {
       circuit_enabled: true,
       circuit_condition: { comparator: '=' }
@@ -111,7 +135,7 @@ describe('lamp', () => {
     expect(stateAt(sim, lamp, 3)).toEqual({ enabled: true, on: true })
   })
 
-  it('takes its colour from the first colour signal present (verify)', () => {
+  it('takes its colour from the first colour signal present (red before blue checked in game)', () => {
     const lamp = with_('small-lamp', { use_colors: true })
     expect(
       entityState(lamp, [
@@ -179,20 +203,27 @@ describe('power switch, rail signals, gates', () => {
 })
 
 describe('settings from signals', () => {
-  it('sets inserter filters and hand size (verify the filter order)', () => {
+  it('sets inserter filters and hand size', () => {
     const inserter = with_('inserter', {
       circuit_set_filters: true,
       circuit_set_stack_size: true,
       stack_control_input_signal: sig('S')
     })
-    expect(
-      entityState(inserter, [
-        [item('iron-plate'), 1],
-        [item('copper-plate'), 2],
-        [item('coal'), -1],
-        [sig('S'), 3]
-      ])
-    ).toEqual({ filters: ['iron-plate', 'copper-plate'], stackSize: 3 })
+    const inputs = [
+      [item('iron-plate'), 1],
+      [item('copper-plate'), 2],
+      [item('coal'), -1],
+      [sig('S'), 3]
+    ] as const
+    // Without game data in signal-id order; with it in the game's menu order (the order has no effect in game).
+    expect(entityState(inserter, inputs)).toEqual({
+      filters: ['iron-plate', 'copper-plate'],
+      stackSize: 3
+    })
+    expect(entityState(inserter, inputs, [], { db: menuDb })).toEqual({
+      filters: ['copper-plate', 'iron-plate'],
+      stackSize: 3
+    })
   })
 
   it('sets a pump filter from a fluid signal', () => {
@@ -207,44 +238,89 @@ describe('settings from signals', () => {
     })
   })
 
-  it('sets splitter priorities and filter (verify left before right)', () => {
-    const splitter = with_('splitter', {
-      set_input_side: true,
-      input_left_condition: gt0(A),
-      input_right_condition: gt0(B),
-      set_output_side: true,
-      output_right_condition: gt0(B),
-      set_filter: true
-    })
+  it('sets the splitter filter', () => {
+    const splitter = with_('splitter', { set_filter: true })
     expect(
       entityState(splitter, [
-        [A, 1],
-        [B, 1]
+        [item('coal'), 1],
+        [A, 1]
       ])
-    ).toEqual({
-      inputPriority: 'left',
-      outputPriority: 'right'
-    })
-    expect(entityState(splitter, [[item('coal'), 1]])).toEqual({
-      inputPriority: 'none',
-      outputPriority: 'none',
-      filter: 'coal'
-    })
+    ).toEqual({ filter: 'coal' })
   })
 
-  it('sets an assembler recipe from the highest signal (verify)', () => {
+  it('gives splitter priority to the side whose condition held first (checked in game)', () => {
+    const signals = new SignalTable()
+    const logic = parseEntity(
+      'splitter',
+      {
+        control_behavior: {
+          set_input_side: true,
+          input_left_condition: gt0(A),
+          input_right_condition: gt0(B)
+        }
+      },
+      { signals, db: null }
+    )!
+    const a = signals.intern(A)
+    const b = signals.intern(B)
+    const priority = (values: [number, number][], prev?: SplitterSide): SplitterSide | undefined =>
+      evaluateEntity(
+        logic,
+        { red: new Map(values), green: new Map() },
+        signals,
+        prev ? { inputPriority: prev } : undefined
+      ).inputPriority
+    expect(priority([])).toBe('none')
+    expect(priority([[a, 1]])).toBe('left')
+    expect(priority([[b, 1]], 'left')).toBe('right')
+    // Both true: the side that had it keeps it; both at once: neither.
+    expect(
+      priority(
+        [
+          [a, 1],
+          [b, 1]
+        ],
+        'left'
+      )
+    ).toBe('left')
+    expect(
+      priority(
+        [
+          [a, 1],
+          [b, 1]
+        ],
+        'right'
+      )
+    ).toBe('right')
+    expect(
+      priority(
+        [
+          [a, 1],
+          [b, 1]
+        ],
+        'none'
+      )
+    ).toBe('none')
+    expect(
+      priority([
+        [a, 1],
+        [b, 1]
+      ])
+    ).toBe('none')
+  })
+
+  it('sets an assembler recipe from the first recipe signal in menu order (checked in game)', () => {
     const assembler = with_('assembling-machine-1', { set_recipe: true })
     const inputs = [
-      [item('iron-gear-wheel'), 5],
       [item('iron-plate'), 7],
+      [item('iron-gear-wheel'), 5],
+      [item('pipe'), 1],
       [A, 9]
     ] as const
+    // With game data: only signals that name a recipe, in menu order, whatever their values.
+    expect(entityState(assembler, inputs, [], { db: menuDb })).toEqual({ recipe: 'pipe' })
+    // Without: item, fluid and recipe signals, in signal-id order.
     expect(entityState(assembler, inputs)).toEqual({ recipe: 'iron-plate' })
-    const db = buildPrototypeDb(
-      { recipe: { 'iron-gear-wheel': { name: 'iron-gear-wheel', ingredients: [], results: [] } } },
-      { gameVersion: '2.1.25', mods: [] }
-    )
-    expect(entityState(assembler, inputs, [], { db })).toEqual({ recipe: 'iron-gear-wheel' })
   })
 
   it('sets turret priorities by value, and ignoring unlisted targets (verify)', () => {
@@ -269,7 +345,7 @@ describe('settings from signals', () => {
 })
 
 describe('display panels, speakers, agricultural towers', () => {
-  it('shows the first message whose condition holds (verify)', () => {
+  it('shows the first message whose condition holds (checked in game)', () => {
     const panel = with_('display-panel', {
       parameters: [
         { text: 'full', condition: { first_signal: A, comparator: '>', constant: 5 } },

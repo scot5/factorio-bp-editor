@@ -91,7 +91,10 @@ function evaluate(
     case 'selector':
       return evaluateSelector(logic, input, { tick, rng, memory: state.memory[index] })
     case 'entity':
-      return { out: EMPTY_VEC, state: evaluateEntity(logic, input, graph.signals) }
+      return {
+        out: EMPTY_VEC,
+        state: evaluateEntity(logic, input, graph.signals, state.states[index])
+      }
   }
 }
 
