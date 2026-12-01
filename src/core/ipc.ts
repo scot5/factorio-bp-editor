@@ -25,6 +25,8 @@ import type {
   NewLibraryEntry
 } from './library'
 import type { SavedPanels } from './panels'
+import type { Scenario } from './sim/scenario'
+import type { SharedEntry, SharedIndex } from './sim/shared'
 import type { SimFile, SimRead } from './sim/sim-file'
 import type { UpdateStatus } from './updates'
 import type { PrototypeDb } from './prototypes/db'
@@ -191,6 +193,12 @@ export interface BridgeApi {
     /** The entry's debug config (09 § Persistence); a broken file comes back with `broken`. */
     readSim(id: string): Promise<LibraryResult<SimRead>>
     writeSim(id: string, file: SimFile): Promise<LibraryResult<void>>
+    /** The shared scenario library (09 § Scenario library). */
+    listShared(): Promise<LibraryResult<SharedIndex>>
+    readShared(id: string): Promise<LibraryResult<Scenario>>
+    /** Saves a scenario with slots as a new shared scenario. */
+    createShared(scenario: Scenario): Promise<LibraryResult<SharedEntry>>
+    removeShared(id: string): Promise<LibraryResult<void>>
     renameEntry(id: string, title: string): Promise<LibraryResult<void>>
     moveEntry(id: string, folder: string | null): Promise<LibraryResult<void>>
     removeEntry(id: string): Promise<LibraryResult<void>>

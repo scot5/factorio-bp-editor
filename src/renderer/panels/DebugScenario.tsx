@@ -33,6 +33,7 @@ import {
 import { exportScenario, importScenario } from '../store/sim-persist'
 import { SELECT, SMALL_BUTTON } from './form-styles'
 import { PersistNote } from './PersistNote'
+import { ShareScenario } from './ShareScenario'
 import { PartRow } from './PartRow'
 import { ScenarioTrains } from './ScenarioTrains'
 import { Section } from './Section'
@@ -82,6 +83,8 @@ export function DebugScenario({
     compiled?.unbound.some((u) => u.part === part && u.index === index) ?? false
   const manual = frame?.manual ?? []
   const [fileError, setFileError] = useState<string | null>(null)
+  const [sharing, setSharing] = useState(false)
+  const [shareNote, setShareNote] = useState<string | null>(null)
 
   return (
     <Section id="debug.scenario" title="Scenario" summary={active?.name}>
@@ -156,6 +159,18 @@ export function DebugScenario({
               >
                 Export…
               </button>
+              <button
+                type="button"
+                className={SMALL_BUTTON}
+                onClick={() => {
+                  setShareNote(null)
+                  setSharing(true)
+                }}
+                title="Save this scenario to the shared scenario library, to apply it to other blueprints"
+                data-testid="scenario-share"
+              >
+                Share…
+              </button>
             </>
           )}
           <button
@@ -183,6 +198,27 @@ export function DebugScenario({
           </p>
         )}
         <PersistNote docId={docId} />
+        {sharing && active && (
+          <ShareScenario
+            key={`share:${active.id}`}
+            scenario={active}
+            layout={layout}
+            onDone={(message) => {
+              setSharing(false)
+              setShareNote(message)
+            }}
+          />
+        )}
+        {shareNote && (
+          <output className="m-0 block text-ink-muted" data-testid="scenario-share-note">
+            {shareNote}
+          </output>
+        )}
+        {active?.from !== undefined && (
+          <p className="m-0 text-ink-muted" data-testid="scenario-from">
+            Applied from the scenario library.
+          </p>
+        )}
         {active && (
           <ScenarioFields key={`fields:${active.id}`} scenario={active} onChange={update} />
         )}

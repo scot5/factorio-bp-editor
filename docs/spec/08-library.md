@@ -21,7 +21,7 @@ userData/library/
   entries/<id>.history.json  the persisted undo history (§ Undo history)
   entries/<id>.chat.json     the agent chat (§ Agent chat)
   entries/<id>.sim.json      circuit debugger scenarios, breakpoints, watches (09 § Persistence)
-  scenarios/                 the shared scenario library (09 § Scenario library; not built yet)
+  scenarios/                 the shared scenario library (09 § Scenario library)
 ```
 
 - `Folder`: `{ id, name, parent: id | null }`. Names are 1–100 characters, trimmed; siblings may share a name.

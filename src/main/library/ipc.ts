@@ -2,6 +2,8 @@ import { ipcMain } from 'electron'
 import type { RootKind } from '@core/codec'
 import { IpcChannel } from '@core/ipc'
 import { isLibraryId, isRootKind, type LibraryResult, type NewLibraryEntry } from '@core/library'
+import { isSharedId } from '@core/sim'
+import type { ScenarioStore } from './scenarios'
 import { LibraryError, type LibraryStore } from './store'
 
 /** Arguments from the renderer are untrusted: each call checks its own. */
@@ -27,9 +29,32 @@ function rootKind(value: unknown): RootKind {
   return value
 }
 
+const sharedId = (value: unknown): string => {
+  if (!isSharedId(value)) throw new BadArguments()
+  return value
+}
+
+/** Runs one shared scenario call (09 § Scenario library), or undefined when `op` is not one. */
+function callShared(scenarios: ScenarioStore | undefined, op: unknown, a: unknown): unknown {
+  if (op !== 'listShared' && op !== 'readShared' && op !== 'createShared' && op !== 'removeShared')
+    return undefined
+  if (!scenarios) throw new BadArguments()
+  if (op === 'listShared') return scenarios.list()
+  if (op === 'readShared') return scenarios.read(sharedId(a))
+  if (op === 'createShared') return scenarios.create(a) // checked by the store
+  return scenarios.remove(sharedId(a))
+}
+
 /** Runs one library call by name (docs/spec/08-library.md). */
-export function callLibrary(store: LibraryStore, op: unknown, args: unknown[]): unknown {
+export function callLibrary(
+  store: LibraryStore,
+  op: unknown,
+  args: unknown[],
+  scenarios?: ScenarioStore
+): unknown {
   const [a, b] = args
+  const shared = callShared(scenarios, op, a)
+  if (shared !== undefined) return shared
   switch (op) {
     case 'list':
       return store.list()
@@ -93,8 +118,8 @@ export async function libraryResult(run: () => unknown): Promise<LibraryResult<u
   }
 }
 
-export function registerLibraryHandlers(store: LibraryStore): void {
+export function registerLibraryHandlers(store: LibraryStore, scenarios: ScenarioStore): void {
   ipcMain.handle(IpcChannel.LibraryCall, (_event, op: unknown, ...args: unknown[]) =>
-    libraryResult(() => callLibrary(store, op, args))
+    libraryResult(() => callLibrary(store, op, args, scenarios))
   )
 }

@@ -11,7 +11,7 @@ Decided by the user on 2026-11-30 ([00](00-overview.md#decisions-formerly-open-q
 - **Live edits:** the blueprint stays editable while debugging. Edits take effect from the next tick and the simulation state is kept (hot reload).
 - **UI:** a debug mode with a **Debug** tool window in the right stripe, a timeline strip below the canvas, and canvas overlays.
 
-**Status:** steps 1 to 9 of § Build order are built: graph compile, combinator semantics, entity conditions and state, readings, the scenario schema with sources and injections (`src/core/sim/`), the session with history, step back and hot reload, run in a worker (`src/renderer/sim/`), and debug mode: the Debug tool window with the controls, the probe and the "Not simulated" list, the canvas overlays for wires and entity state, the inspector's Debug section, breakpoints with tracepoints and the log, watches with the timeline strip, the scenario editor with sources, injections and overrides, trains and stops, and persistence with export and import. The rest is specified, not built.
+**Status:** steps 1 to 10 of § Build order are built: graph compile, combinator semantics, entity conditions and state, readings, the scenario schema with sources and injections (`src/core/sim/`), the session with history, step back and hot reload, run in a worker (`src/renderer/sim/`), and debug mode: the Debug tool window with the controls, the probe and the "Not simulated" list, the canvas overlays for wires and entity state, the inspector's Debug section, breakpoints with tracepoints and the log, watches with the timeline strip, the scenario editor with sources, injections and overrides, trains and stops, persistence with export and import, and the shared scenario library. The rest is specified, not built.
 
 ## Principles
 
@@ -190,6 +190,7 @@ interface Scenario {
   end?: number                 // optional last tick; Run stops there
   surface?: { dayLength: number; dayTick: number }  // the day, for the selector's time mode; dayTick at tick 0 (default 0)
   slots?: Slot[]               // only in the shared scenario library (§ Scenario library)
+  from?: string                // the shared scenario it was applied from
   sources: Source[]            // values of readings over time
   injections: Injection[]      // signals put on a network as if from an extra constant combinator
   overrides: Override[]        // values set by hand and saved (§ Overrides)
@@ -445,7 +446,7 @@ The canvas stays fully interactive. Edits made in debug mode hot-reload (§ Live
 ```
 userData/library/
   entries/<id>.sim.json       { version: 1, blueprints: { [path]: { scenarios: Scenario[], active: id | null, breakpoints: Breakpoint[], watches: Watch[] } } }
-  scenarios/index.json        the shared scenario library: { version: 1, folders, entries } as in 08
+  scenarios/index.json        the shared scenario library: { version: 1, entries: { id, title, description?, slots: label[], createdAt, updatedAt }[] }
   scenarios/<id>.json         one shared Scenario (with slots)
 ```
 
@@ -470,11 +471,14 @@ userData/library/
   ```
 
   Train stops get `station` set to their station name. Other entities get their prototype `name` and `type`. The user can rename slots before saving.
+  - Built: **Share…** in the Scenario section opens the slot list with each slot's label (a stop's station name without tags plus "stop", else the prototype name, numbered when repeated, with the name cut short so the label fits in 100 characters) and its match. Every `{ entity }` reference anywhere in the scenario (sources, injections, overrides, conditions, arrival stops, entry signals) becomes a slot (`toShared` in `src/core/sim/shared.ts`).
 - **Apply to blueprint** (from the Library tool window's **Scenarios** list, which has the same folders and search as 08, or from the Debug tool window's scenario picker) binds the slots:
   1. Stops are matched by station name: exact first, then case-insensitive with rich text tags stripped.
   2. Other slots are matched by `name`, then `type`, only when exactly one unbound entity fits.
   3. A **mapping dialog** shows every slot with its match. The user confirms, picks an entity on the canvas or in a list, or leaves the slot unbound. Unbound slots are skipped with a warning.
-- The result is an ordinary bound scenario in the blueprint's config, with `from: <shared id>` noted. Changing the shared scenario later does not change bound copies.
+  - An entity is bound to at most one slot. Stops are matched before other slots, and exact station names before loose ones.
+  - Built: the Library tool window lists shared scenarios below the blueprint tree, with search (title, description and slot labels) and Apply and Delete. Apply opens the mapping dialog for the blueprint shown in the active document; each slot has a list of entities (stops for a station slot, else entities of its name or type first), with the default match chosen. A slot's list leaves out entities other slots have, and Apply refuses a mapping that binds one entity twice. If the scenario library cannot be read, the list says so with Retry; a missing or unparsable `index.json` is an empty library, and other read failures are never replaced by an empty one. Delete writes the index before it removes the file. **Not yet:** folders for shared scenarios, picking an entity on the canvas, and Apply from the Debug tool window's scenario picker (decided 2026-12-01 to ship the list first).
+- The result is an ordinary bound scenario in the blueprint's config, with `from: <shared id>` noted, added as the active scenario. Changing the shared scenario later does not change bound copies. An arrival whose stop slot binds to a stop takes that stop's station name, since a loose match can differ in case or tags.
 - Arrivals name stations, not stops. So a train timeline applies to any blueprint with stops of those names, and only the stops chosen explicitly (`stop`) need slots.
 
 ## Agent access

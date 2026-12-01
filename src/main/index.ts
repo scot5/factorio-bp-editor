@@ -12,6 +12,7 @@ import { AGENT_INSTRUCTIONS, WEB_TOOLS } from '@core/agent'
 import { agentPreferences, registerIpcHandlers } from './ipc'
 import { Updater, registerUpdateHandlers, updatesEnabled } from './updater'
 import { registerLibraryHandlers } from './library/ipc'
+import { ScenarioStore } from './library/scenarios'
 import { LibraryStore } from './library/store'
 import { secureWebPreferences } from './security'
 import { SettingsStore } from './settings'
@@ -122,7 +123,8 @@ void app.whenReady().then(() => {
     void toolServer.close()
   })
   registerIpcHandlers(assets, settings, agent, tools)
-  registerLibraryHandlers(new LibraryStore(join(app.getPath('userData'), 'library')))
+  const libraryDir = join(app.getPath('userData'), 'library')
+  registerLibraryHandlers(new LibraryStore(libraryDir), new ScenarioStore(libraryDir))
   const updater = new Updater(updatesEnabled())
   registerUpdateHandlers(updater)
   createWindow()
