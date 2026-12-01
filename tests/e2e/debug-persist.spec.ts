@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
@@ -57,8 +57,16 @@ test('a library entry keeps its scenarios after a relaunch; scenarios export and
     }, file)
     await page.getByTestId('scenario-export').click()
     await expect.poll(() => readFileSync(file, 'utf8')).toContain('"name": "Two trains"')
-    // Written 500 ms after the last change.
-    await page.waitForTimeout(1000)
+    // Written 500 ms after the last change: wait for the entry's sim.json to hold it.
+    const entries = join(userData, 'library', 'entries')
+    await expect
+      .poll(() =>
+        readdirSync(entries)
+          .filter((f) => f.endsWith('.sim.json'))
+          .map((f) => readFileSync(join(entries, f), 'utf8'))
+          .join('')
+      )
+      .toContain('"name":"Two trains"')
   })
 
   await withApp(userData, async (page, app) => {

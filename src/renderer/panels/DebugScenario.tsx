@@ -147,7 +147,9 @@ export function DebugScenario({
                 className={SMALL_BUTTON}
                 onClick={() => {
                   setFileError(null)
-                  void exportScenario(active).catch((e: unknown) => setFileError(String(e)))
+                  void exportScenario(active).catch((e: unknown) =>
+                    setFileError(e instanceof Error ? e.message : 'The file could not be saved.')
+                  )
                 }}
                 title="Save this scenario to a .fbe-scenario.json file"
                 data-testid="scenario-export"

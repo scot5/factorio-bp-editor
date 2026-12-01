@@ -116,8 +116,6 @@ export function readScenarioFile(
   const parsed = ScenarioSchema.safeParse(json)
   if (parsed.success) return { ok: true, scenario: parsed.data }
   const issue = parsed.error.issues[0]
-  return {
-    ok: false,
-    message: `Not a scenario: ${issue ? `${issue.path.join('.') || 'scenario'}: ${issue.message}` : 'invalid'}`
-  }
+  const where = issue ? (issue.path.join('.') || 'scenario') + ': ' + issue.message : 'invalid'
+  return { ok: false, message: `Not a scenario: ${where}` }
 }
