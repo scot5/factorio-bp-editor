@@ -86,7 +86,7 @@ export class ScenarioStore {
 
   /** The index; callers share one read. A failed read is not kept, so the next call tries again. */
   private load(): Promise<SharedIndex> {
-    if (this.index) return this.index
+    if (this.index !== null) return this.index
     const read: Promise<SharedIndex> = this.readIndex().catch((error: unknown) => {
       if (this.index === read) this.index = null
       throw error

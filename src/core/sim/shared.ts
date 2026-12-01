@@ -104,8 +104,9 @@ function slotLabel(e: SlotEntity | undefined, entity: number, taken: Set<string>
   const station = e?.station
   const name =
     station === undefined ? (e?.name ?? `entity #${entity}`) : withoutTags(station) || 'Unnamed'
+  const kind = station === undefined ? '' : ' stop'
   const label = firstFree((n) => {
-    const tail = `${station === undefined ? '' : ' stop'}${n > 1 ? ` ${n}` : ''}`
+    const tail = n > 1 ? `${kind} ${n}` : kind
     return `${name.slice(0, MAX_LABEL - tail.length).trimEnd()}${tail}`
   }, taken)
   taken.add(label)
