@@ -48,5 +48,7 @@ describe('library calls', () => {
       'Invalid arguments'
     )
     await expect(call(s, 'dropTables')).rejects.toThrow('Invalid arguments')
+    await expect(call(s, 'readSim', '../x')).rejects.toThrow('Invalid arguments')
+    await expect(call(s, 'writeSim', 7, {})).rejects.toThrow('Invalid arguments')
   })
 })

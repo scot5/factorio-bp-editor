@@ -20,6 +20,7 @@ import {
 } from '@core/library'
 import { readChatFile, type ChatFile } from '@core/agent'
 import { HISTORY_FILE_VERSION, readHistoryFile } from '@core/edit'
+import { MAX_SIM_FILE_BYTES, readSimFile, type SimFile, type SimRead } from '@core/sim'
 
 /** The largest blueprint string an entry may hold (the decode limit of 02). */
 export const MAX_ENTRY_BYTES = 64 * 1024 * 1024
@@ -117,6 +118,43 @@ export class LibraryStore {
     return this.change(async (index) => {
       this.entry(index, id)
       await this.write(this.file(id, 'chat.json'), JSON.stringify(chat))
+    })
+  }
+
+  /**
+   * The entry's debug config (09 § Persistence): null when none was saved;
+   * a broken file is reported, not thrown, and is kept until the next write.
+   */
+  async readSim(id: string): Promise<SimRead> {
+    if (!(await this.load()).entries.some((e) => e.id === id))
+      throw new LibraryError('That library entry no longer exists.')
+    let text: string
+    try {
+      text = await readFile(this.file(id, 'sim.json'), 'utf8')
+    } catch {
+      return { file: null }
+    }
+    if (text.length > MAX_SIM_FILE_BYTES) return { file: null, broken: 'The file is too large.' }
+    let json: unknown
+    try {
+      json = JSON.parse(text)
+    } catch {
+      return { file: null, broken: 'The file is not JSON.' }
+    }
+    const read = readSimFile(json)
+    return read.ok ? { file: read.file } : { file: null, broken: read.message }
+  }
+
+  /** Saves an entry's debug config; a malformed or oversized one is refused. */
+  writeSim(id: string, value: unknown): Promise<void> {
+    const read = readSimFile(value)
+    if (!read.ok) return Promise.reject(new LibraryError('The debug config could not be saved.'))
+    const text = JSON.stringify(read.file satisfies SimFile)
+    if (text.length > MAX_SIM_FILE_BYTES)
+      return Promise.reject(new LibraryError('The debug config is too large to save.'))
+    return this.change(async (index) => {
+      this.entry(index, id)
+      await this.write(this.file(id, 'sim.json'), text)
     })
   }
 
@@ -236,7 +274,7 @@ export class LibraryStore {
 
   private async removeFiles(ids: readonly string[]): Promise<void> {
     const files = ids.flatMap((id) =>
-      ['txt', 'history.json', 'chat.json'].map((ext) => this.file(id, ext))
+      ['txt', 'history.json', 'chat.json', 'sim.json'].map((ext) => this.file(id, ext))
     )
     await Promise.all(files.map((file) => rm(file, { force: true })))
   }

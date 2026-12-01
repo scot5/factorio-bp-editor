@@ -5,6 +5,7 @@ import { emptyLibrary, type LibraryIndex, type LibraryResult } from '@core/libra
 import { richTextToPlain } from '@core/richtext'
 import { persistChat, restoreChat } from './agent'
 import { useDocuments, type OpenDocument } from './documents'
+import { persistSim, restoreSim } from './sim-persist'
 
 /**
  * The blueprint library in the renderer (docs/spec/08-library.md): the index
@@ -101,8 +102,9 @@ export async function saveDocument(
   if (!result.ok) return result
   useDocuments.getState().setLibraryId(docId, result.value.id)
   useDocuments.getState().markSaved(docId, savedStep)
-  // From now on the chat persists with the entry (08 § Agent chat).
+  // From now on the chat and the debug config persist with the entry (08 § Agent chat, 09 § Persistence).
   await persistChat(docId)
+  await persistSim(docId)
   return { ok: true }
 }
 
@@ -122,5 +124,6 @@ export async function openEntry(id: string): Promise<LibraryOutcome> {
   const doc = useDocuments.getState().documents.find((d) => d.libraryId === id)
   const chat = await window.api.library.readChat(id)
   if (doc && chat.ok && chat.value) await restoreChat(doc.id, chat.value)
+  if (doc) await restoreSim(doc.id, id)
   return opened
 }

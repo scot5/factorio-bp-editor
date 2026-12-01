@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { HISTORY_FILE_VERSION, emptyHistory, type HistoryFile } from '@core/edit'
 import { EMPTY_TRANSCRIPT, chatFile } from '@core/agent'
+import { SIM_FILE_VERSION, parseScenario, type SimFile } from '@core/sim'
 import { LibraryStore } from './store'
 
 let dir: string
@@ -133,5 +134,43 @@ describe('LibraryStore', () => {
     )
     expect((await new LibraryStore(dir).list()).entries).toEqual([])
     expect(JSON.parse(readFileSync(join(dir, 'index.json'), 'utf8')).entries).toHaveLength(1)
+  })
+})
+
+describe('debug config (sim.json)', () => {
+  const sim = (): SimFile => {
+    const parsed = parseScenario({ version: 1, id: 'a', name: 'Run', seed: 0 })
+    if (!parsed.ok) throw new Error(parsed.message)
+    return {
+      version: SIM_FILE_VERSION,
+      blueprints: {
+        '': { scenarios: [parsed.scenario], active: 'a', breakpoints: [], watches: [] }
+      }
+    }
+  }
+
+  it('is written, read back, and deleted with its entry', async () => {
+    const entry = await store.create({ ...blueprint, title: 'Station', folder: null })
+    expect(await store.readSim(entry.id)).toEqual({ file: null })
+    await store.writeSim(entry.id, sim())
+    expect(await store.readSim(entry.id)).toEqual({ file: sim() })
+    expect(files()).toContain(`${entry.id}.sim.json`)
+    await store.removeEntry(entry.id)
+    expect(files()).toEqual([])
+  })
+
+  it('reports a broken file without failing, and refuses to write a malformed one', async () => {
+    const entry = await store.create({ ...blueprint, title: 'Station', folder: null })
+    writeFileSync(
+      join(dir, 'entries', `${entry.id}.sim.json`),
+      '{"version":1,"blueprints":{"x":{}}}'
+    )
+    expect(await store.readSim(entry.id)).toMatchObject({ file: null, broken: expect.any(String) })
+    writeFileSync(join(dir, 'entries', `${entry.id}.sim.json`), 'not json')
+    expect(await store.readSim(entry.id)).toEqual({ file: null, broken: 'The file is not JSON.' })
+    await expect(store.writeSim(entry.id, { version: 9 })).rejects.toThrow('could not be saved')
+    await expect(store.writeSim('00000000-0000-4000-8000-000000000001', sim())).rejects.toThrow(
+      'no longer exists'
+    )
   })
 })
