@@ -1,3 +1,4 @@
+import { SharedScenarios } from './SharedScenarios'
 import clsx from 'clsx'
 import { useEffect, useRef, useState } from 'react'
 import {
@@ -188,6 +189,7 @@ export function LibraryPanel(): React.JSX.Element {
         ))}
         {!results && <FolderContents parent={null} depth={0} actions={actions} />}
       </div>
+      <SharedScenarios />
     </div>
   )
 }

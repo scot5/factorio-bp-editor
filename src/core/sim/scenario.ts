@@ -216,6 +216,8 @@ export const ScenarioSchema = z.object({
       dayTick: TICK.default(0)
     })
     .optional(),
+  /** The shared scenario this one was applied from (§ Scenario library). */
+  from: z.string().max(100).optional(),
   slots: z
     .array(
       z.object({
