@@ -22,8 +22,12 @@ export interface TrainState {
   id: number
   phase: TrainPhase
   cargo: SignalVec
-  /** The last arrival it started, by tick and index in the scenario's `arrivals`: the next one comes after it. */
-  last?: { tick: number; index: number }
+  /**
+   * The last arrival it started, by tick, index in the scenario's `arrivals`
+   * and station: the next one comes after it, and an edit that moves another
+   * arrival to its index does not take over its state.
+   */
+  last?: { tick: number; index: number; station: string }
   /** The arrival it runs: its index in the scenario's `arrivals`. */
   arrival?: number
   /** Its destination stop's `entity_number`. */
@@ -527,7 +531,10 @@ class TrainTick {
       if (t.phase === 'idle') {
         const next = nextArrival(def, t)
         if (!next || next.tick > this.tick) continue
-        this.set(i, { last: { tick: next.tick, index: next.index }, arrival: next.index })
+        this.set(i, {
+          last: { tick: next.tick, index: next.index, station: next.station },
+          arrival: next.index
+        })
         this.depart(i, next)
         continue
       }
@@ -606,7 +613,9 @@ const IDLE: Partial<TrainState> = {
 function reconciled(t: TrainState, def: BoundTrain, graph: CircuitGraph): TrainState {
   if (t.arrival === undefined) return t
   const a = def.arrivals.find((x) => x.index === t.arrival)
-  if (!a) return without({ ...t, ...IDLE })
+  // Another arrival at its index (the one it ran was removed) does not take over its state.
+  if (!a || a.tick !== t.last?.tick || a.station !== t.last.station)
+    return without({ ...t, ...IDLE })
   if (t.stop === undefined || a.stops.some((si) => graph.stops[si]!.entity === t.stop)) return t
   if (t.phase === 'stopped' || t.phase === 'leaving') return without({ ...t, ...IDLE })
   return without({ ...t, phase: 'held', stop: undefined, pullIn: undefined, held: 'full' })

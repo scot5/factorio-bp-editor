@@ -576,6 +576,25 @@ describe('trains across edits', () => {
     expect(at(s, 1)).toEqual({ phase: 'stopped', stop: stops[1] })
   })
 
+  it('end the arrival they run when it is removed, without taking on the next one', () => {
+    const { blueprint, stops } = stations([{ station: 'Iron' }])
+    const second = { train: 1, station: 'Iron', tick: 20, leave: [{ kind: 'manual' }] }
+    const both = scenario({
+      trains: [train(1)],
+      arrivals: [{ train: 1, station: 'Iron', tick: 2, leave: [{ kind: 'manual' }] }, second]
+    })
+    const s = new DebugSession(blueprint, { scenario: both })
+    s.forward(5)
+    expect(at(s, 1)).toEqual({ phase: 'stopped', stop: stops[0] })
+    // The second arrival moves to index 0: the train ends the first, and runs the second at 20.
+    s.setScenario({ ...both, arrivals: [both.arrivals[1]!] })
+    s.forward(1)
+    expect(at(s, 1)).toEqual({ phase: 'idle', stop: undefined })
+    s.forward(15)
+    expect(at(s, 1)).toEqual({ phase: 'stopped', stop: stops[0] })
+    expect(s.tick).toBe(21)
+  })
+
   it('keep their state when the same scenario changes, and start again with another one', () => {
     const { blueprint, stops } = stations([{ station: 'Iron' }])
     const first = scenario({

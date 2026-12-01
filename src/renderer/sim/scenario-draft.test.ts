@@ -154,14 +154,20 @@ describe('rowsOnSignal', () => {
     expect(rowsOnSignal([iron('4')], C, true)).toEqual([
       { id: 0, key: 'virtual/signal-C', count: '4' }
     ])
-    // A count that is not a number is left for the form to report.
-    expect(rowsOnSignal([iron('x'), c('2')], C, true)).toEqual([c('2')])
+    // A count that is not a number keeps the rows, for the form to report.
+    expect(rowsOnSignal([iron('x'), c('2')], C, true)).toEqual([iron('x'), c('2')])
+    // Counts add up as the simulator adds them: wrapped to 32 bits.
+    expect(rowsOnSignal([iron('2147483647'), c('1')], C, true)).toEqual([c('-2147483648')])
   })
 
   it('matches quality, and covers every list of a track', () => {
     const rare = { ...c('3'), quality: 'rare' }
     expect(rowsOnSignal([rare], { ...C, quality: 'rare' }, false)).toEqual([rare])
     expect(rowsOnSignal([rare], C, false)).toEqual([])
+    // Normal quality is no quality.
+    expect(rowsOnSignal([{ ...c('3'), quality: 'normal' }], C, false)).toMatchObject([
+      { count: '3' }
+    ])
     const d = trackOnSignal({ ...newTrackDraft('rate', [iron('1')]), start: [iron('7')] }, C, true)
     expect(d.perTick).toMatchObject([{ key: 'virtual/signal-C', count: '1' }])
     expect(d.start).toEqual([{ id: 0, key: 'virtual/signal-C', count: '7' }])

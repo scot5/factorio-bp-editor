@@ -393,9 +393,11 @@ function PartEditor({
       : editing
   })
   const [error, setError] = useState<string | null>(null)
+  // Saved without a change, a source keeps its track as it was (summing can change a bounded rate).
+  const [touched, setTouched] = useState(false)
   const fixed = fixedOf(e)
   const save = (): void => {
-    const track = draftToTrack(e.track)
+    const track = draftToTrack(touched || !editing.original ? e.track : editing.track)
     if (track.ok) setError(onSave(e, track.value) ?? null)
     else setError(track.message)
   }
@@ -421,6 +423,7 @@ function PartEditor({
               const next = { ...e, reading: ev.target.value as ReadingKind }
               const on = fixedOf(next)
               setE(on ? { ...next, track: trackOnSignal(e.track, on, true) } : next)
+              setTouched(true)
             }}
             data-testid="scenario-reading"
           >
@@ -452,6 +455,7 @@ function PartEditor({
         draft={e.track}
         onChange={(track) => {
           setE({ ...e, track })
+          setTouched(true)
           setError(null)
         }}
         fixed={fixed}

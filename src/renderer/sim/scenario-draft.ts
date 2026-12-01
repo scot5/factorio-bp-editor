@@ -1,6 +1,7 @@
 import { signalTag } from '@core/analysis'
 import { signalKey, signalOfKey } from '@core/edit'
 import {
+  add,
   placeText,
   STATE_KINDS,
   type Override,
@@ -89,16 +90,22 @@ export function rowsOnSignal(
   sum: boolean
 ): SignalRow[] {
   const key = signalKey(signal.type, signal.name)
-  const quality = signal.quality && signal.quality !== 'normal' ? signal.quality : undefined
-  const on = rows.find((r) => r.key === key && (r.quality ?? undefined) === quality)
+  const quality = qualityOf(signal.quality)
+  const on = rows.find((r) => r.key === key && qualityOf(r.quality) === quality)
   let count = on?.count
   if (sum && rows.length > 0 && !(rows.length === 1 && on)) {
-    const counts = rows.map((r) => Number(r.count.trim()))
-    if (counts.every(Number.isFinite)) count = String(counts.reduce((a, b) => a + b, 0))
+    const counts = rows.map((r) => int(r.count))
+    // A count that is not a number stays, so saving the form reports it.
+    if (counts.includes(undefined)) return [...rows]
+    count = String((counts as number[]).reduce(add, 0))
   }
   if (count === undefined) return []
   return [{ id: on?.id ?? rows[0]?.id ?? rowId(), key, ...(quality ? { quality } : {}), count }]
 }
+
+/** Normal quality and none are the same signal. */
+const qualityOf = (q: string | undefined): string | undefined =>
+  q && q !== 'normal' ? q : undefined
 
 /** Every signal list of a track draft as `rowsOnSignal` makes it. */
 export function trackOnSignal(d: TrackDraft, signal: SignalId, sum: boolean): TrackDraft {
