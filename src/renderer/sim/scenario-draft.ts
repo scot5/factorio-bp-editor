@@ -97,7 +97,7 @@ export function rowsOnSignal(
     const counts = rows.map((r) => int(r.count))
     // A count that is not a number stays, so saving the form reports it.
     if (counts.includes(undefined)) return [...rows]
-    count = String((counts as number[]).reduce(add, 0))
+    count = String((counts as number[]).reduce((a, b) => add(a, b), 0))
   }
   if (count === undefined) return []
   return [{ id: on?.id ?? rows[0]?.id ?? rowId(), key, ...(quality ? { quality } : {}), count }]
