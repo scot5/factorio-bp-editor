@@ -30,7 +30,9 @@ import {
   useDebug,
   type DebugSessionState
 } from '../store/debug'
+import { exportScenario, importScenario } from '../store/sim-persist'
 import { SELECT, SMALL_BUTTON } from './form-styles'
+import { PersistNote } from './PersistNote'
 import { PartRow } from './PartRow'
 import { ScenarioTrains } from './ScenarioTrains'
 import { Section } from './Section'
@@ -79,6 +81,7 @@ export function DebugScenario({
   const unbound = (part: Unbound['part'], index: number): boolean =>
     compiled?.unbound.some((u) => u.part === part && u.index === index) ?? false
   const manual = frame?.manual ?? []
+  const [fileError, setFileError] = useState<string | null>(null)
 
   return (
     <Section id="debug.scenario" title="Scenario" summary={active?.name}>
@@ -139,10 +142,48 @@ export function DebugScenario({
               >
                 Delete
               </button>
+              <button
+                type="button"
+                className={SMALL_BUTTON}
+                onClick={() => {
+                  setFileError(null)
+                  void exportScenario(active).catch((e: unknown) => setFileError(String(e)))
+                }}
+                title="Save this scenario to a .fbe-scenario.json file"
+                data-testid="scenario-export"
+              >
+                Export…
+              </button>
             </>
           )}
+          <button
+            type="button"
+            className={SMALL_BUTTON}
+            onClick={() => {
+              setFileError(null)
+              void importScenario(config.list).then((r) => {
+                if (!r.ok) setFileError(r.message)
+                else if (r.scenario) {
+                  onEdit(null)
+                  saveConfig([...config.list, r.scenario], r.scenario.id)
+                }
+              })
+            }}
+            title="Add a scenario from a .fbe-scenario.json file"
+            data-testid="scenario-import"
+          >
+            Import…
+          </button>
         </div>
-        {active && <ScenarioFields key={active.id} scenario={active} onChange={update} />}
+        {fileError && (
+          <p className="m-0 text-danger" role="alert" data-testid="scenario-file-error">
+            {fileError}
+          </p>
+        )}
+        <PersistNote docId={docId} />
+        {active && (
+          <ScenarioFields key={`fields:${active.id}`} scenario={active} onChange={update} />
+        )}
         {active && (
           <PartsList
             scenario={active}
@@ -154,7 +195,7 @@ export function DebugScenario({
         )}
         {active && (
           <ScenarioTrains
-            key={active.id}
+            key={`trains:${active.id}`}
             scenario={active}
             stops={compiled?.stops ?? []}
             railSignals={compiled?.railSignals ?? []}

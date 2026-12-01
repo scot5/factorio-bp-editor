@@ -24,7 +24,10 @@ const api: BridgeApi = {
   files: {
     openBlueprint: () => ipcRenderer.invoke(IpcChannel.FilesOpenBlueprint),
     saveBlueprint: (contents, suggestedName) =>
-      ipcRenderer.invoke(IpcChannel.FilesSaveBlueprint, contents, suggestedName)
+      ipcRenderer.invoke(IpcChannel.FilesSaveBlueprint, contents, suggestedName),
+    openScenario: () => ipcRenderer.invoke(IpcChannel.FilesOpenScenario),
+    saveScenario: (contents, suggestedName) =>
+      ipcRenderer.invoke(IpcChannel.FilesSaveScenario, contents, suggestedName)
   },
   clipboard: {
     readText: () => ipcRenderer.invoke(IpcChannel.ClipboardReadText),
@@ -68,6 +71,8 @@ const api: BridgeApi = {
     update: (id, entry) => libraryCall('update', id, entry),
     readChat: (id) => libraryCall('readChat', id),
     writeChat: (id, chat) => libraryCall('writeChat', id, chat),
+    readSim: (id) => libraryCall('readSim', id),
+    writeSim: (id, file) => libraryCall('writeSim', id, file),
     renameEntry: (id, title) => libraryCall('renameEntry', id, title),
     moveEntry: (id, folder) => libraryCall('moveEntry', id, folder),
     removeEntry: (id) => libraryCall('removeEntry', id),

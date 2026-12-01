@@ -20,7 +20,7 @@ userData/library/
   entries/<id>.txt           the blueprint string
   entries/<id>.history.json  the persisted undo history (§ Undo history)
   entries/<id>.chat.json     the agent chat (§ Agent chat)
-  entries/<id>.sim.json      circuit debugger scenarios, breakpoints, watches (09 § Persistence; not built yet)
+  entries/<id>.sim.json      circuit debugger scenarios, breakpoints, watches (09 § Persistence)
   scenarios/                 the shared scenario library (09 § Scenario library; not built yet)
 ```
 
@@ -63,6 +63,7 @@ The undo history (05 § Undo history) of a library entry is saved with it, so af
 Once a document is in the library, its agent chat persists (07 § New chat and history).
 
 - `entries/<id>.chat.json`: `{ version: 1, sessionId?, transcript, history }` (`chatFile`): the current transcript, the archived chats (History, newest 50), and the ACP session id of the current chat. It is written whenever a turn ends (or fails), New chat is pressed, or the document is saved (not on every streamed chunk), and only for documents with a `libraryId`. Stored transcripts never show a running turn or an answerable permission request, and keep their newest 5,000 items.
+- `entries/<id>.sim.json`: the debug config of each blueprint of the entry, by book path (09 § Persistence). Written 500 ms after a change to it and when the entry is created, validated on read and write, and deleted with the entry.
 - Main validates the chat on write and on read (`readChatFile`: Zod for every transcript item kind); a malformed one is refused or reads as none. It is deleted with its entry.
 - On open, the transcript and history are restored, and the renderer tells main the session to resume (`agent.setResume(docId, sessionId)`). The document's next session starts with `session/resume` (same `cwd` rules as `session/new`: a fresh scratch folder; the Claude adapter finds the session in any project folder) when the agent advertises `sessionCapabilities.resume` (the Claude adapter does), so the agent remembers the conversation. When the agent cannot resume it (or does not support it), a new session starts with the instructions, and the restored transcript stays above it as a record. The resumed session's id is the saved one, so it is saved again unchanged.
 - New chat archives the chat, forgets the session to resume, and saves the chat file. Saving a document into the library for the first time adopts its in-memory chat.

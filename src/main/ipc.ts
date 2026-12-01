@@ -11,6 +11,7 @@ import {
   sanitizeSectionState
 } from '@core/ipc'
 import { sanitizePanels, type SavedPanels } from '@core/panels'
+import { MAX_SIM_FILE_BYTES, SCENARIO_FILE_EXTENSION } from '@core/sim'
 import type { PrototypeDb } from '@core/prototypes'
 import {
   CHOICE_PREFERENCES,
@@ -32,6 +33,49 @@ const TEXT_FILTERS = [
   { name: 'All files', extensions: ['*'] }
 ]
 
+// Electron matches the last extension only, so `.fbe-scenario.json` files filter as json.
+const SCENARIO_FILTERS = [
+  { name: 'Scenarios', extensions: ['json'] },
+  { name: 'All files', extensions: ['*'] }
+]
+
+/** Shows an open dialog and reads the chosen file, refusing one larger than `limit` bytes. */
+async function openTextFile(
+  window: BrowserWindow | null,
+  filters: Electron.FileFilter[],
+  limit: number
+): Promise<OpenedFile | null> {
+  const options = { properties: ['openFile' as const], filters }
+  const result = window
+    ? await dialog.showOpenDialog(window, options)
+    : await dialog.showOpenDialog(options)
+  const path = result.filePaths[0]
+  if (result.canceled || !path) return null
+  const { size } = await stat(path)
+  if (size > limit) throw new Error(`File is too large (${Math.round(size / 1024 / 1024)} MB).`)
+  return { name: basename(path), contents: await readFile(path, 'utf8') }
+}
+
+/** Shows a save dialog and writes `contents`; false when cancelled. */
+async function saveTextFile(
+  window: BrowserWindow | null,
+  filters: Electron.FileFilter[],
+  extension: string,
+  contents: unknown,
+  suggestedName: unknown
+): Promise<boolean> {
+  if (typeof contents !== 'string' || typeof suggestedName !== 'string') {
+    throw new TypeError('Invalid arguments')
+  }
+  const options = { defaultPath: sanitizeFileName(suggestedName, extension), filters }
+  const result = window
+    ? await dialog.showSaveDialog(window, options)
+    : await dialog.showSaveDialog(options)
+  if (result.canceled || !result.filePath) return false
+  await writeFile(result.filePath, contents, 'utf8')
+  return true
+}
+
 export function registerIpcHandlers(
   assets: AssetService,
   settings: SettingsStore,
@@ -46,36 +90,28 @@ export function registerIpcHandlers(
     platform: process.platform
   }))
 
-  ipcMain.handle(IpcChannel.FilesOpenBlueprint, async (event): Promise<OpenedFile | null> => {
-    const window = BrowserWindow.fromWebContents(event.sender)
-    const options = { properties: ['openFile' as const], filters: TEXT_FILTERS }
-    const result = window
-      ? await dialog.showOpenDialog(window, options)
-      : await dialog.showOpenDialog(options)
-    const path = result.filePaths[0]
-    if (result.canceled || !path) return null
-    const { size } = await stat(path)
-    if (size > MAX_BLUEPRINT_FILE_BYTES) {
-      throw new Error(`File is too large (${Math.round(size / 1024 / 1024)} MB).`)
-    }
-    return { name: basename(path), contents: await readFile(path, 'utf8') }
-  })
-
-  ipcMain.handle(
-    IpcChannel.FilesSaveBlueprint,
-    async (event, contents: unknown, suggestedName: unknown): Promise<boolean> => {
-      if (typeof contents !== 'string' || typeof suggestedName !== 'string') {
-        throw new TypeError('Invalid arguments')
-      }
-      const window = BrowserWindow.fromWebContents(event.sender)
-      const options = { defaultPath: sanitizeFileName(suggestedName), filters: TEXT_FILTERS }
-      const result = window
-        ? await dialog.showSaveDialog(window, options)
-        : await dialog.showSaveDialog(options)
-      if (result.canceled || !result.filePath) return false
-      await writeFile(result.filePath, contents, 'utf8')
-      return true
-    }
+  ipcMain.handle(IpcChannel.FilesOpenBlueprint, (event) =>
+    openTextFile(
+      BrowserWindow.fromWebContents(event.sender),
+      TEXT_FILTERS,
+      MAX_BLUEPRINT_FILE_BYTES
+    )
+  )
+  ipcMain.handle(IpcChannel.FilesSaveBlueprint, (event, contents: unknown, name: unknown) =>
+    saveTextFile(BrowserWindow.fromWebContents(event.sender), TEXT_FILTERS, 'txt', contents, name)
+  )
+  // Scenario files (09 § Persistence): untrusted, at most 8 MB, validated by the renderer.
+  ipcMain.handle(IpcChannel.FilesOpenScenario, (event) =>
+    openTextFile(BrowserWindow.fromWebContents(event.sender), SCENARIO_FILTERS, MAX_SIM_FILE_BYTES)
+  )
+  ipcMain.handle(IpcChannel.FilesSaveScenario, (event, contents: unknown, name: unknown) =>
+    saveTextFile(
+      BrowserWindow.fromWebContents(event.sender),
+      SCENARIO_FILTERS,
+      SCENARIO_FILE_EXTENSION,
+      contents,
+      name
+    )
   )
 
   ipcMain.handle(IpcChannel.AssetsGetStatus, (): AssetStatus => assets.getStatus())
@@ -185,12 +221,12 @@ function registerAgentHandlers(agent: AgentService): void {
 }
 
 /** A safe default file name from a blueprint label (labels may contain rich text and symbols). */
-export function sanitizeFileName(name: string): string {
+export function sanitizeFileName(name: string, extension = 'txt'): string {
   const forbidden = '<>:"/\\|?*'
   const cleaned = [...name.replace(/\[[^\]]*\]/g, '')] // drop rich text tags
     .filter((c) => c.charCodeAt(0) >= 32 && !forbidden.includes(c))
     .join('')
     .trim()
     .slice(0, 80)
-  return `${cleaned || 'blueprint'}.txt`
+  return `${cleaned || 'blueprint'}.${extension}`
 }

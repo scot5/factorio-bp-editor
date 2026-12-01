@@ -11,7 +11,7 @@ Decided by the user on 2026-11-30 ([00](00-overview.md#decisions-formerly-open-q
 - **Live edits:** the blueprint stays editable while debugging. Edits take effect from the next tick and the simulation state is kept (hot reload).
 - **UI:** a debug mode with a **Debug** tool window in the right stripe, a timeline strip below the canvas, and canvas overlays.
 
-**Status:** steps 1 to 8 of § Build order are built: graph compile, combinator semantics, entity conditions and state, readings, the scenario schema with sources and injections (`src/core/sim/`), the session with history, step back and hot reload, run in a worker (`src/renderer/sim/`), and debug mode: the Debug tool window with the controls, the probe and the "Not simulated" list, the canvas overlays for wires and entity state, the inspector's Debug section, breakpoints with tracepoints and the log, watches with the timeline strip, the scenario editor with sources, injections and overrides, and trains and stops. The rest is specified, not built.
+**Status:** steps 1 to 9 of § Build order are built: graph compile, combinator semantics, entity conditions and state, readings, the scenario schema with sources and injections (`src/core/sim/`), the session with history, step back and hot reload, run in a worker (`src/renderer/sim/`), and debug mode: the Debug tool window with the controls, the probe and the "Not simulated" list, the canvas overlays for wires and entity state, the inspector's Debug section, breakpoints with tracepoints and the log, watches with the timeline strip, the scenario editor with sources, injections and overrides, trains and stops, and persistence with export and import. The rest is specified, not built.
 
 ## Principles
 
@@ -387,7 +387,7 @@ type SignalAt = {
 - **Creating:** from the Breakpoints section of the tool window, or with right-click on an entity or wire in debug mode ("Break when …"), which fills in the target.
   - Built: **Break when…** in the Probe section opens the form for the probed entity, with its largest output signal (or input signal) and its first state filled in. The form makes one condition on one place: the entity's output, its input (both, red or green), or the network on one of its connectors. It also sets the hit mode, a log message and a label. Rows have an enable toggle, the hit count, Edit and remove.
   - **Not yet:** right-click "Break when …" on the canvas, and `all` / `any` groups in the form (they are valid in the config and shown in the list, but the form cannot edit them).
-- Breakpoints are kept per blueprint (document and book path) for the app session, also when debug mode ends; § Persistence saves them with library entries (step 9).
+- Breakpoints are kept per blueprint (document and book path) for the app session, also when debug mode ends. Library entries save them (§ Persistence).
 
 ## Watches and the timeline
 
@@ -399,7 +399,7 @@ type SignalAt = {
 
   - A `target` with `anything` / `everything` watches the whole place: the section lists its signals, and the plotted value is how many signals it holds. A target that no longer exists shows "target missing" and plots a gap.
   - At most 8 watches per blueprint, one colour slot each. A new watch takes the lowest free slot, so a watch keeps its colour while others come and go, and colours never repeat (dataviz: categorical hues in fixed order, never cycled).
-  - Created with **Watch…** in the Probe section (the probed entity's largest signal on its output, or all its signals when it has none yet), with the same place choices as the breakpoint form. Watches are kept per blueprint for the app session, like breakpoints. **Not yet:** a Watch button in the inspector.
+  - Created with **Watch…** in the Probe section (the probed entity's largest signal on its output, or all its signals when it has none yet), with the same place choices as the breakpoint form. Watches are kept per blueprint for the app session, like breakpoints, and library entries save them (§ Persistence). **Not yet:** a Watch button in the inspector.
   - The worker records each watch as change points while the run goes forward, so the plot shows the run as it happened, also after stepping back across an edit. A new watch is filled in by replaying the kept history with the current blueprint. Running on from a past tick drops the points after it, like the history. Points older than the oldest kept tick are dropped with it. Frames carry the new points only (the whole series after a reset, a new branch or a change of watches).
 - The **timeline strip** sits below the canvas while debug mode is on (default 160 px, resizable like the side panels):
   - Watched signals are plotted as step lines over the kept history, one row per watch, with a shared tick axis. Each row has its own scale (its smallest and largest value in view, shown at its left edge), so rows are small multiples, and a label gutter names each row with its colour and its value at the current tick, or at the tick under the pointer while hovering.
@@ -429,7 +429,7 @@ The canvas stays fully interactive. Edits made in debug mode hot-reload (§ Live
     - The track form covers every kind: a signal list (constant), frames with their ticks (keyframes, hold or linear; repeating, with a period), a tick list (pulses), and start, per tick, min, max and a "while entity N's state" condition (rate). A `while` the form cannot show (a compare or a group) is kept as it is. Without game data, signals are typed as picker keys (`iron-plate`, `virtual/signal-A`, `fluid/water`).
     - Renaming a scenario or changing its description does not restart its rate tracks; any other change of the active scenario does. A form stays bound to the scenario and the row it was opened on: changing the active scenario closes it, and a row removed meanwhile is not overwritten.
     - Built: trains (id, name, cargo, capacity) and arrivals (train, station from the blueprint's stops or typed, one stop or any, tick, travel, pull-in time, leave conditions joined with and/or, cargo change while stopped), each with Edit and remove. A new train id carries its arrivals with it.
-    - Scenarios are kept per blueprint (document and book path) until the app closes; § Persistence saves them with library entries (step 9).
+    - Scenarios are kept per blueprint (document and book path) until the app closes. Library entries save them (§ Persistence).
   - Trains (when the scenario has any): each train's id and name, what it does ("on the way to Iron Unload", "held for Iron Unload: no free slot", "stopped at Iron Unload since tick 1,200"), its cargo, and **Leave** for a stopped train with a `manual` condition. Clicking a train selects its stop. The tick's train events are listed below, with the note that destinations are simplified (§ Trains). **Break on…** opens the breakpoint form on a train event.
   - Breakpoints
   - Watches
@@ -444,17 +444,18 @@ The canvas stays fully interactive. Edits made in debug mode hot-reload (§ Live
 
 ```
 userData/library/
-  entries/<id>.sim.json       { version: 1, scenarios: Scenario[], active?: id, breakpoints: Breakpoint[], watches: Watch[] }
+  entries/<id>.sim.json       { version: 1, blueprints: { [path]: { scenarios: Scenario[], active: id | null, breakpoints: Breakpoint[], watches: Watch[] } } }
   scenarios/index.json        the shared scenario library: { version: 1, folders, entries } as in 08
   scenarios/<id>.json         one shared Scenario (with slots)
 ```
 
-- `<id>.sim.json` belongs to a library entry and follows 08 § Storage: atomic writes, Zod on read, and a broken file is reported, never fatal.
-  - For a book, each blueprint's config is keyed by its path in the book. A path that no longer resolves is shown as unbound.
-  - The file is written when the entry is saved, together with the string. Deleting the entry deletes the file.
-- A document that is not in the library keeps its scenarios for the session only. The Debug tool window says "Save to the library to keep scenarios".
+- `<id>.sim.json` belongs to a library entry and follows 08 § Storage: atomic writes, Zod on read (`readSimFile` in `src/core/sim/sim-file.ts`), at most 8 MB, and a broken file is reported, never fatal. The Scenario section says it could not be read and why, and the next change replaces it.
+  - Each blueprint's config is keyed by its path in the book: `""` for a lone blueprint, `"0/2"` for nested items (book slot indexes). Blueprints with nothing saved are left out. A path that no longer resolves is listed in the Scenario section as "Saved for book items that no longer exist", and is kept in the file.
+  - The file is written 500 ms after the last change to a library document's scenarios, breakpoints or watches, and when Save to library first creates the entry (decided 2026-11-30, gap F: config changes are not undo steps and do not make the document dirty, so writing only on Save would lose them). Deleting the entry deletes the file. Opening the entry restores the config.
+  - Up to 100 scenarios, 500 breakpoints and 8 watches per blueprint.
+- A document that is not in the library keeps its scenarios for the session only. The Scenario section says "Save to the library to keep scenarios, breakpoints and watches".
 - Scenario edits are not steps in the document's undo history (05). They are config, not blueprint content.
-- **Export/import:** a scenario can be exported to a `.fbe-scenario.json` file and imported from one, through main's save and open dialogs. Imported JSON is untrusted and validated. Size limit: 8 MB.
+- **Export/import:** a scenario can be exported to a `.fbe-scenario.json` file and imported from one, through main's save and open dialogs (**Export…** and **Import…** in the Scenario section). The file is the scenario's JSON. Imported JSON is untrusted and validated with the scenario schema; size limit 8 MB, checked in main before reading. An imported scenario whose id is already in the list gets a new id, and becomes the active scenario.
 
 ### Scenario library
 

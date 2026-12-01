@@ -59,6 +59,10 @@ export function callLibrary(store: LibraryStore, op: unknown, args: unknown[]): 
       return store.readChat(id(a))
     case 'writeChat':
       return store.writeChat(id(a), b)
+    case 'readSim':
+      return store.readSim(id(a))
+    case 'writeSim':
+      return store.writeSim(id(a), b)
     case 'renameEntry':
       return store.renameEntry(id(a), text(b))
     case 'moveEntry':

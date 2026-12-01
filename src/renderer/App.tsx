@@ -15,6 +15,7 @@ import {
 } from './canvas/BlueprintCanvas'
 import { useProposalPreview } from './agent/proposal-preview'
 import { installToolHost } from './agent/tool-host'
+import { startSimPersistence } from './store/sim-persist'
 import type { DiffOverlay, IconSource } from './canvas/scene'
 import { spriteResolverFor, spriteSourceFor } from './canvas/sprite-source'
 import { GameDataStatus } from './components/GameDataStatus'
@@ -134,6 +135,7 @@ export function App(): React.JSX.Element {
   useEffect(() => void loadPanels(), [])
   const panels = usePanelLayout()
   useEffect(() => installToolHost(), [])
+  useEffect(() => startSimPersistence(), [])
   useEffect(() => useAgent.getState().init(), [])
   const iconSource = useMemo<IconSource | null>(
     () => (hasGameData ? (e) => (e.known ? icon('entity', e.entity.name) : null) : null),

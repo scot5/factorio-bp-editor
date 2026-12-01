@@ -17,3 +17,12 @@ describe('sanitizeFileName', () => {
     expect(sanitizeFileName(input)).toBe(expected)
   })
 })
+
+describe('sanitizeFileName with an extension', () => {
+  it('names a scenario file', () => {
+    expect(sanitizeFileName('Iron [item=iron-plate] run', 'fbe-scenario.json')).toBe(
+      'Iron  run.fbe-scenario.json'
+    )
+    expect(sanitizeFileName('', 'fbe-scenario.json')).toBe('blueprint.fbe-scenario.json')
+  })
+})

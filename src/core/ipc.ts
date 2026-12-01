@@ -25,6 +25,7 @@ import type {
   NewLibraryEntry
 } from './library'
 import type { SavedPanels } from './panels'
+import type { SimFile, SimRead } from './sim/sim-file'
 import type { UpdateStatus } from './updates'
 import type { PrototypeDb } from './prototypes/db'
 
@@ -32,6 +33,8 @@ export const IpcChannel = {
   AppGetInfo: 'app:get-info',
   FilesOpenBlueprint: 'files:open-blueprint',
   FilesSaveBlueprint: 'files:save-blueprint',
+  FilesOpenScenario: 'files:open-scenario',
+  FilesSaveScenario: 'files:save-scenario',
   ClipboardReadText: 'clipboard:read-text',
   ClipboardWriteText: 'clipboard:write-text',
   AssetsGetStatus: 'assets:get-status',
@@ -136,6 +139,10 @@ export interface BridgeApi {
     openBlueprint(): Promise<OpenedFile | null>
     /** Shows a save dialog; `false` when cancelled. */
     saveBlueprint(contents: string, suggestedName: string): Promise<boolean>
+    /** Opens a `.fbe-scenario.json` file (at most 8 MB); `null` when cancelled. */
+    openScenario(): Promise<OpenedFile | null>
+    /** Saves a `.fbe-scenario.json` file; `false` when cancelled. */
+    saveScenario(contents: string, suggestedName: string): Promise<boolean>
   }
   clipboard: {
     readText(): Promise<string>
@@ -181,6 +188,9 @@ export interface BridgeApi {
     /** The entry's saved agent chat, or null (08 § Agent chat). */
     readChat(id: string): Promise<LibraryResult<ChatFile | null>>
     writeChat(id: string, chat: ChatFile): Promise<LibraryResult<void>>
+    /** The entry's debug config (09 § Persistence); a broken file comes back with `broken`. */
+    readSim(id: string): Promise<LibraryResult<SimRead>>
+    writeSim(id: string, file: SimFile): Promise<LibraryResult<void>>
     renameEntry(id: string, title: string): Promise<LibraryResult<void>>
     moveEntry(id: string, folder: string | null): Promise<LibraryResult<void>>
     removeEntry(id: string): Promise<LibraryResult<void>>
