@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import type { ReadingKind } from '@core/sim'
-import { draftToTrack, newTrackDraft, type SignalRow } from '../sim/scenario-draft'
+import type { ReadingKind, SignalId } from '@core/sim'
+import { draftToTrack, newTrackDraft, rowsOnSignal, type SignalRow } from '../sim/scenario-draft'
 import { useDebug } from '../store/debug'
 import { SELECT } from './form-styles'
 import { SignalListEditor } from './TrackEditor'
@@ -21,18 +21,28 @@ export function DebugOverride({
   docId,
   editing,
   readings,
+  signals,
   connectors,
   onClose
 }: Readonly<{
   docId: string
   editing: OverrideEditing
   readings: readonly ReadingKind[]
+  /** The one signal a reading outputs on, where its settings choose one. */
+  signals: Partial<Record<ReadingKind, SignalId>>
   connectors: readonly [number, string][]
   onClose(): void
 }>): React.JSX.Element {
   const [reading, setReading] = useState<ReadingKind | undefined>(readings[0])
   const [connector, setConnector] = useState(connectors[0]?.[0] ?? 1)
-  const [rows, setRows] = useState(editing.rows)
+  const fixedOf = (r: ReadingKind | undefined): SignalId | undefined =>
+    editing.mode === 'reading' && r ? signals[r] : undefined
+  // The value now on the reading's signal, from the entity's output.
+  const [rows, setRows] = useState(() => {
+    const fixed = fixedOf(readings[0])
+    return fixed ? rowsOnSignal(editing.rows, fixed, false) : editing.rows
+  })
+  const fixed = fixedOf(reading)
   const [error, setError] = useState<string | null>(null)
   const target =
     editing.mode === 'reading'
@@ -69,7 +79,13 @@ export function DebugOverride({
         <select
           className={SELECT}
           value={reading ?? ''}
-          onChange={(e) => setReading(e.target.value as ReadingKind)}
+          onChange={(e) => {
+            const next = e.target.value as ReadingKind
+            const on = fixedOf(next)
+            // The value moves to the new reading's signal, as the simulator would sum it.
+            if (on) setRows(rowsOnSignal(rows, on, true))
+            setReading(next)
+          }}
           aria-label="Reading"
           data-testid="override-reading"
         >
@@ -94,7 +110,7 @@ export function DebugOverride({
           ))}
         </select>
       )}
-      <SignalListEditor rows={rows} onChange={setRows} testId="override-signals" />
+      <SignalListEditor rows={rows} onChange={setRows} testId="override-signals" fixed={fixed} />
       <p className="m-0 text-ink-muted">
         From the next tick on, until cleared. Stepping back before it and running on forgets it.
       </p>

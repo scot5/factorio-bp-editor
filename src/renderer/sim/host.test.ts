@@ -308,6 +308,33 @@ describe('SimHost', () => {
     )
   })
 
+  it("sends the one signal a reading's settings choose", () => {
+    const h = harness()
+    const b = new CircuitBuilder()
+    const stop = b.add('train-stop', {
+      station: 'Iron',
+      control_behavior: {
+        read_stopped_train: true,
+        read_trains_count: true,
+        trains_count_signal: { type: 'virtual', name: 'signal-N' },
+        read_from_train: true
+      }
+    })
+    const k = b.constant([[C, 1]])
+    b.wire('red', k, 'in', stop, 'in')
+    h.send({ kind: 'open', session: 's', blueprint: b.blueprint() })
+    const compiled = h.sent.find((m) => m.kind === 'compiled')
+    expect(compiled && 'readings' in compiled && compiled.readings).toContainEqual({
+      entity: stop,
+      readings: ['train-contents', 'stopped-train', 'trains-on-the-way'],
+      // The stopped train on the default signal-T; the train contents keep their signals.
+      signals: {
+        'stopped-train': { type: 'virtual', name: 'signal-T' },
+        'trains-on-the-way': { type: 'virtual', name: 'signal-N' }
+      }
+    })
+  })
+
   it('sends the trains, their events and the stops, and takes Leave clicks', () => {
     const h = harness()
     const b = new CircuitBuilder()

@@ -78,6 +78,40 @@ export const signalRow = (signal: SignalId, count: number): SignalRow => ({
   count: String(count)
 })
 
+/**
+ * The rows as at most one row on `signal`, the one signal a reading outputs
+ * on: the row already on it, or with `sum` the sum of every row, as the
+ * simulator adds a source's values onto that signal.
+ */
+export function rowsOnSignal(
+  rows: readonly SignalRow[],
+  signal: SignalId,
+  sum: boolean
+): SignalRow[] {
+  const key = signalKey(signal.type, signal.name)
+  const quality = signal.quality && signal.quality !== 'normal' ? signal.quality : undefined
+  const on = rows.find((r) => r.key === key && (r.quality ?? undefined) === quality)
+  let count = on?.count
+  if (sum && rows.length > 0 && !(rows.length === 1 && on)) {
+    const counts = rows.map((r) => Number(r.count.trim()))
+    if (counts.every(Number.isFinite)) count = String(counts.reduce((a, b) => a + b, 0))
+  }
+  if (count === undefined) return []
+  return [{ id: on?.id ?? rows[0]?.id ?? rowId(), key, ...(quality ? { quality } : {}), count }]
+}
+
+/** Every signal list of a track draft as `rowsOnSignal` makes it. */
+export function trackOnSignal(d: TrackDraft, signal: SignalId, sum: boolean): TrackDraft {
+  const on = (rows: readonly SignalRow[]): SignalRow[] => rowsOnSignal(rows, signal, sum)
+  return {
+    ...d,
+    signals: on(d.signals),
+    frames: d.frames.map((f) => ({ ...f, signals: on(f.signals) })),
+    start: on(d.start),
+    perTick: on(d.perTick)
+  }
+}
+
 export function newTrackDraft(kind: TrackKind = 'constant', signals: SignalRow[] = []): TrackDraft {
   return {
     kind,

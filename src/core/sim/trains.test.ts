@@ -158,6 +158,37 @@ describe('trains', () => {
     expect(events(sim)).toEqual(['5 Train #1 held at Iron: every stop is disabled'])
   })
 
+  it('go to a stop named by entity even while it is disabled, but not past its limit', () => {
+    const off = {
+      circuit_enabled: true,
+      circuit_condition: { first_signal: sig('E'), comparator: '>', constant: 0 },
+      set_trains_limit: true
+    }
+    const { blueprint, stops } = stations(
+      [
+        { station: 'Iron', cb: off },
+        { station: 'Iron', cb: off }
+      ],
+      [[L, 1]]
+    )
+    const pinned = (id: number, tick: number): Record<string, unknown> => ({
+      train: id,
+      station: 'Iron',
+      stop: { entity: stops[1]! },
+      tick,
+      leave: [{ kind: 'time', ticks: 20 }]
+    })
+    const sim = simulate(blueprint, 10, {
+      scenario: scenario({ trains: [train(1), train(2)], arrivals: [pinned(1, 5), pinned(2, 6)] })
+    })
+    expect(events(sim)).toEqual([
+      '5 Train #1 set off to Iron',
+      '5 Train #1 arrived at Iron',
+      '6 Train #2 held at Iron: no free slot'
+    ])
+    expect(sim.states[5]!.trains.find((t) => t.id === 1)!.stop).toBe(stops[1])
+  })
+
   it('pick the enabled stop with a free slot and the highest priority, then the lowest number', () => {
     const { blueprint, stops } = stations(
       [

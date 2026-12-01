@@ -1,7 +1,14 @@
 import { useState } from 'react'
 import type { BlueprintLayout } from '@core/model'
 import { displayName } from '@core/prototypes'
-import { placeText, type ReadingKind, type Scenario, type Track, type Unbound } from '@core/sim'
+import {
+  placeText,
+  type ReadingKind,
+  type Scenario,
+  type SignalId,
+  type Track,
+  type Unbound
+} from '@core/sim'
 import { RichText } from '../components/RichText'
 import {
   applyPart,
@@ -10,6 +17,7 @@ import {
   overrideText,
   trackText,
   trackToDraft,
+  trackOnSignal,
   type TrackDraft
 } from '../sim/scenario-draft'
 import { connectorsOf } from '../sim/view'
@@ -159,6 +167,7 @@ export function DebugScenario({
             editing={editing}
             entityName={names(editing.entity) ?? 'entity'}
             readings={compiled?.readings.find((r) => r.entity === editing.entity)?.readings ?? []}
+            signals={compiled?.readings.find((r) => r.entity === editing.entity)?.signals ?? {}}
             connectors={connectorsOf(byNumber.get(editing.entity) ?? '')}
             onSave={(next, track) => {
               const base =
@@ -359,6 +368,7 @@ function PartEditor({
   editing,
   entityName,
   readings,
+  signals,
   connectors,
   onSave,
   onCancel
@@ -366,13 +376,24 @@ function PartEditor({
   editing: PartEditing
   entityName: string
   readings: readonly ReadingKind[]
+  /** The one signal a reading outputs on, where its settings choose one. */
+  signals: Partial<Record<ReadingKind, SignalId>>
   connectors: readonly [number, string][]
   /** Returns why it could not be saved, or undefined. */
   onSave(editing: PartEditing, track: Track): string | undefined
   onCancel(): void
 }>): React.JSX.Element {
-  const [e, setE] = useState(editing)
+  const fixedOf = (p: PartEditing): SignalId | undefined =>
+    p.part === 'source' ? signals[p.reading] : undefined
+  // A saved source's values add up on the signal; a new one starts from the output's value on it.
+  const [e, setE] = useState(() => {
+    const on = fixedOf(editing)
+    return on
+      ? { ...editing, track: trackOnSignal(editing.track, on, !!editing.original) }
+      : editing
+  })
   const [error, setError] = useState<string | null>(null)
+  const fixed = fixedOf(e)
   const save = (): void => {
     const track = draftToTrack(e.track)
     if (track.ok) setError(onSave(e, track.value) ?? null)
@@ -396,7 +417,11 @@ function PartEditor({
           <select
             className={SELECT}
             value={e.reading}
-            onChange={(ev) => setE({ ...e, reading: ev.target.value as ReadingKind })}
+            onChange={(ev) => {
+              const next = { ...e, reading: ev.target.value as ReadingKind }
+              const on = fixedOf(next)
+              setE(on ? { ...next, track: trackOnSignal(e.track, on, true) } : next)
+            }}
             data-testid="scenario-reading"
           >
             {(readings.includes(e.reading) ? readings : [e.reading, ...readings]).map((r) => (
@@ -429,6 +454,7 @@ function PartEditor({
           setE({ ...e, track })
           setError(null)
         }}
+        fixed={fixed}
       />
       {error && (
         <p className="m-0 text-danger" role="alert" data-testid="scenario-part-error">

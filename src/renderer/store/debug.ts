@@ -6,7 +6,6 @@ import {
   parseScenario,
   type Breakpoint,
   type Override,
-  type ReadingKind,
   type Scenario,
   type SignalValue,
   type Watch,
@@ -16,7 +15,14 @@ import {
   type Unbound
 } from '@core/sim'
 import { openSimSession, type SimSessionHandle } from '../sim/client'
-import type { EntityFrame, NetworkSummary, SimFrame, SimResponse, Speed } from '../sim/protocol'
+import type {
+  EntityFrame,
+  EntityReadings,
+  NetworkSummary,
+  SimFrame,
+  SimResponse,
+  Speed
+} from '../sim/protocol'
 
 /**
  * Debug mode (docs/spec/09-circuit-debugger.md § Debug session, § UI): one
@@ -36,7 +42,7 @@ export const MAX_VIEW_ENTITIES = 2000
 export interface Compiled {
   networks: NetworkSummary[]
   wireNets: number[]
-  readings: { entity: number; readings: ReadingKind[] }[]
+  readings: EntityReadings[]
   stops: { entity: number; station: string }[]
   notSimulated: NotSimulated[]
   unbound: Unbound[]

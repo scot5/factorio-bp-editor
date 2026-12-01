@@ -1,8 +1,9 @@
 import { signalKey, signalOfKey } from '@core/edit'
-import { STATE_KINDS } from '@core/sim'
+import { STATE_KINDS, type SignalId } from '@core/sim'
 import { useAssets } from '../store/assets'
 import {
   rowId,
+  signalRow,
   TRACK_KINDS,
   type FrameRow,
   type SignalRow,
@@ -69,15 +70,54 @@ export function SignalPick({
   )
 }
 
-export function SignalListEditor({
+/**
+ * A value on the one signal a reading outputs on (a stop's train count on
+ * `signal-C`, …): the signal is shown, only the count is asked for. The
+ * rows are kept as at most one row on that signal (`rowsOnSignal`).
+ */
+function FixedSignalEditor({
   rows,
+  signal,
   onChange,
   testId
 }: Readonly<{
   rows: readonly SignalRow[]
+  signal: SignalId
   onChange(rows: SignalRow[]): void
   testId: string
 }>): React.JSX.Element {
+  const row = rows[0]
+  return (
+    <div className="flex items-center gap-1" data-testid={testId}>
+      <span className="text-ink-muted">On</span>
+      <SignalField db={null} value={signal} onPick={() => undefined} testId={`${testId}-fixed`} />
+      <input
+        className={NUMBER}
+        value={row?.count ?? '0'}
+        onChange={(e) =>
+          onChange([{ ...signalRow(signal, 0), id: row?.id ?? rowId(), count: e.target.value }])
+        }
+        aria-label="Count"
+        data-testid={`${testId}-count`}
+      />
+    </div>
+  )
+}
+
+export function SignalListEditor({
+  rows,
+  onChange,
+  testId,
+  fixed
+}: Readonly<{
+  rows: readonly SignalRow[]
+  onChange(rows: SignalRow[]): void
+  testId: string
+  /** The one signal the value is output on: only a count is asked for. */
+  fixed?: SignalId
+}>): React.JSX.Element {
+  if (fixed)
+    return <FixedSignalEditor rows={rows} signal={fixed} onChange={onChange} testId={testId} />
   const set = (i: number, row: SignalRow): void => onChange(rows.map((r, j) => (j === i ? row : r)))
   return (
     <div className="flex flex-col gap-1" data-testid={testId}>
@@ -111,10 +151,12 @@ export function SignalListEditor({
 
 function FramesEditor({
   frames,
-  onChange
+  onChange,
+  fixed
 }: Readonly<{
   frames: readonly FrameRow[]
   onChange(frames: FrameRow[]): void
+  fixed: SignalId | undefined
 }>): React.JSX.Element {
   const set = (i: number, f: FrameRow): void => onChange(frames.map((x, j) => (j === i ? f : x)))
   return (
@@ -141,6 +183,7 @@ function FramesEditor({
             rows={f.signals}
             onChange={(signals) => set(i, { ...f, signals })}
             testId="track-frame-signals"
+            fixed={fixed}
           />
         </div>
       ))}
@@ -168,17 +211,28 @@ function FramesEditor({
 
 function RateFields({
   d,
-  set
-}: Readonly<{ d: TrackDraft; set(change: Partial<TrackDraft>): void }>): React.JSX.Element {
+  set,
+  fixed
+}: Readonly<{
+  d: TrackDraft
+  set(change: Partial<TrackDraft>): void
+  fixed: SignalId | undefined
+}>): React.JSX.Element {
   return (
     <>
       <span className="text-ink-muted">Start with</span>
-      <SignalListEditor rows={d.start} onChange={(start) => set({ start })} testId="track-start" />
+      <SignalListEditor
+        rows={d.start}
+        onChange={(start) => set({ start })}
+        testId="track-start"
+        fixed={fixed}
+      />
       <span className="text-ink-muted">Add per tick</span>
       <SignalListEditor
         rows={d.perTick}
         onChange={(perTick) => set({ perTick })}
         testId="track-per-tick"
+        fixed={fixed}
       />
       <div className="flex items-center gap-1">
         <span className="text-ink-muted">Min</span>
@@ -248,8 +302,14 @@ function RateFields({
 
 export function TrackEditor({
   draft: d,
-  onChange
-}: Readonly<{ draft: TrackDraft; onChange(draft: TrackDraft): void }>): React.JSX.Element {
+  onChange,
+  fixed
+}: Readonly<{
+  draft: TrackDraft
+  onChange(draft: TrackDraft): void
+  /** The one signal a reading outputs on, when its settings choose one. */
+  fixed?: SignalId
+}>): React.JSX.Element {
   const set = (change: Partial<TrackDraft>): void => onChange({ ...d, ...change })
   return (
     <div className="flex flex-col gap-1.5" data-testid="track-editor">
@@ -273,6 +333,7 @@ export function TrackEditor({
           rows={d.signals}
           onChange={(signals) => set({ signals })}
           testId="track-signals"
+          fixed={fixed}
         />
       )}
       {(d.kind === 'keyframes' || d.kind === 'periodic') && (
@@ -303,7 +364,7 @@ export function TrackEditor({
         </div>
       )}
       {(d.kind === 'keyframes' || d.kind === 'periodic') && (
-        <FramesEditor frames={d.frames} onChange={(frames) => set({ frames })} />
+        <FramesEditor frames={d.frames} onChange={(frames) => set({ frames })} fixed={fixed} />
       )}
       {d.kind === 'pulse' && (
         <>
@@ -321,10 +382,11 @@ export function TrackEditor({
             rows={d.signals}
             onChange={(signals) => set({ signals })}
             testId="track-signals"
+            fixed={fixed}
           />
         </>
       )}
-      {d.kind === 'rate' && <RateFields d={d} set={set} />}
+      {d.kind === 'rate' && <RateFields d={d} set={set} fixed={fixed} />}
     </div>
   )
 }

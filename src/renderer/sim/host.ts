@@ -8,6 +8,7 @@ import {
   parseScenario,
   parseWatches,
   readingsOf,
+  readingSignalsOf,
   trainEventText,
   trainsIn,
   valuesAt,
@@ -318,7 +319,9 @@ export class SimHost {
       wireNets: [...graph.wireNets],
       readings: graph.models.flatMap((m, i) => {
         const readings = readingsOf(graph, i)
-        return readings.length ? [{ entity: m.entity, readings }] : []
+        return readings.length
+          ? [{ entity: m.entity, readings, signals: readingSignalsOf(graph, i) }]
+          : []
       }),
       stops: graph.stops.map((st) => ({ entity: st.entity, station: st.station })),
       notSimulated: [...graph.notSimulated],

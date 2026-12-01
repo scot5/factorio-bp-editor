@@ -394,4 +394,19 @@ test('a scenario train stops at its station, leaves on a click, and breaks on ar
   await page.locator('body').press('F5')
   await expectTick(5)
   await expect(page.getByTestId('debug-hit')).toHaveText('Train #1 arrived at Iron')
+
+  // A source for the stop's train count asks only for a value: the signal is the stop's (C).
+  // The stop (2×2, centre x 4.5) is right of the fitted view's centre (x 3.75).
+  const view = (await page.getByTestId('blueprint-canvas').boundingBox())!
+  const scale = Math.min((view.width - 96) / 3.5, (view.height - 96) / 2, 64)
+  await page.mouse.click(view.x + view.width / 2 + scale, view.y + view.height / 2)
+  await expect(page.getByTestId('probe-entity')).toContainText('#2')
+  await page.getByTestId('probe-source').click()
+  await page.getByTestId('scenario-reading').selectOption('trains-on-the-way')
+  await expect(page.getByTestId('track-signals-fixed')).toHaveText('signal-C')
+  await expect(page.getByTestId('track-signals-add')).toHaveCount(0)
+  await page.getByTestId('track-signals-count').fill('2')
+  await page.getByTestId('scenario-part-save').click()
+  await expect(page.getByTestId('scenario-source')).toContainText('trains-on-the-way')
+  await expect(page.getByTestId('scenario-source')).toContainText('signal-C 2')
 })

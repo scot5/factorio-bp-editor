@@ -153,7 +153,8 @@ function ProbeSection({
       </Section>
     )
   const name = layout?.entities.find((e) => e.entity.entity_number === probe)?.entity.name ?? ''
-  const readings = session.compiled?.readings.find((r) => r.entity === probe)?.readings ?? []
+  const entry = session.compiled?.readings.find((r) => r.entity === probe)
+  const readings = entry?.readings ?? []
   const rowsNow = (): SignalRow[] =>
     (useDebug.getState().sessions[session.docId]?.entities.get(probe)?.output ?? []).map((v) =>
       signalRow(v.signal, v.count)
@@ -218,6 +219,7 @@ function ProbeSection({
             docId={session.docId}
             editing={override}
             readings={readings}
+            signals={entry?.signals ?? {}}
             connectors={connectorsOf(name)}
             onClose={() => setOverride(null)}
           />

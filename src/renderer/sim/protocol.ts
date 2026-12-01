@@ -173,6 +173,13 @@ export interface SimFrame {
   entities: EntityFrame[]
 }
 
+/** An entity's readings, and the one signal each outputs on where its settings choose one. */
+export interface EntityReadings {
+  entity: number
+  readings: ReadingKind[]
+  signals: Partial<Record<ReadingKind, SignalId>>
+}
+
 export type SimResponse =
   | {
       kind: 'compiled'
@@ -181,7 +188,7 @@ export type SimResponse =
       /** The index in `networks` of each wire, by its index in the blueprint's `wires`; -1 for none. */
       wireNets: number[]
       /** The readings of each simulated entity that has any (what sources and overrides can set). */
-      readings: { entity: number; readings: ReadingKind[] }[]
+      readings: EntityReadings[]
       /** Train stops and their station names (arrivals name stations). */
       stops: { entity: number; station: string }[]
       notSimulated: NotSimulated[]

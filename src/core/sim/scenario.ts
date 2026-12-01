@@ -13,7 +13,7 @@ import { COMPUTED, READING_KINDS, type ReadingKind } from './readings'
 import type { SimState } from './session'
 import { VecBuilder, type SignalTable } from './signals'
 import { bindTrains, type BoundTrains } from './trains'
-import { EMPTY_VEC, type SignalValue, type SignalVec } from './types'
+import { EMPTY_VEC, type SignalId, type SignalValue, type SignalVec } from './types'
 
 /**
  * Scenarios: the world around the circuits for one debug run
@@ -419,6 +419,23 @@ export function readingsOf(graph: CircuitGraph, m: number): ReadingKind[] {
   const kinds = logic.readings.map((r) => r.kind)
   if (logic.logistic) kinds.push('logistic-condition')
   return kinds
+}
+
+/**
+ * The one signal each of a model's readings outputs on, where its settings
+ * choose one (a stop's train count on `trains_count_signal`, `signal-C` by
+ * default): a source's values are summed onto it, so forms ask only for a value.
+ */
+export function readingSignalsOf(
+  graph: CircuitGraph,
+  m: number
+): Partial<Record<ReadingKind, SignalId>> {
+  const logic = graph.models[m]!.logic
+  const out: Partial<Record<ReadingKind, SignalId>> = {}
+  if (logic.kind !== 'entity') return out
+  for (const r of logic.readings)
+    if (r.signals.length === 1) out[r.kind] = graph.signals.signal(r.signals[0]!)
+  return out
 }
 
 function bindSources(scenario: Scenario, graph: CircuitGraph, unbound: Unbound[]): BoundSource[] {

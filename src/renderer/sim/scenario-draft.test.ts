@@ -5,7 +5,9 @@ import {
   draftToTrack,
   newTrackDraft,
   overrideText,
+  rowsOnSignal,
   signalRow,
+  trackOnSignal,
   trackText,
   trackToDraft,
   type TrackDraft
@@ -130,6 +132,40 @@ describe('texts', () => {
       })
     ).toBe('tick 9: the network at #2 connector 1 cleared')
     expect(signalRow(A, 4)).toMatchObject({ key: 'virtual/signal-A', count: '4' })
+  })
+})
+
+describe('rowsOnSignal', () => {
+  const C = { type: 'virtual', name: 'signal-C' }
+  const c = (count: string): TrackDraft['signals'][number] => ({
+    id: 5,
+    key: 'virtual/signal-C',
+    count
+  })
+
+  it('keeps the row on the signal, or none', () => {
+    expect(rowsOnSignal([iron('4'), c('2')], C, false)).toEqual([c('2')])
+    expect(rowsOnSignal([iron('4')], C, false)).toEqual([])
+    expect(rowsOnSignal([], C, true)).toEqual([])
+  })
+
+  it('sums every row onto the signal, as the simulator does', () => {
+    expect(rowsOnSignal([iron('4'), c('2')], C, true)).toEqual([c('6')])
+    expect(rowsOnSignal([iron('4')], C, true)).toEqual([
+      { id: 0, key: 'virtual/signal-C', count: '4' }
+    ])
+    // A count that is not a number is left for the form to report.
+    expect(rowsOnSignal([iron('x'), c('2')], C, true)).toEqual([c('2')])
+  })
+
+  it('matches quality, and covers every list of a track', () => {
+    const rare = { ...c('3'), quality: 'rare' }
+    expect(rowsOnSignal([rare], { ...C, quality: 'rare' }, false)).toEqual([rare])
+    expect(rowsOnSignal([rare], C, false)).toEqual([])
+    const d = trackOnSignal({ ...newTrackDraft('rate', [iron('1')]), start: [iron('7')] }, C, true)
+    expect(d.perTick).toMatchObject([{ key: 'virtual/signal-C', count: '1' }])
+    expect(d.start).toEqual([{ id: 0, key: 'virtual/signal-C', count: '7' }])
+    expect(d.frames[0]!.signals[0]).toMatchObject({ key: 'virtual/signal-C', count: '1' })
   })
 })
 

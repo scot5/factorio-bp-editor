@@ -66,6 +66,8 @@ export interface BoundArrival {
   station: string
   /** Stops it may go to, by index in `graph.stops`, in `entity_number` order. */
   stops: number[]
+  /** It names one stop: the train goes there even while that stop is disabled. */
+  pinned: boolean
   tick: number
   travel: number
   approach: number
@@ -178,6 +180,7 @@ function boundArrival(
     index,
     station: a.station,
     stops,
+    pinned: a.stop !== undefined,
     tick: a.tick,
     travel: a.travel,
     approach: Math.max(1, a.approach),
@@ -429,7 +432,7 @@ class TrainTick {
     for (const si of a.stops) {
       const stop = this.ctx.graph.stops[si]!
       const now = stopNow(stop, this.ctx)
-      if (!now.enabled) continue
+      if (!now.enabled && !a.pinned) continue
       enabled = true
       if (this.count(stop.entity) >= now.limit) continue
       // Higher priority wins; ties go to the lowest entity_number (stops are in that order).
