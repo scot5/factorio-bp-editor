@@ -59,6 +59,36 @@ describe('saving to the scenario library', () => {
     expect(shared.slots!.map((x) => x.label)).toEqual(['iron-chest', 'iron-chest 2', 'entity #9'])
     expect(shared.slots![2]!.match).toEqual({})
   })
+
+  it('cuts long station names so labels, " stop" and numbers fit in 100 characters', () => {
+    const long = 'x'.repeat(100)
+    const s = scenario({
+      sources: [
+        { target: { entity: 1 }, reading: 'contents', track: constant },
+        { target: { entity: 2 }, reading: 'contents', track: constant }
+      ]
+    })
+    const shared = toShared(s, [
+      { entity: 1, name: 'train-stop', station: long },
+      { entity: 2, name: 'train-stop', station: `${long}y` }
+    ])
+    expect(shared.slots!.map((x) => x.label)).toEqual([
+      `${'x'.repeat(95)} stop`,
+      `${'x'.repeat(93)} stop 2`
+    ])
+    expect(parseScenario(JSON.parse(JSON.stringify(shared))).ok).toBe(true)
+  })
+
+  it('never gives a new slot the id of an unbound slot reference', () => {
+    // Applied with s3 bound to entity 7 and s7 left unbound: sharing again
+    // must not merge entity 7 with the unbound reference.
+    const applied = bindShared(toShared(run(), entities), new Map([['s3', 7]]), 'shared-id', 'run')
+    expect(applied.arrivals[0]!.stop).toEqual({ slot: 's7' })
+    const again = toShared(applied, entities)
+    expect(again.slots!.map((x) => x.id)).toEqual(['s7-2'])
+    expect(again.sources[0]!.target).toEqual({ slot: 's7-2' })
+    expect(again.arrivals[0]!.stop).toEqual({ slot: 's7' })
+  })
 })
 
 describe('applying a shared scenario', () => {

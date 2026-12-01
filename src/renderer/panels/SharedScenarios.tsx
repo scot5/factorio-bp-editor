@@ -21,6 +21,13 @@ import { SELECT, SMALL_BUTTON } from './form-styles'
  */
 export function SharedScenarios(): React.JSX.Element {
   const index = useShared((s) => s.index)
+  const loaded = useShared((s) => s.loaded)
+  const error = useShared((s) => s.error)
+  // The blueprint a mapping is for: a new one starts the mapping over.
+  const target = useDocuments((s) => {
+    const doc = s.documents.find((d) => d.id === s.activeId)
+    return doc ? `${doc.id}:${doc.activePath.join('/')}` : ''
+  })
   const [query, setQuery] = useState('')
   const [applying, setApplying] = useState<{ id: string; scenario: Scenario } | null>(null)
   const [note, setNote] = useState<SharedOutcome | null>(null)
@@ -59,7 +66,19 @@ export function SharedScenarios(): React.JSX.Element {
           data-testid="shared-search"
         />
       )}
-      {index.entries.length === 0 && (
+      {error && (
+        <div className="flex items-center gap-1" role="alert" data-testid="shared-error">
+          <span className="min-w-0 flex-1 text-danger">{error}</span>
+          <button
+            type="button"
+            className={SMALL_BUTTON}
+            onClick={() => void useShared.getState().refresh()}
+          >
+            Retry
+          </button>
+        </div>
+      )}
+      {loaded && index.entries.length === 0 && (
         <p className="m-0 text-ink-muted">
           None yet. Share a scenario from the Debug tool window to apply it to other blueprints.
         </p>
@@ -99,7 +118,7 @@ export function SharedScenarios(): React.JSX.Element {
       ))}
       {applying && (
         <SlotMapping
-          key={applying.id}
+          key={`${applying.id}@${target}`}
           sharedId={applying.id}
           scenario={applying.scenario}
           onDone={(outcome) => {
@@ -108,12 +127,13 @@ export function SharedScenarios(): React.JSX.Element {
           }}
         />
       )}
-      {note && (
-        <p
-          className={note.ok ? 'm-0 text-ink-muted' : 'm-0 text-danger'}
-          role={note.ok ? 'status' : 'alert'}
-          data-testid="shared-note"
-        >
+      {note?.ok && (
+        <output className="m-0 block text-ink-muted" data-testid="shared-note">
+          {note.message}
+        </output>
+      )}
+      {note && !note.ok && (
+        <p className="m-0 text-danger" role="alert" data-testid="shared-note">
           {note.message}
         </p>
       )}
@@ -183,7 +203,7 @@ function SlotMapping({
             data-testid="slot-pick"
           >
             <option value="">leave unbound</option>
-            {candidates(slot.match, entities).map((e) => (
+            {candidates(slot.match, entities, taken(mapping, slot.id)).map((e) => (
               <option key={e.entity} value={e.entity}>
                 #{e.entity} {e.name}
                 {e.station === undefined ? '' : ` “${e.station}”`}
@@ -207,13 +227,25 @@ function SlotMapping({
   )
 }
 
-/** The entities offered for a slot: stops for a station slot, else those of its type or name first, then the rest. */
+/** The entities other slots than `slot` are bound to: an entity binds to at most one slot. */
+function taken(mapping: ReadonlyMap<string, number | undefined>, slot: string): Set<number> {
+  const out = new Set<number>()
+  for (const [id, entity] of mapping) if (id !== slot && entity !== undefined) out.add(entity)
+  return out
+}
+
+/**
+ * The entities offered for a slot, without those other slots have: stops for
+ * a station slot, else those of its type or name first, then the rest.
+ */
 function candidates(
   match: NonNullable<Scenario['slots']>[number]['match'],
-  entities: readonly SlotEntity[]
+  entities: readonly SlotEntity[],
+  used: ReadonlySet<number>
 ): SlotEntity[] {
-  if (match.station !== undefined) return entities.filter((e) => e.station !== undefined)
+  const free = entities.filter((e) => !used.has(e.entity))
+  if (match.station !== undefined) return free.filter((e) => e.station !== undefined)
   const fits = (e: SlotEntity): boolean =>
     e.name === match.name || (match.type !== undefined && e.type === match.type)
-  return [...entities.filter(fits), ...entities.filter((e) => !fits(e))]
+  return [...free.filter(fits), ...free.filter((e) => !fits(e))]
 }

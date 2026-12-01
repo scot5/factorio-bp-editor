@@ -62,6 +62,16 @@ export function referencedEntities(s: Scenario): number[] {
   return out
 }
 
+/** Every slot id a scenario refers to. */
+function referencedSlots(s: Scenario): string[] {
+  const out: string[] = []
+  mapRefs(s, (ref) => {
+    if ('slot' in ref && !out.includes(ref.slot)) out.push(ref.slot)
+    return ref
+  })
+  return out
+}
+
 /** A station name's text without its rich text tags (icons, colours), spaces collapsed. */
 function withoutTags(station: string): string {
   return parseRichText(station)
@@ -71,14 +81,33 @@ function withoutTags(station: string): string {
     .trim()
 }
 
-/** A slot's default label: "Iron Unload stop", or the entity's name, numbered when taken. */
+/** The longest slot label the scenario schema takes. */
+const MAX_LABEL = 100
+
+/** The first of `make(1)`, `make(2)`, … that `taken` does not hold. */
+function firstFree(make: (n: number) => string, taken: ReadonlySet<string>): string {
+  let n = 1
+  let value = make(n)
+  while (taken.has(value)) {
+    n += 1
+    value = make(n)
+  }
+  return value
+}
+
+/**
+ * A slot's default label: "Iron Unload stop", or the entity's name, numbered
+ * when taken. The name is cut short so that it, " stop" and the number fit in
+ * MAX_LABEL.
+ */
 function slotLabel(e: SlotEntity | undefined, entity: number, taken: Set<string>): string {
-  const base =
-    e?.station !== undefined
-      ? `${withoutTags(e.station) || 'Unnamed'} stop`
-      : (e?.name ?? `entity #${entity}`)
-  let label = base
-  for (let n = 2; taken.has(label); n++) label = `${base} ${n}`
+  const station = e?.station
+  const name =
+    station === undefined ? (e?.name ?? `entity #${entity}`) : withoutTags(station) || 'Unnamed'
+  const label = firstFree((n) => {
+    const tail = `${station === undefined ? '' : ' stop'}${n > 1 ? ` ${n}` : ''}`
+    return `${name.slice(0, MAX_LABEL - tail.length).trimEnd()}${tail}`
+  }, taken)
   taken.add(label)
   return label
 }
@@ -98,11 +127,12 @@ export function toShared(s: Scenario, entities: readonly SlotEntity[]): Scenario
   const byNumber = new Map(entities.map((e) => [e.entity, e]))
   const slots: Slot[] = [...(s.slots ?? [])]
   const taken = new Set(slots.map((x) => x.label))
-  const ids = new Set(slots.map((x) => x.id))
+  // Ids of slots and of slot references: an applied scenario keeps its unbound
+  // references without their slots, and a new slot must not join one of them.
+  const ids = new Set([...slots.map((x) => x.id), ...referencedSlots(s)])
   const slotOf = new Map<number, string>()
   for (const entity of referencedEntities(s)) {
-    let id = `s${entity}`
-    for (let n = 2; ids.has(id); n++) id = `s${entity}-${n}`
+    const id = firstFree((n) => (n > 1 ? `s${entity}-${n}` : `s${entity}`), ids)
     ids.add(id)
     slotOf.set(entity, id)
     const e = byNumber.get(entity)
@@ -116,6 +146,45 @@ export function toShared(s: Scenario, entities: readonly SlotEntity[]): Scenario
 
 const plainName = (station: string): string => withoutTags(station).toLowerCase()
 
+/** A default binding being built: each slot's entity, and the entities taken. */
+interface Matching {
+  out: Map<string, number | undefined>
+  used: Set<number>
+}
+
+function take(m: Matching, slot: Slot, e: SlotEntity | undefined): void {
+  m.out.set(slot.id, e?.entity)
+  if (e) m.used.add(e.entity)
+}
+
+/** Binds each station slot without a stop yet to the first free stop whose station `same` accepts. */
+function matchStops(
+  m: Matching,
+  slots: readonly Slot[],
+  stops: readonly SlotEntity[],
+  same: (stop: string, wanted: string) => boolean
+): void {
+  for (const slot of slots) {
+    const station = slot.match.station
+    if (station === undefined || m.out.get(slot.id) !== undefined) continue
+    take(
+      m,
+      slot,
+      stops.find((e) => !m.used.has(e.entity) && same(e.station!, station))
+    )
+  }
+}
+
+/** The one free entity that `fits`, or none when no entity or several do. */
+function onlyFree(
+  m: Matching,
+  entities: readonly SlotEntity[],
+  fits: (e: SlotEntity) => boolean
+): SlotEntity | undefined {
+  const found = entities.filter((e) => !m.used.has(e.entity) && fits(e))
+  return found.length === 1 ? found[0] : undefined
+}
+
 /**
  * The entity each slot binds to by default, or none:
  * 1. stops by station name, exact first, then ignoring case and rich text;
@@ -125,43 +194,19 @@ export function matchSlots(
   slots: readonly Slot[],
   entities: readonly SlotEntity[]
 ): Map<string, number | undefined> {
-  const out = new Map<string, number | undefined>()
-  const used = new Set<number>()
-  const free = (e: SlotEntity): boolean => !used.has(e.entity)
-  const take = (slot: Slot, e: SlotEntity | undefined): void => {
-    out.set(slot.id, e?.entity)
-    if (e) used.add(e.entity)
-  }
+  const m: Matching = { out: new Map(), used: new Set() }
   const stops = entities.filter((e) => e.station !== undefined)
   // Stops first, exact names before loose ones, so a loose match never takes an exact one's stop.
-  for (const slot of slots) {
-    const station = slot.match.station
-    if (station === undefined) continue
-    take(
-      slot,
-      stops.find((e) => free(e) && e.station === station)
-    )
-  }
-  for (const slot of slots) {
-    const station = slot.match.station
-    if (station === undefined || out.get(slot.id) !== undefined) continue
-    take(
-      slot,
-      stops.find((e) => free(e) && plainName(e.station!) === plainName(station))
-    )
-  }
+  matchStops(m, slots, stops, (a, b) => a === b)
+  matchStops(m, slots, stops, (a, b) => plainName(a) === plainName(b))
   for (const slot of slots) {
     if (slot.match.station !== undefined) continue
     const { name, type } = slot.match
-    const byName = name === undefined ? [] : entities.filter((e) => free(e) && e.name === name)
-    if (byName.length === 1) {
-      take(slot, byName[0])
-      continue
-    }
-    const byType = type === undefined ? [] : entities.filter((e) => free(e) && e.type === type)
-    take(slot, byType.length === 1 ? byType[0] : undefined)
+    const byName = name === undefined ? undefined : onlyFree(m, entities, (e) => e.name === name)
+    const byType = type === undefined ? undefined : onlyFree(m, entities, (e) => e.type === type)
+    take(m, slot, byName ?? byType)
   }
-  return out
+  return m.out
 }
 
 /**

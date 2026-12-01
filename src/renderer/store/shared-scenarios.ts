@@ -23,17 +23,32 @@ export type SharedOutcome = { ok: true; message?: string } | { ok: false; messag
 interface SharedState {
   index: SharedIndex
   loaded: boolean
+  /** Why the last read of the library failed; the list shows it with Retry. */
+  error: string | null
   refresh(): Promise<void>
 }
 
 export const useShared = create<SharedState>()((set) => ({
   index: emptySharedIndex(),
   loaded: false,
+  error: null,
   async refresh() {
     const result = await window.api.library.listShared()
-    if (result.ok) set({ index: result.value, loaded: true })
+    if (result.ok) set({ index: result.value, loaded: true, error: null })
+    else set({ error: result.message })
   }
 }))
+
+/** A slot of `mapping` whose entity another slot also has, or none (an entity binds to at most one slot). */
+export function doubleBound(mapping: ReadonlyMap<string, number | undefined>): string | undefined {
+  const seen = new Set<number>()
+  for (const [slot, entity] of mapping) {
+    if (entity === undefined) continue
+    if (seen.has(entity)) return slot
+    seen.add(entity)
+  }
+  return undefined
+}
 
 /** What slots can match among a blueprint's entities: name, prototype type, and station for stops. */
 export function slotEntitiesOf(
@@ -78,6 +93,8 @@ export function applyShared(
   path: readonly number[],
   entities: readonly SlotEntity[]
 ): SharedOutcome {
+  if (doubleBound(mapping) !== undefined)
+    return { ok: false, message: 'Two slots have the same entity. Pick another one for either.' }
   const bound = bindShared(shared, mapping, sharedId, crypto.randomUUID(), entities)
   const store = useDebug.getState()
   const config = scenariosOf(store, docId, path)

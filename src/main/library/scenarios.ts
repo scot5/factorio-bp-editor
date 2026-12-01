@@ -21,7 +21,7 @@ import { LibraryError } from './store'
  * a time, as in the blueprint library.
  */
 export class ScenarioStore {
-  private index: SharedIndex | null = null
+  private index: Promise<SharedIndex> | null = null
   private queue: Promise<unknown> = Promise.resolve()
 
   constructor(private readonly dir: string) {}
@@ -69,35 +69,64 @@ export class ScenarioStore {
     })
   }
 
-  remove(id: string): Promise<void> {
-    return this.change(async (index) => {
+  /**
+   * Removes a shared scenario: the index first, so a failed write leaves the
+   * entry and its file as they were, then the file, now unlisted (a file left
+   * behind is harmless).
+   */
+  async remove(id: string): Promise<void> {
+    const file = this.file(id)
+    await this.change((index) => {
       if (!index.entries.some((e) => e.id === id))
         throw new LibraryError('That shared scenario no longer exists.')
       index.entries = index.entries.filter((e) => e.id !== id)
-      await rm(this.file(id), { force: true })
     })
+    await rm(file, { force: true }).catch(() => undefined)
   }
 
-  private async load(): Promise<SharedIndex> {
+  /** The index; callers share one read. A failed read is not kept, so the next call tries again. */
+  private load(): Promise<SharedIndex> {
     if (this.index) return this.index
-    try {
-      this.index = sanitizeSharedIndex(
-        JSON.parse(await readFile(join(this.dir, 'scenarios', 'index.json'), 'utf8'))
-      )
-    } catch {
-      this.index = emptySharedIndex()
-    }
-    return this.index
+    const read: Promise<SharedIndex> = this.readIndex().catch((error: unknown) => {
+      if (this.index === read) this.index = null
+      throw error
+    })
+    this.index = read
+    return read
   }
 
-  /** Runs a change on a copy of the index, then writes it; changes run one at a time. */
+  /** The index on disk: a missing or unparsable one is an empty library, other failures are errors. */
+  private async readIndex(): Promise<SharedIndex> {
+    let text: string
+    try {
+      text = await readFile(join(this.dir, 'scenarios', 'index.json'), 'utf8')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT') return emptySharedIndex()
+      throw new LibraryError('The scenario library could not be read.')
+    }
+    try {
+      return sanitizeSharedIndex(JSON.parse(text))
+    } catch {
+      return emptySharedIndex()
+    }
+  }
+
+  /**
+   * Runs a change on a copy of the index, then writes it; changes run one at
+   * a time. File system failures become a LibraryError for the user.
+   */
   private change<T>(run: (index: SharedIndex) => T | Promise<T>): Promise<T> {
     const next = this.queue.then(async () => {
       const index = structuredClone(await this.load())
-      const result = await run(index)
-      await this.write(join(this.dir, 'scenarios', 'index.json'), JSON.stringify(index))
-      this.index = index
-      return result
+      try {
+        const result = await run(index)
+        await this.write(join(this.dir, 'scenarios', 'index.json'), JSON.stringify(index))
+        this.index = Promise.resolve(index)
+        return result
+      } catch (error) {
+        if (error instanceof LibraryError) throw error
+        throw new LibraryError('The scenario library could not be saved.')
+      }
     })
     this.queue = next.catch(() => undefined)
     return next

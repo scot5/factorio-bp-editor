@@ -210,9 +210,9 @@ export function DebugScenario({
           />
         )}
         {shareNote && (
-          <p className="m-0 text-ink-muted" role="status" data-testid="scenario-share-note">
+          <output className="m-0 block text-ink-muted" data-testid="scenario-share-note">
             {shareNote}
-          </p>
+          </output>
         )}
         {active?.from !== undefined && (
           <p className="m-0 text-ink-muted" data-testid="scenario-from">
