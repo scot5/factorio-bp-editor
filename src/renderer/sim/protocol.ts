@@ -189,8 +189,10 @@ export type SimResponse =
       wireNets: number[]
       /** The readings of each simulated entity that has any (what sources and overrides can set). */
       readings: EntityReadings[]
-      /** Train stops and their station names (arrivals name stations). */
-      stops: { entity: number; station: string }[]
+      /** Train stops, their station names (arrivals name stations) and guessed entry signals. */
+      stops: { entity: number; station: string; entrySignal?: number }[]
+      /** Rail and chain signals, by `entity_number`. */
+      railSignals: number[]
       notSimulated: NotSimulated[]
       unbound: Unbound[]
       noSource: NoSource[]

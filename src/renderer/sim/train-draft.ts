@@ -69,6 +69,8 @@ export interface ArrivalDraft {
   tick: string
   travel: string
   approach: string
+  /** "Starts entering station": ticks before it stops that it passes the entry signal. */
+  entering: string
   leave: LeaveDraft[]
   load: boolean
   perTick: SignalRow[]
@@ -214,7 +216,8 @@ export const newArrivalDraft = (train: number, station: string, tick: number): A
   stop: '',
   tick: String(tick),
   travel: '0',
-  approach: '1',
+  approach: '10',
+  entering: '10',
   leave: [newLeaveDraft('time')],
   load: false,
   perTick: [],
@@ -229,6 +232,7 @@ export const arrivalToDraft = (a: Arrival): ArrivalDraft => ({
   tick: String(a.tick),
   travel: String(a.travel),
   approach: String(a.approach),
+  entering: String(a.entering),
   leave: a.leave.map(leaveToDraft),
   load: a.load !== undefined,
   perTick: rows(a.load?.perTick ?? []),
@@ -236,15 +240,21 @@ export const arrivalToDraft = (a: Arrival): ArrivalDraft => ({
   max: a.load?.max === undefined ? '' : String(a.load.max)
 })
 
-function ticksOf(d: ArrivalDraft): Result<{ tick: number; travel: number; approach: number }> {
+function ticksOf(
+  d: ArrivalDraft
+): Result<{ tick: number; travel: number; approach: number; entering: number }> {
   const tick = int(d.tick, 0, TICK_MAX)
   const travel = int(d.travel, 0, TICK_MAX)
   const approach = int(d.approach, 1, TICK_MAX)
-  if (tick === undefined || travel === undefined)
-    return { ok: false, message: 'The tick and travel time must be whole numbers, 0 or more.' }
+  const entering = int(d.entering, 0, TICK_MAX)
+  if (tick === undefined || travel === undefined || entering === undefined)
+    return {
+      ok: false,
+      message: 'The tick, travel and entering times must be whole numbers, 0 or more.'
+    }
   if (approach === undefined)
-    return { ok: false, message: 'The time to pull in must be a whole number, 1 or more.' }
-  return { ok: true, value: { tick, travel, approach } }
+    return { ok: false, message: 'The wait before moving in must be a whole number, 1 or more.' }
+  return { ok: true, value: { tick, travel, approach, entering } }
 }
 
 function loadOf(d: ArrivalDraft): Result<Arrival['load']> {
@@ -379,4 +389,22 @@ export function trainStatus(t: TrainFrame): string {
     case 'leaving':
       return `leaving ${at}`
   }
+}
+
+/** A stop's entry signal in the scenario form: the guess, none, or a chosen signal's `entity_number`. */
+export type EntryChoice = 'guess' | 'none' | number
+
+export function entryChoice(s: Scenario, stop: number): EntryChoice {
+  const c = s.entrySignals.find((x) => 'entity' in x.stop && x.stop.entity === stop)
+  if (!c) return 'guess'
+  if (c.signal === null) return 'none'
+  return 'entity' in c.signal ? c.signal.entity : 'guess'
+}
+
+/** The scenario with a stop's entry signal set; 'guess' removes the choice. */
+export function withEntryChoice(s: Scenario, stop: number, choice: EntryChoice): Scenario {
+  const rest = s.entrySignals.filter((x) => !('entity' in x.stop && x.stop.entity === stop))
+  if (choice === 'guess') return { ...s, entrySignals: rest }
+  const signal = choice === 'none' ? null : { entity: choice }
+  return { ...s, entrySignals: [...rest, { stop: { entity: stop }, signal }] }
 }

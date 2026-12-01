@@ -43,7 +43,8 @@ export interface Compiled {
   networks: NetworkSummary[]
   wireNets: number[]
   readings: EntityReadings[]
-  stops: { entity: number; station: string }[]
+  stops: { entity: number; station: string; entrySignal?: number }[]
+  railSignals: number[]
   notSimulated: NotSimulated[]
   unbound: Unbound[]
   noSource: NoSource[]
@@ -181,7 +182,8 @@ export function blankScenario(name: string): Scenario {
     injections: [],
     overrides: [],
     trains: [],
-    arrivals: []
+    arrivals: [],
+    entrySignals: []
   }
 }
 
@@ -282,9 +284,19 @@ export const useDebug = create<DebugStore>()((set, get) => {
         error: null
       }))
     else if (response.kind === 'compiled') {
-      const { networks, wireNets, readings, stops, notSimulated, unbound, noSource } = response
+      const { networks, wireNets, readings, stops, railSignals, notSimulated, unbound, noSource } =
+        response
       update(docId, () => ({
-        compiled: { networks, wireNets, readings, stops, notSimulated, unbound, noSource }
+        compiled: {
+          networks,
+          wireNets,
+          readings,
+          stops,
+          railSignals,
+          notSimulated,
+          unbound,
+          noSource
+        }
       }))
     } else update(docId, () => ({ error: response.message }))
   }

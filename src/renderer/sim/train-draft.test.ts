@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { parseScenario, type Scenario } from '@core/sim'
 import { rowId } from './scenario-draft'
 import {
+  entryChoice,
+  withEntryChoice,
   arrivalText,
   arrivalToDraft,
   draftToArrival,
@@ -150,6 +152,7 @@ describe('arrivals', () => {
       tick: 600,
       travel: 30,
       approach: 1,
+      entering: 0,
       leave: [
         { kind: 'time', ticks: 60 },
         { kind: 'full', compare_type: 'and' },
@@ -185,6 +188,7 @@ describe('slot stops and renamed trains', () => {
       tick: 0,
       travel: 0,
       approach: 1,
+      entering: 0,
       leave: []
     }
     expect(draftToArrival(arrivalToDraft(a))).toEqual({ ok: true, value: a })
@@ -198,8 +202,8 @@ describe('slot stops and renamed trains', () => {
       ...base.scenario,
       trains: [{ id: 4, cargo: [] }],
       arrivals: [
-        { train: 4, station: 'Iron', tick: 0, travel: 0, approach: 1, leave: [] },
-        { train: 5, station: 'Iron', tick: 0, travel: 0, approach: 1, leave: [] }
+        { train: 4, station: 'Iron', tick: 0, travel: 0, approach: 1, entering: 0, leave: [] },
+        { train: 5, station: 'Iron', tick: 0, travel: 0, approach: 1, entering: 0, leave: [] }
       ],
       overrides: [
         { tick: 3, target: { leave: 4 }, signals: null },
@@ -210,5 +214,21 @@ describe('slot stops and renamed trains', () => {
     expect(next.arrivals.map((a) => a.train)).toEqual([7, 5])
     expect(next.overrides.map((o) => o.target)).toEqual([{ leave: 7 }, { leave: 9 }])
     expect(renamed(s, 4, 4)).toBe(s)
+  })
+})
+
+describe('entry signal choices', () => {
+  it('set, switch off and go back to the guess', () => {
+    const parsed = parseScenario({ version: 1, id: 'x', name: 'X', seed: 0 })
+    if (!parsed.ok) throw new Error(parsed.message)
+    const s = parsed.scenario
+    expect(entryChoice(s, 3)).toBe('guess')
+    const chosen = withEntryChoice(s, 3, 7)
+    expect(chosen.entrySignals).toEqual([{ stop: { entity: 3 }, signal: { entity: 7 } }])
+    expect(entryChoice(chosen, 3)).toBe(7)
+    const off = withEntryChoice(chosen, 3, 'none')
+    expect(off.entrySignals).toEqual([{ stop: { entity: 3 }, signal: null }])
+    expect(entryChoice(off, 3)).toBe('none')
+    expect(withEntryChoice(off, 3, 'guess').entrySignals).toEqual([])
   })
 })

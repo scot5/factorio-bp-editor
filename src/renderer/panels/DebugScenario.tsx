@@ -157,6 +157,7 @@ export function DebugScenario({
             key={active.id}
             scenario={active}
             stops={compiled?.stops ?? []}
+            railSignals={compiled?.railSignals ?? []}
             missing={(i) => unbound('arrival', i)}
             onChange={update}
           />

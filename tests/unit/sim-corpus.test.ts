@@ -204,10 +204,11 @@ describe('provider station with two trains', () => {
       // 400 at tick 122: the condition holds, the train leaves in 123.
       `123 Train #11 left at ${station}`,
       '123 T=0 C=1 cargo=0',
-      `124 Train #12 arrived at ${station}`,
-      '124 T=12 C=1 cargo=0',
-      `185 Train #12 left at ${station}`,
-      '185 T=0 C=0 cargo=0'
+      // Train 12 waited: it moves in 10 ticks after the stop frees (`approach`) and stops 10 later (`entering`).
+      `143 Train #12 arrived at ${station}`,
+      '143 T=12 C=1 cargo=0',
+      `204 Train #12 left at ${station}`,
+      '204 T=0 C=0 cargo=0'
     ])
   })
 })

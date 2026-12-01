@@ -323,7 +323,12 @@ export class SimHost {
           ? [{ entity: m.entity, readings, signals: readingSignalsOf(graph, i) }]
           : []
       }),
-      stops: graph.stops.map((st) => ({ entity: st.entity, station: st.station })),
+      stops: graph.stops.map((st) => ({
+        entity: st.entity,
+        station: st.station,
+        ...(st.entrySignal === undefined ? {} : { entrySignal: st.entrySignal })
+      })),
+      railSignals: [...graph.railSignals],
       notSimulated: [...graph.notSimulated],
       unbound: bound.unbound,
       noSource: bound.noSource

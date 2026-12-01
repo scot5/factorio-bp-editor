@@ -18,7 +18,14 @@ import { toInt32 } from './int32'
 import type { ReadingKind, SourceValue } from './readings'
 import { NO_INPUTS, overrideAt, trackAt, type StepInputs } from './scenario'
 import { VecBuilder, vecEqual } from './signals'
-import { stepTrains, stopReadings, type TrainEvent, type TrainState } from './trains'
+import {
+  entryReadings,
+  stepTrains,
+  stopReadings,
+  type BoundTrains,
+  type TrainEvent,
+  type TrainState
+} from './trains'
 import { EMPTY_VEC, type SignalVec } from './types'
 
 /**
@@ -228,7 +235,7 @@ function scenarioValues(
     const value = now ? new VecBuilder().addVec(now).addVec(values[i]!).build() : values[i]!
     kinds.set(s.kind, { now: value, before: state.sources[i] })
   }
-  if (inputs.trains) addTrainReadings(byModel, graph, trains)
+  if (inputs.trains) addTrainReadings(byModel, graph, inputs.trains, trains, tick)
   // An override replaces the reading's sources while it is in force (§ Overrides).
   for (const o of inputs.overrides) {
     const now = overrideAt(o, tick)
@@ -244,22 +251,27 @@ function scenarioValues(
   return { values, byModel }
 }
 
-/** What stops read from the trains, where no source gives that reading. */
+/** What stops and their entry signals read from the trains, where no source gives that reading. */
 function addTrainReadings(
   byModel: Map<number, Map<ReadingKind, SourceValue>>,
   graph: CircuitGraph,
-  trains: readonly TrainState[]
+  bound: BoundTrains,
+  trains: readonly TrainState[],
+  tick: number
 ): void {
   if (graph.stops.length === 0) return
-  for (const [m, readings] of stopReadings(graph.stops, trains)) {
+  const add = (m: number, kind: ReadingKind, now: SignalVec): void => {
     let kinds = byModel.get(m)
     if (!kinds) {
       kinds = new Map()
       byModel.set(m, kinds)
     }
-    for (const [kind, now] of readings)
-      if (!kinds.has(kind)) kinds.set(kind, { now, before: undefined })
+    if (!kinds.has(kind)) kinds.set(kind, { now, before: undefined })
   }
+  for (const [m, readings] of stopReadings(graph.stops, trains))
+    for (const [kind, now] of readings) add(m, kind, now)
+  // A signal with a train in its block reads red; a free one reads as its circuit leaves it.
+  for (const [m, red] of entryReadings(bound, graph, trains, tick)) add(m, 'signal-state', red)
 }
 
 /** Injections on each network this tick. */

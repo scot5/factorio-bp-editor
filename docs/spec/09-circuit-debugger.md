@@ -155,7 +155,7 @@ The kinds are the circuit report's reading labels (06 § 5) in kebab case, so th
 - **Pulse** modes output the value only in the tick it changes; **hold** modes keep it. An inserter's hand contents pulse by default (`circuit_hand_read_mode` 1; 0 holds). A belt's contents pulse by default (`circuit_contents_read_mode` 0; 1 and 2 hold).
 - Readings derived from settings, not the world, are computed when no source gives them:
   - An assembler's recipe ingredients when reading ingredients: the saved `recipe`, or the recipe set from signals. Needs game data.
-  - A rail signal's state from its close condition: `red_output_signal` = 1 while the circuit closes it, else `green_output_signal` = 1 (default signals `signal-red` and `signal-green`) **(verify)**. Trains are not simulated between stops, so a signal is never red because of a train.
+  - A rail signal's state from its close condition: `red_output_signal` = 1 while the circuit closes it, else `green_output_signal` = 1 (default signals `signal-red` and `signal-green`) **(verify)**. Trains are not simulated between stops, so a signal is red because of a train only when it is a stop's entry signal (§ Train stops).
 - The logistic condition reads the source of kind `logistic-condition`; without one it sees an empty logistic network.
 
 ### Train stops
@@ -195,6 +195,7 @@ interface Scenario {
   overrides: Override[]        // values set by hand and saved (§ Overrides)
   trains: TrainDef[]
   arrivals: Arrival[]
+  entrySignals: { stop: EntityRef; signal: EntityRef | null }[]  // replaces a stop's guessed entry signal; null for none
 }
 
 type EntityRef = { entity: number } | { slot: string }   // entity_number, or a slot when shared
@@ -268,7 +269,8 @@ interface Arrival {
   stop?: EntityRef      // optional: one specific stop of that name, which the train goes to even while it is disabled
   tick: number          // when the train sets off toward the stop
   travel: number        // ticks on the way (default 0)
-  approach: number      // ticks to pull in after waiting for the stop to free up (at least 1, default 1)
+  approach: number      // after waiting for the stop to free up: ticks before it moves into the stop's block (at least 1, default 10)
+  entering: number      // "starts entering station": ticks before it stops that it passes the entry signal (default 10)
   leave: LeaveCondition[]    // each with compare_type ('or' by default), joined as the game's wait conditions: AND before OR
   load?: { perTick: SignalValue[]; min?: number; max?: number }  // cargo change while stopped
 }
@@ -296,10 +298,15 @@ How an arrival plays out (`src/core/sim/trains.ts`):
   - This is a simplification: the game also weighs path length and blocks. The tool window says so next to the train.
 - If no stop qualifies, the train is **held**: "every stop is disabled" when no stop of the station is enabled (never with a given `stop`), else "no free slot". It tries again every tick, and a held train does not count towards any stop. This is the main thing users debug: limits, disabled stops, priorities.
 - Once it has a destination, the train counts towards that stop's `read_trains_count` while it is on the way. It arrives `travel` ticks after it set off (in the same tick with 0).
-- A stop holds one stopped train. A train arriving while another is stopped waits in front of the stop: it counts (C), but the stop reads only the stopped train (T), never the waiting one. When the stopped train leaves, T is 0 until the waiting train has pulled in, `approach` ticks later and at least one tick (checked in game, 2026-11-30; the time to pull in depends on the track, so the scenario gives it). Waiting trains pull in in the order they arrived.
+- A stop holds one stopped train. A train arriving while another is stopped waits in front of the stop: it counts (C), but the stop reads only the stopped train (T), never the waiting one. When the stopped train leaves, T is 0 until the waiting train has pulled in: it moves into the block `approach` ticks later and stops `entering` ticks after that (checked in game, 2026-11-30, that it takes at least one tick; the time depends on the track, so the scenario gives it, decided 2026-12-01). Waiting trains pull in in the order they arrived.
 - While stopped, `load` changes the cargo every tick after the one it stopped in, each signal clamped to `min`/`max`. The leave conditions are evaluated every tick, from the tick it stops, with the game's precedence (AND before OR). Without conditions they are met at once. Once they are met, the train leaves on the next tick and stops counting, so a train always stays stopped for at least one tick.
   - `time` counts from the tick it stopped, `inactivity` from the last cargo change (or the stop). `item` and `fluid` compare the train's items or fluids; `circuit` compares what the stop sends (`send_to_train`; nothing without it). `manual` holds from a click on **Leave**, which is recorded in the manual track like a value set by hand (an override with target `{ leave: trainId }`), so a replay repeats it and Save to scenario keeps it.
 - A stop that becomes disabled, whose limit drops to 0, or that has another free stop of the same name, does not send away trains already heading there; they keep going (checked in game, 2026-11-30).
+- **Entry signal** (decided 2026-12-01): the rail signal a train passes as it enters the stop's block. Without rail pathing it cannot be found for sure, so it is guessed and the scenario can choose another or none (`entrySignals`).
+  - The guess (verify): the nearest rail or chain signal with the stop's direction, behind the stop along its travel direction and at most 2.5 tiles beside its line. Diagonal stops get none.
+  - While a train is in the block, the signal's state reading is red (`red_output_signal` = 1), whatever its circuit says. A free block reads as the circuit leaves it (§ Readings).
+  - A train is in the block from `entering` ticks before it stops (at most its travel, so from setting off when the trip is shorter), or, after waiting, from when it moves in (`approach` ticks after the stop frees up), until it leaves. So the signal goes green in the tick the stop's train count drops, and stays green for `approach` ticks while a waiting train moves up. A train waiting in front of the stop is not in the block.
+  - The signal reads only while it has `circuit_read_signal` on, and the simulation of trains does not depend on it.
 - Events (sets off, held, arrives, leaves) appear on the timeline and can trigger breakpoints. A held train reports `held` when it is first held and when the reason changes, not every tick it retries.
 - **Across edits:** trains keep their state through blueprint edits and edits of the active scenario (the same scenario id); switching to another scenario starts them again. A train whose arrival no longer binds after an edit (removed, or no stop of its station left) ends it and is idle. One whose stop was deleted while other stops of the station remain picks again (held) when it was on the way or waiting, and is idle when it had stopped there.
 - An arrival is unbound when the scenario defines no train with its id, when no stop has its station name (or the stop it names is not a stop of that name), or when it names a slot outside the shared library.
@@ -417,7 +424,7 @@ The canvas stays fully interactive. Edits made in debug mode hot-reload (§ Live
 
 - **Debug tool window** (right stripe, after Agent; `tab-debug`; `PANEL_TOOLS.right` gains `debug`). Its sections:
   - Toolbar: the controls above, the tick, the speed, and the pause reason.
-  - Scenario: the active scenario, a picker, and an editor for sources, injections, trains and arrivals.
+  - Scenario: the active scenario, a picker, and an editor for sources, injections, trains and arrivals, and each stop's entry signal (the guess marked "nearest", another rail signal, or none).
     - Built: the picker ("None: circuits only" or one of the blueprint's scenarios) with New, Duplicate and Delete; name, description, seed and end tick, saved when a field is left; the sources and injections, each with Edit and remove, the saved overrides with remove (they are edited by setting values again), and "target missing" for unbound parts; the manual track with **Save to scenario**. **Add source…** on the probe opens the source form (a reading of the entity and a track); **Edit** opens the same form, and injections use it with a network instead of a reading.
     - The track form covers every kind: a signal list (constant), frames with their ticks (keyframes, hold or linear; repeating, with a period), a tick list (pulses), and start, per tick, min, max and a "while entity N's state" condition (rate). A `while` the form cannot show (a compare or a group) is kept as it is. Without game data, signals are typed as picker keys (`iron-plate`, `virtual/signal-A`, `fluid/water`).
     - Renaming a scenario or changing its description does not restart its rate tracks; any other change of the active scenario does. A form stays bound to the scenario and the row it was opened on: changing the active scenario closes it, and a row removed meanwhile is not overwritten.

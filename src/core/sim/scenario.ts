@@ -262,12 +262,17 @@ export const ScenarioSchema = z.object({
         stop: EntityRefSchema.optional(),
         tick: TICK,
         travel: TICK.default(0),
-        /** Ticks to pull in after waiting for the stop to free up (at least 1). */
+        /**
+         * After waiting for the stop to free up: ticks until it moves into the
+         * stop's block (at least 1; the entry signal is green meanwhile).
+         */
         approach: z
           .int()
           .positive()
           .max(2 ** 31 - 1)
-          .default(1),
+          .default(10),
+        /** "Starts entering station": ticks before it stops that it passes the entry signal. */
+        entering: TICK.default(10),
         leave: z.array(LeaveConditionSchema).max(100),
         load: z
           .object({ perTick: Signals, min: INT32.optional(), max: INT32.optional() })
@@ -275,6 +280,11 @@ export const ScenarioSchema = z.object({
       })
     )
     .max(MAX_LIST)
+    .default([]),
+  /** Entry signals chosen for stops, replacing the guessed one; `null` for none. */
+  entrySignals: z
+    .array(z.object({ stop: EntityRefSchema, signal: EntityRefSchema.nullable() }))
+    .max(1000)
     .default([])
 })
 
@@ -470,6 +480,7 @@ export function bindScenario(scenario: Scenario, graph: CircuitGraph): BoundScen
     scenario.trains,
     scenario.arrivals,
     manual.leaves,
+    scenario.entrySignals,
     graph,
     (index, reason) => unbound.push({ part: 'arrival', index, reason })
   )

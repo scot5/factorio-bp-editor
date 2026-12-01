@@ -7,6 +7,7 @@ import {
   COMPARATORS,
   draftToArrival,
   draftToTrain,
+  entryChoice,
   LEAVE_KINDS,
   newArrivalDraft,
   newLeaveDraft,
@@ -15,6 +16,7 @@ import {
   SLOT_PREFIX,
   trainText,
   trainToDraft,
+  withEntryChoice,
   type Arrival,
   type ArrivalDraft,
   type LeaveDraft,
@@ -47,14 +49,77 @@ function replaced<T>(list: readonly T[], original: T | undefined, next: T): T[] 
   return i < 0 ? undefined : list.map((x, j) => (j === i ? next : x))
 }
 
+export interface StopInfo {
+  entity: number
+  station: string
+  /** The guessed entry signal. */
+  entrySignal?: number
+}
+
+/** Each stop's entry signal: the guess, another rail signal, or none (§ Train stops). */
+function EntrySignals({
+  scenario: s,
+  stops,
+  railSignals,
+  onChange
+}: Readonly<{
+  scenario: Scenario
+  stops: readonly StopInfo[]
+  railSignals: readonly number[]
+  onChange(s: Scenario): void
+}>): React.JSX.Element | null {
+  if (stops.length === 0) return null
+  return (
+    <div className="flex flex-col gap-1" data-testid="scenario-entry-signals">
+      <span className="text-ink-muted" title="Red while a train is in the stop's block">
+        Entry signals
+      </span>
+      {stops.map((st) => {
+        const choice = entryChoice(s, st.entity)
+        const missing = typeof choice === 'number' && !railSignals.includes(choice)
+        return (
+          <label key={st.entity} className="flex items-center gap-1.5">
+            <span className="min-w-0 flex-1 truncate">
+              stop #{st.entity} <RichText text={st.station} className="inline" />
+            </span>
+            <select
+              className={SELECT}
+              value={String(choice)}
+              onChange={(e) => {
+                const v = e.target.value
+                const next = v === 'guess' || v === 'none' ? v : Number(v)
+                onChange(withEntryChoice(s, st.entity, next))
+              }}
+              data-testid="entry-signal"
+            >
+              <option value="guess">
+                {st.entrySignal === undefined ? 'none found' : `#${st.entrySignal} (nearest)`}
+              </option>
+              <option value="none">none</option>
+              {missing && <option value={choice}>#{choice} (missing)</option>}
+              {railSignals.map((e) => (
+                <option key={e} value={e}>
+                  #{e}
+                </option>
+              ))}
+            </select>
+          </label>
+        )
+      })}
+    </div>
+  )
+}
+
 export function ScenarioTrains({
   scenario: s,
   stops,
+  railSignals,
   missing,
   onChange
 }: Readonly<{
   scenario: Scenario
-  stops: readonly { entity: number; station: string }[]
+  stops: readonly StopInfo[]
+  railSignals: readonly number[]
   /** Whether arrival `i` is unbound. */
   missing(index: number): boolean
   onChange(s: Scenario): void
@@ -115,6 +180,7 @@ export function ScenarioTrains({
           testId="scenario-train"
         />
       ))}
+      <EntrySignals scenario={s} stops={stops} railSignals={railSignals} onChange={onChange} />
       <div className="flex items-center gap-1.5">
         <span className="text-ink-muted">Arrivals ({s.arrivals.length})</span>
         <span className="flex-1" />
@@ -261,7 +327,7 @@ function ArrivalForm({
   const listId = useId()
   const set = (change: Partial<ArrivalDraft>): void => onChange({ ...d, ...change })
   const field = (
-    key: 'tick' | 'travel' | 'approach',
+    key: 'tick' | 'travel' | 'approach' | 'entering',
     label: string,
     title?: string
   ): React.JSX.Element => (
@@ -340,9 +406,14 @@ function ArrivalForm({
         {field('tick', 'Sets off at tick')}
         {field('travel', 'Ticks on the way')}
         {field(
+          'entering',
+          'Starts entering station',
+          'Ticks before it stops that it passes the entry signal, which turns red (at most its time on the way)'
+        )}
+        {field(
           'approach',
-          'Pull in',
-          'Ticks to pull in when it waited for the stop to free up (at least 1)'
+          'Moves in after waiting',
+          'When it waited for the stop: ticks after the stop frees up before it moves in (at least 1; the entry signal is green meanwhile)'
         )}
       </div>
       <span className="text-ink-muted">Leaves when</span>

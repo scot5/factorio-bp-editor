@@ -75,6 +75,8 @@ export interface BoundArrival {
   tick: number
   travel: number
   approach: number
+  /** Ticks before it stops that it passes the stop's entry signal. */
+  entering: number
   leave: BoundLeave[]
   load?: { perTick: SignalVec; min?: number; max?: number }
 }
@@ -91,7 +93,9 @@ export interface BoundTrains {
   trains: BoundTrain[]
   /** Leave clicks by train id: the ticks they apply from, ascending. */
   leaves: ReadonlyMap<number, readonly number[]>
-  /** Stop models whose readings or state follow the trains: they run every tick. */
+  /** Each stop's entry signal (`entity_number` to `entity_number`): the scenario's choice, else the guessed one. */
+  entry: ReadonlyMap<number, number>
+  /** Stop and entry signal models whose readings or state follow the trains: they run every tick. */
   due: number[]
 }
 
@@ -125,6 +129,7 @@ export interface ArrivalInput {
   tick: number
   travel: number
   approach: number
+  entering: number
   leave: readonly LeaveInput[]
   load?: { perTick: readonly SignalValue[]; min?: number; max?: number }
 }
@@ -188,6 +193,7 @@ function boundArrival(
     tick: a.tick,
     travel: a.travel,
     approach: Math.max(1, a.approach),
+    entering: Math.max(0, a.entering),
     leave: a.leave.map((c) => bindLeave(c, signals)),
     ...(a.load ? { load: boundLoad(a.load, signals) } : {})
   }
@@ -202,6 +208,7 @@ export function bindTrains(
   trains: readonly TrainDefInput[],
   arrivals: readonly ArrivalInput[],
   leaveClicks: readonly { tick: number; train: number }[],
+  entrySignals: readonly EntrySignalInput[],
   graph: CircuitGraph,
   unbound: (index: number, reason: ArrivalUnbound) => void
 ): BoundTrains | undefined {
@@ -222,8 +229,38 @@ export function bindTrains(
   const leaves = new Map<number, number[]>()
   for (const c of leaveClicks) leaves.set(c.train, [...(leaves.get(c.train) ?? []), c.tick])
   for (const list of leaves.values()) list.sort((a, b) => a - b)
-  const due = graph.stops.flatMap((s) => (s.model === undefined ? [] : [s.model]))
-  return { trains: [...byId.values()], leaves, due }
+  const entry = entryOf(entrySignals, graph)
+  const due = [
+    ...graph.stops.flatMap((s) => (s.model === undefined ? [] : [s.model])),
+    ...[...entry.values()].flatMap((e) => {
+      const m = graph.modelOf.get(e)
+      return m === undefined ? [] : [m]
+    })
+  ]
+  return { trains: [...byId.values()], leaves, entry, due }
+}
+
+export interface EntrySignalInput {
+  stop: { entity: number } | { slot: string }
+  signal: { entity: number } | { slot: string } | null
+}
+
+/** Each stop's entry signal: the scenario's choice (when it is a rail signal), else the guess. */
+function entryOf(chosen: readonly EntrySignalInput[], graph: CircuitGraph): Map<number, number> {
+  const signals = new Set(graph.railSignals)
+  const choice = new Map<number, number | null>()
+  for (const c of chosen) {
+    if (!('entity' in c.stop) || choice.has(c.stop.entity)) continue
+    if (c.signal === null) choice.set(c.stop.entity, null)
+    else if ('entity' in c.signal && signals.has(c.signal.entity))
+      choice.set(c.stop.entity, c.signal.entity)
+  }
+  const out = new Map<number, number>()
+  for (const s of graph.stops) {
+    const e = choice.has(s.entity) ? choice.get(s.entity) : s.entrySignal
+    if (e !== undefined && e !== null) out.set(s.entity, e)
+  }
+  return out
 }
 
 // --- One tick ---------------------------------------------------------------
@@ -518,8 +555,9 @@ class TrainTick {
       if (!a) continue
       if (t.pullIn === undefined) {
         if (this.occupied(t.stop!, i)) continue
-        // The stop is free from this tick; the train takes `approach` ticks to pull in.
-        this.set(i, { pullIn: this.tick + a.approach })
+        // The stop is free from this tick: the train moves into its block `approach` ticks
+        // later and stops `entering` ticks after that.
+        this.set(i, { pullIn: this.tick + a.approach + a.entering })
       } else if (this.tick >= t.pullIn) this.pullIn(i, a)
     }
   }
@@ -651,6 +689,65 @@ export function stopReadings(
         ['trains-on-the-way', count ? new Map([[0, count]]) : EMPTY_VEC]
       ])
     )
+  }
+  return out
+}
+
+/**
+ * Whether a train is in its stop's block, past the entry signal: from
+ * `entering` ticks before it stops (at most its travel), or, after waiting,
+ * once it moves in; until it leaves.
+ */
+function inBlock(t: TrainState, a: BoundArrival | undefined, tick: number): boolean {
+  if (t.phase === 'stopped' || t.phase === 'leaving') return true
+  if (!a) return false
+  if (t.phase === 'travelling') return tick >= t.since + a.travel - Math.min(a.entering, a.travel)
+  if (t.phase === 'waiting') return t.pullIn !== undefined && tick >= t.pullIn - a.entering
+  return false
+}
+
+/**
+ * What each entry signal reads while a train is in its stop's block: red
+ * (§ Train stops). Signals without a signal-state reading are left out, as
+ * are free blocks: they read as the circuit leaves them.
+ */
+export function entryReadings(
+  bound: BoundTrains,
+  graph: CircuitGraph,
+  trains: readonly TrainState[],
+  tick: number
+): Map<number, SignalVec> {
+  const out = new Map<number, SignalVec>()
+  if (bound.entry.size === 0) return out
+  const busy = new Set<number>()
+  for (const [i, t] of trains.entries()) {
+    if (t.stop === undefined || busy.has(t.stop)) continue
+    const def = bound.trains[i]
+    const a = def?.arrivals.find((x) => x.index === t.arrival)
+    if (inBlock(t, a, tick)) busy.add(t.stop)
+  }
+  for (const stop of busy) {
+    const signal = bound.entry.get(stop)
+    const m = signal === undefined ? undefined : graph.modelOf.get(signal)
+    if (m === undefined) continue
+    const logic = graph.models[m]!.logic
+    if (logic.kind === 'entity' && logic.signalState?.red !== undefined)
+      out.set(m, new Map([[logic.signalState.red, 1]]))
+  }
+  return out
+}
+
+/** Whether each stop's block holds a train, by stop `entity_number` (for the tool window). */
+export function busyBlocks(
+  bound: BoundTrains,
+  trains: readonly TrainState[],
+  tick: number
+): Set<number> {
+  const out = new Set<number>()
+  for (const [i, t] of trains.entries()) {
+    if (t.stop === undefined) continue
+    const a = bound.trains[i]?.arrivals.find((x) => x.index === t.arrival)
+    if (inBlock(t, a, tick)) out.add(t.stop)
   }
   return out
 }

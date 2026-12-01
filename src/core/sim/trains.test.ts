@@ -263,6 +263,7 @@ describe('trains', () => {
             station: 'Iron',
             tick: 6,
             approach: 3,
+            entering: 0,
             leave: [{ kind: 'time', ticks: 5 }]
           }
         ]
@@ -693,5 +694,110 @@ describe('train limits', () => {
     expect(
       scenario({ overrides: [{ tick: 1, target: { leave: 1 }, signals: null }] }).overrides
     ).toHaveLength(1)
+  })
+})
+
+describe('entry signals', () => {
+  const RED = sig('signal-red')
+  const GREEN = sig('signal-green')
+  /**
+   * An eastbound stop "Iron" at (20, -2) with its entry signal 10 tiles back
+   * (1) and a decoy facing the other way (2); both read their state.
+   */
+  function line(): {
+    blueprint: ReturnType<CircuitBuilder['blueprint']>
+    signal: number
+    decoy: number
+    stop: number
+  } {
+    const b = new CircuitBuilder()
+    const read = { control_behavior: { circuit_read_signal: true } }
+    const signal = b.add('rail-signal', { ...read, position: { x: 10.5, y: -1.5 }, direction: 4 })
+    const decoy = b.add('rail-signal', { ...read, position: { x: 14.5, y: 1.5 }, direction: 12 })
+    const stop = b.add('train-stop', {
+      station: 'Iron',
+      position: { x: 20, y: -2 },
+      direction: 4,
+      control_behavior: { read_trains_count: true }
+    })
+    // Only wired entities are simulated.
+    b.wire('red', signal, 'in', stop, 'in')
+    b.wire('green', decoy, 'in', stop, 'in')
+    return { blueprint: b.blueprint(), signal, decoy, stop }
+  }
+
+  it('are guessed: the nearest signal facing the stop’s way, behind it on its line', () => {
+    const { blueprint, signal, stop } = line()
+    const sim = simulate(blueprint, 1)
+    expect(sim.graph.stops.find((s) => s.entity === stop)!.entrySignal).toBe(signal)
+  })
+
+  it('read red from when the train starts entering until the stop’s count drops', () => {
+    const { blueprint, signal } = line()
+    const sim = simulate(blueprint, 40, {
+      scenario: scenario({
+        trains: [train(1)],
+        arrivals: [
+          { train: 1, station: 'Iron', tick: 5, travel: 15, leave: [{ kind: 'time', ticks: 5 }] }
+        ]
+      })
+    })
+    // Arrives at 20; starts entering 10 ticks before (default); leaves at 26.
+    expect(read(sim, signal, GREEN, 9)).toBe(1)
+    expect(read(sim, signal, RED, 9)).toBe(0)
+    expect(read(sim, signal, RED, 10)).toBe(1)
+    expect(read(sim, signal, GREEN, 10)).toBe(0)
+    expect(events(sim)).toContain('26 Train #1 left at Iron')
+    expect(read(sim, signal, RED, 25)).toBe(1)
+    expect(read(sim, signal, GREEN, 26)).toBe(1)
+  })
+
+  it('show green for `approach` ticks before a waiting train moves in', () => {
+    const { blueprint, signal } = line()
+    const sim = simulate(blueprint, 60, {
+      scenario: scenario({
+        trains: [train(1), train(2)],
+        arrivals: [
+          { train: 1, station: 'Iron', tick: 0, entering: 0, leave: [{ kind: 'time', ticks: 4 }] },
+          {
+            train: 2,
+            station: 'Iron',
+            tick: 1,
+            approach: 6,
+            entering: 3,
+            leave: [{ kind: 'manual' }]
+          }
+        ]
+      })
+    })
+    expect(events(sim)).toEqual([
+      '1 Train #1 set off to Iron',
+      '1 Train #1 arrived at Iron',
+      '1 Train #2 set off to Iron',
+      '6 Train #1 left at Iron',
+      '15 Train #2 arrived at Iron'
+    ])
+    // Free at 6: green 6..11, moves in at 12 (red), stops 3 ticks later.
+    expect(read(sim, signal, RED, 5)).toBe(1)
+    for (const t of [6, 11]) expect(read(sim, signal, GREEN, t)).toBe(1)
+    expect(read(sim, signal, RED, 12)).toBe(1)
+  })
+
+  it('can be chosen, or switched off, in the scenario', () => {
+    const { blueprint, signal, decoy, stop } = line()
+    const run = (entrySignals: unknown[]): Simulation =>
+      simulate(blueprint, 3, {
+        scenario: scenario({
+          trains: [train(1)],
+          arrivals: [{ train: 1, station: 'Iron', tick: 1, leave: [{ kind: 'manual' }] }],
+          entrySignals
+        })
+      })
+    const chosen = run([{ stop: { entity: stop }, signal: { entity: decoy } }])
+    expect(read(chosen, decoy, RED, 2)).toBe(1)
+    expect(read(chosen, signal, GREEN, 2)).toBe(1)
+    const none = run([{ stop: { entity: stop }, signal: null }])
+    expect(read(none, signal, GREEN, 2)).toBe(1)
+    expect(read(none, decoy, GREEN, 2)).toBe(1)
   })
 })
