@@ -80,6 +80,11 @@ export function remapState(state: SimState, from: Compiled, to: Compiled): SimSt
     rng: state.rng,
     changed: [],
     pending: to.graph.models.map((_, i) => i),
+    // Trains carry over while the scenario is the same one (edited or not); another one starts
+    // them again. `trainsIn` reconciles them with the new binding.
+    trains: from.scenario?.id === to.scenario?.id ? state.trains : [],
+    // The tick already ran: its events stay; the next step replaces them.
+    events: state.events,
     ...(state.bp ? { bp: state.bp } : {})
   }
 }

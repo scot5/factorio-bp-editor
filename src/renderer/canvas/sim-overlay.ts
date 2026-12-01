@@ -7,9 +7,10 @@ import type { Camera } from './camera'
 /**
  * The circuit debugger's entity overlays (docs/spec/09-circuit-debugger.md
  * § Canvas in debug mode): lit lamps in their colour, enabled/disabled marks
- * on entities with an enable condition, and output badges (the largest
- * signal and "+N"). Lamps and marks are drawn in world space; badges in
- * screen space, so their text stays sharp.
+ * on entities with an enable condition, output badges (the largest signal
+ * and "+N"), and the stopped train under each stop (its id and largest
+ * cargo). Lamps and marks are drawn in world space; badges in screen space,
+ * so their text stays sharp.
  */
 
 export interface SimView {
@@ -20,7 +21,16 @@ export interface SimView {
   entities: ReadonlyMap<number, SimEntityView> | null
   /** What the breakpoints that paused the run read: entities and wires, highlighted. */
   hit: { entities: ReadonlySet<number>; wires: ReadonlySet<number> } | null
+  /** The train stopped at each stop, by the stop's `entity_number`; null with the entity overlays off. */
+  stopped: ReadonlyMap<number, StoppedTrain> | null
   icon(signal: SignalId): string | null
+}
+
+/** A train at a stop: its id, and its cargo's largest signal and how many more there are. */
+export interface StoppedTrain {
+  train: number
+  cargo?: { signal: SignalId; count: number }
+  more: number
 }
 
 const ENABLED_COLOR = 0x5ad15a
@@ -40,7 +50,18 @@ interface Badge {
   bg: Graphics
   icon: Sprite
   text: Text
+  /** A second icon and text (a stopped train's cargo after its id). */
+  icon2: Sprite
+  text2: Text
 }
+
+/** What a badge shows: an icon (none without a texture) and text. */
+interface BadgePart {
+  tex: Texture | null
+  text: string
+}
+
+const more = (n: number): string => (n > 0 ? ` +${n}` : '')
 
 export class SimOverlay {
   /** Lamps and marks, in the world container. */
@@ -71,6 +92,8 @@ export class SimOverlay {
       if (camera.scale >= BADGE_MIN_SCALE)
         used = this.drawBadges(entities, visible, camera, view, texture)
     }
+    if (view?.stopped && camera.scale >= BADGE_MIN_SCALE)
+      used = this.drawTrains(used, view.stopped, visible, camera, view, texture)
     for (let i = used; i < this.badges.length; i++) this.badges[i]!.root.visible = false
     return lit
   }
@@ -116,22 +139,50 @@ export class SimOverlay {
     for (const e of visible) {
       if (used >= MAX_BADGES) break
       const badge = entities.get(e.entity.entity_number)?.badge
-      if (badge) this.drawBadge(used++, e, badge, camera, view, texture)
+      if (!badge) continue
+      const url = view.icon(badge.signal)
+      this.drawBadge(used++, e, e.box.top, camera, {
+        tex: url ? texture(url) : null,
+        text: formatCount(badge.count) + more(badge.more)
+      })
     }
     return used
   }
 
-  private drawBadge(
-    i: number,
-    e: EntityLayout,
-    badge: NonNullable<SimEntityView['badge']>,
+  /** Under each stop with a stopped train: "#id", then its largest cargo signal and "+N". */
+  private drawTrains(
+    first: number,
+    stopped: ReadonlyMap<number, StoppedTrain>,
+    visible: readonly EntityLayout[],
     camera: Camera,
     view: SimView,
     texture: (url: string) => Texture | null
+  ): number {
+    let used = first
+    for (const e of visible) {
+      if (used >= MAX_BADGES) break
+      const t = stopped.get(e.entity.entity_number)
+      if (!t) continue
+      const url = t.cargo ? view.icon(t.cargo.signal) : null
+      const cargo = t.cargo
+        ? { tex: url ? texture(url) : null, text: formatCount(t.cargo.count) + more(t.more) }
+        : undefined
+      this.drawBadge(used++, e, e.box.bottom, camera, { tex: null, text: `#${t.train}` }, cargo)
+    }
+    return used
+  }
+
+  /** A badge centred on the entity at `y` (tiles): an icon and text, and optionally a second pair. */
+  private drawBadge(
+    i: number,
+    e: EntityLayout,
+    y: number,
+    camera: Camera,
+    main: BadgePart,
+    extra?: BadgePart
   ): void {
     const b = this.badges[i] ?? this.createBadge()
-    const url = view.icon(badge.signal)
-    const tex = url ? texture(url) : null
+    const tex = main.tex
     b.icon.visible = tex !== null
     if (tex) {
       // Size after the texture: Pixi keeps the scale, not the size, across texture changes.
@@ -139,15 +190,30 @@ export class SimOverlay {
       b.icon.width = BADGE_ICON
       b.icon.height = BADGE_ICON
     }
-    b.text.text = formatCount(badge.count) + (badge.more > 0 ? ` +${badge.more}` : '')
+    b.text.text = main.text
     const iconW = tex ? BADGE_ICON + 2 : 0
-    const width = BADGE_PAD * 2 + iconW + b.text.width
     b.icon.position.set(BADGE_PAD, (BADGE_HEIGHT - BADGE_ICON) / 2)
     b.text.position.set(BADGE_PAD + iconW, (BADGE_HEIGHT - b.text.height) / 2)
+    let width = BADGE_PAD * 2 + iconW + b.text.width
+    b.icon2.visible = extra?.tex != null
+    b.text2.visible = extra !== undefined
+    if (extra) {
+      let x = BADGE_PAD + iconW + b.text.width + 4
+      if (extra.tex) {
+        b.icon2.texture = extra.tex
+        b.icon2.width = BADGE_ICON
+        b.icon2.height = BADGE_ICON
+        b.icon2.position.set(x, (BADGE_HEIGHT - BADGE_ICON) / 2)
+        x += BADGE_ICON + 2
+      }
+      b.text2.text = extra.text
+      b.text2.position.set(x, (BADGE_HEIGHT - b.text2.height) / 2)
+      width = x + b.text2.width + BADGE_PAD
+    }
     b.bg.clear()
     b.bg.roundRect(0, 0, width, BADGE_HEIGHT, 4).fill({ color: BADGE_BG, alpha: 0.85 })
     const cx = ((e.box.left + e.box.right) / 2 - camera.x) * camera.scale
-    const top = (e.box.top - camera.y) * camera.scale
+    const top = (y - camera.y) * camera.scale
     b.root.position.set(Math.round(cx - width / 2), Math.round(top - BADGE_HEIGHT / 2))
     b.root.visible = true
   }
@@ -157,9 +223,11 @@ export class SimOverlay {
     const bg = new Graphics()
     const icon = new Sprite()
     const text = new Text({ text: '', style: this.style })
-    root.addChild(bg, icon, text)
+    const icon2 = new Sprite()
+    const text2 = new Text({ text: '', style: this.style })
+    root.addChild(bg, icon, text, icon2, text2)
     this.screen.addChild(root)
-    const badge = { root, bg, icon, text }
+    const badge = { root, bg, icon, text, icon2, text2 }
     this.badges.push(badge)
     return badge
   }

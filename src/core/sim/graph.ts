@@ -45,6 +45,27 @@ export interface EntityModel {
   everyTick: boolean
 }
 
+/** A train stop: a destination for the scenario's trains (§ Trains), wired or not. */
+export interface StopDef {
+  /** `entity_number`. */
+  entity: number
+  name: string
+  /** The station name, rich text kept as written. */
+  station: string
+  /** Its model when it has circuit settings (enable, limit, priority, readings). */
+  model?: number
+  /** The saved `manual_trains_limit`; none means no limit. */
+  manualLimit?: number
+  /** The saved priority (50 by default). */
+  priority: number
+  /**
+   * The rail signal a train passes as it enters the stop's block, guessed
+   * from the layout: the nearest rail or chain signal facing the same way,
+   * behind the stop on its line (§ Train stops). A scenario can choose another.
+   */
+  entrySignal?: number
+}
+
 export interface NotSimulated {
   entity: number
   name: string
@@ -68,6 +89,10 @@ export interface CircuitGraph {
   ignoredWires: readonly number[]
   /** The network of each wire, by its index in the blueprint's `wires`; -1 for copper and ignored wires. */
   wireNets: readonly number[]
+  /** Train stops, by `entity_number`. */
+  stops: readonly StopDef[]
+  /** Rail and chain signals, by `entity_number` (entry signals are chosen from them). */
+  railSignals: readonly number[]
 }
 
 export interface CompileOptions {
@@ -292,6 +317,11 @@ export function compile(
   link(models, networks)
 
   const index = new Map(models.map((m, i) => [m.entity, i]))
+  const signalLayouts = entities.filter((e) => RAIL_SIGNALS.has(typeOf(ctx, e.entity.name) ?? ''))
+  const stops = entities.flatMap((e) =>
+    typeOf(ctx, e.entity.name) === 'train-stop' ? [stopDef(e, index, signalLayouts)] : []
+  )
+  const railSignals = signalLayouts.map((e) => e.entity.entity_number)
   const everyTick = models.flatMap((m, i) => (m.everyTick ? [i] : []))
   const ignoredWires = layout.wires.filter((w) => w.color === null).map((w) => w.index)
   const wireCount = layout.wires.reduce((n, w) => Math.max(n, w.index + 1), 0)
@@ -308,7 +338,73 @@ export function compile(
     everyTick,
     notSimulated,
     ignoredWires,
-    wireNets
+    wireNets,
+    stops,
+    railSignals
+  }
+}
+
+const RAIL_SIGNALS: ReadonlySet<string> = new Set(['rail-signal', 'rail-chain-signal'])
+
+/** Travel direction per stop facing (16-way: 0/4/8/12 for N/E/S/W). */
+const HEADINGS: Readonly<Record<number, readonly [number, number]>> = {
+  0: [0, -1],
+  4: [1, 0],
+  8: [0, 1],
+  12: [-1, 0]
+}
+
+/** How far a signal may sit beside the stop's line, in tiles (the stop is 2 tiles from the rail, a signal 1.5). */
+const MAX_SIDE = 2.5
+
+/**
+ * The entry signal a stop most likely has (verify): of the signals facing
+ * the stop's way, beside its line and behind it, the nearest. Diagonal stops
+ * get none.
+ */
+function guessEntrySignal(
+  stop: EntityLayout,
+  signals: readonly EntityLayout[]
+): number | undefined {
+  const heading = HEADINGS[stop.direction]
+  if (!heading) return undefined
+  const [hx, hy] = heading
+  const { x, y } = stop.entity.position
+  let best: { entity: number; behind: number } | undefined
+  for (const s of signals) {
+    if (s.direction !== stop.direction) continue
+    const dx = s.entity.position.x - x
+    const dy = s.entity.position.y - y
+    const behind = -(dx * hx + dy * hy)
+    if (behind <= 0 || Math.abs(dx * hy - dy * hx) > MAX_SIDE) continue
+    if (!best || behind < best.behind) best = { entity: s.entity.entity_number, behind }
+  }
+  return best?.entity
+}
+
+function stopDef(
+  e: EntityLayout,
+  modelOf: ReadonlyMap<number, number>,
+  signals: readonly EntityLayout[]
+): StopDef {
+  const entry = guessEntrySignal(e, signals)
+  const { entity_number: entity, name } = e.entity
+  const limit = e.entity['manual_trains_limit']
+  const priority = e.entity['priority']
+  const model = modelOf.get(entity)
+  return {
+    entity,
+    name,
+    station: typeof e.entity['station'] === 'string' ? e.entity['station'] : '',
+    ...(model === undefined ? {} : { model }),
+    ...(typeof limit === 'number' && Number.isInteger(limit)
+      ? { manualLimit: Math.max(0, limit) }
+      : {}),
+    priority:
+      typeof priority === 'number' && Number.isInteger(priority)
+        ? Math.min(255, Math.max(0, priority))
+        : 50,
+    ...(entry === undefined ? {} : { entrySignal: entry })
   }
 }
 

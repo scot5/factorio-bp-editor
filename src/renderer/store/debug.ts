@@ -6,7 +6,6 @@ import {
   parseScenario,
   type Breakpoint,
   type Override,
-  type ReadingKind,
   type Scenario,
   type SignalValue,
   type Watch,
@@ -16,7 +15,14 @@ import {
   type Unbound
 } from '@core/sim'
 import { openSimSession, type SimSessionHandle } from '../sim/client'
-import type { EntityFrame, NetworkSummary, SimFrame, SimResponse, Speed } from '../sim/protocol'
+import type {
+  EntityFrame,
+  EntityReadings,
+  NetworkSummary,
+  SimFrame,
+  SimResponse,
+  Speed
+} from '../sim/protocol'
 
 /**
  * Debug mode (docs/spec/09-circuit-debugger.md § Debug session, § UI): one
@@ -36,7 +42,9 @@ export const MAX_VIEW_ENTITIES = 2000
 export interface Compiled {
   networks: NetworkSummary[]
   wireNets: number[]
-  readings: { entity: number; readings: ReadingKind[] }[]
+  readings: EntityReadings[]
+  stops: { entity: number; station: string; entrySignal?: number }[]
+  railSignals: number[]
   notSimulated: NotSimulated[]
   unbound: Unbound[]
   noSource: NoSource[]
@@ -174,7 +182,8 @@ export function blankScenario(name: string): Scenario {
     injections: [],
     overrides: [],
     trains: [],
-    arrivals: []
+    arrivals: [],
+    entrySignals: []
   }
 }
 
@@ -275,9 +284,19 @@ export const useDebug = create<DebugStore>()((set, get) => {
         error: null
       }))
     else if (response.kind === 'compiled') {
-      const { networks, wireNets, readings, notSimulated, unbound, noSource } = response
+      const { networks, wireNets, readings, stops, railSignals, notSimulated, unbound, noSource } =
+        response
       update(docId, () => ({
-        compiled: { networks, wireNets, readings, notSimulated, unbound, noSource }
+        compiled: {
+          networks,
+          wireNets,
+          readings,
+          stops,
+          railSignals,
+          notSimulated,
+          unbound,
+          noSource
+        }
       }))
     } else update(docId, () => ({ error: response.message }))
   }

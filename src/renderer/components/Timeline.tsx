@@ -3,7 +3,7 @@ import type { BlueprintLayout } from '@core/model'
 import { TIMELINE_DEFAULT_HEIGHT, timelineHeight, PANEL_KEY_STEP } from '@core/panels'
 import { displayName } from '@core/prototypes'
 import type { Watch } from '@core/sim'
-import { HIT_SERIES, type SimFrame } from '../sim/protocol'
+import { HIT_SERIES, TRAIN_SERIES, type SimFrame } from '../sim/protocol'
 import {
   formatCount,
   pointAt,
@@ -21,8 +21,8 @@ import { RichText } from './RichText'
 /**
  * The debugger's timeline strip below the canvas (docs/spec/09-circuit-debugger.md
  * § Watches and the timeline): one row per watch, a step line over the kept
- * history on a shared tick axis, breakpoint hits and edits marked on the
- * axis, and the current tick. Click or drag to move to a tick; hover shows
+ * history on a shared tick axis, breakpoint hits, train events and edits
+ * marked on the axis, and the current tick. Click or drag to move to a tick; hover shows
  * every watch's value at the tick under the pointer.
  */
 
@@ -58,7 +58,8 @@ function drawAxis(
   g: CanvasRenderingContext2D,
   v: View,
   frame: SimFrame,
-  hits: SeriesData | undefined
+  hits: SeriesData | undefined,
+  trains: SeriesData | undefined
 ): void {
   const top = v.height - AXIS
   g.font = '10px system-ui, Segoe UI, sans-serif'
@@ -74,22 +75,45 @@ function drawAxis(
   }
   g.fillStyle = GRID
   g.fillRect(0, top, v.width, 1)
-  // Edits: a muted bar on the axis; breakpoint hits: an accent triangle.
+  // Edits: a muted bar on the axis; train events: a light one; breakpoint hits: an accent triangle.
   g.fillStyle = MUTED
   for (const t of frame.edits) if (t >= v.from) g.fillRect(Math.round(xOf(v, t)), top - 6, 2, 6)
+  // A bar or triangle at the start of each run of ticks with a count, and a bar along the run.
+  if (trains) {
+    g.fillStyle = INK
+    for (const [a, b] of markedRuns(trains, v.from, frame.head)) {
+      const x0 = Math.round(xOf(v, a))
+      g.fillRect(x0, top - 4, Math.max(2, Math.round(xOf(v, b + 1)) - x0), 4)
+    }
+  }
   if (hits) {
     g.fillStyle = ACCENT
-    for (let i = 0; i < hits.ticks.length; i++) {
-      const t = hits.ticks[i]!
-      if (!hits.values[i] || t < v.from) continue
-      const x = xOf(v, t)
+    for (const [a, b] of markedRuns(hits, v.from, frame.head)) {
+      const x = xOf(v, a)
       g.beginPath()
       g.moveTo(x - 4, top + 1)
       g.lineTo(x + 4, top + 1)
       g.lineTo(x, top + 7)
       g.fill()
+      if (b > a) g.fillRect(Math.round(x), top + 1, Math.round(xOf(v, b + 1) - x), 2)
     }
   }
+}
+
+/**
+ * The runs of ticks, within [from, head], where a count series is above 0.
+ * The series holds change points, so a count that stays the same on the
+ * next ticks is one run.
+ */
+function markedRuns(points: SeriesData, from: number, head: number): [number, number][] {
+  const out: [number, number][] = []
+  for (let i = 0; i < points.ticks.length; i++) {
+    if (!points.values[i]) continue
+    const start = Math.max(points.ticks[i]!, from)
+    const end = Math.min((points.ticks[i + 1] ?? head + 1) - 1, head)
+    if (end >= start) out.push([start, end])
+  }
+  return out
 }
 
 /** One watch's step line in its row, with its range at the left edge. */
@@ -160,7 +184,7 @@ function draw(
   g.fillRect(0, 0, v.width, v.height)
   const rows = Math.max(1, watches.length)
   const rowHeight = (v.height - AXIS) / rows
-  drawAxis(g, v, frame, series.get(HIT_SERIES))
+  drawAxis(g, v, frame, series.get(HIT_SERIES), series.get(TRAIN_SERIES))
   watches.forEach((w, i) => {
     const top = i * rowHeight
     if (i > 0) {
@@ -246,6 +270,8 @@ export function Timeline({
     return e ? displayName(db, 'entity', e.entity.name) : undefined
   }
   const shown = hover ?? frame.tick
+  const trainPoints = session.series.get(TRAIN_SERIES)
+  const trainEvents = (trainPoints && valueAt(trainPoints, shown)) || 0
   const rowHeight = (height - AXIS) / Math.max(1, watches.length)
 
   return (
@@ -310,6 +336,7 @@ export function Timeline({
         <canvas ref={canvasRef} className="absolute inset-0 size-full" />
         <span className="pointer-events-none absolute top-1 right-2 font-mono text-ink-muted tabular-nums">
           tick {shown.toLocaleString('en')}
+          {trainEvents > 0 && ` · ${trainEvents} train ${trainEvents === 1 ? 'event' : 'events'}`}
         </span>
       </div>
     </div>

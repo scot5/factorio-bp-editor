@@ -1,11 +1,19 @@
 import { z } from 'zod'
-import { holds, modelIndex, networkIndex, type SimCondition } from './conditions'
+import {
+  holds,
+  modelIndex,
+  networkIndex,
+  type EntityRef,
+  type NetworkRef,
+  type SimCondition
+} from './conditions'
 import type { CircuitGraph } from './graph'
 import { add, toInt32 } from './int32'
 import { COMPUTED, READING_KINDS, type ReadingKind } from './readings'
 import type { SimState } from './session'
 import { VecBuilder, type SignalTable } from './signals'
-import { EMPTY_VEC, type SignalValue, type SignalVec } from './types'
+import { bindTrains, type BoundTrains } from './trains'
+import { EMPTY_VEC, type SignalId, type SignalValue, type SignalVec } from './types'
 
 /**
  * Scenarios: the world around the circuits for one debug run
@@ -73,7 +81,9 @@ export const STATE_KINDS = [
   'harvest',
   'plant',
   'ignoreUnlisted',
-  'priorities'
+  'priorities',
+  'trainLimit',
+  'stopPriority'
 ] as const
 
 export const SimConditionSchema: z.ZodType<SimCondition> = z.lazy(() =>
@@ -125,14 +135,14 @@ const TrackSchema = z.discriminatedUnion('kind', [
 export type Track = z.infer<typeof TrackSchema>
 
 /** The blueprint's `CircuitCondition` shape, as train wait conditions use it. */
-const SignalConditionSchema = z.object({
+export const SignalConditionSchema = z.object({
   first_signal: SignalIdSchema.optional(),
   comparator: z.enum(['<', '>', '=', '≥', '>=', '≤', '<=', '≠', '!=']).optional(),
   constant: INT32.optional(),
   second_signal: SignalIdSchema.optional()
 })
 
-const LeaveConditionSchema = z
+export const LeaveConditionSchema = z
   .discriminatedUnion('kind', [
     z.object({ kind: z.literal('time'), ticks: TICK }),
     z.object({ kind: z.literal('inactivity'), ticks: TICK }),
@@ -150,14 +160,25 @@ const LeaveConditionSchema = z
  * `signals` instead of its sources' (or signals are added to a network),
  * until a later event for the same target with `signals: null` clears it.
  */
-export const OverrideSchema = z.object({
-  tick: TICK,
-  target: z.union([
-    z.object({ entity: EntityRefSchema, reading: z.enum(READING_KINDS) }),
-    z.object({ network: NetworkRefSchema })
-  ]),
-  signals: Signals.nullable()
-})
+/** A train id: what a stop outputs on its stopped-train signal, so a positive int32. */
+const TRAIN_ID = z.int().positive().max(2147483647)
+
+export const OverrideSchema = z
+  .object({
+    tick: TICK,
+    target: z.union([
+      z.object({ entity: EntityRefSchema, reading: z.enum(READING_KINDS) }),
+      z.object({ network: NetworkRefSchema }),
+      /** A click on Leave: the train's `manual` leave condition holds from `tick` (§ Trains). */
+      z.object({ leave: TRAIN_ID })
+    ]),
+    signals: Signals.nullable()
+  })
+  // A Leave click carries no signals.
+  .refine((o) => !('leave' in o.target) || o.signals === null, {
+    message: 'a Leave override has signals: null',
+    path: ['signals']
+  })
 
 export type Override = z.infer<typeof OverrideSchema>
 
@@ -223,18 +244,35 @@ export const ScenarioSchema = z.object({
   overrides: z.array(OverrideSchema).max(MAX_LIST).default([]),
   trains: z
     .array(
-      z.object({ id: z.int().positive(), name: z.string().max(200).optional(), cargo: Signals })
+      z.object({
+        id: TRAIN_ID,
+        name: z.string().max(200).optional(),
+        cargo: Signals,
+        /** Total cargo for the `full` leave condition. */
+        capacity: z.int().positive().max(2147483647).optional()
+      })
     )
     .max(1000)
     .default([]),
   arrivals: z
     .array(
       z.object({
-        train: z.int().positive(),
+        train: TRAIN_ID,
         station: z.string().max(500),
         stop: EntityRefSchema.optional(),
         tick: TICK,
         travel: TICK.default(0),
+        /**
+         * After waiting for the stop to free up: ticks until it moves into the
+         * stop's block (at least 1; the entry signal is green meanwhile).
+         */
+        approach: z
+          .int()
+          .positive()
+          .max(2 ** 31 - 1)
+          .default(10),
+        /** "Starts entering station": ticks before it stops that it passes the entry signal. */
+        entering: TICK.default(10),
         leave: z.array(LeaveConditionSchema).max(100),
         load: z
           .object({ perTick: Signals, min: INT32.optional(), max: INT32.optional() })
@@ -242,6 +280,11 @@ export const ScenarioSchema = z.object({
       })
     )
     .max(MAX_LIST)
+    .default([]),
+  /** Entry signals chosen for stops, replacing the guessed one; `null` for none. */
+  entrySignals: z
+    .array(z.object({ stop: EntityRefSchema, signal: EntityRefSchema.nullable() }))
+    .max(1000)
     .default([])
 })
 
@@ -302,6 +345,8 @@ export interface StepInputs {
   injections: readonly BoundInjection[]
   overrides: readonly BoundOverride[]
   surface?: { dayLength: number; dayTick: number }
+  /** The scenario's trains and arrivals, when it has any. */
+  trains?: BoundTrains
   /** Models with a source: they run every tick. */
   due: readonly number[]
   /** Networks with an injection: summed again every tick. */
@@ -318,9 +363,9 @@ export const NO_INPUTS: StepInputs = {
 
 /** A part of the scenario that names something this blueprint does not have. */
 export interface Unbound {
-  part: 'source' | 'injection' | 'override'
+  part: 'source' | 'injection' | 'override' | 'arrival'
   index: number
-  reason: 'slot' | 'no-entity' | 'no-reading' | 'no-network'
+  reason: 'slot' | 'no-entity' | 'no-reading' | 'no-network' | 'no-train' | 'no-stop'
 }
 
 /** A reading of a simulated entity that has no source (the Debug tool window marks it "no source"). */
@@ -386,6 +431,23 @@ export function readingsOf(graph: CircuitGraph, m: number): ReadingKind[] {
   return kinds
 }
 
+/**
+ * The one signal each of a model's readings outputs on, where its settings
+ * choose one (a stop's train count on `trains_count_signal`, `signal-C` by
+ * default): a source's values are summed onto it, so forms ask only for a value.
+ */
+export function readingSignalsOf(
+  graph: CircuitGraph,
+  m: number
+): Partial<Record<ReadingKind, SignalId>> {
+  const logic = graph.models[m]!.logic
+  const out: Partial<Record<ReadingKind, SignalId>> = {}
+  if (logic.kind !== 'entity') return out
+  for (const r of logic.readings)
+    if (r.signals.length === 1) out[r.kind] = graph.signals.signal(r.signals[0]!)
+  return out
+}
+
 function bindSources(scenario: Scenario, graph: CircuitGraph, unbound: Unbound[]): BoundSource[] {
   const sources: BoundSource[] = []
   for (const [index, s] of scenario.sources.entries()) {
@@ -414,15 +476,27 @@ export function bindScenario(scenario: Scenario, graph: CircuitGraph): BoundScen
   const injections = bindInjections(scenario, graph, unbound)
   const manual = bindOverrides(scenario.overrides, graph, unbound)
   const allInjections = [...injections, ...manual.injections]
+  const trains = bindTrains(
+    scenario.trains,
+    scenario.arrivals,
+    manual.leaves,
+    scenario.entrySignals,
+    graph,
+    (index, reason) => unbound.push({ part: 'arrival', index, reason })
+  )
   return {
     inputs: {
       sources,
       injections: allInjections,
       overrides: manual.overrides,
       ...(scenario.surface ? { surface: scenario.surface } : {}),
-      due: [...new Set([...sources, ...manual.overrides].map((s) => s.model))].sort(
-        (a, b) => a - b
-      ),
+      ...(trains ? { trains } : {}),
+      due: [
+        ...new Set([
+          ...[...sources, ...manual.overrides].map((s) => s.model),
+          ...(trains?.due ?? [])
+        ])
+      ].sort((a, b) => a - b),
       injected: [...new Set(allInjections.map((i) => i.net))].sort((a, b) => a - b)
     },
     unbound,
@@ -473,33 +547,57 @@ function bindOverrides(
   list: readonly Override[],
   graph: CircuitGraph,
   unbound: Unbound[]
-): { overrides: BoundOverride[]; injections: BoundInjection[] } {
+): {
+  overrides: BoundOverride[]
+  injections: BoundInjection[]
+  leaves: { tick: number; train: number }[]
+} {
   const overrides: BoundOverride[] = []
   const injections: BoundInjection[] = []
+  const leaves: { tick: number; train: number }[] = []
   for (const { target, index, events } of overrideGroups(list).values()) {
+    if ('leave' in target) {
+      for (const e of events) leaves.push({ tick: e.tick, train: target.leave })
+      continue
+    }
     const bound = events.map((e) => ({
       tick: e.tick,
       value: e.signals === null ? null : vecOf(e.signals, graph.signals)
     }))
-    if ('network' in target) {
-      const net = networkIndex(graph, target.network)
-      if (net === undefined) unbound.push({ part: 'override', index, reason: 'no-network' })
-      else {
-        const frames = bound.map((e) => ({ tick: e.tick, value: e.value ?? EMPTY_VEC }))
-        injections.push({ net, track: { kind: 'keyframes', frames, linear: false } })
-      }
-      continue
-    }
-    const m = modelIndex(graph, target.entity)
-    if (m === undefined || !readingsOf(graph, m).includes(target.reading))
-      unbound.push({
-        part: 'override',
-        index,
-        reason: m === undefined ? 'no-entity' : 'no-reading'
-      })
-    else overrides.push({ model: m, kind: target.reading, events: bound })
+    const result =
+      'network' in target
+        ? bindNetworkOverride(target.network, bound, graph)
+        : bindReadingOverride(target, bound, graph)
+    if ('reason' in result) unbound.push({ part: 'override', index, reason: result.reason })
+    else if ('net' in result) injections.push(result)
+    else overrides.push(result)
   }
-  return { overrides, injections }
+  return { overrides, injections, leaves }
+}
+
+type OverrideEvents = { tick: number; value: SignalVec | null }[]
+
+/** A network's override events as an injection that holds each one's signals. */
+function bindNetworkOverride(
+  ref: NetworkRef,
+  events: OverrideEvents,
+  graph: CircuitGraph
+): BoundInjection | { reason: Unbound['reason'] } {
+  const net = networkIndex(graph, ref)
+  if (net === undefined) return { reason: 'no-network' }
+  const frames = events.map((e) => ({ tick: e.tick, value: e.value ?? EMPTY_VEC }))
+  return { net, track: { kind: 'keyframes', frames, linear: false } }
+}
+
+function bindReadingOverride(
+  target: { entity: EntityRef; reading: ReadingKind },
+  events: OverrideEvents,
+  graph: CircuitGraph
+): BoundOverride | { reason: Unbound['reason'] } {
+  const m = modelIndex(graph, target.entity)
+  if (m === undefined) return { reason: 'no-entity' }
+  if (!readingsOf(graph, m).includes(target.reading)) return { reason: 'no-reading' }
+  return { model: m, kind: target.reading, events }
 }
 
 /** An override's value in tick `t`: undefined when none is in force. */

@@ -18,6 +18,14 @@ import { toInt32 } from './int32'
 import type { ReadingKind, SourceValue } from './readings'
 import { NO_INPUTS, overrideAt, trackAt, type StepInputs } from './scenario'
 import { VecBuilder, vecEqual } from './signals'
+import {
+  entryReadings,
+  stepTrains,
+  stopReadings,
+  type BoundTrains,
+  type TrainEvent,
+  type TrainState
+} from './trains'
 import { EMPTY_VEC, type SignalVec } from './types'
 
 /**
@@ -46,6 +54,10 @@ export interface SimState {
   readonly changed: readonly number[]
   /** Models that run in the next tick whatever their inputs (all of them at the start). */
   readonly pending: readonly number[]
+  /** The scenario's trains after `tick` (§ Trains), in the scenario's order. */
+  readonly trains: readonly TrainState[]
+  /** Train events in `tick`. */
+  readonly events: readonly TrainEvent[]
   /** Breakpoint hit counts so far (set by the debug session, not by `step`). */
   readonly bp?: HitCounts
 }
@@ -62,9 +74,14 @@ export function initialState(graph: CircuitGraph, seed = 0): SimState {
     sources: [],
     rng: toInt32(seed),
     changed: [],
-    pending: graph.models.map((_, i) => i)
+    pending: graph.models.map((_, i) => i),
+    trains: NO_TRAINS,
+    events: NO_EVENTS
   }
 }
+
+const NO_TRAINS: readonly TrainState[] = []
+const NO_EVENTS: readonly TrainEvent[] = []
 
 /** A reusable mark per index, so collecting a set of indexes allocates no Set. */
 class Marks {
@@ -200,7 +217,8 @@ function scenarioValues(
   state: SimState,
   graph: CircuitGraph,
   inputs: StepInputs,
-  tick: number
+  tick: number,
+  trains: readonly TrainState[]
 ): { values: SignalVec[]; byModel: Map<number, Map<ReadingKind, SourceValue>> } {
   const values = inputs.sources.map((s, i) =>
     trackAt(s.track, tick, state.sources[i], graph, state)
@@ -217,6 +235,7 @@ function scenarioValues(
     const value = now ? new VecBuilder().addVec(now).addVec(values[i]!).build() : values[i]!
     kinds.set(s.kind, { now: value, before: state.sources[i] })
   }
+  if (inputs.trains) addTrainReadings(byModel, graph, inputs.trains, trains, tick)
   // An override replaces the reading's sources while it is in force (§ Overrides).
   for (const o of inputs.overrides) {
     const now = overrideAt(o, tick)
@@ -230,6 +249,29 @@ function scenarioValues(
     kinds.set(o.kind, { now, before })
   }
   return { values, byModel }
+}
+
+/** What stops and their entry signals read from the trains, where no source gives that reading. */
+function addTrainReadings(
+  byModel: Map<number, Map<ReadingKind, SourceValue>>,
+  graph: CircuitGraph,
+  bound: BoundTrains,
+  trains: readonly TrainState[],
+  tick: number
+): void {
+  if (graph.stops.length === 0) return
+  const add = (m: number, kind: ReadingKind, now: SignalVec): void => {
+    let kinds = byModel.get(m)
+    if (!kinds) {
+      kinds = new Map()
+      byModel.set(m, kinds)
+    }
+    if (!kinds.has(kind)) kinds.set(kind, { now, before: undefined })
+  }
+  for (const [m, readings] of stopReadings(graph.stops, trains))
+    for (const [kind, now] of readings) add(m, kind, now)
+  // A signal with a train in its block reads red; a free one reads as its circuit leaves it.
+  for (const [m, red] of entryReadings(bound, graph, trains, tick)) add(m, 'signal-state', red)
 }
 
 /** Injections on each network this tick. */
@@ -273,7 +315,16 @@ export function step(
   inputs: StepInputs = NO_INPUTS
 ): SimState {
   const tick = state.tick + 1
-  const scenario = scenarioValues(state, graph, inputs, tick)
+  // Trains move first, from the last tick's stop states; stops read them in this tick.
+  const moved = inputs.trains
+    ? stepTrains(inputs.trains, state.trains, tick, {
+        graph,
+        states: state.states,
+        nets: state.nets
+      })
+    : undefined
+  const trains = moved?.trains ?? NO_TRAINS
+  const scenario = scenarioValues(state, graph, inputs, tick, trains)
   const changes = new Changes(state)
   const ctx: TickContext = { tick, rng: state.rng, inputs, sources: scenario.byModel }
   for (const i of dueModels(state, graph, inputs)) {
@@ -302,7 +353,9 @@ export function step(
     sources: scenario.values,
     rng: ctx.rng,
     changed,
-    pending: []
+    pending: [],
+    trains,
+    events: moved?.events.length ? moved.events : NO_EVENTS
   }
 }
 

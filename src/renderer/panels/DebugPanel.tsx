@@ -16,12 +16,13 @@ import { DebugProbe } from './DebugProbe'
 import { DebugWatches, type WatchEditing } from './DebugWatches'
 import { DebugOverride, type OverrideEditing } from './DebugOverride'
 import { DebugScenario, type PartEditing } from './DebugScenario'
+import { DebugTrains } from './DebugTrains'
 import { Section } from './Section'
 
 /**
  * The Debug tool window (docs/spec/09-circuit-debugger.md § UI): the
- * controls, the probe, breakpoints, the log and what is not simulated.
- * Scenarios and watches join it in later steps.
+ * controls, the probe, the scenario, trains, watches, breakpoints, the log
+ * and what is not simulated.
  */
 
 interface Props {
@@ -81,6 +82,7 @@ export function DebugPanel({
         editing={partEditing}
         onEdit={setPartEditing}
       />
+      <DebugTrains session={session} layout={layout} onSelect={onSelect} onBreak={setEditing} />
       <DebugWatches
         session={session}
         layout={layout}
@@ -151,7 +153,8 @@ function ProbeSection({
       </Section>
     )
   const name = layout?.entities.find((e) => e.entity.entity_number === probe)?.entity.name ?? ''
-  const readings = session.compiled?.readings.find((r) => r.entity === probe)?.readings ?? []
+  const entry = session.compiled?.readings.find((r) => r.entity === probe)
+  const readings = entry?.readings ?? []
   const rowsNow = (): SignalRow[] =>
     (useDebug.getState().sessions[session.docId]?.entities.get(probe)?.output ?? []).map((v) =>
       signalRow(v.signal, v.count)
@@ -216,6 +219,7 @@ function ProbeSection({
             docId={session.docId}
             editing={override}
             readings={readings}
+            signals={entry?.signals ?? {}}
             connectors={connectorsOf(name)}
             onClose={() => setOverride(null)}
           />

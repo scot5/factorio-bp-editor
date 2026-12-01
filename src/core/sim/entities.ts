@@ -77,6 +77,10 @@ export interface EntityState {
   ignoreUnlisted?: boolean
   /** Turret target priorities from signals, signal ids. */
   priorities?: number[]
+  /** Train stop: the train limit set from a signal. */
+  trainLimit?: number
+  /** Train stop: the priority set from a signal, 0–255. */
+  stopPriority?: number
 }
 
 export type EntityStateKind = keyof EntityState
@@ -124,6 +128,12 @@ export interface EntityLogic {
   plant?: DeciderCondition
   ignoreUnlisted?: DeciderCondition
   priorityList?: boolean
+  /** Train stop: the signal its train limit is set from. */
+  trainLimit?: number
+  /** Train stop: the signal its priority is set from. */
+  stopPriority?: number
+  /** Train stop: passes its input signals to the stopped train (§ Trains). */
+  sendToTrain?: boolean
 }
 
 const BOTH = { red: true, green: true }
@@ -324,6 +334,14 @@ const BUILDERS: Readonly<Record<string, Builder>> = {
       pitch: flag(params, 'signal_value_is_pitch')
     }
   },
+  'train-stop': (logic, cb, ctx) => {
+    // The game's signals when the blueprint leaves them out.
+    const pick = (key: string, fallback: string): number =>
+      signalId(cb, key, ctx) ?? ctx.signals.intern({ type: 'virtual', name: fallback })
+    if (flag(cb, 'set_trains_limit')) logic.trainLimit = pick('trains_limit_signal', 'signal-L')
+    if (flag(cb, 'set_priority')) logic.stopPriority = pick('priority_signal', 'signal-P')
+    if (flag(cb, 'send_to_train')) logic.sendToTrain = true
+  },
   'agricultural-tower': (logic, cb, ctx) => {
     if (flag(cb, 'enable_harvesting_condition'))
       logic.harvest = condition(cb, 'harvesting_condition', ctx)
@@ -388,7 +406,10 @@ const CONTROLS: readonly (keyof EntityLogic)[] = [
   'harvest',
   'plant',
   'ignoreUnlisted',
-  'priorityList'
+  'priorityList',
+  'trainLimit',
+  'stopPriority',
+  'sendToTrain'
 ]
 
 /**
@@ -504,6 +525,9 @@ function setState(
     const recipe = positive(sum, logic.setRecipe, menu)[0]
     if (recipe !== undefined) state.recipe = recipe
   }
+  if (logic.trainLimit !== undefined) state.trainLimit = Math.max(0, sum.get(logic.trainLimit) ?? 0)
+  if (logic.stopPriority !== undefined)
+    state.stopPriority = Math.min(255, Math.max(0, sum.get(logic.stopPriority) ?? 0))
   if (logic.priorityList) {
     state.priorities = positive(sum, ofType('entity', signals), idOrder).sort(
       (a, b) => sum.get(b)! - sum.get(a)! || a - b

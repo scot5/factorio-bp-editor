@@ -5,6 +5,7 @@ import type {
   SignalAt,
   SignalId,
   SimComparator,
+  TrainEventKind,
   Watch
 } from '@core/sim'
 
@@ -18,7 +19,7 @@ import type {
 export type Place =
   'output' | 'input' | 'input-red' | 'input-green' | 'net-1' | 'net-2' | 'net-3' | 'net-4'
 
-export type DraftKind = 'compare' | 'changed' | 'crosses' | 'state'
+export type DraftKind = 'compare' | 'changed' | 'crosses' | 'state' | 'train'
 
 export interface Draft {
   entity: number
@@ -33,6 +34,10 @@ export interface Draft {
   threshold: string
   state: string
   stateTo: 'any' | 'true' | 'false'
+  /** train: the event, and the train id and station it is limited to (empty: any). */
+  trainEvent: TrainEventKind
+  train: string
+  station: string
   hitMode: HitMode
   hitN: string
   log: string
@@ -52,6 +57,9 @@ export function newDraft(entity: number, signal: SignalId | undefined, state = '
     threshold: '0',
     state,
     stateTo: 'any',
+    trainEvent: 'arrives',
+    train: '',
+    station: '',
     hitMode: 'every',
     hitN: '1',
     log: '',
@@ -83,7 +91,20 @@ function signalAt(d: Draft): SignalAt | undefined {
   return signal ? { signal, at: placeOf(d) } : undefined
 }
 
+function trainOf(d: Draft): BreakCondition | string {
+  const train = d.train.trim() ? int(d.train) : undefined
+  if (d.train.trim() && (train === undefined || train < 1))
+    return 'The train id must be a whole number, 1 or more.'
+  return {
+    kind: 'train',
+    event: d.trainEvent,
+    ...(train === undefined ? {} : { train }),
+    ...(d.station ? { station: d.station } : {})
+  }
+}
+
 function conditionOf(d: Draft): BreakCondition | string {
+  if (d.kind === 'train') return trainOf(d)
   if (d.kind === 'state') {
     const state = d.state as Extract<BreakCondition, { kind: 'state' }>['state']
     return {
@@ -153,6 +174,25 @@ function signalFields(at: SignalAt): Pick<Draft, 'signalMode' | 'signal'> {
     : { signalMode: 'signal', signal: at.signal }
 }
 
+function stateDraft(c: Extract<BreakCondition, { kind: 'state' }>, base: Draft): Draft {
+  return {
+    ...base,
+    kind: 'state',
+    state: c.state,
+    stateTo: (c.to === undefined ? 'any' : String(c.to)) as Draft['stateTo']
+  }
+}
+
+function trainDraft(c: Extract<BreakCondition, { kind: 'train' }>, base: Draft): Draft {
+  return {
+    ...base,
+    kind: 'train',
+    trainEvent: c.event,
+    train: c.train === undefined ? '' : String(c.train),
+    station: c.station ?? ''
+  }
+}
+
 /** The form for an existing breakpoint, or undefined when the form cannot show it (groups, slots, signal operands). */
 export function breakpointToDraft(bp: Breakpoint): Draft | undefined {
   const c = bp.when
@@ -163,16 +203,9 @@ export function breakpointToDraft(bp: Breakpoint): Draft | undefined {
     log: bp.log ?? '',
     label: bp.label ?? ''
   })
-  if (c.kind === 'state') {
-    if (!('entity' in c.entity)) return undefined
-    const to = c.to === undefined ? 'any' : String(c.to)
-    return {
-      ...base(c.entity.entity),
-      kind: 'state',
-      state: c.state,
-      stateTo: to as Draft['stateTo']
-    }
-  }
+  if (c.kind === 'train') return trainDraft(c, base(0))
+  if (c.kind === 'state')
+    return 'entity' in c.entity ? stateDraft(c, base(c.entity.entity)) : undefined
   if (c.kind === 'compare') {
     if (typeof c.right !== 'number') return undefined
     const p = placeFrom(c.left.at)

@@ -146,7 +146,9 @@ describe('scenario schema', () => {
       harvest: true,
       plant: true,
       ignoreUnlisted: true,
-      priorities: true
+      priorities: true,
+      trainLimit: true,
+      stopPriority: true
     } satisfies Record<keyof EntityState, true>
     expect([...STATE_KINDS].sort()).toEqual(Object.keys(all).sort())
   })

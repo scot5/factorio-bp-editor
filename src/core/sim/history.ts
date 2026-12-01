@@ -1,5 +1,6 @@
 import type { Compiled } from './reload'
 import type { SimState } from './session'
+import type { TrainState } from './trains'
 import type { SignalVec } from './types'
 
 /**
@@ -51,13 +52,17 @@ const objectBytes = (v: object | undefined): number => (v ? OBJECT_BYTES : 0)
 function arrayBytes<T>(
   list: readonly T[],
   prev: readonly T[] | undefined,
-  cost: (item: T) => number
+  cost: (item: T, prevItem: T | undefined) => number
 ): number {
   if (list === prev) return 0
   let bytes = list.length * SLOT_BYTES
-  for (const [i, item] of list.entries()) if (item !== prev?.[i]) bytes += cost(item)
+  for (const [i, item] of list.entries()) if (item !== prev?.[i]) bytes += cost(item, prev?.[i])
   return bytes
 }
+
+/** A changed train record, and its cargo map when that map is new. */
+const trainBytes = (t: TrainState, prev: TrainState | undefined): number =>
+  OBJECT_BYTES + (t.cargo === prev?.cargo ? 0 : vecBytes(t.cargo))
 
 /** The estimated bytes `state` holds that `prev` does not share. */
 export function estimateBytes(state: SimState, prev?: SimState): number {
@@ -67,7 +72,9 @@ export function estimateBytes(state: SimState, prev?: SimState): number {
     arrayBytes(state.out, prev?.out, vecBytes) +
     arrayBytes(state.sources, prev?.sources, vecBytes) +
     arrayBytes(state.memory, prev?.memory, objectBytes) +
-    arrayBytes(state.states, prev?.states, objectBytes)
+    arrayBytes(state.states, prev?.states, objectBytes) +
+    arrayBytes(state.trains, prev?.trains, trainBytes) +
+    arrayBytes(state.events, prev?.events, objectBytes)
   )
 }
 

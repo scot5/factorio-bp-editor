@@ -1,7 +1,14 @@
 import { useState } from 'react'
 import type { BlueprintLayout } from '@core/model'
 import { displayName } from '@core/prototypes'
-import { placeText, type ReadingKind, type Scenario, type Track, type Unbound } from '@core/sim'
+import {
+  placeText,
+  type ReadingKind,
+  type Scenario,
+  type SignalId,
+  type Track,
+  type Unbound
+} from '@core/sim'
 import { RichText } from '../components/RichText'
 import {
   applyPart,
@@ -10,6 +17,7 @@ import {
   overrideText,
   trackText,
   trackToDraft,
+  trackOnSignal,
   type TrackDraft
 } from '../sim/scenario-draft'
 import { connectorsOf } from '../sim/view'
@@ -23,13 +31,16 @@ import {
   type DebugSessionState
 } from '../store/debug'
 import { SELECT, SMALL_BUTTON } from './form-styles'
+import { PartRow } from './PartRow'
+import { ScenarioTrains } from './ScenarioTrains'
 import { Section } from './Section'
 import { TrackEditor } from './TrackEditor'
 
 /**
  * The Scenario section of the Debug tool window (09 § Scenarios,
- * § Overrides): the blueprint's scenarios and the active one, its sources,
- * injections and saved overrides, and the values set by hand in this run.
+ * § Overrides, § Trains): the blueprint's scenarios and the active one, its
+ * sources, injections, saved overrides, trains and arrivals, and the values
+ * set by hand in this run.
  */
 
 /** A source or injection being edited (see `applyPart`). */
@@ -141,12 +152,23 @@ export function DebugScenario({
             onChange={update}
           />
         )}
+        {active && (
+          <ScenarioTrains
+            key={active.id}
+            scenario={active}
+            stops={compiled?.stops ?? []}
+            railSignals={compiled?.railSignals ?? []}
+            missing={(i) => unbound('arrival', i)}
+            onChange={update}
+          />
+        )}
         {editing && editing.scenario === (active?.id ?? null) && (
           <PartEditor
             key={`${editing.part}:${editing.original ? 'edit' : 'new'}:${editing.entity}`}
             editing={editing}
             entityName={names(editing.entity) ?? 'entity'}
             readings={compiled?.readings.find((r) => r.entity === editing.entity)?.readings ?? []}
+            signals={compiled?.readings.find((r) => r.entity === editing.entity)?.signals ?? {}}
             connectors={connectorsOf(byNumber.get(editing.entity) ?? '')}
             onSave={(next, track) => {
               const base =
@@ -264,49 +286,6 @@ function ScenarioFields({
   )
 }
 
-function PartRow({
-  text,
-  missing,
-  onEdit,
-  onRemove,
-  testId
-}: Readonly<{
-  text: string
-  missing: boolean
-  onEdit?: () => void
-  onRemove(): void
-  testId: string
-}>): React.JSX.Element {
-  return (
-    <div className="flex items-start gap-1.5" data-testid={testId}>
-      <span className="min-w-0 flex-1 break-words">
-        <RichText text={text} />
-        {missing && <span className="text-danger"> · target missing</span>}
-      </span>
-      {onEdit && (
-        <button
-          type="button"
-          className={SMALL_BUTTON}
-          onClick={onEdit}
-          data-testid={`${testId}-edit`}
-        >
-          Edit
-        </button>
-      )}
-      <button
-        type="button"
-        className={SMALL_BUTTON}
-        onClick={onRemove}
-        aria-label="Remove"
-        title="Remove"
-        data-testid={`${testId}-remove`}
-      >
-        ×
-      </button>
-    </div>
-  )
-}
-
 function PartsList({
   scenario: s,
   names,
@@ -390,6 +369,7 @@ function PartEditor({
   editing,
   entityName,
   readings,
+  signals,
   connectors,
   onSave,
   onCancel
@@ -397,15 +377,28 @@ function PartEditor({
   editing: PartEditing
   entityName: string
   readings: readonly ReadingKind[]
+  /** The one signal a reading outputs on, where its settings choose one. */
+  signals: Partial<Record<ReadingKind, SignalId>>
   connectors: readonly [number, string][]
   /** Returns why it could not be saved, or undefined. */
   onSave(editing: PartEditing, track: Track): string | undefined
   onCancel(): void
 }>): React.JSX.Element {
-  const [e, setE] = useState(editing)
+  const fixedOf = (p: PartEditing): SignalId | undefined =>
+    p.part === 'source' ? signals[p.reading] : undefined
+  // A saved source's values add up on the signal; a new one starts from the output's value on it.
+  const [e, setE] = useState(() => {
+    const on = fixedOf(editing)
+    return on
+      ? { ...editing, track: trackOnSignal(editing.track, on, !!editing.original) }
+      : editing
+  })
   const [error, setError] = useState<string | null>(null)
+  // Saved without a change, a source keeps its track as it was (summing can change a bounded rate).
+  const [touched, setTouched] = useState(false)
+  const fixed = fixedOf(e)
   const save = (): void => {
-    const track = draftToTrack(e.track)
+    const track = draftToTrack(touched || !editing.original ? e.track : editing.track)
     if (track.ok) setError(onSave(e, track.value) ?? null)
     else setError(track.message)
   }
@@ -427,7 +420,12 @@ function PartEditor({
           <select
             className={SELECT}
             value={e.reading}
-            onChange={(ev) => setE({ ...e, reading: ev.target.value as ReadingKind })}
+            onChange={(ev) => {
+              const next = { ...e, reading: ev.target.value as ReadingKind }
+              const on = fixedOf(next)
+              setE(on ? { ...next, track: trackOnSignal(e.track, on, true) } : next)
+              setTouched(true)
+            }}
             data-testid="scenario-reading"
           >
             {(readings.includes(e.reading) ? readings : [e.reading, ...readings]).map((r) => (
@@ -458,8 +456,10 @@ function PartEditor({
         draft={e.track}
         onChange={(track) => {
           setE({ ...e, track })
+          setTouched(true)
           setError(null)
         }}
+        fixed={fixed}
       />
       {error && (
         <p className="m-0 text-danger" role="alert" data-testid="scenario-part-error">
