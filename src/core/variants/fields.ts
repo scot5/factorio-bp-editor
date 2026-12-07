@@ -107,9 +107,11 @@ export function replaceNumbers(blueprint: JsonObject, map: ReadonlyMap<number, n
   walkSettings(
     blueprint,
     (parent, key, value) => {
-      if (!isInteger(value) || !map.has(value)) return
-      ;(parent as Record<Key, JsonValue>)[key] = map.get(value)!
-      count++
+      if (isInteger(value) && map.has(value)) {
+        const target = parent as Record<Key, JsonValue>
+        target[key] = map.get(value)!
+        count++
+      }
     },
     isNotAmount
   )
@@ -151,12 +153,13 @@ export function replaceIds(
       if (typeof value === 'string') {
         if (typeof key !== 'string' || key === 'name' || key === 'type') return
         const signal = map.get(value)
+        const target = parent as JsonObject
         if (signal) {
-          ;(parent as JsonObject)[key] = signal.name
+          target[key] = signal.name
           onUse(value, key === 'recipe' ? 'recipe' : 'other')
         } else if (value.includes('[')) {
           const text = replaceRichText(value, map, (name) => onUse(name, 'other'))
-          if (text !== value) (parent as JsonObject)[key] = text
+          if (text !== value) target[key] = text
         }
         return
       }
@@ -201,21 +204,25 @@ export function replaceRichText(
   })
 }
 
+type Entry = [string, JsonValue]
+
 /** Points a signal or filter object at another signal, keeping its key order. */
 function renameSignal(object: JsonObject, signal: VariantSignal): void {
   const type = signal.type && signal.type !== 'item' ? signal.type : undefined
-  const out: [string, JsonValue][] = []
-  for (const [key, value] of Object.entries(object)) {
-    if (key === 'type') {
-      // An existing `type` stays where it is; an item's is left out.
-      if (type !== undefined) out.push(['type', type])
-    } else if (key === 'name') {
-      if (type !== undefined && !('type' in object)) out.push(['type', type])
-      out.push(['name', signal.name])
-      if (signal.quality !== undefined && !('quality' in object))
-        out.push(['quality', signal.quality])
-    } else out.push([key, value])
-  }
+  const out = Object.entries(object).flatMap(([key, value]): Entry[] => {
+    // An existing `type` stays where it is; an item's is left out.
+    if (key === 'type') return type === undefined ? [] : [['type', type]]
+    if (key === 'name') return renamedName(object, signal, type)
+    return [[key, value]]
+  })
   for (const key of Object.keys(object)) delete object[key]
   for (const [key, value] of out) object[key] = value
+}
+
+/** What takes the place of `name`: a new `type` before it, a new `quality` after it. */
+function renamedName(object: JsonObject, signal: VariantSignal, type: string | undefined): Entry[] {
+  const before: Entry[] = type !== undefined && !('type' in object) ? [['type', type]] : []
+  const after: Entry[] =
+    signal.quality !== undefined && !('quality' in object) ? [['quality', signal.quality]] : []
+  return [...before, ['name', signal.name], ...after]
 }
