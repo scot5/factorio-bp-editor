@@ -127,6 +127,11 @@ export function place(draft: BlueprintEnvelope, args: PlaceArgs): PlaceResult {
     new Set(materialised.placeholders),
     usedPlaceholders(parent)
   )
+  // Picked by their source ids, before renaming.
+  const added = entries.filter((e) => {
+    const id = isJsonObject(e) ? e['id'] : undefined
+    return typeof id === 'string' && map.has(id)
+  })
   applyRenumbering(clip, entries, map)
   const oriented = orient(clip as unknown as Blueprint, placement, lookup)
   checkRailGrid(parent as Blueprint, oriented, placement, lookup)
@@ -148,7 +153,7 @@ export function place(draft: BlueprintEnvelope, args: PlaceArgs): PlaceResult {
     x: t.position.x + placement.offset.x,
     y: t.position.y + placement.offset.y
   }))
-  addParameters(parent, entries, new Set(map.values()))
+  addParameters(parent, added)
 
   const warnings = [...materialised.warnings, ...(outcome?.warnings ?? [])]
   if (clashing.length)
@@ -191,15 +196,7 @@ function checkRailGrid(
 }
 
 /** Appends the renumbered placeholder entries to the parent's parameter list. */
-function addParameters(
-  parent: JsonObject,
-  entries: JsonValue[],
-  renamed: ReadonlySet<string>
-): void {
-  const added = entries.filter((e) => {
-    const id = isJsonObject(e) ? e['id'] : undefined
-    return typeof id === 'string' && renamed.has(id)
-  })
+function addParameters(parent: JsonObject, added: JsonValue[]): void {
   if (!added.length) return
   const list = parent['parameters']
   if (Array.isArray(list)) list.push(...added)

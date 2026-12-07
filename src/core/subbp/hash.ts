@@ -49,7 +49,7 @@ export const HASHED_KEYS = [
  */
 export function sourceHash(
   resolved: JsonObject,
-  inputs?: Readonly<Record<string, number>>
+  inputs?: Readonly<Record<string, number | null>>
 ): string {
   const kept: Record<string, JsonValue> = {}
   for (const key of HASHED_KEYS) if (resolved[key] !== undefined) kept[key] = resolved[key]

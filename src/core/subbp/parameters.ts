@@ -26,15 +26,23 @@ const PLACEHOLDERS = Array.from({ length: 10 }, (_, i) => `parameter-${i}`)
 export interface Dependents {
   /** Base literal → computed value, for `replaceNumbers`. */
   values: Map<number, number>
-  /** The game data the formulas read, by variable (`{ p0_s: 100 }`), for the hash. */
-  inputs: Record<string, number>
+  /**
+   * The game data the formulas read, by variable (`{ p0_s: 100 }`), for the
+   * hash. `null` when game data is loaded but lacks it (an unknown item), so
+   * the hash still says that the game data was looked at.
+   */
+  inputs: Record<string, number | null>
   /** Dependent parameters that kept their literal, and why. */
   kept: { parameter: BaseParameter; reason: string }[]
 }
 
 /** Why a variable has no value. */
 class Missing {
-  constructor(readonly reason: string) {}
+  /** `lacking`: game data is loaded but does not have the value. */
+  constructor(
+    readonly reason: string,
+    readonly lacking = false
+  ) {}
 }
 
 /**
@@ -68,8 +76,12 @@ function record(
   seen: Map<number, number>,
   values: Map<number, number>
 ): string | undefined {
-  if (value instanceof Missing) return value.reason
   const from = wholeNumber(p.number)
+  if (value instanceof Missing) {
+    // The literal stays, so a later dependent with the same literal cannot replace it.
+    if (from !== undefined && !seen.has(from)) seen.set(from, from)
+    return value.reason
+  }
   if (from === undefined) return 'is not a whole number'
   if (seen.has(from) && seen.get(from) !== value)
     return 'shares its value with another dependent parameter'
@@ -82,7 +94,7 @@ function record(
 class Solver {
   readonly parameters: BaseParameter[]
   /** The game data read, by variable. */
-  readonly inputs: Record<string, number> = {}
+  readonly inputs: Record<string, number | null> = {}
   private readonly named = new Map<string, BaseParameter>()
   private readonly done = new Map<number, number | Missing>()
 
@@ -132,6 +144,7 @@ class Solver {
     if (m) {
       const value = this.gameValue(name, m)
       if (typeof value === 'number') this.inputs[name] = value
+      else if (value.lacking) this.inputs[name] = null
       return value
     }
     const p = this.named.get(name)
@@ -149,11 +162,11 @@ class Solver {
     if (!this.db) return new Missing('needs game data')
     if (m[2] === 's') {
       const size = this.db.items[target.id]?.stackSize
-      return size ?? new Missing(`needs the stack size of ${target.id}, which is unknown`)
+      return size ?? new Missing(`needs the stack size of ${target.id}, which is unknown`, true)
     }
     if (m[3] !== undefined) {
       const recipe = this.db.recipes[target.id]
-      if (!recipe) return new Missing(`needs the recipe ${target.id}, which is unknown`)
+      if (!recipe) return new Missing(`needs the recipe ${target.id}, which is unknown`, true)
       return recipe.ingredients[Number(m[3]) - 1]?.amount ?? 0
     }
     // Crafting time (seconds or ticks?) and rocket capacity (item weights) are not in the dump.
@@ -177,22 +190,34 @@ export interface Renumbering {
 }
 
 /**
- * Free placeholders of the parent for the source's placeholders, in order.
- * When they run out, the rest keep their names (and will be mixed up by the
- * game with the parent's own).
+ * Free placeholders of the parent for the source's placeholders, lowest
+ * first. When there are not enough, the source's placeholders the parent does
+ * not use keep their names, the rest take what is left, and any still without
+ * one keep their names (`clashing`: the game will treat them as the
+ * parent's own).
  */
 export function renumberPlaceholders(
   source: ReadonlySet<string>,
   parent: ReadonlySet<string>
 ): Renumbering {
   const free = PLACEHOLDERS.filter((p) => !parent.has(p))
+  const sorted = [...source].sort(placeholderOrder)
   const map = new Map<string, string>()
   const clashing: string[] = []
-  for (const from of [...source].sort(placeholderOrder)) {
-    const to = free.shift()
-    if (to === undefined) clashing.push(from)
-    else map.set(from, to)
+  if (free.length < sorted.length) {
+    // Not enough for all: those the parent does not use keep their names, so
+    // a kept name can never be the target of another placeholder.
+    for (const from of sorted) if (!parent.has(from)) map.set(from, from)
+    const left = free.filter((p) => !map.has(p))
+    for (const from of sorted) {
+      if (map.has(from)) continue
+      const to = left.shift()
+      if (to === undefined) clashing.push(from)
+      else map.set(from, to)
+    }
+    return { map, clashing }
   }
+  for (const from of sorted) map.set(from, free.shift()!)
   return { map, clashing }
 }
 

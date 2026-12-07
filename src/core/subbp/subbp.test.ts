@@ -272,6 +272,31 @@ describe('computeDependents', () => {
     ])
   })
 
+  it('keeps the literal of a first dependent that cannot be worked out', () => {
+    const b: JsonObject = {
+      parameters: [
+        { type: 'id', id: 'iron-plate', parameter: false },
+        { type: 'number', number: '5', formula: 'p0_t', dependent: true },
+        { type: 'number', number: '5', formula: 'p0_s', dependent: true }
+      ]
+    }
+    const out = computeDependents(b, db)
+    expect([...out.values]).toEqual([])
+    expect(out.kept.map((k) => k.reason)).toEqual([
+      'uses p0_t, which the editor cannot work out',
+      'shares its value with another dependent parameter'
+    ])
+  })
+
+  it('records game data that is loaded but lacks a value, so the hash shows it', () => {
+    const b = filled()
+    list(b, 'parameters')[0]!['id'] = 'unknown-item'
+    const out = computeDependents(b, db)
+    expect(out.inputs).toEqual({ p0_s: null })
+    expect(sourceHash(b, out.inputs)).toMatch(/:/)
+    expect(computeDependents(b).inputs).toEqual({})
+  })
+
   it('lets the first of two dependents with one literal win', () => {
     const b: JsonObject = {
       parameters: [
@@ -308,6 +333,22 @@ describe('placeholders', () => {
     const full = renumberPlaceholders(new Set(['parameter-0', 'parameter-1']), all)
     expect([...full.map]).toEqual([['parameter-0', 'parameter-9']])
     expect(full.clashing).toEqual(['parameter-1'])
+  })
+
+  it('never renames onto a placeholder that keeps its name when they run out', () => {
+    const parent = new Set(Array.from({ length: 9 }, (_, i) => `parameter-${i}`))
+    const r = renumberPlaceholders(new Set(['parameter-0', 'parameter-9']), parent)
+    expect([...r.map]).toEqual([['parameter-9', 'parameter-9']])
+    expect(r.clashing).toEqual(['parameter-0'])
+    const some = renumberPlaceholders(
+      new Set(['parameter-0', 'parameter-1', 'parameter-9']),
+      new Set(Array.from({ length: 8 }, (_, i) => `parameter-${i}`))
+    )
+    expect([...some.map]).toEqual([
+      ['parameter-9', 'parameter-9'],
+      ['parameter-0', 'parameter-8']
+    ])
+    expect(some.clashing).toEqual(['parameter-1'])
   })
 })
 
