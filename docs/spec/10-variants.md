@@ -7,10 +7,11 @@ Example: one parametrised train unloader, with variants "Iron unloader" (`Provid
 Decided by the user on 2026-12-07 ([00](00-overview.md#decisions-formerly-open-questions)):
 
 - **A variant changes parameter values, label, description and icons.** Nothing else. A copy that differs in its entities is a separate blueprint (Save as new, 08), not a variant. So an update to the base always applies cleanly.
-- **Exports stay parametrised.** A variant's string keeps every parameter of the base. The variant's values become the parameters' values, so the game still asks for each parameter when the blueprint is placed, with the variant's value already filled in. Nothing is taken out of the parameter list.
+- **Number values stay parametrised.** A variant's number values become the parameters' values, so the game still asks for them when the blueprint is placed, with the variant's value filled in.
+- **Id values are filled in** (decided 2026-12-07, after the in-game check in § Background showed that the game cannot pre-fill an id parameter). The value is written into the entities, and the entry stays in the parameter list unticked (`parameter: false`), so the game does not ask for it and the user can tick it again in game. Id parameters the variant does not set stay parameters. Nothing is taken out of the parameter list.
 - Variants can be placed as sub-blueprints, and one parent can hold several variants of the same base ([11](11-sub-blueprints.md)).
 
-**Status:** the edit state (§ Edit state, build step 1) is built. The rest is specified, not built.
+**Status:** the edit state (§ Edit state, build step 1) and the core (matching, resolving and warnings, build step 2; `src/core/variants/`) are built. The rest is specified, not built.
 
 ## Background: parameters in the game
 
@@ -28,9 +29,10 @@ type Parameter =
       [unknown: string]: unknown }
 ```
 
-- **Id parameters** stand for a signal, item, fluid or recipe. In the entities, the placeholder prototypes `parameter-0` … `parameter-9` take its place: `recipe: 'parameter-0'`, `filters[].name`, `first_signal: { name: 'parameter-0', quality: 'rare' }`. An entry can also name a real signal (`id: 'signal-P'`). With `parameter: false` the game lists it but does not ask for it.
-- **Number parameters** are matched **by value**. The literal (`"3"` for Train Limit) is written in the settings that use it, and placing the blueprint replaces each occurrence of that value with the one the user enters.
-- **Formulas** compute a dependent number from other parameters: `pN_s` (stack size of id parameter N), `pN_iK` (amount of ingredient K of parameter N's recipe). `ingredient-of` makes an id parameter the ingredient of another parameter's recipe. The full set of formula variables is not documented anywhere we can read. See § Open questions.
+- **Id parameters** stand for a signal, item, fluid or recipe. In the entities, the placeholder prototypes `parameter-0` … `parameter-9` take its place: `recipe: 'parameter-0'`, `filters[].name`, `first_signal: { name: 'parameter-0', quality: 'rare' }`, and rich text such as a station name `[item=parameter-0]` (`provider_station.txt`, `requester_station.txt`). An entry can also name a real signal (`id: 'signal-P'`). With `parameter: false` the game lists it but does not ask for it.
+- **Checked in game (2.1.25, 2026-12-07):** ticking a real signal (iron plate) as a parameter turns it into `parameter-0` in the entities, and placing the blueprint asks for it with **no default**. So an id parameter cannot be pre-filled.
+- **Number parameters** are matched **by value**. The literal (`"3"` for Train Limit) is written in the settings that use it, and placing the blueprint replaces **every** use of that value in the settings with the one the user enters (checked in game: every setting holding 7 became 9).
+- **Formulas** compute a dependent number from other parameters. The variables, from the game's tooltip: `pN_i1` … `pN_i6` (item count of ingredient 1–6 of parameter N), `pN_r` (rocket capacity of parameter N), `pN_s` (stack size of parameter N), `pN_t` (crafting time of parameter N). `provider_station.txt`'s Priority Step `8*p0_s` is 800 for iron plate. `ingredient-of` makes an id parameter the ingredient of another parameter's recipe.
 
 The editor keeps `parameters` lossless as before (02). This spec adds no new keys to the blueprint string.
 
@@ -61,6 +63,7 @@ interface ParameterKey {                  // how a value finds its parameter aga
   id?: string                             // id parameters: 'parameter-0', or the real signal name
   name?: string                           // the parameter's name when it was set
   index: number                           // its position in the list when it was set
+  count?: number                          // how many parameters of its type the base had then (rule 4)
   number?: string                         // number parameters: the base value when it was set
   formula?: string
 }
@@ -76,13 +79,14 @@ interface ParameterKey {                  // how a value finds its parameter aga
 `resolveVariant(base, variant)` works on a copy of the base blueprint:
 
 1. **Match** every value to a base parameter (§ Matching). A value that matches nothing is an **orphan**. It is kept in the definition, listed in the UI, and skipped.
-2. **Id parameters.** For each set id parameter whose base entry is a placeholder (`id: 'parameter-N'`):
-   - Every reference to `parameter-N` in the blueprint becomes the value. That covers entities, icons, schedules and the `id` of other entries that point at it (`ingredient-of`). The references are found by walking the JSON and checking known name fields (`idFields` in `src/core/variants/fields.ts`, from the corpus and `runtime-api.json`: `SignalID.name`, `recipe`, filter `name`, `ItemIDAndQualityIDPair.name`, …), not by matching strings anywhere.
-   - In a `SignalID` field, the value's `type` is written too, left out for `item` as the game does (02 § Version handling). In a plain name field (`recipe`, a filter's `name`), only the name is written. Any `quality` already at a reference is kept. The value's own `quality` is used only where the reference had none.
-   - The entry's `id` becomes the value's name. The entry stays a parameter (no `parameter: false`), so the game still asks for it, with the variant's value filled in **(verify)**.
-   - An entry that already names a real signal (`id: 'signal-P'`): its references to the old signal change to the new one in the same way, and `id` changes.
-3. **Number parameters.** For each set number parameter whose base `number` is `n`, every **number slot** holding `n` gets the new value, and the entry's `number` becomes the new value as a string. Number slots are the settings the game parametrises (`numberSlots` in `fields.ts`): condition constants, arithmetic and decider constants, constant combinator and logistic filter counts, train stop limit and priority, inserter stack size override, … **(verify the full list in game)**. Positions, entity numbers, indexes and other numbers are never touched.
-4. **Dependent parameters** keep their `formula`, `number` and slots. The game recomputes them when the blueprint is placed **(verify)**.
+2. **Id parameters** (`replaceIds` in `src/core/variants/fields.ts`). For each set id parameter, every reference to its `id` (`parameter-N`, or the real signal an entry names) becomes the value, in one pass, so values that swap names do not chain:
+   - References are looked for in the **settings**: the entities without their structural keys (`entity_number`, `name`, `position`, `direction`, `orientation`, `mirror`, `quality`, `items`, `tags`), the schedules and the icons. Tiles, wires, stock connections and snapping are never touched.
+   - An object whose `name` is the id (a signal, or a filter) is pointed at the value. Its `type` follows the value: left out for items, as the game writes them (02 § Version handling), else written before `name` (or kept where it was). Any `quality` it has is kept; the value's quality is added only where it had none.
+   - A plain string equal to the id (`recipe`) becomes the value's name.
+   - Signal tags in rich text (`[item=parameter-0]` in a station name; also `fluid`, `virtual-signal`, `recipe` and `entity` tags) become tags of the value's kind, with its quality when the tag had none (`replaceRichText`). Rich text in the blueprint's own label and description is not changed (§ Open questions).
+   - The entry's `id` becomes the value's name, and it gets `parameter: false` (right after `id`, as the corpus writes it), so it stays listed, unticked, and the game no longer asks for it (§ Background). Other entries that name the id (`ingredient-of`) follow it.
+3. **Number parameters** (`replaceNumbers`). Every whole number in the settings that equals a set parameter's base `number` gets the variant's value, in one pass, and the entry's `number` becomes the value as a string. Numbers that are not amounts are skipped, so a parameter whose value is 0 or 1 does not rewrite them: keys `index`, `x`, `y`, `stack`, `inventory`, `locomotives`, `color` (its components), and any key ending in `_mode` or `_id` (read modes, speaker instrument and note ids). A corpus-wide test checks that only amounts change.
+4. **Dependent parameters** keep their `formula`, `number` and slots. The game computes them when the blueprint is placed. A number value that matches a dependent parameter is an orphan, since it cannot be set.
 5. **Label, description, icons** are replaced when the variant has its own. The icons the base contributes go through step 2, so an icon of `parameter-0` shows the variant's item.
 6. `version` stays the base's.
 
@@ -105,8 +109,12 @@ Shown in the variant's panel and in the export dialog. None of them block the ex
 
 - **Shared value:** after substitution, two number parameters have the same value, or a number parameter's value equals a number in another slot that is not a parameter. The game would treat them as one ("Train Limit and Priority Step are both 8; the game will change them together").
 - **Wrong kind** (needs game data): an id value of the wrong kind for its references, for example a fluid for a parameter used as a recipe or an inserter filter.
-- **Quality condition:** the value's quality fails the entry's `quality-condition`.
+- **Quality condition** (needs game data): the value's quality fails the entry's `quality-condition`.
+- **Ingredients:** other asked parameters are `ingredient-of` an id parameter the variant fills in ("Ingredient 1 is an ingredient of Recipe, which this variant fills in. Check in game that the game still asks for it.").
+- **Not a number:** a number parameter whose base `number` is not a whole number is left as it is.
 - **Orphans**, as above.
+
+Warnings are `{ kind, message }` (`variantWarnings` in `warnings.ts`), with `kind` one of `orphan`, `shared-value`, `wrong-kind`, `quality`, `ingredient-of`, `bad-number`.
 
 ## Library
 
@@ -174,17 +182,17 @@ Not yet. Read tools see a variant document's resolved blueprint like any other b
 
 ## Implementation layout
 
-- `src/core/variants/`: `types.ts` (the definition and its Zod schema), `fields.ts` (`idFields`, `numberSlots`), `match.ts` (§ Matching), `resolve.ts` (`resolveVariant`), `warnings.ts`
+- `src/core/variants/`: `types.ts` (the definition and its Zod schema, `parametersOf`, `keyOf`, `readVariantDef`), `fields.ts` (`replaceIds`, `replaceRichText`, `replaceNumbers`, `numberSlotValues`), `match.ts` (§ Matching), `resolve.ts` (`resolveVariant`), `warnings.ts`
 - `src/core/edit/variant.ts`: the variant commands. `src/core/edit/` changes for the edit state (§ Edit state)
 - `src/core/library/`: the `variant` kind, `base`, and the definition file schema. `src/main/library/`: storage, with new `LibraryCall` names (`createVariant`, `readVariant`, `updateVariant`)
 - `src/renderer/panels/ParametersSection.tsx`, variant rows in `LibraryPanel.tsx`, the read-only canvas mode in `src/renderer/canvas/`
 
 ## Testing
 
-- **Resolve** on `provider_station.txt` and `quality_assembler.txt`: each id parameter, each number parameter, dependents kept, icons, and no other field changed (the resolved blueprint with no values set deep-equals the base).
-- **Round trip:** resolving with values and then their base values again gives back the base exactly.
-- **Matching:** renumbered, renamed, reordered, added and removed parameters, with the expected orphans.
-- **Corpus pair:** a base and its variant both exported from the game, with the same values set in game (to add to `tests/corpus/`), so the resolved blueprint can be compared with the game's.
+- **Resolve** on `provider_station.txt` and `quality_assembler.txt`: the id parameter filled everywhere (station names included), number parameters, dependents kept, icons, and no other field changed. Every corpus blueprint with no values set resolves to exactly itself (`tests/unit/variants-corpus.test.ts`).
+- **Amounts only:** for every corpus blueprint, a number parameter made of its most common amount changes exactly the amounts holding that value, and never a position, entity number, name, wire, tile, index, mode, id or colour.
+- **Round trip:** resolving number values and then their base values again gives back the base exactly.
+- **Matching:** renumbered, renamed, reordered, added and removed parameters, with the expected orphans (`src/core/variants/variants.test.ts`).
 - **Library:** create, save, reopen, delete with the base, detach. History version 1 files still load.
 - **E2E:** create a variant of a parametrised blueprint, set a value, export it, replace the base from a string, and see the variant follow it.
 
@@ -207,6 +215,7 @@ Each step is one PR:
 
 ## Open questions
 
-- **(verify)** An id entry that names a real signal and is still a parameter: does the game ask for it on placement with that signal filled in? If it does not, a variant can only pre-fill number parameters, and id values would have to be filled in for good (taken out of the parameter list). That would change the user's decision above, so ask before building step 2.
-- **(verify)** The full list of number slots the game parametrises.
-- **(verify)** That dependent parameters are recomputed by the game on placement, and the full set of formula variables (`pN_s`, `pN_iK`, and any others such as products or crafting time). Test with a blueprint that uses each one, and record the results here.
+- Answered in game on 2026-12-07: id parameters cannot be pre-filled (hence the decision to fill id values in), every number setting holding the value is replaced, and the formula variables (§ Background).
+- **(verify)** Whether `pN_t` (crafting time) is in seconds or ticks.
+- **(verify)** What the game asks for when an `ingredient-of` parameter's recipe parameter has been filled in (the variant points the entry at the filled recipe, and warns).
+- **(verify)** Whether the game fills `[item=parameter-0]` in a blueprint's own label and description on placement. Variants leave them as they are for now.

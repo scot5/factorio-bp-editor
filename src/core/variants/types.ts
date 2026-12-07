@@ -1,0 +1,128 @@
+import { z } from 'zod'
+import { isJsonObject, type JsonObject } from '../codec'
+
+/**
+ * Variant definitions and the base blueprint's parameters
+ * (docs/spec/10-variants.md § Variant definition, § Background).
+ */
+
+export const VARIANT_VERSION = 1
+/** Circuit values are 32-bit signed integers. */
+const INT32_MIN = -2_147_483_648
+const INT32_MAX = 2_147_483_647
+/** Placeholder prototypes the game substitutes: `parameter-0` … `parameter-9`. */
+const PLACEHOLDER = /^parameter-\d$/
+
+export const isPlaceholder = (name: unknown): name is string =>
+  typeof name === 'string' && PLACEHOLDER.test(name)
+
+const SignalSchema = z.object({
+  type: z.string().min(1).max(100).optional(),
+  name: z.string().min(1).max(200),
+  quality: z.string().min(1).max(100).optional()
+})
+
+const KeySchema = z.object({
+  id: z.string().max(200).optional(),
+  name: z.string().max(500).optional(),
+  index: z.int().nonnegative(),
+  count: z.int().nonnegative().optional(),
+  number: z.string().max(100).optional(),
+  formula: z.string().max(1000).optional()
+})
+
+const ValueSchema = z.discriminatedUnion('type', [
+  z.object({ key: KeySchema, type: z.literal('id'), value: SignalSchema }),
+  z.object({
+    key: KeySchema,
+    type: z.literal('number'),
+    value: z.int().min(INT32_MIN).max(INT32_MAX)
+  })
+])
+
+export const VariantDefSchema = z.object({
+  version: z.literal(VARIANT_VERSION),
+  base: z.string().regex(/^[0-9a-f-]{36}$/),
+  label: z.string().max(10_000).optional(),
+  description: z.string().max(50_000).optional(),
+  icons: z
+    .array(z.object({ index: z.int().min(1).max(4), signal: SignalSchema }))
+    .max(4)
+    .nullable()
+    .optional(),
+  values: z.array(ValueSchema).max(1_000)
+})
+
+/**
+ * How a value finds its parameter again after the base changes (§ Matching):
+ * what the parameter looked like when the value was set.
+ */
+export type ParameterKey = z.infer<typeof KeySchema>
+export type ParameterValue = z.infer<typeof ValueSchema>
+export type VariantDef = z.infer<typeof VariantDefSchema>
+/** A signal, item, fluid or recipe value: `type` absent means item, as the game writes it. */
+export type VariantSignal = z.infer<typeof SignalSchema>
+
+/** One entry of a blueprint's `parameters`, as read for variants. */
+export interface BaseParameter {
+  /** Position in the `parameters` list. */
+  index: number
+  type: 'id' | 'number'
+  /** Id entries: `parameter-N`, or the real signal they name. */
+  id?: string
+  name?: string
+  /** Number entries: the value, as the game writes it (a string). */
+  number?: string
+  formula?: string
+  /** A number computed from its formula; it cannot be set. */
+  dependent: boolean
+  /** `false` when the game lists the entry but does not ask for it. */
+  asked: boolean
+}
+
+const text = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined)
+
+/** The id and number entries of a blueprint's `parameters`; anything else is skipped. */
+export function parametersOf(blueprint: JsonObject): BaseParameter[] {
+  const list = blueprint['parameters']
+  if (!Array.isArray(list)) return []
+  const out: BaseParameter[] = []
+  list.forEach((entry, index) => {
+    if (!isJsonObject(entry)) return
+    const type = entry['type']
+    if (type !== 'id' && type !== 'number') return
+    const id = text(entry['id'])
+    const name = text(entry['name'])
+    const number = text(entry['number'])
+    const formula = text(entry['formula'])
+    out.push({
+      index,
+      type,
+      ...(type === 'id' && id !== undefined ? { id } : {}),
+      ...(name === undefined ? {} : { name }),
+      ...(type === 'number' && number !== undefined ? { number } : {}),
+      ...(formula === undefined ? {} : { formula }),
+      dependent: entry['dependent'] === true,
+      asked: entry['parameter'] !== false
+    })
+  })
+  return out
+}
+
+/** The key a value set on `parameter` gets (§ Matching). */
+export function keyOf(parameter: BaseParameter, all: readonly BaseParameter[]): ParameterKey {
+  return {
+    ...(parameter.id === undefined ? {} : { id: parameter.id }),
+    ...(parameter.name === undefined ? {} : { name: parameter.name }),
+    index: parameter.index,
+    count: all.filter((p) => p.type === parameter.type).length,
+    ...(parameter.number === undefined ? {} : { number: parameter.number }),
+    ...(parameter.formula === undefined ? {} : { formula: parameter.formula })
+  }
+}
+
+/** A variant definition read from untrusted JSON, or null when it does not parse. */
+export function readVariantDef(value: unknown): VariantDef | null {
+  const parsed = VariantDefSchema.safeParse(value)
+  return parsed.success ? parsed.data : null
+}
