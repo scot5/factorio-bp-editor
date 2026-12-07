@@ -1,7 +1,13 @@
 import { ipcMain } from 'electron'
 import type { RootKind } from '@core/codec'
 import { IpcChannel } from '@core/ipc'
-import { isLibraryId, isRootKind, type LibraryResult, type NewLibraryEntry } from '@core/library'
+import {
+  isLibraryId,
+  isRootKind,
+  type LibraryResult,
+  type LibraryVariantUpdate,
+  type NewLibraryEntry
+} from '@core/library'
 import { isSharedId } from '@core/sim'
 import type { ScenarioStore } from './scenarios'
 import { LibraryError, type LibraryStore } from './store'
@@ -78,6 +84,20 @@ export function callLibrary(
         string: text(input['string']),
         description: optionalText(input['description']),
         history: input['history'] as NewLibraryEntry['history'] // checked by the store
+      })
+    }
+    case 'readVariant':
+      return store.readVariant(id(a))
+    case 'createVariant': {
+      const input = record(a)
+      return store.createVariant({ base: id(input['base']), title: text(input['title']) })
+    }
+    case 'updateVariant': {
+      const input = record(b)
+      return store.updateVariant(id(a), {
+        variant: input['variant'] as LibraryVariantUpdate['variant'], // checked by the store
+        description: optionalText(input['description']),
+        history: input['history'] as LibraryVariantUpdate['history'] // checked by the store
       })
     }
     case 'readChat':

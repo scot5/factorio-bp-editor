@@ -22,7 +22,10 @@ import type {
   LibraryFolder,
   LibraryIndex,
   LibraryResult,
-  NewLibraryEntry
+  LibraryVariantData,
+  LibraryVariantUpdate,
+  NewLibraryEntry,
+  NewLibraryVariant
 } from './library'
 import type { SavedPanels } from './panels'
 import type { Scenario } from './sim/scenario'
@@ -187,6 +190,12 @@ export interface BridgeApi {
     create(entry: NewLibraryEntry): Promise<LibraryResult<LibraryEntry>>
     /** Overwrites an entry's string (Save). */
     update(id: string, entry: LibraryEntryUpdate): Promise<LibraryResult<LibraryEntry>>
+    /** A variant's definition and history, with its base's string (10 § Library). */
+    readVariant(id: string): Promise<LibraryResult<LibraryVariantData>>
+    /** A new variant of a blueprint entry, with nothing set. */
+    createVariant(variant: NewLibraryVariant): Promise<LibraryResult<LibraryEntry>>
+    /** Overwrites a variant's definition (Save). */
+    updateVariant(id: string, variant: LibraryVariantUpdate): Promise<LibraryResult<LibraryEntry>>
     /** The entry's saved agent chat, or null (08 § Agent chat). */
     readChat(id: string): Promise<LibraryResult<ChatFile | null>>
     writeChat(id: string, chat: ChatFile): Promise<LibraryResult<void>>

@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { RootKind } from '../codec'
 import type { History, HistoryFile } from '../edit'
+import type { VariantDef } from '../variants'
 
 /**
  * The blueprint library's index (docs/spec/08-library.md § Storage): folders
@@ -13,6 +14,8 @@ export const MAX_LIBRARY_ENTRIES = 10_000
 export const MAX_LIBRARY_FOLDERS = 1_000
 export const MAX_NAME_LENGTH = 100
 export const MAX_DESCRIPTION_LENGTH = 500
+/** Variants one base may have (docs/spec/10-variants.md § Library). */
+export const MAX_VARIANTS_PER_BASE = 1_000
 
 const ID = /^[0-9a-f-]{36}$/
 
@@ -33,15 +36,20 @@ const FolderSchema = z.object({ id, name, parent: id.nullable() })
 const EntrySchema = z.object({
   id,
   title: name,
-  kind: z.enum(ROOT_KINDS),
+  kind: z.enum([...ROOT_KINDS, 'variant']),
+  /** Variants: the base entry they are a variant of (10 § Library). */
+  base: id.optional(),
   folder: id.nullable(),
   createdAt: z.string().max(40),
   updatedAt: z.string().max(40),
   description: z.string().max(MAX_DESCRIPTION_LENGTH).optional()
 })
 
+/** What an entry holds: a root kind's string, or a variant's definition. */
+export type LibraryEntryKind = RootKind | 'variant'
+
 export type LibraryFolder = z.infer<typeof FolderSchema>
-export type LibraryEntry = z.infer<typeof EntrySchema> & { kind: RootKind }
+export type LibraryEntry = z.infer<typeof EntrySchema> & { kind: LibraryEntryKind }
 
 export interface LibraryIndex {
   version: typeof LIBRARY_VERSION
@@ -85,12 +93,47 @@ export function sanitizeLibraryIndex(value: unknown): LibraryIndex {
     return out
   }
   const folders = pick(record['folders'], FolderSchema, MAX_LIBRARY_FOLDERS)
-  const entries = pick(record['entries'], EntrySchema, MAX_LIBRARY_ENTRIES) as LibraryEntry[]
   const ids = new Set(folders.map((f) => f.id))
   for (const f of folders)
     if (f.parent !== null && (!ids.has(f.parent) || inCycle(folders, f))) f.parent = null
+  const entries = keepVariants(
+    pick(record['entries'], EntrySchema, MAX_LIBRARY_ENTRIES) as LibraryEntry[]
+  )
   for (const e of entries) if (e.folder !== null && !ids.has(e.folder)) e.folder = null
-  return { version: LIBRARY_VERSION, folders, entries }
+  return { version: LIBRARY_VERSION, folders, entries: followBases(entries) }
+}
+
+/**
+ * Drops a variant whose base is missing or is no blueprint, and the `base` of
+ * anything that is no variant; keeps at most `MAX_VARIANTS_PER_BASE` per base.
+ */
+function keepVariants(entries: LibraryEntry[]): LibraryEntry[] {
+  const bases = new Set(entries.filter((e) => e.kind === 'blueprint').map((e) => e.id))
+  const counts = new Map<string, number>()
+  return entries.filter((e) => {
+    if (e.kind !== 'variant') {
+      delete e.base
+      return true
+    }
+    if (e.base === undefined || !bases.has(e.base)) return false
+    const n = (counts.get(e.base) ?? 0) + 1
+    counts.set(e.base, n)
+    return n <= MAX_VARIANTS_PER_BASE
+  })
+}
+
+/** Variants live in their base's folder (they move with it). */
+function followBases(entries: LibraryEntry[]): LibraryEntry[] {
+  const folders = new Map(entries.map((e) => [e.id, e.folder]))
+  for (const e of entries) if (e.base !== undefined) e.folder = folders.get(e.base) ?? null
+  return entries
+}
+
+/** A base's variants, by title (10 § Library). */
+export function variantsOf(index: LibraryIndex, baseId: string): LibraryEntry[] {
+  return index.entries
+    .filter((e) => e.kind === 'variant' && e.base === baseId)
+    .toSorted((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id))
 }
 
 function inCycle(folders: readonly LibraryFolder[], start: LibraryFolder): boolean {
@@ -144,23 +187,34 @@ export function folderPath(index: LibraryIndex, folderId: string | null): string
 }
 
 /**
+ * The path a search result shows: the folder path, and for a variant also its
+ * base ("Trains › Unloader").
+ */
+export function entryPath(index: LibraryIndex, entry: LibraryEntry): string {
+  const path = folderPath(index, entry.folder)
+  const base = entry.base === undefined ? undefined : index.entries.find((e) => e.id === entry.base)
+  return base ? [path, base.title].filter(Boolean).join(' › ') : path
+}
+
+/**
  * Entries holding every word of `query` (case-insensitive) in their title,
- * description or folder path, newest first. Empty for an empty query.
+ * description or path (`entryPath`), newest first. Empty for an empty query.
  */
 export function searchLibrary(index: LibraryIndex, query: string): LibraryEntry[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean)
   if (!words.length) return []
   return index.entries
     .filter((e) => {
-      const text = [e.title, e.description ?? '', folderPath(index, e.folder)]
-        .join('\n')
-        .toLowerCase()
+      const text = [e.title, e.description ?? '', entryPath(index, e)].join('\n').toLowerCase()
       return words.every((w) => text.includes(w))
     })
     .toSorted(newestFirst)
 }
 
-/** A folder's contents for the tree: subfolders by name, then entries newest first. */
+/**
+ * A folder's contents for the tree: subfolders by name, then entries newest
+ * first. Variants are not listed: they show under their base (`variantsOf`).
+ */
 export function folderChildren(
   index: LibraryIndex,
   parent: string | null
@@ -169,7 +223,9 @@ export function folderChildren(
     folders: index.folders
       .filter((f) => f.parent === parent)
       .toSorted((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
-    entries: index.entries.filter((e) => e.folder === parent).toSorted(newestFirst)
+    entries: index.entries
+      .filter((e) => e.folder === parent && e.kind !== 'variant')
+      .toSorted(newestFirst)
   }
 }
 
@@ -206,6 +262,26 @@ export interface LibraryEntryUpdate {
 export interface LibraryEntryData {
   string: string
   history: History | null
+}
+
+/** A new variant of a blueprint entry (10 § Library): an empty definition. */
+export interface NewLibraryVariant {
+  base: string
+  title: string
+}
+
+/** What Save writes over a variant entry. */
+export interface LibraryVariantUpdate {
+  variant: VariantDef
+  description?: string
+  history?: HistoryFile
+}
+
+/** A variant as read back: its definition and history, and its base's string to resolve it from. */
+export interface LibraryVariantData {
+  variant: VariantDef
+  history: History | null
+  base: { id: string; title: string; string: string }
 }
 
 /** The answer of a library call: a value, or a message for the user. */

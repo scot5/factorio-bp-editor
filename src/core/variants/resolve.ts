@@ -1,4 +1,4 @@
-import { isJsonObject, type JsonObject, type JsonValue } from '../codec'
+import { isJsonObject, type BlueprintEnvelope, type JsonObject, type JsonValue } from '../codec'
 import { ITEM_ORDER } from '../edit/book'
 import { copy } from '../edit/properties'
 import { insertKey } from '../edit/wires'
@@ -219,4 +219,29 @@ function replaceEntryNumber(
   if (parameter.type !== 'number') return
   const to = replaced.get(wholeNumber(parameter.number) ?? Number.NaN)
   if (to !== undefined) entry['number'] = String(to)
+}
+
+/**
+ * The definition as Save writes it (10 § Matching): values matched by a loose
+ * rule get their parameter's current key, so a later base change cannot
+ * match them to another parameter. Orphans and order are kept. Unchanged when
+ * the base is no single blueprint.
+ */
+export function rekeyVariant(base: BlueprintEnvelope, variant: VariantDef): VariantDef {
+  const resolved = resolveEnvelope(base, variant)
+  return resolved ? { ...variant, values: resolved.result.values } : variant
+}
+
+/**
+ * A variant's envelope from its base's envelope (10 § Editing a variant), or
+ * null when the base is no single blueprint.
+ */
+export function resolveEnvelope(
+  base: BlueprintEnvelope,
+  variant: VariantChanges,
+  db?: PrototypeDb
+): { envelope: BlueprintEnvelope; result: ResolveResult } | null {
+  if (!('blueprint' in base)) return null
+  const result = resolveVariant(base.blueprint, variant, db)
+  return { envelope: { blueprint: result.blueprint }, result }
 }

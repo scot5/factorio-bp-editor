@@ -4,6 +4,7 @@ export {
   execute,
   HISTORY_LIMIT,
   isDirty,
+  isStateCommand,
   markClean,
   MERGE_WINDOW_MS,
   redo,

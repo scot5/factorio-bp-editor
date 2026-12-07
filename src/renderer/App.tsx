@@ -33,6 +33,7 @@ import { PanelResizer } from './components/PanelResizer'
 import { Timeline } from './components/Timeline'
 import { UpdateNotice } from './components/UpdateNotice'
 import { SaveDialog } from './components/SaveDialog'
+import { VariantBar } from './components/VariantBar'
 import {
   AgentIcon,
   DebugIcon,
@@ -43,7 +44,7 @@ import {
 } from './components/ToolIcons'
 import { ToolStripe, type StripeTool } from './components/ToolStripe'
 import { loadPanels, useOpenTools, usePanelLayout, usePanels } from './store/panels'
-import { saveDocument } from './store/library'
+import { saveDocument, VARIANT_SAVE_AS_NEW } from './store/library'
 import { LibraryPanel } from './panels/LibraryPanel'
 import type { LeftTool, RightTool } from '@core/panels'
 import { loadSections } from './store/sections'
@@ -54,7 +55,12 @@ import { useAgent } from './store/agent'
 import { useAnalysis } from './store/analysis'
 import { useAssets } from './store/assets'
 import { useDiff } from './store/diff'
-import { useActiveDocument, useDocuments, type CommandResult } from './store/documents'
+import {
+  useActiveDocument,
+  useDocuments,
+  type CommandResult,
+  type OpenDocument
+} from './store/documents'
 import {
   deleteSelection,
   mirrorSelection,
@@ -116,7 +122,7 @@ export function App(): React.JSX.Element {
   const [exportOpen, setExportOpen] = useState(false)
   // Save to library (08): the dialog for a document not in the library yet, or Save as new.
   const [saveFor, setSaveFor] = useState<{ docId: string; title: string; key: number } | null>(null)
-  const [toast, setToast] = useState<{ kind: 'error' | 'info'; text: string } | null>(null)
+  const [toast, setToast] = useState<Toast | null>(null)
   const [hover, setHover] = useState<CanvasHover | null>(null)
   const [cursor, setCursor] = useState<Position | null>(null)
   const [scale, setScale] = useState(PX_PER_TILE)
@@ -161,20 +167,8 @@ export function App(): React.JSX.Element {
   }
   const reportRef = useRef(report)
 
-  /** Save (Ctrl+S) overwrites the library entry; a new document, or Save as new, asks first (08). */
   const requestSave = (asNew: boolean): void => {
-    if (!doc) return
-    if (asNew || !doc.libraryId) {
-      setSaveFor({ docId: doc.id, title: doc.title, key: Date.now() })
-      return
-    }
-    void saveDocument(doc.id).then((result) =>
-      setToast(
-        result.ok
-          ? { kind: 'info', text: `Saved “${doc.title}” to the library.` }
-          : { kind: 'error', text: result.message }
-      )
-    )
+    if (doc) saveOrAsk(doc, asNew, { ask: setSaveFor, toast: setToast })
   }
   const saveRef = useRef(requestSave)
   const hoverRef = useRef(hover)
@@ -290,6 +284,11 @@ export function App(): React.JSX.Element {
         : null,
     [before, diffOverlayOn, diffReport, blueprint, diffAfter]
   )
+
+  // A variant's entities come from its base (10 § Editing a variant): with the
+  // hand kept empty, the canvas gets no tool, and the store refuses entity edits.
+  const readOnly = doc?.base !== undefined
+  useDropToolsWhen(readOnly)
 
   // An agent proposal for the blueprint on screen is previewed on the canvas, read-only (07 § Proposal review).
   const preview = useProposalPreview(doc, db, lookup, spriteResolver)
@@ -610,7 +609,7 @@ export function App(): React.JSX.Element {
                     <p className="px-3 text-ink-muted">No document open.</p>
                   )}
                 </div>
-                {layout && (
+                {layout && !readOnly && (
                   <div className="flex min-h-0 flex-1 flex-col border-t border-edge">
                     <div className="panel-title">Palette</div>
                     <Palette searchRef={paletteSearch} />
@@ -648,6 +647,11 @@ export function App(): React.JSX.Element {
                   : 'Planners have no layout to show; see the inspector.'}
               </div>
             )}
+            <VariantBar
+              doc={doc}
+              hidden={Boolean(preview)}
+              onResult={(message) => setToast(message ? { kind: 'error', text: message } : null)}
+            />
             {preview && (
               <div
                 className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 rounded border border-accent/60 bg-panel/90 px-2 py-1 text-[11px]"
@@ -860,6 +864,56 @@ function toolKey(
     default:
       return turnKey(event)
   }
+}
+
+/**
+ * Keeps the hand empty while `readOnly` holds (a variant document is shown):
+ * a tool taken by a shortcut, a toolbar button or paste is dropped at once.
+ */
+function useDropToolsWhen(readOnly: boolean): void {
+  useEffect(() => {
+    if (!readOnly) return
+    const drop = (): void => {
+      const tool = useTool.getState()
+      if (tool.place) tool.setPlace(null)
+      if (tool.wire) tool.setWire(null)
+      if (tool.paste) tool.setPaste(null)
+      if (tool.tile) tool.setTile(null)
+    }
+    drop()
+    return useTool.subscribe(drop)
+  }, [readOnly])
+}
+
+type Toast = { kind: 'error' | 'info'; text: string }
+
+/**
+ * Save (Ctrl+S) overwrites the library entry; a new document, or Save as new,
+ * asks for a title and folder first (08). A variant cannot be saved as new (10).
+ */
+function saveOrAsk(
+  doc: OpenDocument,
+  asNew: boolean,
+  ui: {
+    ask(dialog: { docId: string; title: string; key: number }): void
+    toast(toast: Toast): void
+  }
+): void {
+  if (asNew && doc.base) {
+    ui.toast({ kind: 'error', text: VARIANT_SAVE_AS_NEW })
+    return
+  }
+  if (asNew || !doc.libraryId) {
+    ui.ask({ docId: doc.id, title: doc.title, key: Date.now() })
+    return
+  }
+  void saveDocument(doc.id).then((result) =>
+    ui.toast(
+      result.ok
+        ? { kind: 'info', text: `Saved “${doc.title}” to the library.` }
+        : { kind: 'error', text: result.message }
+    )
+  )
 }
 
 /** Escape: lets go of the wire's first end, else drops the tool in hand. */

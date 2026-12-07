@@ -11,7 +11,7 @@ Decided by the user on 2026-12-07 ([00](00-overview.md#decisions-formerly-open-q
 - **Id values are filled in** (decided 2026-12-07, after the in-game check in § Background showed that the game cannot pre-fill an id parameter). The value is written into the entities, and the entry stays in the parameter list unticked (`parameter: false`), so the game does not ask for it and the user can tick it again in game. Id parameters the variant does not set stay parameters. Nothing is taken out of the parameter list.
 - Variants can be placed as sub-blueprints, and one parent can hold several variants of the same base ([11](11-sub-blueprints.md)).
 
-**Status:** the edit state (§ Edit state, build step 1) and the core (matching, resolving and warnings, build step 2; `src/core/variants/`) are built. The rest is specified, not built.
+**Status:** the edit state (§ Edit state, build step 1), the core (matching, resolving and warnings, build step 2; `src/core/variants/`), and library storage with read-only variant documents (build step 3) are built. The Parameters section, the variant commands, Replace from string and export are specified, not built.
 
 ## Background: parameters in the game
 
@@ -133,11 +133,14 @@ userData/library/
   entries/<id>.history.json    the variant's undo history, as for any entry (08 § Undo history)
 ```
 
-- `EntryMeta.kind` gains `variant`, with `base: id` on the entry. A variant has no `.txt`. Its `title` defaults to its label, else "<base title> (variant N)".
-- **Panel:** a variant is listed under its base as a child row (indented, with a "variant" badge). A base with variants can be expanded and collapsed like a folder. Variants move with their base. They have no folder of their own. Search matches variant titles and labels too, and shows them with their base. Test ids: `library-variant` (with `data-id`), `library-new-variant`.
-- **New variant:** from a blueprint entry's menu, or the **New variant** button in a library document's Parameters section. It creates an empty definition (everything inherited) and opens it.
-- **Deleting the base** deletes its variants too. The confirmation names how many, and how many blueprints use the base or its variants as sub-blueprints (11 § Library). A variant can be deleted alone.
-- **Detach variant** (entry menu): saves the resolved blueprint as a new ordinary entry in the base's folder. The variant is kept.
+- `EntryMeta.kind` gains `variant`, with `base: id` on the entry (`base` only on variants). A variant has no `.txt`. Its `title` is the name given in the New variant dialog. `LIBRARY_VERSION` stays 1: older index files read as before.
+- **Index rules** (`sanitizeLibraryIndex`): a variant whose base is missing or is not a blueprint is dropped, `base` is removed from anything that is not a variant, and a variant's `folder` is always its base's.
+- **Calls:** `createVariant({ base, title })` (an empty definition), `readVariant(id)` (`{ variant, history, base: { id, title, string } }`, so the renderer resolves it from the saved base in one call), `updateVariant(id, { variant, description?, history? })`. Main checks the definition with Zod and the 64 KB limit, and refuses one whose `base` is not the entry's. `read` and `update` refuse a variant, and `update` refuses to turn a base with variants into anything but a blueprint. A broken `.variant.json` is reported ("The variant file of "Iron" could not be read."), and the entry is kept.
+- **Panel:** a variant is listed under its base as a child row (indented, with a "V" variant badge), by title. A base with variants has an arrow that expands and collapses them (open state per session, like folders). Variants move with their base: dragging the base moves them, and a variant cannot be dragged. Search matches variant titles and their base's title and folder, and shows them with "folder › base" as their path. Test ids: `library-variant` (with `data-id`), `library-variants-toggle`, `library-new-variant`, `library-detach-variant`.
+- **New variant:** from a blueprint entry's hover buttons, or (build step 4) the **New variant** button in a library document's Parameters section. A dialog asks for the variant's name, prefilled with the base's title (decided by the user on 2026-12-07). The name is the entry's `title` only: the variant's label still follows the base until the variant sets its own. It creates an empty definition (everything inherited), shows it under its base, and opens it. Test ids: `new-variant-dialog`, `new-variant-name`, `new-variant-submit`.
+- **Deleting the base** deletes its variants too, also when its folder is deleted. The confirmation names how many ("Delete "Unloader" and its 2 variants from the library?"), and from build step S3 on how many blueprints use the base or its variants as sub-blueprints (11 § Library). A variant can be deleted alone.
+- **Detach variant** (hover button on a variant): saves the resolved blueprint as a new ordinary entry with the variant's title in the base's folder. The variant is kept.
+- **Save as new** (`Ctrl+Shift+S`) on a variant document is refused with "A variant is saved with its base. To make it a blueprint of its own, use Detach variant in the library."
 - A variant's `updatedAt` is the time of its own last save. For sub-blueprints, what counts is a hash of the resolved blueprint (11 § Out of date), so a change to the base also counts as a change to its variants.
 - Limits: 1,000 variants per base, 64 KB per definition.
 
@@ -145,7 +148,9 @@ userData/library/
 
 Opening a variant opens a document tab whose canvas shows the resolved blueprint.
 
-- **The canvas is read-only.** Entity tools, paste and the palette are off, with "This is a variant of Unloader. Edit the base to change entities. [Open base]" in a bar above the canvas. Selecting, the inspector (read-only), analysis, the circuit debugger and diff all work on the resolved blueprint.
+- **The document** holds the definition in `links.variant` and its saved base (`OpenDocument.base`: id, title, envelope). Its envelope is derived: `resolveEnvelope(base, variant)`, worked out on open and again after every command, undo and redo, and set outside the history, so the history holds only `links` patches and a later change to the base never breaks undo. The tab shows the entry's title.
+- **The canvas is read-only.** Entity tools, paste and the palette are off (a tool in hand is dropped), with "This is a variant of Unloader. Edit the base to change entities. [Open base]" in a bar above the canvas (`variant-bar`, `variant-open-base`). The store refuses every command that is not a state command with "This is a variant: change its parameters, or edit the base", so inspector forms, Raw JSON, shortcuts and accepted agent proposals cannot change it either. Selecting, analysis, the circuit debugger and diff all work on the resolved blueprint.
+- **Its entry deleted** (with its base, say) while it is open: the document becomes an ordinary one holding the resolved blueprint, with an empty undo history, and its next Save asks for a title and folder (08 § Saving and opening).
 - **Parameters section** (inspector, nothing selected): one row per base parameter, in base order. Each row shows the name (or the id), the base value, and the variant's value with a toggle: **Inherit** or **Set**. Id values use the signal picker (03): items, fluids, virtual signals and recipes, with quality. Number values use a whole-number field. Dependent parameters show their formula, read-only. Orphans are listed below with Assign and Remove. Label, description and icons have the same Inherit/Set toggle.
 - **Commands.** Changes are commands in `src/core/edit/variant.ts` (`setVariantValue`, `clearVariantValue`, `assignOrphan`, `setVariantMeta`), so they are undo steps and make the document dirty like any edit (05). They change `links.variant` in the edit state (§ Edit state). After each one, the store resolves the blueprint again.
 - **Save** writes `<id>.variant.json` and the history. The variant is not exported as a string.
@@ -191,8 +196,9 @@ Not yet. Read tools see a variant document's resolved blueprint like any other b
 
 - `src/core/variants/`: `types.ts` (the definition and its Zod schema, `parametersOf`, `keyOf`, `readVariantDef`), `fields.ts` (`replaceIds`, `replaceRichText`, `replaceNumbers`, `numberSlotValues`), `match.ts` (§ Matching), `resolve.ts` (`resolveVariant`), `warnings.ts`
 - `src/core/edit/variant.ts`: the variant commands. `src/core/edit/` changes for the edit state (§ Edit state)
-- `src/core/library/`: the `variant` kind, `base`, and the definition file schema. `src/main/library/`: storage, with new `LibraryCall` names (`createVariant`, `readVariant`, `updateVariant`)
-- `src/renderer/panels/ParametersSection.tsx`, variant rows in `LibraryPanel.tsx`, the read-only canvas mode in `src/renderer/canvas/`
+- `src/core/variants/file.ts`: `emptyVariant`, `variantFile`, `readVariantFile` (64 KB). `resolveEnvelope` in `resolve.ts`
+- `src/core/library/`: the `variant` kind, `base`, `variantsOf`, `entryPath`. `src/main/library/`: storage, with new `LibraryCall` names (`createVariant`, `readVariant`, `updateVariant`)
+- `src/renderer/store/documents.ts` (`openVariant`, `rebaseVariants`, the read-only check), `store/library.ts` (`newVariant`, `detachVariant`, saving a variant), variant rows in `LibraryPanel.tsx`, `components/NewVariantDialog.tsx`, `components/VariantBar.tsx`, and (build step 4) `src/renderer/panels/ParametersSection.tsx`
 
 ## Testing
 
@@ -200,7 +206,7 @@ Not yet. Read tools see a variant document's resolved blueprint like any other b
 - **Amounts only:** for every corpus blueprint, a number parameter made of its most common amount changes exactly the amounts holding that value, and never a position, entity number, name, wire, tile, index, mode, id or colour.
 - **Round trip:** resolving number values and then their base values again gives back the base exactly.
 - **Matching:** renumbered, renamed, reordered, added and removed parameters, with the expected orphans (`src/core/variants/variants.test.ts`).
-- **Library:** create, save, reopen, delete with the base, detach. History version 1 files still load.
+- **Library:** create, save, reopen, delete with the base, detach. History version 1 files still load (`src/main/library/store.test.ts`, `src/core/library/index.test.ts`, `src/renderer/store/variant-docs.test.ts`, `tests/e2e/variants.spec.ts`).
 - **E2E:** create a variant of a parametrised blueprint, set a value, export it, replace the base from a string, and see the variant follow it.
 
 ## Build order

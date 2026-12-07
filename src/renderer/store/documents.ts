@@ -13,6 +13,7 @@ import {
 import {
   emptyHistory,
   execute,
+  isStateCommand,
   markClean,
   NO_LINKS,
   redo,
@@ -33,6 +34,7 @@ import {
   type ValidationIssue
 } from '@core/model'
 import { richTextToPlain } from '@core/richtext'
+import { resolveEnvelope, type VariantDef } from '@core/variants'
 
 /**
  * Open documents and view state. See docs/spec/05-editing.md § Document model.
@@ -60,7 +62,21 @@ export interface OpenDocument {
   history: History
   /** The library entry this document is saved as (08 § Saving and opening). */
   libraryId?: string
+  /**
+   * Only in a variant document (10 § Editing a variant): the saved base its
+   * envelope is resolved from. The envelope is derived, never edited.
+   */
+  base?: VariantBase
 }
+
+export interface VariantBase {
+  id: string
+  title: string
+  envelope: BlueprintEnvelope
+}
+
+/** Why an entity edit is refused on a variant document (10 § Editing a variant). */
+export const VARIANT_READ_ONLY = 'This is a variant: change its parameters, or edit the base.'
 
 export type CommandResult = { ok: true; warnings: string[] } | { ok: false; message: string }
 
@@ -82,8 +98,26 @@ interface DocumentState {
     text: string,
     history?: History | null
   ): { ok: true } | { ok: false; message: string }
-  /** Links a document to the library entry it was saved as. */
+  /**
+   * Opens a variant entry as a read-only document resolved from its base
+   * (10 § Editing a variant).
+   */
+  openVariant(
+    libraryId: string,
+    title: string,
+    variant: VariantDef,
+    base: { id: string; title: string; string: string },
+    history?: History | null
+  ): { ok: true } | { ok: false; message: string }
+  /** Resolves the open variants of a base again from its newly saved envelope (10 § Library). */
+  rebaseVariants(baseId: string, title: string, envelope: BlueprintEnvelope): void
+  /**
+   * Links a document to the library entry it was saved as. Unlinking a variant
+   * document makes it an ordinary document holding the resolved blueprint.
+   */
   setLibraryId(id: string, libraryId: string | undefined): void
+  /** Shows a variant document under its entry's current title. */
+  setTitle(id: string, title: string): void
   closeDocument(id: string): void
   setActiveDocument(id: string): void
   setActivePath(path: BookPath): void
@@ -154,12 +188,67 @@ export const useDocuments = create<DocumentState>()(
       return { ok: true }
     },
 
+    openVariant(libraryId, title, variant, base, history) {
+      let baseEnvelope: BlueprintEnvelope
+      try {
+        baseEnvelope = decode(base.string)
+      } catch (error) {
+        return {
+          ok: false,
+          message: error instanceof DecodeError ? error.userMessage : String(error)
+        }
+      }
+      const resolved = resolveEnvelope(baseEnvelope, variant)
+      if (!resolved) return { ok: false, message: `“${base.title}” is no longer a blueprint.` }
+      const doc = newDocument(resolved.envelope, encode(resolved.envelope), undefined, null)
+      openDocument({
+        ...doc,
+        title,
+        links: { variant },
+        base: { id: base.id, title: base.title, envelope: baseEnvelope },
+        libraryId,
+        history: history ?? doc.history
+      })
+      return { ok: true }
+    },
+
+    rebaseVariants(baseId, title, envelope) {
+      set((state) => {
+        for (const doc of state.documents) {
+          if (doc.base?.id !== baseId) continue
+          doc.base = castDraft({ id: baseId, title, envelope })
+          resolveDocument(doc)
+          // Entity indexes may now point at other entities.
+          if (doc.id === state.activeId) {
+            state.selection = []
+            state.wireHighlight = []
+          }
+        }
+      })
+    },
+
     setLibraryId(id, libraryId) {
       set((state) => {
         const doc = state.documents.find((d) => d.id === id)
         if (!doc) return
-        if (libraryId === undefined) delete doc.libraryId
-        else doc.libraryId = libraryId
+        if (libraryId !== undefined) {
+          doc.libraryId = libraryId
+          return
+        }
+        delete doc.libraryId
+        if (doc.base) {
+          // Its steps change a definition it no longer has.
+          delete doc.base
+          doc.links = NO_LINKS
+          doc.history = castDraft(emptyHistory())
+        }
+      })
+    },
+
+    setTitle(id, title) {
+      set((state) => {
+        const doc = state.documents.find((d) => d.id === id)
+        if (doc && doc.title !== title) doc.title = title
       })
     },
 
@@ -230,6 +319,7 @@ export const useDocuments = create<DocumentState>()(
     runCommand(command, args) {
       const doc = activeDocument(get())
       if (!doc) return { ok: false, message: 'No document is open.' }
+      if (doc.base && !isStateCommand(command)) return { ok: false, message: VARIANT_READ_ONLY }
       const result = execute(doc.envelope, doc.history, command, args, {
         activePath: doc.activePath,
         links: doc.links
@@ -370,12 +460,31 @@ function applyEnvelope(
   links: DocumentLinks,
   history: History
 ): void {
-  doc.envelope = castDraft(envelope)
   doc.links = castDraft(links)
   doc.history = castDraft(history)
+  if (doc.base) {
+    resolveDocument(doc)
+    return
+  }
+  doc.envelope = castDraft(envelope)
   doc.issues = validateEnvelope(envelope)
   doc.title = documentTitle(envelope, doc.source.fileName)
   if (!getNode(envelope, doc.activePath)) doc.activePath = [...defaultPath(envelope)]
+}
+
+/**
+ * A variant document's envelope, worked out again from its base and its
+ * definition (10 § Editing a variant). It is set outside the history, so undo
+ * never holds resolved entities. Its title stays the entry's.
+ */
+function resolveDocument(doc: Draft<OpenDocument>): void {
+  const base = doc.base as VariantBase | undefined
+  const variant = doc.links.variant as VariantDef | undefined
+  if (!base || !variant) return
+  const resolved = resolveEnvelope(base.envelope, variant)
+  if (!resolved) return
+  doc.envelope = castDraft(resolved.envelope)
+  doc.issues = validateEnvelope(resolved.envelope)
 }
 
 function activeDocument(state: DocumentState): OpenDocument | undefined {

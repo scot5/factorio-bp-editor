@@ -174,3 +174,127 @@ describe('debug config (sim.json)', () => {
     )
   })
 })
+
+describe('variants (10 § Library)', () => {
+  const variantOf = (base: string, extra: object = {}): object => ({
+    version: 1,
+    base,
+    values: [],
+    ...extra
+  })
+
+  it('creates an empty variant in its base’s folder, and reads it with the base’s string', async () => {
+    const folder = await store.createFolder('Trains', null)
+    const base = await store.create({ ...blueprint, title: 'Unloader', folder: folder.id })
+    const variant = await store.createVariant({ base: base.id, title: ' Iron ' })
+    expect(variant).toMatchObject({
+      title: 'Iron',
+      kind: 'variant',
+      base: base.id,
+      folder: folder.id
+    })
+    expect(files()).toEqual([`${base.id}.txt`, `${variant.id}.variant.json`].sort())
+    expect(await store.readVariant(variant.id)).toEqual({
+      variant: variantOf(base.id),
+      history: null,
+      base: { id: base.id, title: 'Unloader', string: blueprint.string }
+    })
+    await expect(store.read(variant.id)).rejects.toThrow('no blueprint string')
+  })
+
+  it('saves a definition with its history and description', async () => {
+    const base = await store.create({ ...blueprint, title: 'Unloader', folder: null })
+    const variant = await store.createVariant({ base: base.id, title: 'Iron' })
+    const history: HistoryFile = { version: HISTORY_FILE_VERSION, history: emptyHistory() }
+    const def = variantOf(base.id, { label: 'Iron unloader' })
+    const saved = await store.updateVariant(variant.id, {
+      variant: def as never,
+      description: 'Iron plates',
+      history
+    })
+    expect(saved).toMatchObject({ id: variant.id, description: 'Iron plates' })
+    const read = await store.readVariant(variant.id)
+    expect(read.variant).toEqual(def)
+    expect(read.history).toEqual(emptyHistory())
+  })
+
+  it('refuses a malformed or rebased definition, and variants of what is no blueprint', async () => {
+    const base = await store.create({ ...blueprint, title: 'Unloader', folder: null })
+    const other = await store.create({ ...blueprint, title: 'Other', folder: null })
+    const book = await store.create({
+      kind: 'blueprint_book',
+      string: 'x',
+      title: 'B',
+      folder: null
+    })
+    const variant = await store.createVariant({ base: base.id, title: 'Iron' })
+    await expect(
+      store.updateVariant(variant.id, { variant: { version: 9 } as never })
+    ).rejects.toThrow('could not be saved')
+    await expect(
+      store.updateVariant(variant.id, { variant: variantOf(other.id) as never })
+    ).rejects.toThrow('cannot change its base')
+    await expect(
+      store.updateVariant(variant.id, {
+        variant: variantOf(base.id, {
+          description: 'x'.repeat(50_000),
+          values: Array.from({ length: 100 }, (_, i) => ({
+            key: { name: 'n'.repeat(500), index: i },
+            type: 'number',
+            value: i
+          }))
+        }) as never
+      })
+    ).rejects.toThrow('too large')
+    await expect(
+      store.updateVariant(base.id, { variant: variantOf(base.id) as never })
+    ).rejects.toThrow('not a variant')
+    await expect(store.update(variant.id, blueprint)).rejects.toThrow('no blueprint string')
+    await expect(store.createVariant({ base: book.id, title: 'V' })).rejects.toThrow(
+      'Only a blueprint'
+    )
+    await expect(store.createVariant({ base: variant.id, title: 'V' })).rejects.toThrow(
+      'Only a blueprint'
+    )
+    await expect(store.update(base.id, { kind: 'blueprint_book', string: 'x' })).rejects.toThrow(
+      'must stay a blueprint'
+    )
+  })
+
+  it('reports a broken variant file', async () => {
+    const base = await store.create({ ...blueprint, title: 'Unloader', folder: null })
+    const variant = await store.createVariant({ base: base.id, title: 'Iron' })
+    writeFileSync(join(dir, 'entries', `${variant.id}.variant.json`), 'not json')
+    await expect(store.readVariant(variant.id)).rejects.toThrow(
+      'The variant file of "Iron" could not be read.'
+    )
+  })
+
+  it('moves variants with their base, never alone', async () => {
+    const base = await store.create({ ...blueprint, title: 'Unloader', folder: null })
+    const variant = await store.createVariant({ base: base.id, title: 'Iron' })
+    const folder = await store.createFolder('Trains', null)
+    await expect(store.moveEntry(variant.id, folder.id)).rejects.toThrow('moves with its base')
+    await store.moveEntry(base.id, folder.id)
+    expect((await store.list()).entries.map((e) => e.folder)).toEqual([folder.id, folder.id])
+  })
+
+  it('deletes variants with their base or folder, and alone', async () => {
+    const base = await store.create({ ...blueprint, title: 'Unloader', folder: null })
+    const a = await store.createVariant({ base: base.id, title: 'Iron' })
+    await store.createVariant({ base: base.id, title: 'Copper' })
+    await store.writeChat(a.id, chatFile(EMPTY_TRANSCRIPT, [], 'sess-1'))
+    await store.removeEntry(a.id)
+    expect((await store.list()).entries.map((e) => e.title)).toEqual(['Unloader', 'Copper'])
+    await store.removeEntry(base.id)
+    expect((await store.list()).entries).toEqual([])
+    expect(files()).toEqual([])
+
+    const folder = await store.createFolder('Trains', null)
+    const inFolder = await store.create({ ...blueprint, title: 'Unloader', folder: folder.id })
+    await store.createVariant({ base: inFolder.id, title: 'Iron' })
+    await store.removeFolder(folder.id)
+    expect((await store.list()).entries).toEqual([])
+    expect(files()).toEqual([])
+  })
+})

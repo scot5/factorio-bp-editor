@@ -104,8 +104,10 @@ export type ExecuteResult =
     }
   | { ok: false; message: string }
 
-const isStateCommand = <A>(command: Command<A> | StateCommand<A>): command is StateCommand<A> =>
-  'scope' in command && command.scope === 'state'
+/** Whether a command runs on the whole edit state (links too). */
+export const isStateCommand = <A>(
+  command: Command<A> | StateCommand<A>
+): command is StateCommand<A> => 'scope' in command && command.scope === 'state'
 
 /**
  * Runs a command and records it as an undo step. An ordinary command changes
