@@ -1,5 +1,6 @@
 import type { Patch } from 'immer'
 import type { BlueprintEnvelope } from '../codec'
+import type { Instance } from '../subbp'
 import type { VariantDef } from '../variants'
 import type { CommandOutcome } from './command'
 
@@ -7,7 +8,7 @@ import type { CommandOutcome } from './command'
  * The state edit commands change: the envelope plus the document's links
  * (docs/spec/10-variants.md § Edit state). Links hold what belongs to the
  * document but never goes into the blueprint string: a variant's definition
- * (10) and sub-blueprint instances (11, added by a later step). Most
+ * (10) and sub-blueprint instances (11). Most
  * documents' links are `{}`.
  *
  * History steps record patches over the whole state, so their paths start
@@ -17,6 +18,8 @@ import type { CommandOutcome } from './command'
 export interface DocumentLinks {
   /** Only in a variant document: the definition its envelope is resolved from (10 § Editing a variant). */
   readonly variant?: VariantDef
+  /** Sub-blueprint instances by book path, `''` for a lone blueprint (11 § Instance). */
+  readonly instances?: Record<string, Instance[]>
 }
 
 export interface EditState {

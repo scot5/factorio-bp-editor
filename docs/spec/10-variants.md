@@ -24,7 +24,8 @@ type Parameter =
       'ingredient-of'?: string;              // another id parameter, e.g. 'parameter-0'
       [unknown: string]: unknown }
   | { type: 'number'; number: string; name?: string; parameter?: false;
-      formula?: string;                      // e.g. '8*p0_s', 'p0_i1+p1_s'
+      formula?: string;                      // e.g. '8*p0_s', 'p0_i1+p1_s', '4*ts'
+      variable?: string;                     // a name other formulas use for this value, e.g. 'ts'
       dependent?: boolean;                   // the value comes from the formula
       [unknown: string]: unknown }
 ```
@@ -32,7 +33,7 @@ type Parameter =
 - **Id parameters** stand for a signal, item, fluid or recipe. In the entities, the placeholder prototypes `parameter-0` … `parameter-9` take its place: `recipe: 'parameter-0'`, `filters[].name`, `first_signal: { name: 'parameter-0', quality: 'rare' }`, and rich text such as a station name `[item=parameter-0]` (`provider_station.txt`, `requester_station.txt`). An entry can also name a real signal (`id: 'signal-P'`). With `parameter: false` the game lists it but does not ask for it.
 - **Checked in game (2.1.25, 2026-12-07):** ticking a real signal (iron plate) as a parameter turns it into `parameter-0` in the entities, and placing the blueprint asks for it with **no default**. So an id parameter cannot be pre-filled.
 - **Number parameters** are matched **by value**. The literal (`"3"` for Train Limit) is written in the settings that use it, and placing the blueprint replaces **every** use of that value in the settings with the one the user enters (checked in game: every setting holding 7 became 9).
-- **Formulas** compute a dependent number from other parameters. The variables, from the game's tooltip: `pN_i1` … `pN_i6` (item count of ingredient 1–6 of parameter N), `pN_r` (rocket capacity of parameter N), `pN_s` (stack size of parameter N), `pN_t` (crafting time of parameter N). `provider_station.txt`'s Priority Step `8*p0_s` is 800 for iron plate. `ingredient-of` makes an id parameter the ingredient of another parameter's recipe.
+- **Formulas** compute a dependent number from other parameters. The variables, from the game's tooltip: `pN_i1` … `pN_i6` (item count of ingredient 1–6 of parameter N), `pN_r` (rocket capacity of parameter N), `pN_s` (stack size of parameter N), `pN_t` (crafting time of parameter N). `provider_station.txt`'s Priority Step `8*p0_s` is 800 for iron plate. A number entry can also have a `variable` name that other formulas use (`requester_station.txt`: Train Size has `variable: 'ts'`, and Maximum is `4*ts`). `ingredient-of` makes an id parameter the ingredient of another parameter's recipe.
 
 The editor keeps `parameters` lossless as before (02). This spec adds no new keys to the blueprint string.
 
@@ -199,7 +200,7 @@ Not yet. Read tools see a variant document's resolved blueprint like any other b
 
 ## Implementation layout
 
-- `src/core/variants/`: `types.ts` (the definition and its Zod schema, `parametersOf`, `keyOf`, `readVariantDef`), `fields.ts` (`replaceIds`, `replaceRichText`, `replaceNumbers`, `numberSlotValues`), `match.ts` (§ Matching), `resolve.ts` (`resolveVariant`, `newOrphans`), `rows.ts` (`variantRows`, `parameterTitle`, `orphanText`), `warnings.ts`
+- `src/core/variants/`: `types.ts` (the definition and its Zod schema, `parametersOf`, `keyOf`, `readVariantDef`), `fields.ts` (`replaceIds`, `replaceRichText`, `replaceNumbers`, `numberSlotValues`; `idsInSettings` and `renameIds` for sub-blueprint placeholders, 11), `match.ts` (§ Matching), `resolve.ts` (`resolveVariant`, `newOrphans`), `rows.ts` (`variantRows`, `parameterTitle`, `orphanText`), `warnings.ts`
 - `src/core/edit/variant.ts`: the variant commands. `parameterValueChoices` in `choices.ts`. `src/core/edit/` changes for the edit state (§ Edit state)
 - `src/core/variants/file.ts`: `emptyVariant`, `variantFile`, `readVariantFile` (64 KB). `resolveEnvelope` in `resolve.ts`. `src/core/variants/book.ts`: `variantBook` (Export with variants)
 - `src/core/library/`: the `variant` kind, `base`, `variantsOf`, `entryPath`. `src/main/library/`: storage, with new `LibraryCall` names (`createVariant`, `readVariant`, `updateVariant`)
