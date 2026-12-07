@@ -218,6 +218,11 @@ export const useDocuments = create<DocumentState>()(
           if (doc.base?.id !== baseId) continue
           doc.base = castDraft({ id: baseId, title, envelope })
           resolveDocument(doc)
+          // Entity indexes may now point at other entities.
+          if (doc.id === state.activeId) {
+            state.selection = []
+            state.wireHighlight = []
+          }
         }
       })
     },

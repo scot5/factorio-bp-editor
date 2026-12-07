@@ -8,7 +8,7 @@ import {
   type LibraryResult
 } from '@core/library'
 import { richTextToPlain } from '@core/richtext'
-import { resolveEnvelope } from '@core/variants'
+import { rekeyVariant, resolveEnvelope } from '@core/variants'
 import { persistChat, restoreChat } from './agent'
 import { useDocuments, type OpenDocument } from './documents'
 import { persistSim, restoreSim } from './sim-persist'
@@ -130,9 +130,10 @@ export async function saveDocument(
 
 /** Saves a variant document's definition and history. */
 async function saveVariant(doc: OpenDocument): Promise<LibraryOutcome> {
-  const variant = doc.links.variant
-  if (!doc.libraryId || !variant)
+  if (!doc.libraryId || !doc.base || !doc.links.variant)
     return { ok: false, message: 'This variant is not in the library.' }
+  // Values matched by a loose rule are saved under their current key (10 § Matching).
+  const variant = rekeyVariant(doc.base.envelope, doc.links.variant)
   const savedStep = doc.history.undo.at(-1)?.id ?? 0
   const result = await window.api.library.updateVariant(doc.libraryId, {
     variant,

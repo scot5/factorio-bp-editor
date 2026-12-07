@@ -285,6 +285,8 @@ export function App(): React.JSX.Element {
     [before, diffOverlayOn, diffReport, blueprint, diffAfter]
   )
 
+  // A variant's entities come from its base (10 § Editing a variant): with the
+  // hand kept empty, the canvas gets no tool, and the store refuses entity edits.
   const readOnly = doc?.base !== undefined
   useDropToolsWhen(readOnly)
 
@@ -311,8 +313,10 @@ export function App(): React.JSX.Element {
         wires,
         wireHighlight,
         diff: diffOverlay,
-        // A variant's entities come from its base (10 § Editing a variant).
-        ...(readOnly ? NO_TOOLS : { placeTool, wireTool, pasteTool, tileTool }),
+        placeTool,
+        wireTool,
+        pasteTool,
+        tileTool,
         sim: debug.sim,
         onSelect: select
       }
@@ -644,7 +648,8 @@ export function App(): React.JSX.Element {
               </div>
             )}
             <VariantBar
-              doc={preview ? undefined : doc}
+              doc={doc}
+              hidden={Boolean(preview)}
               onResult={(message) => setToast(message ? { kind: 'error', text: message } : null)}
             />
             {preview && (
@@ -861,18 +866,22 @@ function toolKey(
   }
 }
 
-/** No tool on the canvas: a variant document is read-only (10 § Editing a variant). */
-const NO_TOOLS = { placeTool: null, wireTool: null, pasteTool: null, tileTool: null } as const
-
-/** Drops the tool in hand while `readOnly` holds (a variant document is shown). */
+/**
+ * Keeps the hand empty while `readOnly` holds (a variant document is shown):
+ * a tool taken by a shortcut, a toolbar button or paste is dropped at once.
+ */
 function useDropToolsWhen(readOnly: boolean): void {
   useEffect(() => {
     if (!readOnly) return
-    const tool = useTool.getState()
-    tool.setPlace(null)
-    tool.setWire(null)
-    tool.setPaste(null)
-    tool.setTile(null)
+    const drop = (): void => {
+      const tool = useTool.getState()
+      if (tool.place) tool.setPlace(null)
+      if (tool.wire) tool.setWire(null)
+      if (tool.paste) tool.setPaste(null)
+      if (tool.tile) tool.setTile(null)
+    }
+    drop()
+    return useTool.subscribe(drop)
   }, [readOnly])
 }
 

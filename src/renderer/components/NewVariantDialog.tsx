@@ -1,5 +1,5 @@
 import * as Dialog from '@radix-ui/react-dialog'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { newVariant } from '../store/library'
 
 /**
@@ -16,10 +16,15 @@ export function NewVariantDialog({
   const [name, setName] = useState(title)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // Enter and the button share it, so a second Enter cannot create a second variant.
+  const pending = useRef(false)
 
   const submit = async (): Promise<void> => {
+    if (pending.current) return
+    pending.current = true
     setBusy(true)
     const result = await newVariant(base, name)
+    pending.current = false
     setBusy(false)
     if (result.ok) onClose()
     else setError(result.message)

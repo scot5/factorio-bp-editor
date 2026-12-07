@@ -35,7 +35,7 @@ userData/library/
 ## Saving and opening
 
 - **Save** (toolbar, `Ctrl+S`): a document not in the library opens the **Save to library** dialog (title, prefilled with the document title; folder, default the folder selected in the Library panel, else the root). A document opened from the library, or saved before, is **overwritten** in place: the string, the title kept, `updatedAt` now. Saving marks the document clean (05 § Undo history), like a full export did before.
-- **Save as new** (`Ctrl+Shift+S`): always the dialog, always a new entry; the document then belongs to the new entry.
+- **Save as new** (`Ctrl+Shift+S`): always the dialog, always a new entry; the document then belongs to the new entry. Not on a variant document: it is refused there, and **Detach variant** makes a new entry instead (10 § Library).
 - **Open:** double-click or Enter on an entry opens it as a document (`OpenDocument.libraryId`), clean, with its undo history restored (§ Undo history). An entry already open is shown instead of opened twice.
 - A document whose entry is deleted (from the panel, while it is open) is no longer linked to it: its next Save asks for a title and folder again.
 - Saving the whole document is what the library stores; a book entry holds the whole book. Export (05 § Export) is unchanged and still marks a document clean when it is not in the library.

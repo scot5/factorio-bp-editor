@@ -222,6 +222,17 @@ function replaceEntryNumber(
 }
 
 /**
+ * The definition as Save writes it (10 § Matching): values matched by a loose
+ * rule get their parameter's current key, so a later base change cannot
+ * match them to another parameter. Orphans and order are kept. Unchanged when
+ * the base is no single blueprint.
+ */
+export function rekeyVariant(base: BlueprintEnvelope, variant: VariantDef): VariantDef {
+  const resolved = resolveEnvelope(base, variant)
+  return resolved ? { ...variant, values: resolved.result.values } : variant
+}
+
+/**
  * A variant's envelope from its base's envelope (10 § Editing a variant), or
  * null when the base is no single blueprint.
  */

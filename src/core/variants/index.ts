@@ -15,6 +15,7 @@ export {
 export { matchValues, type Match, type MatchResult } from './match'
 export { numberSlotValues, replaceIds, replaceNumbers, replaceRichText, type IdUse } from './fields'
 export {
+  rekeyVariant,
   resolveEnvelope,
   resolveVariant,
   type IdChange,

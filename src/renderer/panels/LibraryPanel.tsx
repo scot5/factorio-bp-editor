@@ -311,6 +311,8 @@ function EntryRow({
               e.stopPropagation()
               useLibrary.getState().toggleFolder(entry.id)
             }}
+            // Enter clicks the button, not the row (which would open the entry).
+            onKeyDown={(e) => e.stopPropagation()}
             data-testid="library-variants-toggle"
           >
             <span aria-hidden>{open ? '▾' : '▸'}</span>
@@ -435,10 +437,12 @@ function Row({
         </span>
       )}
       {detail && !renaming && (
-        <span className="shrink-0 text-[10px] text-ink-muted group-hover:hidden">{detail}</span>
+        <span className="shrink-0 text-[10px] text-ink-muted group-focus-within:hidden group-hover:hidden">
+          {detail}
+        </span>
       )}
       {!renaming && (
-        <span className="hidden shrink-0 gap-0.5 group-hover:flex">
+        <span className="hidden shrink-0 gap-0.5 group-focus-within:flex group-hover:flex">
           {buttons}
           <button
             className="px-0.5 text-ink-muted hover:text-ink"

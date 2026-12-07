@@ -69,7 +69,9 @@ test('creates a variant of a library blueprint and opens it read-only', async ()
   await withApp(userData, async (page) => {
     await openPanel(page, 'library')
     await expect(page.getByTestId('library-variant')).toHaveCount(0)
-    await page.getByTestId('library-variants-toggle').click()
+    // Enter on the toggle expands the variants (and does not open the base).
+    await page.getByTestId('library-variants-toggle').focus()
+    await page.keyboard.press('Enter')
     await page.getByTestId('library-variant').dblclick()
     await expect(page.getByTestId('variant-bar')).toContainText('Provider')
     await expect(page.getByTestId('entity-count')).toHaveText(count)
