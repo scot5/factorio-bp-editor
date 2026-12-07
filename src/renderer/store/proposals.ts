@@ -103,7 +103,7 @@ export const useProposals = create<ProposalState>()((set, get) => ({
       return result
     }
     const chosen = p.ops.filter((_, i) => !onlySelected || p.selected[i])
-    const { results } = runOps(doc.envelope, chosen, { path: p.path, db, lookup })
+    const { results } = runOps(doc.envelope, chosen, { path: p.path, db, lookup }, doc.links)
     const ops = chosen.filter((_, i) => results[i]?.ok)
     if (ops.length === 0) return { ok: false, message: 'None of the chosen edits can be applied.' }
     const result = useDocuments.getState().runCommand(applyAgentOps, {
@@ -159,9 +159,13 @@ export interface Draft {
   diff: ProposalDiff
 }
 
-const drafts = new WeakMap<BlueprintEnvelope, WeakMap<Proposal, Map<PrototypeLookup, Draft>>>()
+/** Drafts by envelope, proposal and lookup; each kept with the links it was made with (locking). */
+const drafts = new WeakMap<
+  BlueprintEnvelope,
+  WeakMap<Proposal, Map<PrototypeLookup, { links: OpenDocument['links']; draft: Draft }>>
+>()
 
-/** The document plus the proposal; cached per document state, proposal and lookup. */
+/** The document plus the proposal; cached per document state (envelope and links), proposal and lookup. */
 export function draftOf(
   doc: OpenDocument,
   p: Proposal,
@@ -179,7 +183,7 @@ export function draftOf(
     byProposal.set(p, byLookup)
   }
   const cached = byLookup.get(lookup)
-  if (cached) return cached
+  if (cached?.links === doc.links) return cached.draft
 
   const beforeNode = getNode(doc.envelope, p.path)
   if (beforeNode?.kind !== 'blueprint') return null
@@ -188,12 +192,12 @@ export function draftOf(
   if (p.kind === 'import') {
     envelope = withItem(doc.envelope, p.path, p.item!)
   } else {
-    ;({ envelope, results } = runOps(doc.envelope, p.ops, { path: p.path, db, lookup }))
+    ;({ envelope, results } = runOps(doc.envelope, p.ops, { path: p.path, db, lookup }, doc.links))
   }
   const after = getNode(envelope, p.path)!.payload as Blueprint
   const before = beforeNode.payload as Blueprint
   const draft = { envelope, results, before, after, diff: proposalDiff(before, after, lookup) }
-  byLookup.set(lookup, draft)
+  byLookup.set(lookup, { links: doc.links, draft })
   return draft
 }
 

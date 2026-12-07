@@ -2,6 +2,7 @@ import { applyPatches, enablePatches, produce, produceWithPatches, type Patch } 
 import type { BlueprintEnvelope } from '../codec'
 import type { BookPath } from '../model'
 import { CommandRejected, type Command } from './command'
+import { lockProblem } from '../subbp/lock'
 import { newInvariantProblem } from './invariants'
 import {
   envelopePatches,
@@ -141,7 +142,7 @@ export function execute<A>(
     return { ok: true, changed: false, envelope, links, history, patches: [], warnings }
 
   const changedEnvelope = envelopePatches(patches)
-  const problem = newInvariantProblem(envelope, next.envelope, changedEnvelope)
+  const problem = rejection(command, envelope, next, changedEnvelope)
   if (problem !== undefined) return { ok: false, message: problem }
 
   const now = options.now ?? Date.now()
@@ -181,6 +182,22 @@ export function execute<A>(
     patches: changedEnvelope,
     warnings
   }
+}
+
+/**
+ * Why an edit that ran must not apply: the export would be unreadable, or it
+ * changes the inside of a sub-blueprint instance (11 § Locking).
+ */
+function rejection<A>(
+  command: Command<A> | StateCommand<A>,
+  before: BlueprintEnvelope,
+  next: EditState,
+  patches: readonly Patch[]
+): string | undefined {
+  const problem = newInvariantProblem(before, next.envelope, patches)
+  if (problem !== undefined) return problem
+  if (isStateCommand(command) && command.ownsInstances) return undefined
+  return lockProblem(before, next.envelope, next.links.instances)
 }
 
 export interface StepResult {

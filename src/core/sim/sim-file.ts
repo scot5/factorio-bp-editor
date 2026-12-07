@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { PATH_KEY } from '../model/book'
 import { BreakpointSchema, type Breakpoint } from './breakpoints'
 import { ScenarioSchema, type Scenario } from './scenario'
 import { MAX_WATCHES, WatchSchema, type Watch } from './watches'
@@ -34,16 +35,7 @@ export interface SimFile {
   blueprints: Record<string, SimConfig>
 }
 
-/** A book path as a key: "" for the root, "0/2" for nested items. */
-export const pathKey = (path: readonly number[]): string => path.join('/')
-
-const PATH_KEY = /^(?:\d{1,6}(?:\/\d{1,6}){0,31})?$/
-
-/** The path a key stands for, or undefined when it is not one. */
-export function pathOfKey(key: string): number[] | undefined {
-  if (!PATH_KEY.test(key)) return undefined
-  return key === '' ? [] : key.split('/').map(Number)
-}
+export { pathKey, pathOfKey } from '../model/book'
 
 const SimConfigSchema = z.object({
   scenarios: z.array(ScenarioSchema).max(MAX_SCENARIOS).default([]),

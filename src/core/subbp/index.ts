@@ -24,3 +24,13 @@ export {
 } from './parameters'
 export { materialise, type Materialised, type SubSource } from './materialise'
 export { orient, orientPoint, place, type PlaceArgs, type PlaceResult } from './place'
+export { lockedCells, lockedMembers, lockMessage, lockProblem, type InstancesByPath } from './lock'
+export {
+  syncInstancesIn,
+  syncOverlaps,
+  type SyncContext,
+  type SyncJob,
+  type SyncOutcome,
+  type SyncSource
+} from './sync'
+export { checkRailGrid } from './place'

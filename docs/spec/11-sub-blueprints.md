@@ -10,7 +10,7 @@ Decided by the user on 2026-12-07 ([00](00-overview.md#decisions-formerly-open-q
 - **Saving a source asks before updating its users.** It lists every blueprint that uses the source, directly or through other sub-blueprints, all ticked, with a diff preview. One click updates and saves them in order. A user that is skipped shows an "out of date" bar when opened.
 - **A source can be a blueprint entry or a variant entry.** One parent can hold instances of several variants of the same base, and of the base itself.
 
-**Status:** the core of build step 1 is built (`src/core/subbp/`: the instance types and links file schema, materialising, placing, parameters and formulas, the hash). The rest is specified, not built.
+**Status:** the core of build steps 1 and 2 is built (`src/core/subbp/`: the instance types and links file schema, materialising, placing, parameters and formulas, the hash, updating and locking; `src/core/edit/subbp.ts`: the commands). Nothing in the app places instances yet (step 3). The rest is specified, not built.
 
 ## Principles
 
@@ -78,33 +78,39 @@ A parent is a fixed layout: each instance's values are written into its entities
 
 ## Updating an instance
 
-`syncInstances({ path, ids, sources, db?, lookup })` brings instances up to date. It is one command (one undo step, "Update sub-blueprints"), and is also used to swap an instance to another source ("Swap to Copper unloader").
+`syncInstances({ path, updates, sources, lookup, db?, swap? })` brings instances up to date. `updates` lists the instances (`{ id, source }`: the source each gets, its own or another), and `sources` holds each source materialised once (`{ title, materialised }` by entry id), so 100 instances of one source cost one materialise. It is one command (one undo step, "Update sub-blueprint(s)"), and is also used to swap an instance to another source or relink it (`swap: true`, "Swap to Copper unloader"). `db` only tells which connectors an entity has (external wires below). The core is `syncInstancesIn` in `src/core/subbp/sync.ts`.
 
 For each instance:
 
-1. Materialise the new source.
-2. **Align** it to the old one: find the shift that lines up the most of the old members' `name`/`at` with the new source's entities, with the alignment of the blueprint diff (06 § 7). A source re-exported from the game is re-centred, and a source that grew on one side would otherwise move in the parent. The placement's offset absorbs the shift, so unchanged entities stay where they are in the parent.
-3. **Match** old members to new entities with the diff's passes (06 § 7: identical, same name, same type, at the aligned position).
+1. Take the materialised source, renumber its placeholders (§ Parameters; a placeholder keeps the one it had when that is still free), and mirror and turn it with the placement.
+2. **Align** it to the old members as they are in the parent: find the shift that lines up the most of them by name and position, with the alignment of the blueprint diff (06 § 7, `alignmentOffset`). A source re-exported from the game is re-centred, and a source that grew on one side would otherwise move in the parent. The placement's offset absorbs the shift, so unchanged entities stay where they are in the parent. A shift that is not whole tiles, or would put rails off the rail grid, is not taken.
+3. **Match** old members to new entities with the diff's passes (06 § 7, `matchEntities`: identical, same name, same type, at the aligned position).
 4. **Write:**
    - A matched entity is replaced in place: it keeps the parent `entity_number` and its place in `entities`.
    - Unmatched old members are removed, with their wires (05 § Entity commands, Delete).
    - New entities are appended with fresh numbers.
-   - All wires between members are replaced by the source's, remapped.
-   - **External wires** (one end a member, the other an entity outside the instance) are kept when their member was matched and still has that connector. Otherwise they are dropped and listed in the command's warnings ("Dropped 2 wires to entities no longer in Unloader").
-   - The instance's tiles are replaced by the new ones.
-5. Update `members`, `tiles`, `parameters` and `hash`.
-6. Overlaps with the parent's own entities or other instances are warnings, as for paste.
+   - All wires between members are replaced by the source's, remapped. So are train schedules whose locomotives are all members and stock connections of members.
+   - **External wires** (one end a member, the other an entity outside the instance) are kept when their member was matched and still has that connector (the same entity name always has it; otherwise its wire connectors decide, 05). Otherwise they are dropped and listed in the command's warnings ("Dropped 2 wires to entities no longer in Unloader.").
+   - The instance's tiles are replaced by the new ones (a tile that differs in any field is replaced whole): cells it no longer covers are cleared. A new tile on a cell of another instance is left to that instance, with a warning ("Unloader: 2 tiles left to other sub-blueprints.").
+   - When the parent has no free placeholder left, the placement's warning is given ("Unloader: no free parameter left for parameter-3; …"). The parent's icons and schedules count as using their placeholders.
+   - Its entries in the parent's `parameters` are replaced by the new ones.
+5. Update `source`, `title`, `placement`, `members`, `tiles`, `parameters` and `hash`.
+6. Overlaps of new or changed entities with the parent's own entities or other instances are warnings, as for paste (checked once per update).
 
-A new source that is empty, is not a blueprint, or would form a cycle is refused (`CommandRejected`).
+Only what differs is written: an update from an unchanged source changes nothing and adds no undo step, whatever the order of the instances. An instance listed twice in one update is refused. Each instance is planned on the parent as it was before the update, and the wires, removals, train references and tiles are written in one pass at the end, so 100 instances of a 200-entity source update in well under a second.
+
+A new source that is empty is refused ("Unloader is empty, so it cannot be placed."). The caller refuses one that is not a blueprint or would form a cycle (step 3).
 
 ## Locking
 
-Commands check membership (`lockedMembers` in `src/core/subbp/lock.ts`) and refuse changes to the inside of an instance with "Part of sub-blueprint Iron unloader. Edit the source, or detach it." This is the second exception to "the editor never blocks" (05 § Principles). Without it, an update would silently undo the edit.
+Changes to the inside of an instance are refused with "Part of sub-blueprint Iron unloader. Edit the source, or detach it." This is the second exception to "the editor never blocks" (05 § Principles). Without it, an update would silently undo the edit.
 
-- **Refused:** property, recipe, quality, module, circuit and Raw JSON edits on a member; moving, turning, mirroring or deleting only some members of an instance; a wire between two members of the same instance; the tile brush on an instance's cells (those cells are skipped, and the status bar says how many).
+The check is generic: after any command, `execute` compares each blueprint that has instances and that the command changed (`lockProblem` in `src/core/subbp/lock.ts`): a member entity that changed or went away, a wire between two members of one instance added or removed, or a tile on an instance's cell changed rejects the edit. So property edits, Raw JSON, agent ops and later commands are covered without each checking. The sub-blueprint commands keep the records in step themselves and skip it (`ownsInstances` on the state command). Book edits that move or remove a whole blueprint are left to the book commands, which carry its links (§ Instance).
+
+- **Refused:** property, recipe, quality, module, circuit and Raw JSON edits on a member; moving, turning, mirroring or deleting only some members of an instance; a wire between two members of the same instance; tile edits on an instance's cells (the tile brush skips those cells before it runs, and the status bar says how many; `lockedCells`).
 - **Allowed:** a wire between a member and an entity outside the instance; placing or pasting entities that overlap an instance (with the usual warning); any edit to the parent's own entities.
-- **Whole instances:** a selection that holds every member of an instance moves, turns, mirrors and deletes with the ordinary entity commands. Those commands also update the instance's `placement` (composed with the edit) or remove the instance. Selecting one member selects its whole instance (§ Canvas).
-- Agent proposals go through the same commands, so they are refused in the same way (07).
+- **Whole instances:** a selection that holds every member of an instance moves, turns, mirrors and deletes through `transformInstances({ path, indexes, lookup, transform })`, which runs the ordinary entity command and then composes the transform into each instance's `placement` (the offset goes where the transform takes it; a quarter turn adds to `turns`; a mirror flips `mirror` and reverses the turns, a vertical one adding half a turn) and moves its tiles along, or removes the deleted instances with their tiles. An instance only partly in the selection is refused with the lock message. Instances of tiles only have no entities to select: `ids` names them. With instances in the selection, it turns and mirrors around the selection's box rounded out to whole tiles (the entity command's own pivot, shifted after), so rolling stock or a box off the tile grid cannot leave an offset that is not whole. A placement an update could not use is refused: an offset that is not whole tiles, or rails no longer on the parent's rail grid ("That would put the rails off the rail grid."). So is moving an instance's tiles onto another instance's cells. A move by zero changes nothing. The ordinary entity commands on members are refused, so the store uses `transformInstances` whenever the selection holds a member. Selecting one member selects its whole instance (§ Canvas).
+- Agent proposals go through the same commands, so they are refused in the same way (07): `runOps` gets the document's links, so a refused op is reported per op.
 
 ## Out of date
 
@@ -155,10 +161,10 @@ In `src/core/edit/subbp.ts`. They take `{ path, … , lookup }` like the entity 
 
 | Command | Notes |
 | --- | --- |
-| `placeInstance({ path, source, materialised, placement })` | § Materialising. Label "Place Iron unloader". |
-| `syncInstances({ path, ids, sources, db? })` | § Updating an instance. Also swap and relink. |
+| `placeInstance({ path, id, source, title, materialised, placement })` | § Materialising. Label "Place Iron unloader". |
+| `syncInstances({ path, updates, sources, db?, swap? })` | § Updating an instance. Also swap and relink. |
 | `detachInstances({ path, ids })` | § Canvas and UI. |
-| move, rotate, mirror, delete | The entity commands, with the instance rules in § Locking. |
+| `transformInstances({ path, indexes, ids?, transform })` | Move, rotate, mirror or delete a selection with whole instances (§ Locking). |
 
 ## Export and other features
 
@@ -169,9 +175,10 @@ In `src/core/edit/subbp.ts`. They take `{ path, … , lookup }` like the entity 
 
 ## Implementation layout
 
-- `src/core/subbp/`: `types.ts` (Instance, Placement and the links file schema, `readLinksFile`), `materialise.ts`, `parameters.ts` (`computeDependents`, `usedPlaceholders`, `renumberPlaceholders`), `formula.ts` (dependent formulas), `place.ts` (`orient`, `orientPoint`, `place`), `hash.ts` (`fnv1a64`, `sourceHash`, `isOutOfDate`); to come: `sync.ts` (align, match, write), `lock.ts`, `graph.ts` (users, update order and cycles, from `uses`)
+- `src/core/subbp/`: `types.ts` (Instance, Placement and the links file schema, `readLinksFile`), `materialise.ts`, `parameters.ts` (`computeDependents`, `usedPlaceholders`, `renumberPlaceholders`), `formula.ts` (dependent formulas), `place.ts` (`orient`, `orientPoint`, `place`, `checkRailGrid`), `hash.ts` (`fnv1a64`, `sourceHash`, `isOutOfDate`), `sync.ts` (`syncInstancesIn`: align, match, write; `syncOverlaps`), `lock.ts` (`lockProblem`, `lockedMembers`, `lockedCells`, `lockMessage`); to come: `graph.ts` (users, update order and cycles, from `uses`)
+- `src/core/analysis/match.ts`: the diff's alignment and matching passes, shared with `sync.ts`
 - `DocumentLinks.instances` in `src/core/edit/state.ts`
-- `src/core/edit/subbp.ts`, and the lock checks in the existing commands
+- `src/core/edit/subbp.ts` (the commands), and the lock check in `execute` (`history.ts`)
 - `src/main/library/`: the links file, `uses`, and new `LibraryCall` names (`readLinks`, `users`)
 - `src/renderer/store/subbp.ts` (placing, out-of-date checks, propagation), `components/PropagateDialog.tsx`, the instance inspector, outlines in `src/renderer/canvas/`
 
@@ -192,7 +199,7 @@ In `src/core/edit/subbp.ts`. They take `{ path, … , lookup }` like the entity 
 Each step is one PR. 10's step 1 (the edit state) comes first.
 
 1. Core: materialise, place, parameters and formulas, hash, with unit tests.
-2. Core: sync (align, match, write) and the lock checks in the existing commands.
+2. Core: sync (align, match, write), the lock check in `execute`, and the instance commands (built).
 3. Library: the links file, `uses`, cycles. Placing from the Library panel, with outlines.
 4. Selection, the instance inspector, swap, detach, relink, the Contents group.
 5. Out-of-date checks on open, the bar, and Show changes.

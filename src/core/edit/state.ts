@@ -40,6 +40,11 @@ export interface StateCommand<A> {
   readonly name: string
   /** Marks the command as one that runs on the edit state. */
   readonly scope: 'state'
+  /**
+   * The command keeps sub-blueprint instance records in step with the
+   * entities itself (11 § Commands), so `execute` skips the lock check.
+   */
+  readonly ownsInstances?: boolean
   label(args: A): string
   mergeKey?(args: A): string | undefined
   run(draft: EditState, args: A): CommandOutcome | void

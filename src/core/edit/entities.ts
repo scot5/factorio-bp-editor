@@ -182,7 +182,7 @@ export const deleteEntities = defineCommand<EntitiesArgs>({
 })
 
 /** Drops wires, train schedule locomotives and stock connections that name removed entities. */
-function removeReferences(blueprint: JsonObject, removed: ReadonlySet<number>): void {
+export function removeReferences(blueprint: JsonObject, removed: ReadonlySet<number>): void {
   const gone = (n: unknown): boolean => removed.has(n as number)
   prune(blueprint, 'wires', (w) => !(Array.isArray(w) && (gone(w[0]) || gone(w[2]))))
   prune(blueprint, 'schedules', (schedule) => {

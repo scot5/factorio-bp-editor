@@ -343,13 +343,13 @@ function pasteWarnings(
 }
 
 /** Appends to a list of the blueprint, creating it where the game puts it. */
-function appendList(blueprint: JsonObject, key: string, items: readonly JsonValue[]): void {
+export function appendList(blueprint: JsonObject, key: string, items: readonly JsonValue[]): void {
   const list = blueprint[key]
   if (Array.isArray(list)) list.push(...items)
   else insertKey(blueprint, key, [...items], BLUEPRINT_ORDER)
 }
 
-function pasteTiles(
+export function pasteTiles(
   blueprint: JsonObject,
   tiles: readonly BlueprintTile[],
   offset: Position

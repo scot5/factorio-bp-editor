@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Blueprint } from '../model'
 import type { PrototypeLookup } from '../prototypes'
-import { alignmentOffset, diffBlueprints, jsonEqual } from './diff'
+import { diffBlueprints } from './diff'
+import { alignmentOffset, jsonEqual } from './match'
 import { compare } from './index'
 import { blueprintOf, powerDb } from './test-db'
 
@@ -64,6 +65,19 @@ describe('alignmentOffset', () => {
       ['transport-belt', 2.5, 0.5]
     ])
     expect(alignmentOffset(row.entities!, row.entities!)).toEqual({ x: 0, y: 0 })
+  })
+
+  it('samples a name group too big for the budget instead of skipping it', () => {
+    // 150 × 150 = 22,500 pairs, over the 20,000 budget.
+    const belts = (dy: number): ReturnType<typeof blueprintOf> =>
+      blueprintOf(
+        Array.from({ length: 150 }, (_, i): [string, number, number] => [
+          'transport-belt',
+          i * 2 + 0.5,
+          0.5 + dy
+        ])
+      )
+    expect(alignmentOffset(belts(0).entities!, belts(1).entities!)).toEqual({ x: 0, y: 1 })
   })
 })
 
