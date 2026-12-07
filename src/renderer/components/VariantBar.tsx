@@ -9,8 +9,13 @@ import { openEntry } from '../store/library'
 export function VariantBar({
   doc,
   onResult
-}: Readonly<{ doc: OpenDocument; onResult(message: string | null): void }>): React.JSX.Element {
-  const base = doc.base
+}: Readonly<{
+  /** The document on screen; the bar shows only for a variant. */
+  doc: OpenDocument | undefined
+  onResult(message: string | null): void
+}>): React.JSX.Element | null {
+  const base = doc?.base
+  if (!base) return null
   return (
     <div
       className="absolute top-2 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded border border-edge bg-panel/90 px-2 py-1 text-[11px]"

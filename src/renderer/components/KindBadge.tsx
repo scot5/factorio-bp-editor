@@ -1,7 +1,7 @@
 import clsx from 'clsx'
 import { KIND_STYLES, type BadgeKind } from './kinds'
 
-export function KindBadge({ kind }: { kind: BadgeKind }): React.JSX.Element {
+export function KindBadge({ kind }: Readonly<{ kind: BadgeKind }>): React.JSX.Element {
   const k = KIND_STYLES[kind]
   return (
     <span
