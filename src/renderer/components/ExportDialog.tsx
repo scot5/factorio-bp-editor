@@ -70,11 +70,11 @@ export function ExportDialog({
               checked={scope === 'document'}
               onChange={() => setScope('document')}
             />
-            Whole book
+            <span>Whole book</span>
           </label>
           <label className="flex items-center gap-1.5">
             <input type="radio" checked={scope === 'active'} onChange={() => setScope('active')} />
-            Selected item only
+            <span>Selected item only</span>
           </label>
         </div>
       )}
