@@ -1,7 +1,7 @@
 import { jsonEqual } from '../analysis/match'
 import type { BlueprintEnvelope, JsonObject } from '../codec'
 import type { BlueprintEntity, BlueprintTile } from '../model'
-import { getNode, pathOfKey } from '../model/book'
+import { getNode } from '../model/book'
 import type { Instance } from './types'
 
 /**
@@ -37,6 +37,16 @@ export function lockedCells(instances: readonly Instance[]): Map<string, Instanc
 }
 
 /**
+ * The book path a links key stands for: every key `pathKey` writes, whatever
+ * the slot indexes and depth (the sim file's `pathOfKey` bounds them).
+ */
+function pathOf(key: string): number[] | undefined {
+  if (key === '') return []
+  const path = key.split('/').map(Number)
+  return path.every((n) => Number.isSafeInteger(n) && n >= 0) ? path : undefined
+}
+
+/**
  * The lock message for the first instance an edit changed the inside of, or
  * `undefined`. Blueprints the edit did not touch are skipped by identity
  * (Immer keeps untouched objects). A blueprint that moved or went away (book
@@ -49,7 +59,7 @@ export function lockProblem(
 ): string | undefined {
   for (const [key, list] of Object.entries(instances ?? {})) {
     if (!list.length) continue
-    const path = pathOfKey(key)
+    const path = pathOf(key)
     if (!path) continue
     const old = getNode(before, path)
     const now = getNode(after, path)
@@ -133,7 +143,7 @@ function changedWire(
   const byId = new Map([...members.values()].map((i) => [i.id, i]))
   const differs = (key: string, other: ReadonlySet<string>): boolean => !other.has(key)
   const key = [...old].find((k) => differs(k, now)) ?? [...now].find((k) => differs(k, old))
-  return key === undefined ? undefined : byId.get(key.slice(0, key.indexOf('|')))
+  return key === undefined ? undefined : byId.get(key.slice(0, key.lastIndexOf('|')))
 }
 
 function tileNames(blueprint: JsonObject): Map<string, string> {

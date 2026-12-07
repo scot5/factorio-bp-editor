@@ -1,6 +1,6 @@
 import { original } from 'immer'
 import type { BlueprintEnvelope, JsonObject } from '../codec'
-import { mirrorPosition, rotatePosition, unionBoxes, type Position } from '../geometry'
+import { mirrorPosition, rotatePosition, unionBoxes, type Box, type Position } from '../geometry'
 import {
   entityFootprint,
   getNode,
@@ -11,7 +11,7 @@ import {
 } from '../model'
 import type { PrototypeDb, PrototypeLookup } from '../prototypes'
 import { pathKey } from '../model'
-import { lockedMembers, lockMessage } from '../subbp/lock'
+import { lockedCells, lockedMembers, lockMessage } from '../subbp/lock'
 import type { Materialised } from '../subbp/materialise'
 import { place } from '../subbp/place'
 import { syncInstancesIn, syncOverlaps, type SyncSource } from '../subbp/sync'
@@ -28,6 +28,7 @@ import {
   type MirrorAxis,
   type Turn
 } from './entities'
+import { railGridOrigin } from './place'
 import { defineStateCommand, type DocumentLinks, type EditState } from './state'
 
 /**
@@ -128,17 +129,24 @@ export const syncInstances = defineStateCommand<SyncInstancesArgs>({
   run(draft, args) {
     const list = listAt(draft, args.path)
     const parent = blueprintAt(draft.envelope as BlueprintEnvelope, args.path)
+    const ids = new Set(args.updates.map((u) => u.id))
+    if (ids.size !== args.updates.length)
+      throw new CommandRejected('A sub-blueprint is listed twice in one update.')
     const at = args.updates.map((update) => {
       const i = list.findIndex((instance) => instance.id === update.id)
       if (i < 0) throw new CommandRejected('That sub-blueprint no longer exists.')
       return i
     })
     const jobs = args.updates.map((update, n) => {
-      const source = args.sources[update.source]
+      const source = Object.hasOwn(args.sources, update.source)
+        ? args.sources[update.source]
+        : undefined
       if (!source) throw new CommandRejected('The source of that sub-blueprint is not loaded.')
       return { instance: original(list[at[n]!]!) ?? list[at[n]!]!, sourceId: update.source, source }
     })
-    const outcome = syncInstancesIn(parent, jobs, args)
+    const others = list.filter((i) => !ids.has(i.id))
+    const takenCells = new Set(lockedCells(others).keys())
+    const outcome = syncInstancesIn(parent, jobs, { ...args, takenCells })
     outcome.instances.forEach((instance, n) => replaceRecord(list, at[n]!, instance))
     const warnings = [...outcome.warnings]
     const overlaps = syncOverlaps(
@@ -196,6 +204,8 @@ export interface TransformInstancesArgs {
   path: BookPath
   /** Indexes into the blueprint's `entities`: whole instances and any of the parent's own entities. */
   indexes: readonly number[]
+  /** Instances taken along by id, for those without entities (tiles only). */
+  ids?: readonly string[]
   lookup: PrototypeLookup
   transform: InstanceTransform
 }
@@ -227,6 +237,7 @@ function entityStep(args: TransformInstancesArgs): [Command<never>, unknown] {
 export const transformInstances = defineStateCommand<TransformInstancesArgs>({
   name: 'transformInstances',
   label: (args) => {
+    if (!args.indexes.length) return `${VERBS[args.transform.kind]} sub-blueprint`
     const [command, stepArgs] = entityStep(args)
     return command.label(stepArgs as never)
   },
@@ -236,23 +247,31 @@ export const transformInstances = defineStateCommand<TransformInstancesArgs>({
     const parent = blueprintAt(envelope, args.path)
     const list = listAt(draft, args.path)
     const selected = selectedEntities(parent, args.indexes)
-    const touched = wholeInstances(list, selected)
-    const pointMap = transformPoint(args, selected)
+    const touched = wholeInstances(list, selected, args.ids ?? [])
+    const { pointMap, shift } = transformPoint(args, selected, touched)
     const [command, stepArgs] = entityStep(args)
     const outcome = command.run(envelope, stepArgs as never)
-    if (!touched.length) return outcome
-    if (args.transform.kind === 'delete') {
+    const t = args.transform
+    if (!touched.length || (t.kind === 'move' && t.dx === 0 && t.dy === 0)) return outcome
+    if (shift.x || shift.y)
+      for (const e of selected) {
+        e.position.x += shift.x
+        e.position.y += shift.y
+      }
+    if (t.kind === 'delete') {
       const gone = new Set(touched)
       clearTiles(parent, touched)
       instancesOf(draft)[pathKey(args.path)] = list.filter((i) => !gone.has(i))
       tidy(draft, args.path)
       return outcome
     }
+    checkTileTargets(list, touched, pointMap)
     moveTiles(parent, touched, pointMap)
     for (const instance of touched) {
-      instance.placement = composed(instance.placement, args.transform, pointMap)
-      instance.tiles = instance.tiles.map((t) => cellAfter(t, pointMap))
+      instance.placement = composed(instance.placement, t, pointMap)
+      instance.tiles = instance.tiles.map((cell) => cellAfter(cell, pointMap))
     }
+    for (const instance of touched) checkPlacement(parent, instance, args.lookup)
     return outcome
   }
 })
@@ -266,11 +285,23 @@ function selectedEntities(parent: JsonObject, indexes: readonly number[]): Bluep
   })
 }
 
-/** The instances the selection holds, refusing one that is only partly selected. */
-function wholeInstances(list: Instance[], selected: readonly BlueprintEntity[]): Instance[] {
+const VERBS: Record<InstanceTransform['kind'], string> = {
+  move: 'Move',
+  rotate: 'Rotate',
+  mirror: 'Mirror',
+  delete: 'Delete'
+}
+
+/** The instances the selection holds (and those named), refusing one that is only partly selected. */
+function wholeInstances(
+  list: Instance[],
+  selected: readonly BlueprintEntity[],
+  ids: readonly string[]
+): Instance[] {
   const members = lockedMembers(list)
   const numbers = new Set(selected.map((e) => e.entity_number))
-  const touched = new Set<Instance>()
+  const named = new Set(ids)
+  const touched = new Set<Instance>(list.filter((i) => named.has(i.id)))
   for (const e of selected) {
     const instance = members.get(e.entity_number)
     if (instance) touched.add(instance)
@@ -281,23 +312,52 @@ function wholeInstances(list: Instance[], selected: readonly BlueprintEntity[]):
   return [...touched]
 }
 
-/** Where a point goes under the transform, with the pivot the entity command uses. */
+/** Where a point goes under a transform about a pivot. */
+function pointMapAbout(t: InstanceTransform, pivot: Position): PointMap {
+  if (t.kind === 'rotate') return (p) => rotatePosition(p, pivot, t.turn === 'cw' ? 1 : -1)
+  if (t.kind === 'mirror') return (p) => mirrorPosition(p, pivot, t.axis)
+  return (p) => p
+}
+
+/**
+ * Where a point goes under the transform, and the shift that takes the entity
+ * command's result there. The entity command turns around its selection's
+ * box; a box off the tile grid (rolling stock, an entity the size table gets
+ * wrong) would put the instances off the grid, so whole instances turn
+ * around the box rounded out to whole tiles instead. Turning about another
+ * point is the same turn plus a shift.
+ */
 function transformPoint(
   args: TransformInstancesArgs,
-  selected: readonly BlueprintEntity[]
-): PointMap {
+  selected: readonly BlueprintEntity[],
+  touched: readonly Instance[]
+): { pointMap: PointMap; shift: Position } {
   const t = args.transform
-  if (t.kind === 'move') return (p) => ({ x: p.x + t.dx, y: p.y + t.dy })
-  if (t.kind === 'delete') return (p) => p
-  const box = unionBoxes(selected.map((e) => entityFootprint(e, args.lookup(e.name)).box))
+  const none = { x: 0, y: 0 }
+  if (t.kind === 'move') return { pointMap: (p) => ({ x: p.x + t.dx, y: p.y + t.dy }), shift: none }
+  const own = unionBoxes(selected.map((e) => entityFootprint(e, args.lookup(e.name)).box))
+  const box =
+    own ??
+    unionBoxes(
+      touched.flatMap((i) =>
+        i.tiles.map((c) => ({ left: c.x, top: c.y, right: c.x + 1, bottom: c.y + 1 }))
+      )
+    )
+  if (t.kind === 'delete' || !box) return { pointMap: (p) => p, shift: none }
   const rail = selectionOnRailGrid(selected, args.lookup)
-  if (!box) return (p) => p
-  if (t.kind === 'rotate') {
-    const pivot = rotationPivot(box, t.turn, rail)
-    return (p) => rotatePosition(p, pivot, t.turn === 'cw' ? 1 : -1)
+  const whole = {
+    left: Math.floor(box.left),
+    top: Math.floor(box.top),
+    right: Math.ceil(box.right),
+    bottom: Math.ceil(box.bottom)
   }
-  const pivot = mirrorPivot(box, rail)
-  return (p) => mirrorPosition(p, pivot, t.axis)
+  const pivotOf = (b: Box): Position =>
+    t.kind === 'rotate' ? rotationPivot(b, t.turn, rail) : mirrorPivot(b, rail)
+  const pointMap = pointMapAbout(t, pivotOf(whole))
+  if (!own) return { pointMap, shift: none }
+  const used = pointMapAbout(t, pivotOf(own))(none)
+  const wanted = pointMap(none)
+  return { pointMap, shift: { x: wanted.x - used.x + 0, y: wanted.y - used.y + 0 } }
 }
 
 /**
@@ -338,6 +398,40 @@ const cellAfter = (cell: Position, pointMap: PointMap): Position => {
 }
 
 const cellKey = (p: Position): string => `${p.x},${p.y}`
+
+/** Refuses a transform that would put an instance's tile on a cell of another instance. */
+function checkTileTargets(
+  list: readonly Instance[],
+  touched: readonly Instance[],
+  pointMap: PointMap
+): void {
+  const moving = new Set(touched)
+  const owned = lockedCells(list.filter((i) => !moving.has(i)))
+  for (const instance of touched)
+    for (const cell of instance.tiles) {
+      const owner = owned.get(cellKey(cellAfter(cell, pointMap)))
+      if (owner) throw new CommandRejected(lockMessage(owner))
+    }
+}
+
+/**
+ * Refuses a placement an update could not use: an offset that is not whole
+ * tiles, or rails no longer on the parent's rail grid (the pivot keeps a rail
+ * grid with an even coordinate sum, not every one).
+ */
+function checkPlacement(parent: JsonObject, instance: Instance, lookup: PrototypeLookup): void {
+  const { offset } = instance.placement
+  if (!Number.isInteger(offset.x) || !Number.isInteger(offset.y))
+    throw new CommandRejected('Sub-blueprints move by whole tiles.')
+  const numbers = new Set(instance.members.map((m) => m.entity))
+  const entities = (parent['entities'] ?? []) as unknown as BlueprintEntity[]
+  const members = entities.filter((e) => numbers.has(e.entity_number))
+  if (!selectionOnRailGrid(members, lookup)) return
+  const own = railGridOrigin({ entities: members } as Blueprint, lookup)
+  const target = railGridOrigin(parent as Blueprint, lookup)
+  if (own.x !== target.x || own.y !== target.y)
+    throw new CommandRejected('That would put the rails off the rail grid.')
+}
 
 /** Takes the instances' tiles to their new cells (overwriting what is there). */
 function moveTiles(parent: JsonObject, instances: readonly Instance[], pointMap: PointMap): void {

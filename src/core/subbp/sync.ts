@@ -1,8 +1,8 @@
-import { isDraft, original } from 'immer'
+import { current, isDraft } from 'immer'
 import { collisionsWith } from '../analysis/collision'
 import { alignmentOffset, jsonEqual, matchEntities } from '../analysis/match'
 import { isJsonObject, type JsonObject, type JsonValue } from '../codec'
-import { appendList, entityIndex, pasteTiles, remapReferences } from '../edit/clipboard'
+import { appendList, entityIndex, remapReferences } from '../edit/clipboard'
 import { CommandRejected } from '../edit/command'
 import { removeReferences } from '../edit/entities'
 import { nextEntityNumber } from '../edit/place'
@@ -39,6 +39,8 @@ export interface SyncContext {
   lookup: PrototypeLookup
   /** For the connectors an entity has (external wires); without it, the fallback by type. */
   db?: PrototypeDb | null
+  /** Tile cells (`"x,y"`) of instances not in the update: their tiles are left alone. */
+  takenCells?: ReadonlySet<string>
 }
 
 export interface SyncJob {
@@ -102,13 +104,15 @@ class ParentWriter {
   private readonly goneCells = new Set<string>()
   private readonly newTiles: BlueprintTile[] = []
   readonly changed: number[][] = []
+  private readonly warnings: string[] = []
 
   constructor(
     private readonly parent: JsonObject,
     private readonly jobs: readonly SyncJob[],
     private readonly ctx: SyncContext
   ) {
-    this.base = isDraft(parent) ? original(parent)! : parent
+    // A snapshot of the parent as it is now (edits earlier in the draft included).
+    this.base = isDraft(parent) ? current(parent) : parent
     this.baseEntities = (this.base['entities'] ?? []) as unknown as BlueprintEntity[]
     this.baseEntities.forEach((e, i) => this.indexOf.set(e.entity_number, i))
     this.next = nextEntityNumber(this.baseEntities)
@@ -152,7 +156,7 @@ class ParentWriter {
     this.innerWires.push(...((refs['wires'] ?? []) as number[][]))
     this.schedules.push(...((refs['schedules'] ?? []) as JsonValue[]))
     this.stock.push(...((refs['stock_connections'] ?? []) as JsonValue[]))
-    const tiles = this.planTiles(instance, oriented, placement.offset)
+    const tiles = this.planTiles(instance, title, oriented, placement.offset)
     this.writeParameters(instance, added as JsonObject[])
 
     const members: Member[] = sourceEntities.map((e) => ({
@@ -195,17 +199,28 @@ class ParentWriter {
         taken.add(to)
       } else rest.add(from)
     }
-    for (const [from, to] of renumberPlaceholders(rest, taken).map) map.set(from, to)
+    const { map: renamed, clashing } = renumberPlaceholders(rest, taken)
+    for (const [from, to] of renamed) map.set(from, to)
+    if (clashing.length)
+      this.warnings.push(
+        `${source.title}: no free parameter left for ${clashing.join(', ')}; the game will treat ${
+          clashing.length === 1 ? 'it' : 'them'
+        } as the parent's own.`
+      )
     return map
   }
 
-  /** Placeholders of the parent without the updated instances: their members and own entries. */
+  /**
+   * Placeholders of the parent (settings, icons, schedules, entries) without
+   * what the updated instances bring: their members and their own entries.
+   */
   private othersUsed(): Set<string> {
     if (this.usedByOthers) return this.usedByOthers
     const members = new Set(this.jobs.flatMap((j) => j.instance.members.map((m) => m.entity)))
     const own = new Set(this.jobs.flatMap((j) => j.instance.parameters.map((p) => p.to)))
     const list = this.base['parameters']
     this.usedByOthers = usedPlaceholders({
+      ...this.base,
       entities: this.baseEntities.filter((e) => !members.has(e.entity_number)),
       parameters: (Array.isArray(list) ? list : []).filter((e) => !isOwnEntry(e, own))
     } as unknown as JsonObject)
@@ -251,9 +266,9 @@ class ParentWriter {
   ): void {
     numbers.set(next.entity_number, current.entity_number)
     this.fates.get(current.entity_number)!.name = next.name
-    if (current.name !== next.name) changed.push(current.entity_number)
     const desired = { ...next, entity_number: current.entity_number }
     if (jsonEqual(current, desired)) return
+    changed.push(current.entity_number)
     const entities = this.parent['entities'] as unknown as BlueprintEntity[]
     entities[this.indexOf.get(current.entity_number)!] = desired
   }
@@ -266,12 +281,27 @@ class ParentWriter {
     this.appended.push({ ...e, entity_number: number } as unknown as JsonValue)
   }
 
-  /** The instance's new parent cells; cells it no longer covers are cleared at the end. */
-  private planTiles(instance: Instance, oriented: Blueprint, offset: Position): Position[] {
-    const fresh = (oriented.tiles ?? []).map((t) => ({
+  /**
+   * The instance's new parent cells; cells it no longer covers are cleared at
+   * the end. Cells of other instances are left to them.
+   */
+  private planTiles(
+    instance: Instance,
+    title: string,
+    oriented: Blueprint,
+    offset: Position
+  ): Position[] {
+    const moved = (oriented.tiles ?? []).map((t) => ({
       ...t,
       position: { ...t.position, x: t.position.x + offset.x, y: t.position.y + offset.y }
     }))
+    const taken = this.ctx.takenCells
+    const fresh = taken ? moved.filter((t) => !taken.has(cellKey(t.position))) : moved
+    const skipped = moved.length - fresh.length
+    if (skipped)
+      this.warnings.push(
+        `${title}: ${skipped === 1 ? '1 tile' : `${skipped} tiles`} left to other sub-blueprints.`
+      )
     this.newTiles.push(...fresh)
     const cells = fresh.map((t) => ({ x: t.position.x, y: t.position.y }))
     const keep = new Set(cells.map(cellKey))
@@ -309,7 +339,7 @@ class ParentWriter {
       removeReferences(this.parent, this.removed)
     }
     this.writeTiles()
-    const warnings = this.jobs.flatMap((j) => j.source.materialised.warnings)
+    const warnings = [...this.jobs.flatMap((j) => j.source.materialised.warnings), ...this.warnings]
     dropped.forEach((count, n) => {
       if (!count) return
       const wires = count === 1 ? '1 wire' : `${count} wires`
@@ -373,9 +403,11 @@ class ParentWriter {
     wanted: JsonValue[],
     inner: (item: JsonValue) => boolean
   ): void {
-    const current = this.base[key]
-    const list = Array.isArray(current) ? current : []
-    if (jsonEqual(list.filter(inner), wanted)) return
+    const value = this.base[key]
+    const list = Array.isArray(value) ? value : []
+    // The same entries in another order (jobs in another order) are no change.
+    const sorted = (items: JsonValue[]): string[] => items.map((i) => JSON.stringify(i)).sort()
+    if (jsonEqual(sorted(list.filter(inner)), sorted(wanted))) return
     setList(this.parent, key, [...list.filter((item) => !inner(item)), ...wanted])
   }
 
@@ -388,7 +420,21 @@ class ParentWriter {
       if (left.length !== tiles.length)
         setList(this.parent, 'tiles', left as unknown as JsonValue[])
     }
-    if (this.newTiles.length) pasteTiles(this.parent, this.newTiles, { x: 0, y: 0 })
+    if (this.newTiles.length) this.putTiles()
+  }
+
+  /** New tiles replace the tile at their cell when it differs in anything; equal ones are left. */
+  private putTiles(): void {
+    const value = this.parent['tiles']
+    const list = (Array.isArray(value) ? value : []) as unknown as BlueprintTile[]
+    const at = new Map(list.map((t, i) => [cellKey(t.position), i]))
+    const added: JsonValue[] = []
+    for (const tile of this.newTiles) {
+      const i = at.get(cellKey(tile.position))
+      if (i === undefined) added.push(tile as unknown as JsonValue)
+      else if (!jsonEqual(list[i], tile)) list[i] = tile
+    }
+    if (added.length) appendList(this.parent, 'tiles', added)
   }
 }
 

@@ -285,7 +285,7 @@ describe('syncInstances', () => {
       },
       { links: doc.links }
     )
-    expect(result.ok && result.changed).toBe(false)
+    expect(result).toMatchObject({ ok: true, changed: false })
   })
 
   it('keeps matched entities in place with their numbers, removes and adds the rest', () => {
@@ -473,7 +473,7 @@ describe('transformInstances', () => {
       },
       { links: doc.links }
     )
-    expect(result.ok && result.changed).toBe(false)
+    expect(result).toMatchObject({ ok: true, changed: false })
   })
 
   it('takes the parent’s own entities along', () => {
@@ -514,5 +514,167 @@ describe('transformInstances', () => {
     const after = transform(doc, { kind: 'move', dx: 0, dy: 1 }, [indexOf(doc, 7)])
     expect(entity(after, 7).position).toEqual({ x: 8.5, y: 1.5 })
     expect(after.history.undo.at(-1)!.label).toBe('Move entity')
+  })
+})
+
+describe('review fixes', () => {
+  const update = (doc: Doc, args: Partial<Parameters<typeof syncInstances.run>[1]>): string =>
+    refused(doc, syncInstances, {
+      path,
+      updates: [{ id: 'i1', source: 'src-a' }],
+      sources: { 'src-a': { title: 'Unloader', materialised: made(source()) } },
+      lookup,
+      ...args
+    })
+
+  it('refuses an instance listed twice, and a source that is not loaded', () => {
+    const doc = placed()
+    const twice = [
+      { id: 'i1', source: 'src-a' },
+      { id: 'i1', source: 'src-a' }
+    ]
+    expect(update(doc, { updates: twice })).toMatch(/listed twice/)
+    expect(update(doc, { updates: [{ id: 'i1', source: 'toString' }], sources: {} })).toMatch(
+      /not loaded/
+    )
+  })
+
+  it('locks instances whose id holds a |, and in deep book paths', () => {
+    const doc = run(start(), placeInstance, {
+      path,
+      id: 'a|b',
+      source: 'src-a',
+      title: 'Unloader',
+      materialised: made(source()),
+      placement: { turns: 0, mirror: false, offset: { x: 10, y: 0 } },
+      lookup
+    })
+    const inner = {
+      path,
+      a: { entity: 8, connector: 2 },
+      b: { entity: 9, connector: 2 },
+      db: null,
+      lookup
+    }
+    expect(refused(doc, connectWire, inner)).toMatch(/Part of sub-blueprint/)
+
+    const book: BlueprintEnvelope = {
+      blueprint_book: {
+        item: 'blueprint-book',
+        blueprints: [{ index: 1_000_000, blueprint: blueprint(start()) }],
+        version: 562954250027018
+      }
+    }
+    const deep = run({ ...start(), envelope: book }, placeInstance, {
+      path: [1_000_000],
+      id: 'i1',
+      source: 'src-a',
+      title: 'Unloader',
+      materialised: made(source()),
+      placement: { turns: 0, mirror: false, offset: { x: 10, y: 0 } },
+      lookup
+    })
+    expect(Object.keys(deep.links.instances!)).toEqual(['1000000'])
+    expect(
+      refused(deep, setEntityProperty, {
+        path: [1_000_000],
+        indexes: [1],
+        lookup,
+        key: 'x',
+        value: 1
+      })
+    ).toMatch(/Part of sub-blueprint/)
+  })
+
+  it('moves by zero without a change, and refuses moving tiles onto another instance', () => {
+    let doc = placed()
+    const zero = execute(
+      doc.envelope,
+      doc.history,
+      transformInstances,
+      { path, indexes: memberIndexes(doc), lookup, transform: { kind: 'move', dx: 0, dy: 0 } },
+      { links: doc.links }
+    )
+    expect(zero).toMatchObject({ ok: true, changed: false })
+    doc = run(doc, placeInstance, {
+      path,
+      id: 'i2',
+      source: 'src-a',
+      title: 'Second',
+      materialised: made(source()),
+      placement: { turns: 0, mirror: false, offset: { x: 20, y: 0 } },
+      lookup
+    })
+    const message = refused(doc, transformInstances, {
+      path,
+      indexes: memberIndexes(doc),
+      lookup,
+      transform: { kind: 'move', dx: 10, dy: 0 }
+    })
+    expect(message).toBe('Part of sub-blueprint Second. Edit the source, or detach it.')
+  })
+
+  it('moves and deletes an instance of tiles only, by id', () => {
+    const floor = { tiles: [{ name: 'concrete', position: { x: 0, y: 0 } }], item: 'blueprint' }
+    let doc = placed(start(), made(floor))
+    doc = run(doc, transformInstances, {
+      path,
+      indexes: [],
+      ids: ['i1'],
+      lookup,
+      transform: { kind: 'move', dx: 2, dy: 3 }
+    })
+    expect(tiles(doc)).toEqual([{ name: 'concrete', position: { x: 12, y: 3 } }])
+    expect(instance(doc).placement.offset).toEqual({ x: 12, y: 3 })
+    expect(doc.history.undo.at(-1)!.label).toBe('Move sub-blueprint')
+    doc = run(doc, transformInstances, {
+      path,
+      indexes: [],
+      ids: ['i1'],
+      lookup,
+      transform: { kind: 'delete' }
+    })
+    expect(blueprint(doc)['tiles']).toBeUndefined()
+    expect(doc.links).toEqual({})
+  })
+
+  it('replaces a tile whose data changed, and warns when placeholders run out', () => {
+    const doc = placed()
+    const next = source()
+    ;(next['tiles'] as JsonObject[])[0]!['extra'] = 1
+    expect(tiles(sync(doc, made(next)))[0]).toMatchObject({ extra: 1 })
+
+    const host = start()
+    blueprint(host)['parameters'] = Array.from({ length: 10 }, (_, i) => ({
+      type: 'id',
+      id: `parameter-${i}`
+    }))
+    const plain = placed(host)
+    const withParameter = source()
+    ;(withParameter['entities'] as JsonObject[])[0]!['control_behavior'] = {
+      sections: {
+        sections: [{ index: 1, filters: [{ index: 1, name: 'parameter-3', count: 1 }] }]
+      }
+    }
+    withParameter['parameters'] = [{ type: 'id', name: 'Provide', id: 'parameter-3' }]
+    const after = sync(plain, made(withParameter))
+    expect(after.warnings).toContain(
+      "Unloader: no free parameter left for parameter-3; the game will treat it as the parent's own."
+    )
+  })
+
+  it('keeps a parameter used by the parent’s icons for the parent', () => {
+    const host = start()
+    blueprint(host)['icons'] = [{ index: 1, signal: { name: 'parameter-0' } }]
+    const plain = placed(host)
+    const withParameter = source()
+    withParameter['parameters'] = [{ type: 'id', name: 'Provide', id: 'parameter-0' }]
+    ;(withParameter['entities'] as JsonObject[])[0]!['control_behavior'] = {
+      sections: {
+        sections: [{ index: 1, filters: [{ index: 1, name: 'parameter-0', count: 1 }] }]
+      }
+    }
+    const after = sync(plain, made(withParameter))
+    expect(instance(after).parameters).toEqual([{ from: 'parameter-0', to: 'parameter-1' }])
   })
 })

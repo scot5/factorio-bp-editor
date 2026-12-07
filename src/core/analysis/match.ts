@@ -55,7 +55,24 @@ function byName(list: readonly Positioned[]): Map<string, Positioned[]> {
   return map
 }
 
-/** The most frequent shifts between same-name entities, rarest names first, within a budget. */
+/** `k` items spread evenly over `list`. */
+function spread<T>(list: readonly T[], k: number): T[] {
+  if (k >= list.length) return [...list]
+  return Array.from({ length: k }, (_, i) => list[Math.floor((i * list.length) / k)]!)
+}
+
+/**
+ * A group too big for the budget (a row of 150 belts is 22,500 pairs) is
+ * sampled rather than skipped: every `after` entity against as many `before`
+ * ones as fit, spread over the group, so its shift still gets the most votes.
+ */
+function sample<T>(ps: readonly T[], qs: readonly T[], budget: number): [T[], T[]] {
+  const kp = Math.min(ps.length, Math.max(1, Math.floor(budget / qs.length)))
+  const kq = Math.min(qs.length, Math.max(1, Math.floor(budget / kp)))
+  return [spread(ps, kp), spread(qs, kq)]
+}
+
+/** The most frequent shifts between same-name entities, rarest names first, within a budget (big groups sampled). */
 function frequentOffsets(before: readonly Positioned[], after: readonly Positioned[]): Position[] {
   const a = byName(before)
   const b = byName(after)
@@ -75,9 +92,10 @@ function frequentOffsets(before: readonly Positioned[], after: readonly Position
   }
   let budget = OFFSET_PAIR_BUDGET
   for (const { n, pairs } of names) {
-    if (pairs > budget) break
-    budget -= pairs
-    for (const p of a.get(n)!) for (const q of b.get(n)!) vote(p, q)
+    if (budget < 1) break
+    const [ps, qs] = pairs <= budget ? [a.get(n)!, b.get(n)!] : sample(a.get(n)!, b.get(n)!, budget)
+    budget -= ps.length * qs.length
+    for (const p of ps) for (const q of qs) vote(p, q)
   }
   return [...votes.values()]
     .sort((x, y) => y.votes - x.votes)

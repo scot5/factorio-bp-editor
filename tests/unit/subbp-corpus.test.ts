@@ -320,7 +320,7 @@ describe('sync every corpus blueprint', () => {
       if (!first.ok) throw new Error(first.message)
       let doc: Doc = first
       const same = update(doc, m)
-      expect(same.ok && same.changed).toBe(false)
+      expect(same).toMatchObject({ ok: true, changed: false })
 
       const moved = update(doc, materialise({ title: 'T', blueprint: recentred(blueprint, 4) }))
       if (!moved.ok) throw new Error(moved.message)
@@ -328,7 +328,7 @@ describe('sync every corpus blueprint', () => {
 
       doc = step(step(doc, { kind: 'rotate', turn: 'cw' }), { kind: 'mirror', axis: 'vertical' })
       const after = update(doc, m)
-      expect(after.ok && after.changed).toBe(false)
+      expect(after).toMatchObject({ ok: true, changed: false })
     })
   }
 })

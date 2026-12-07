@@ -91,12 +91,13 @@ For each instance:
    - New entities are appended with fresh numbers.
    - All wires between members are replaced by the source's, remapped. So are train schedules whose locomotives are all members and stock connections of members.
    - **External wires** (one end a member, the other an entity outside the instance) are kept when their member was matched and still has that connector (the same entity name always has it; otherwise its wire connectors decide, 05). Otherwise they are dropped and listed in the command's warnings ("Dropped 2 wires to entities no longer in Unloader.").
-   - The instance's tiles are replaced by the new ones: cells it no longer covers are cleared.
+   - The instance's tiles are replaced by the new ones (a tile that differs in any field is replaced whole): cells it no longer covers are cleared. A new tile on a cell of another instance is left to that instance, with a warning ("Unloader: 2 tiles left to other sub-blueprints.").
+   - When the parent has no free placeholder left, the placement's warning is given ("Unloader: no free parameter left for parameter-3; …"). The parent's icons and schedules count as using their placeholders.
    - Its entries in the parent's `parameters` are replaced by the new ones.
 5. Update `source`, `title`, `placement`, `members`, `tiles`, `parameters` and `hash`.
 6. Overlaps of new or changed entities with the parent's own entities or other instances are warnings, as for paste (checked once per update).
 
-Only what differs is written: an update from an unchanged source changes nothing and adds no undo step. Each instance is planned on the parent as it was before the update, and the wires, removals, train references and tiles are written in one pass at the end, so 100 instances of a 200-entity source update in well under a second.
+Only what differs is written: an update from an unchanged source changes nothing and adds no undo step, whatever the order of the instances. An instance listed twice in one update is refused. Each instance is planned on the parent as it was before the update, and the wires, removals, train references and tiles are written in one pass at the end, so 100 instances of a 200-entity source update in well under a second.
 
 A new source that is empty is refused ("Unloader is empty, so it cannot be placed."). The caller refuses one that is not a blueprint or would form a cycle (step 3).
 
@@ -108,7 +109,7 @@ The check is generic: after any command, `execute` compares each blueprint that 
 
 - **Refused:** property, recipe, quality, module, circuit and Raw JSON edits on a member; moving, turning, mirroring or deleting only some members of an instance; a wire between two members of the same instance; tile edits on an instance's cells (the tile brush skips those cells before it runs, and the status bar says how many; `lockedCells`).
 - **Allowed:** a wire between a member and an entity outside the instance; placing or pasting entities that overlap an instance (with the usual warning); any edit to the parent's own entities.
-- **Whole instances:** a selection that holds every member of an instance moves, turns, mirrors and deletes through `transformInstances({ path, indexes, lookup, transform })`, which runs the ordinary entity command and then composes the transform into each instance's `placement` (the offset goes where the transform takes it; a quarter turn adds to `turns`; a mirror flips `mirror` and reverses the turns, a vertical one adding half a turn) and moves its tiles along, or removes the deleted instances with their tiles. An instance only partly in the selection is refused with the lock message. The ordinary entity commands on members are refused, so the store uses `transformInstances` whenever the selection holds a member. Selecting one member selects its whole instance (§ Canvas).
+- **Whole instances:** a selection that holds every member of an instance moves, turns, mirrors and deletes through `transformInstances({ path, indexes, lookup, transform })`, which runs the ordinary entity command and then composes the transform into each instance's `placement` (the offset goes where the transform takes it; a quarter turn adds to `turns`; a mirror flips `mirror` and reverses the turns, a vertical one adding half a turn) and moves its tiles along, or removes the deleted instances with their tiles. An instance only partly in the selection is refused with the lock message. Instances of tiles only have no entities to select: `ids` names them. With instances in the selection, it turns and mirrors around the selection's box rounded out to whole tiles (the entity command's own pivot, shifted after), so rolling stock or a box off the tile grid cannot leave an offset that is not whole. A placement an update could not use is refused: an offset that is not whole tiles, or rails no longer on the parent's rail grid ("That would put the rails off the rail grid."). So is moving an instance's tiles onto another instance's cells. A move by zero changes nothing. The ordinary entity commands on members are refused, so the store uses `transformInstances` whenever the selection holds a member. Selecting one member selects its whole instance (§ Canvas).
 - Agent proposals go through the same commands, so they are refused in the same way (07): `runOps` gets the document's links, so a refused op is reported per op.
 
 ## Out of date
@@ -163,7 +164,7 @@ In `src/core/edit/subbp.ts`. They take `{ path, … , lookup }` like the entity 
 | `placeInstance({ path, id, source, title, materialised, placement })` | § Materialising. Label "Place Iron unloader". |
 | `syncInstances({ path, updates, sources, db?, swap? })` | § Updating an instance. Also swap and relink. |
 | `detachInstances({ path, ids })` | § Canvas and UI. |
-| `transformInstances({ path, indexes, transform })` | Move, rotate, mirror or delete a selection with whole instances (§ Locking). |
+| `transformInstances({ path, indexes, ids?, transform })` | Move, rotate, mirror or delete a selection with whole instances (§ Locking). |
 
 ## Export and other features
 
