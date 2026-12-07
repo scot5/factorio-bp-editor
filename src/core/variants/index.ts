@@ -15,7 +15,15 @@ export {
   type VariantSignal
 } from './types'
 export { matchValues, type Match, type MatchResult } from './match'
-export { numberSlotValues, replaceIds, replaceNumbers, replaceRichText, type IdUse } from './fields'
+export {
+  idsInSettings,
+  numberSlotValues,
+  renameIds,
+  replaceIds,
+  replaceNumbers,
+  replaceRichText,
+  type IdUse
+} from './fields'
 export {
   newOrphans,
   rekeyVariant,
