@@ -22,6 +22,14 @@ export {
   type HistoryFile
 } from './history-file'
 export { newInvariantProblem } from './invariants'
+export {
+  defineStateCommand,
+  envelopePatches,
+  NO_LINKS,
+  type DocumentLinks,
+  type EditState,
+  type StateCommand
+} from './state'
 export { setDescription, setLabel, type SetTextArgs } from './blueprint'
 export {
   deleteEntities,
