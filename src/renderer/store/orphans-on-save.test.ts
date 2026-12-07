@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { encode, type BlueprintEnvelope } from '@core/codec'
+import { encode, type JsonObject } from '@core/codec'
 import { setVariantValue } from '@core/edit'
 import type { LibraryEntry } from '@core/library'
 import { emptyVariant, keyOf, parametersOf, type VariantDef } from '@core/variants'
@@ -15,7 +15,7 @@ const COPPER = '00000000-0000-4000-8000-000000000003'
 const readVariant = vi.fn()
 vi.stubGlobal('window', { api: { library: { readVariant } } })
 
-function base(withLimit: boolean): BlueprintEnvelope {
+function base(withLimit: boolean): { blueprint: JsonObject } {
   return {
     blueprint: {
       item: 'blueprint',
