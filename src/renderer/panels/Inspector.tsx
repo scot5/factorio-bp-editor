@@ -19,6 +19,7 @@ import { DebugProbe } from './DebugProbe'
 import { useDocuments, type CommandResult, type OpenDocument } from '../store/documents'
 import { EntityForms } from './EntityForms'
 import { IconsEditor, SnappingEditor } from './ItemForms'
+import { ParametersSection } from './ParametersSection'
 import { PlannerSettings } from './PlannerForms'
 import { RawJsonEditor } from './RawJsonEditor'
 
@@ -65,16 +66,49 @@ export function Inspector({
   )
 
   const path = doc.activePath
+  // A variant's entities come from its base (10 § Editing a variant): its forms are read-only.
+  const readOnly = doc.base !== undefined
   if (selected.length === 1)
-    return <EntityDetails entity={selected[0]!} docId={doc.id} path={path} onResult={onResult} />
+    return (
+      <EntityDetails
+        entity={selected[0]!}
+        docId={doc.id}
+        path={path}
+        readOnly={readOnly}
+        onResult={onResult}
+      />
+    )
   if (selected.length > 1)
-    return <SelectionSummary entities={selected} path={path} onResult={onResult} />
+    return (
+      <SelectionSummary entities={selected} path={path} readOnly={readOnly} onResult={onResult} />
+    )
   if (!node) return <p className="p-3 text-ink-muted">Nothing selected.</p>
   return <NodeDetails doc={doc} node={node} layout={layout} onResult={onResult} />
 }
 
+/**
+ * Forms that edit entities or the blueprint; disabled (inputs, pickers and
+ * buttons alike) in a variant document.
+ */
+function Editable({
+  readOnly,
+  children
+}: Readonly<{ readOnly: boolean; children: React.ReactNode }>): React.JSX.Element {
+  return (
+    <fieldset
+      disabled={readOnly}
+      className="m-0 min-w-0 border-0 p-0"
+      title={readOnly ? 'This is a variant: edit the base to change this.' : undefined}
+      data-testid={readOnly ? 'inspector-read-only' : undefined}
+    >
+      {children}
+    </fieldset>
+  )
+}
+
 interface EditProps {
   path: BookPath
+  readOnly: boolean
   onResult(result: CommandResult): void
 }
 
@@ -82,6 +116,7 @@ function EntityDetails({
   entity: e,
   docId,
   path,
+  readOnly,
   onResult
 }: Readonly<{ entity: EntityLayout; docId: string } & EditProps>): React.JSX.Element {
   const debugging = useDebug((s) => s.sessions[docId] !== undefined)
@@ -155,8 +190,10 @@ function EntityDetails({
         </>
       )}
       <div className="panel-title mt-2">Settings</div>
-      <EntityForms entities={[e]} path={path} onResult={onResult} />
-      <RawJsonEditor key={e.index} entity={e} path={path} onResult={onResult} />
+      <Editable readOnly={readOnly}>
+        <EntityForms entities={[e]} path={path} onResult={onResult} />
+        <RawJsonEditor key={e.index} entity={e} path={path} onResult={onResult} />
+      </Editable>
     </div>
   )
 }
@@ -164,6 +201,7 @@ function EntityDetails({
 function SelectionSummary({
   entities,
   path,
+  readOnly,
   onResult
 }: Readonly<{ entities: EntityLayout[] } & EditProps>): React.JSX.Element {
   const counts = useMemo(() => countBy(entities.map((e) => e.entity.name)), [entities])
@@ -174,7 +212,9 @@ function SelectionSummary({
       {counts.length === 1 && (
         <>
           <div className="panel-title mt-2">Settings (all {entities.length})</div>
-          <EntityForms entities={entities} path={path} onResult={onResult} />
+          <Editable readOnly={readOnly}>
+            <EntityForms entities={entities} path={path} onResult={onResult} />
+          </Editable>
         </>
       )}
     </div>
@@ -206,67 +246,71 @@ function NodeDetails({
   const bounds = layout?.bounds
   const runCommand = useDocuments((s) => s.runCommand)
   const path = node.path
+  const readOnly = doc.base !== undefined
 
   return (
     <div data-testid="inspector-node">
       <div className="panel-title">{kindLabel(node.kind)}</div>
-      <dl className="kv">
-        <dt>Label</dt>
-        <dd>
+      <Editable readOnly={readOnly}>
+        <dl className="kv">
+          <dt>Label</dt>
+          <dd>
+            <EditableText
+              value={label}
+              onCommit={(text) => runCommand(setLabel, { path, text })}
+              testId="node-label"
+            />
+          </dd>
+          <dt>Game version</dt>
+          <dd>{version}</dd>
+          {layout && (
+            <>
+              <dt>Entities</dt>
+              <dd>{layout.entities.length}</dd>
+              <dt>Tiles</dt>
+              <dd>{layout.tiles.length}</dd>
+              <dt>Wires</dt>
+              <dd>{wires}</dd>
+              {bounds && (
+                <>
+                  <dt>Size</dt>
+                  <dd>
+                    {Math.ceil(bounds.right - bounds.left)}×{Math.ceil(bounds.bottom - bounds.top)}{' '}
+                    tiles
+                  </dd>
+                </>
+              )}
+            </>
+          )}
+        </dl>
+        <div className="panel-title mt-2">Description</div>
+        <div className="mx-3 my-0 text-[12px]">
           <EditableText
-            value={label}
-            onCommit={(text) => runCommand(setLabel, { path, text })}
-            testId="node-label"
+            value={description}
+            multiline
+            placeholder="No description. Click to add one."
+            onCommit={(text) => runCommand(setDescription, { path, text })}
+            testId="node-description"
           />
-        </dd>
-        <dt>Game version</dt>
-        <dd>{version}</dd>
-        {layout && (
+        </div>
+        <div className="panel-title mt-2">Icons</div>
+        <IconsEditor key={`icons:${path.join('/')}`} node={node} onResult={onResult} />
+        {node.kind === 'blueprint' && (
           <>
-            <dt>Entities</dt>
-            <dd>{layout.entities.length}</dd>
-            <dt>Tiles</dt>
-            <dd>{layout.tiles.length}</dd>
-            <dt>Wires</dt>
-            <dd>{wires}</dd>
-            {bounds && (
-              <>
-                <dt>Size</dt>
-                <dd>
-                  {Math.ceil(bounds.right - bounds.left)}×{Math.ceil(bounds.bottom - bounds.top)}{' '}
-                  tiles
-                </dd>
-              </>
-            )}
+            <div className="panel-title mt-2">Grid</div>
+            <SnappingEditor key={`snap:${path.join('/')}`} node={node} onResult={onResult} />
           </>
         )}
-      </dl>
-      <div className="panel-title mt-2">Description</div>
-      <div className="mx-3 my-0 text-[12px]">
-        <EditableText
-          value={description}
-          multiline
-          placeholder="No description. Click to add one."
-          onCommit={(text) => runCommand(setDescription, { path, text })}
-          testId="node-description"
-        />
-      </div>
-      <div className="panel-title mt-2">Icons</div>
-      <IconsEditor key={`icons:${path.join('/')}`} node={node} onResult={onResult} />
-      {node.kind === 'blueprint' && (
-        <>
-          <div className="panel-title mt-2">Grid</div>
-          <SnappingEditor key={`snap:${path.join('/')}`} node={node} onResult={onResult} />
-        </>
-      )}
-      {(node.kind === 'upgrade_planner' || node.kind === 'deconstruction_planner') && (
-        <>
-          <div className="panel-title mt-2">
-            {node.kind === 'upgrade_planner' ? 'Upgrades' : 'Filters'}
-          </div>
-          <PlannerSettings key={`planner:${path.join('/')}`} node={node} onResult={onResult} />
-        </>
-      )}
+        {(node.kind === 'upgrade_planner' || node.kind === 'deconstruction_planner') && (
+          <>
+            <div className="panel-title mt-2">
+              {node.kind === 'upgrade_planner' ? 'Upgrades' : 'Filters'}
+            </div>
+            <PlannerSettings key={`planner:${path.join('/')}`} node={node} onResult={onResult} />
+          </>
+        )}
+      </Editable>
+      {node.kind === 'blueprint' && <ParametersSection doc={doc} node={node} onResult={onResult} />}
 
       {doc.migration && (
         <>

@@ -3,11 +3,14 @@ import type { JsonObject } from '../codec'
 import type { PrototypeDb } from '../prototypes'
 import {
   keyOf,
+  inheritBlocker,
   matchValues,
+  newOrphans,
   parametersOf,
   readVariantDef,
   replaceRichText,
   resolveVariant,
+  variantRows,
   type ParameterValue,
   type VariantChanges
 } from '.'
@@ -510,6 +513,75 @@ describe('review cases', () => {
       changes([value(base, 0, { name: 'iron-gear-wheel' }), value(base, 4, { name: 'iron-plate' })])
     )
     expect(both.warnings.map((w) => w.kind)).not.toContain('ingredient-of')
+  })
+})
+
+describe('variantRows', () => {
+  it('lists every base parameter in order, with the values set on them', () => {
+    const base = unloader()
+    const limit = value(base, 1, 2)
+    const { rows, orphans } = variantRows(base, { values: [limit] })
+    expect(rows.map((r) => [r.title, r.at])).toEqual([
+      ['Provide', undefined],
+      ['Train Limit', 0],
+      ['Stack', undefined],
+      ['Priority', undefined]
+    ])
+    expect(rows[1]!.value).toBe(limit)
+    expect(rows[3]!.key).toEqual(value(base, 3, 0).key)
+    expect(orphans).toEqual([])
+  })
+
+  it('lists values that match nothing as orphans, with what they were', () => {
+    const base = unloader()
+    const gone: ParameterValue = {
+      key: { name: 'Wagons', index: 9, count: 9, number: '4' },
+      type: 'number',
+      value: 2
+    }
+    const signal: ParameterValue = {
+      key: { id: 'parameter-5', index: 7, count: 9 },
+      type: 'id',
+      value: { name: 'iron-plate', quality: 'rare' }
+    }
+    const { orphans } = variantRows(base, { values: [value(base, 1, 2), gone, signal] })
+    expect(orphans).toEqual([
+      { at: 1, value: gone, title: 'Wagons', detail: 'was 4, set to 2' },
+      { at: 2, value: signal, title: 'parameter-5', detail: 'set to iron-plate (rare)' }
+    ])
+  })
+})
+
+describe('inheritBlocker', () => {
+  it('finds an orphan that would take over a parameter when its value is cleared', () => {
+    const base = unloader()
+    entries(base)[3] = { type: 'number', number: '3', name: 'Wagons' }
+    const limit = value(base, 1, 5)
+    const wagons = value(base, 3, 7)
+    // The base loses Wagons: its value is an orphan with base number 3, like Train Limit.
+    const next = unloader()
+    entries(next).splice(3, 1)
+    expect(variantRows(next, { values: [limit, wagons] }).orphans.map((o) => o.at)).toEqual([1])
+    expect(inheritBlocker(next, [limit, wagons], 0)).toBe(wagons)
+    expect(inheritBlocker(next, [limit], 0)).toBeUndefined()
+    expect(inheritBlocker(next, [limit, wagons], 1)).toBeUndefined()
+  })
+})
+
+describe('newOrphans', () => {
+  it('lists only values the new base loses, not ones already orphaned', () => {
+    const base = unloader()
+    const limit = value(base, 1, 2)
+    const old: ParameterValue = {
+      key: { name: 'Gone', index: 9, number: '8' },
+      type: 'number',
+      value: 1
+    }
+    const next = unloader()
+    entries(next).splice(1, 1)
+    const variant = { values: [limit, old, value(base, 0, { name: 'iron-plate' })] }
+    expect(newOrphans({ blueprint: base }, { blueprint: next }, variant)).toEqual([limit])
+    expect(newOrphans({ blueprint: base }, { blueprint: base }, variant)).toEqual([])
   })
 })
 

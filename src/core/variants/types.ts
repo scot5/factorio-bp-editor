@@ -40,11 +40,15 @@ const ValueSchema = z.discriminatedUnion('type', [
   })
 ])
 
+/** The longest label and description a definition keeps. */
+export const MAX_VARIANT_LABEL = 10_000
+export const MAX_VARIANT_DESCRIPTION = 50_000
+
 export const VariantDefSchema = z.object({
   version: z.literal(VARIANT_VERSION),
   base: z.string().regex(/^[0-9a-f-]{36}$/),
-  label: z.string().max(10_000).optional(),
-  description: z.string().max(50_000).optional(),
+  label: z.string().max(MAX_VARIANT_LABEL).optional(),
+  description: z.string().max(MAX_VARIANT_DESCRIPTION).optional(),
   icons: z
     .array(z.object({ index: z.int().min(1).max(4), signal: SignalSchema }))
     .max(4)

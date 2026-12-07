@@ -2,6 +2,7 @@ import { isJsonObject, type JsonObject } from '../codec'
 import type { PrototypeDb } from '../prototypes'
 import { numberSlotValues } from './fields'
 import type { IdChange, NumberChange, NumberConflict } from './resolve'
+import { orphanText, parameterTitle, signalText } from './rows'
 import { wholeNumber, type BaseParameter, type ParameterValue } from './types'
 
 /**
@@ -29,14 +30,6 @@ export interface WarningInput {
   db?: PrototypeDb
 }
 
-/** How the UI names a parameter: its name, else its id, else its place in the list. */
-export function parameterTitle(parameter: Pick<BaseParameter, 'name' | 'id' | 'index'>): string {
-  return parameter.name || parameter.id || `Parameter ${parameter.index + 1}`
-}
-
-const signalText = (value: { type?: string; name: string; quality?: string }): string =>
-  value.quality ? `${value.name} (${value.quality})` : value.name
-
 export function variantWarnings(input: WarningInput): VariantWarning[] {
   return [
     ...input.orphans.map(orphanWarning),
@@ -50,14 +43,8 @@ export function variantWarnings(input: WarningInput): VariantWarning[] {
 }
 
 function orphanWarning(value: ParameterValue): VariantWarning {
-  const title = value.key.name || value.key.id || `Parameter ${value.key.index + 1}`
-  const set = value.type === 'id' ? signalText(value.value) : String(value.value)
-  const was =
-    value.type === 'number' && value.key.number !== undefined ? `was ${value.key.number}, ` : ''
-  return {
-    kind: 'orphan',
-    message: `No longer in the base: ${title} (${was}set to ${set}).`
-  }
+  const { title, detail } = orphanText(value)
+  return { kind: 'orphan', message: `No longer in the base: ${title} (${detail}).` }
 }
 
 /**

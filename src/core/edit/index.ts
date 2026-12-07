@@ -82,6 +82,9 @@ export {
   tileChoices,
   upgradeSourceChoices,
   upgradeTargetChoices,
+  parameterValueChoices,
+  parameterValueKey,
+  parameterValueOfKey,
   qualityChoices,
   recipeChoices,
   signalChoices,
@@ -252,3 +255,14 @@ export {
   tileRect,
   type SetTilesArgs
 } from './tiles'
+export {
+  assignOrphan,
+  clearVariantValue,
+  setVariantMeta,
+  setVariantValue,
+  type AssignOrphanArgs,
+  type ClearVariantValueArgs,
+  type SetVariantMetaArgs,
+  type SetVariantValueArgs,
+  type VariantIcons
+} from './variant'

@@ -4,6 +4,9 @@ import {
   deconstructionChoices,
   itemChoices,
   moduleChoices,
+  parameterValueChoices,
+  parameterValueKey,
+  parameterValueOfKey,
   qualityChoices,
   recipeChoices,
   signalChoices,
@@ -380,5 +383,25 @@ describe('planner choices', () => {
     ])
     expect(upgradeTargetChoices(planners, { type: 'entity', name: 'unknown' })).toEqual([])
     expect(upgradeTargetChoices(planners, undefined)).toHaveLength(6)
+  })
+})
+
+describe('parameterValueChoices', () => {
+  it('lists signals, then visible recipes, without placeholders', () => {
+    const keys = parameterValueChoices(db).map((c) => c.key ?? c.name)
+    expect(keys.slice(-3)).toEqual(['recipe/belt', 'recipe/plate', 'recipe/gear'])
+    expect(keys).toContain('virtual/signal-A')
+    expect(keys.some((k) => k.includes('parameter-') || k.includes('recycling'))).toBe(false)
+  })
+
+  it('round-trips parameter value keys, items without a type', () => {
+    for (const value of [
+      { name: 'plate' },
+      { type: 'fluid', name: 'water' },
+      { type: 'virtual', name: 'signal-A' },
+      { type: 'recipe', name: 'gear' }
+    ])
+      expect(parameterValueOfKey(parameterValueKey(value))).toEqual(value)
+    expect(parameterValueKey({ type: 'item', name: 'plate' })).toBe('plate')
   })
 })

@@ -1,6 +1,8 @@
 export {
   isPlaceholder,
   keyOf,
+  MAX_VARIANT_DESCRIPTION,
+  MAX_VARIANT_LABEL,
   parametersOf,
   readVariantDef,
   wholeNumber,
@@ -15,6 +17,7 @@ export {
 export { matchValues, type Match, type MatchResult } from './match'
 export { numberSlotValues, replaceIds, replaceNumbers, replaceRichText, type IdUse } from './fields'
 export {
+  newOrphans,
   rekeyVariant,
   resolveEnvelope,
   resolveVariant,
@@ -25,9 +28,13 @@ export {
   type VariantChanges
 } from './resolve'
 export {
+  inheritBlocker,
+  orphanText,
   parameterTitle,
-  variantWarnings,
-  type VariantWarning,
-  type VariantWarningKind
-} from './warnings'
+  signalText,
+  variantRows,
+  type OrphanRow,
+  type ParameterRow
+} from './rows'
+export { variantWarnings, type VariantWarning, type VariantWarningKind } from './warnings'
 export { MAX_VARIANT_FILE_BYTES, emptyVariant, readVariantFile, variantFile } from './file'

@@ -186,6 +186,7 @@ The deconstruction and upgrade planners get form-based editors: filter lists and
 | `F` / `G` | Mirror horizontal / vertical (when something is selected) |
 | `Ctrl+Z` / `Ctrl+Y` (or `Ctrl+Shift+Z`) | Undo / redo |
 | `Ctrl+C/X/V` | Copy / cut / paste |
+| `Ctrl+Shift+V` | Replace from string, on a library blueprint ([10 § Updating the base](10-variants.md#updating-the-base)) |
 | `Q` | Pipette (pick the hovered entity's type into the place tool) |
 
 Shortcuts SHOULD follow the game's defaults wherever there is an equivalent.
