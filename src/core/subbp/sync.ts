@@ -333,7 +333,7 @@ class ParentWriter {
       const fa = this.fates.get(a)
       const fb = this.fates.get(b)
       const keepA = this.keepsEnd(fa, ca)
-      if (fa && fb && fa.job === fb.job) old.add(wireKey(w))
+      if (fa !== undefined && fa.job === fb?.job) old.add(wireKey(w))
       else if (keepA && this.keepsEnd(fb, cb)) kept.push(w)
       else dropped[(keepA ? fb : fa)!.job]!++
     }

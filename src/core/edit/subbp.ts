@@ -92,7 +92,8 @@ export const placeInstance = defineStateCommand<PlaceInstanceArgs>({
     if (all[key]?.some((i) => i.id === args.id))
       throw new CommandRejected('That sub-blueprint is already placed.')
     const { instance, warnings } = place(draft.envelope as BlueprintEnvelope, args)
-    ;(all[key] ??= []).push(instance)
+    all[key] ??= []
+    all[key].push(instance)
     return { warnings }
   }
 })
@@ -146,10 +147,10 @@ export const syncInstances = defineStateCommand<SyncInstancesArgs>({
       lockedMembers(list),
       args.lookup
     )
-    if (overlaps)
-      warnings.push(
-        `${overlaps === 1 ? '1 entity overlaps' : `${overlaps} entities overlap`} what is already there.`
-      )
+    if (overlaps) {
+      const what = overlaps === 1 ? '1 entity overlaps' : `${overlaps} entities overlap`
+      warnings.push(`${what} what is already there.`)
+    }
     return { warnings }
   }
 })
