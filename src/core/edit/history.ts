@@ -2,6 +2,7 @@ import { applyPatches, enablePatches, produce, produceWithPatches, type Patch } 
 import type { BlueprintEnvelope } from '../codec'
 import type { BookPath } from '../model'
 import { CommandRejected, type Command } from './command'
+import { lockProblem } from '../subbp/lock'
 import { newInvariantProblem } from './invariants'
 import {
   envelopePatches,
@@ -143,6 +144,10 @@ export function execute<A>(
   const changedEnvelope = envelopePatches(patches)
   const problem = newInvariantProblem(envelope, next.envelope, changedEnvelope)
   if (problem !== undefined) return { ok: false, message: problem }
+  if (!(isStateCommand(command) && command.ownsInstances)) {
+    const locked = lockProblem(envelope, next.envelope, next.links.instances)
+    if (locked !== undefined) return { ok: false, message: locked }
+  }
 
   const now = options.now ?? Date.now()
   const mergeKey = command.mergeKey?.(args)

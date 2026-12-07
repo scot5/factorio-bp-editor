@@ -11,6 +11,7 @@ import { validation, type ValidationReport } from './validation'
 
 export * from './circuits'
 export * from './diff'
+export * from './match'
 export * from './effects'
 export * from './format'
 export * from './inventory'

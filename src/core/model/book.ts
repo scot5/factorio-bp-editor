@@ -107,3 +107,14 @@ export function defaultPath(envelope: BlueprintEnvelope): BookPath {
   })
   return first ?? []
 }
+
+/** A book path as a key: "" for the root, "0/2" for nested items. */
+export const pathKey = (path: readonly number[]): string => path.join('/')
+
+export const PATH_KEY = /^(?:\d{1,6}(?:\/\d{1,6}){0,31})?$/
+
+/** The path a key stands for, or undefined when it is not one. */
+export function pathOfKey(key: string): number[] | undefined {
+  if (!PATH_KEY.test(key)) return undefined
+  return key === '' ? [] : key.split('/').map(Number)
+}

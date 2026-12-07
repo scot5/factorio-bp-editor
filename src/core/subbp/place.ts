@@ -178,7 +178,7 @@ export function place(draft: BlueprintEnvelope, args: PlaceArgs): PlaceResult {
 }
 
 /** Rails must land on the parent's rail grid: the offset moves the source's grid onto it. */
-function checkRailGrid(
+export function checkRailGrid(
   parent: Blueprint,
   oriented: Blueprint,
   placement: Placement,

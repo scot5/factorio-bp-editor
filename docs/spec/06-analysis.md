@@ -169,7 +169,7 @@ Compare two blueprints (two documents, or the current state against the imported
 
 The agent uses the diff to present proposed changes (see [07](07-agent-acp.md)).
 
-**Implemented in M4 PR 7** (`src/core/analysis/diff.ts`; `compare()` in `analysis/index.ts` runs in the analysis worker):
+**Implemented in M4 PR 7** (`src/core/analysis/diff.ts`; `compare()` in `analysis/index.ts` runs in the analysis worker). The alignment and the matching passes live in `src/core/analysis/match.ts` (`alignmentOffset`, `matchEntities`), shared with the sub-blueprint update ([11 § Updating an instance](11-sub-blueprints.md#updating-an-instance)):
 
 - **Direction:** `before` is the blueprint picked in the Compare section, `after` the one on the canvas, so "added" means present on the canvas and not in the other one.
 - **Alignment:** blueprint positions are relative to the blueprint's centre (unless it uses absolute snapping), so one added entity at an edge shifts every other position, and a blueprint with absolute snapping has unrelated coordinates altogether (the corpus pair is 70 tiles east and 450 north apart). The diff first finds the offset that lines up the most entities by name and position: candidates are the most frequent shifts between same-name entities (rarest names first, at most 20,000 pairs, the 8 most frequent shifts), plus no shift; ties keep the smaller shift. The UI shows a non-zero offset as "Aligned by".

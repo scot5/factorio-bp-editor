@@ -1,0 +1,518 @@
+import { describe, expect, it } from 'vitest'
+import { runOps } from '../agent/ops'
+import type { BlueprintEnvelope, JsonObject } from '../codec'
+import type { Blueprint, BlueprintEntity, BlueprintTile } from '../model'
+import { fallbackPrototypeLookup } from '../prototypes'
+import { materialise, orientPoint, type Instance, type Materialised } from '../subbp'
+import { pasteEntities } from './clipboard'
+import type { Command } from './command'
+import { deleteEntities, moveEntities } from './entities'
+import { emptyHistory, execute, undo, type History } from './history'
+import { copy, replaceEntity, setEntityProperty } from './properties'
+import { NO_LINKS, type DocumentLinks, type StateCommand } from './state'
+import {
+  detachInstances,
+  placeInstance,
+  syncInstances,
+  transformInstances,
+  type InstanceTransform
+} from './subbp'
+import { setTiles } from './tiles'
+import { connectWire } from './wires'
+
+/** Sub-blueprint commands and locking (docs/spec/11-sub-blueprints.md § Updating, § Locking). */
+
+const lookup = fallbackPrototypeLookup
+const path: number[] = []
+
+interface Doc {
+  envelope: BlueprintEnvelope
+  links: DocumentLinks
+  history: History
+  warnings: string[]
+}
+
+function run<A>(doc: Doc, command: Command<A> | StateCommand<A>, args: A): Doc {
+  const result = execute(doc.envelope, doc.history, command, args, { links: doc.links })
+  if (!result.ok) throw new Error(result.message)
+  return { ...result, warnings: result.warnings }
+}
+
+function refused<A>(doc: Doc, command: Command<A> | StateCommand<A>, args: A): string {
+  const result = execute(doc.envelope, doc.history, command, args, { links: doc.links })
+  if (result.ok) throw new Error('The edit was not refused.')
+  return result.message
+}
+
+/** A small source: a combinator wired to a pole, an inserter, and one tile. */
+function source(): JsonObject {
+  return {
+    entities: [
+      { entity_number: 1, name: 'constant-combinator', position: { x: 0.5, y: 0.5 } },
+      { entity_number: 2, name: 'small-electric-pole', position: { x: 1.5, y: 0.5 } },
+      { entity_number: 3, name: 'inserter', position: { x: 2.5, y: 0.5 }, direction: 4 }
+    ],
+    wires: [[1, 1, 2, 1]],
+    tiles: [{ name: 'stone-path', position: { x: 0, y: 0 } }],
+    item: 'blueprint',
+    label: 'Unloader',
+    version: 562954250027018
+  }
+}
+
+/** The source with every position moved, as a re-export from the game re-centres it. */
+function moved(blueprint: JsonObject, dx: number, dy: number): JsonObject {
+  const out = copy(blueprint)
+  for (const e of out['entities'] as unknown as BlueprintEntity[]) {
+    e.position.x += dx
+    e.position.y += dy
+  }
+  for (const t of (out['tiles'] ?? []) as unknown as BlueprintTile[]) {
+    t.position.x += dx
+    t.position.y += dy
+  }
+  return out
+}
+
+const made = (blueprint: JsonObject, title = 'Unloader'): Materialised =>
+  materialise({ title, blueprint })
+
+function start(): Doc {
+  return {
+    envelope: {
+      blueprint: {
+        entities: [{ entity_number: 7, name: 'small-electric-pole', position: { x: 8.5, y: 0.5 } }],
+        item: 'blueprint',
+        version: 562954250027018
+      }
+    },
+    links: NO_LINKS,
+    history: emptyHistory(),
+    warnings: []
+  }
+}
+
+function placed(doc = start(), materialised = made(source()), offset = { x: 10, y: 0 }): Doc {
+  return run(doc, placeInstance, {
+    path,
+    id: 'i1',
+    source: 'src-a',
+    title: 'Unloader',
+    materialised,
+    placement: { turns: 0, mirror: false, offset },
+    lookup
+  })
+}
+
+const blueprint = (doc: Doc): JsonObject => doc.envelope['blueprint'] as JsonObject
+const entities = (doc: Doc): BlueprintEntity[] =>
+  (blueprint(doc)['entities'] ?? []) as unknown as BlueprintEntity[]
+const wires = (doc: Doc): number[][] => (blueprint(doc)['wires'] ?? []) as number[][]
+const tiles = (doc: Doc): BlueprintTile[] =>
+  (blueprint(doc)['tiles'] ?? []) as unknown as BlueprintTile[]
+const instance = (doc: Doc, id = 'i1'): Instance =>
+  doc.links.instances!['']!.find((i) => i.id === id)!
+const entity = (doc: Doc, n: number): BlueprintEntity =>
+  entities(doc).find((e) => e.entity_number === n)!
+const indexOf = (doc: Doc, n: number): number =>
+  entities(doc).findIndex((e) => e.entity_number === n)
+const memberIndexes = (doc: Doc, id = 'i1'): number[] =>
+  instance(doc, id).members.map((m) => indexOf(doc, m.entity))
+
+function sync(doc: Doc, materialised: Materialised, sourceId = 'src-a', title = 'Unloader'): Doc {
+  return run(doc, syncInstances, {
+    path,
+    updates: [{ id: 'i1', source: sourceId }],
+    sources: { [sourceId]: { title, materialised } },
+    lookup,
+    swap: sourceId !== 'src-a'
+  })
+}
+
+/** Every member sits where the placement puts its source position. */
+function expectPlaced(doc: Doc, id = 'i1'): void {
+  const { placement, members } = instance(doc, id)
+  for (const m of members) {
+    const p = orientPoint(m.at, placement)
+    expect(entity(doc, m.entity).position).toEqual({
+      x: p.x + placement.offset.x,
+      y: p.y + placement.offset.y
+    })
+  }
+}
+
+describe('placeInstance', () => {
+  it('places the source and records the instance in the links', () => {
+    const doc = placed()
+    expect(entities(doc).map((e) => e.entity_number)).toEqual([7, 8, 9, 10])
+    expect(instance(doc).members.map((m) => m.entity)).toEqual([8, 9, 10])
+    expect(instance(doc).tiles).toEqual([{ x: 10, y: 0 }])
+    expect(wires(doc)).toEqual([[8, 1, 9, 1]])
+    expectPlaced(doc)
+    expect(doc.history.undo.at(-1)!.label).toBe('Place Unloader')
+  })
+
+  it('undoes the entities and the record together', () => {
+    const doc = placed()
+    const back = undo(doc.envelope, doc.history, doc.links)!
+    expect(back.links).toEqual({})
+    expect((back.envelope['blueprint'] as JsonObject)['entities']).toHaveLength(1)
+  })
+
+  it('refuses an id that is already placed', () => {
+    const doc = placed()
+    const message = refused(doc, placeInstance, {
+      path,
+      id: 'i1',
+      source: 'src-a',
+      title: 'Unloader',
+      materialised: made(source()),
+      placement: { turns: 0, mirror: false, offset: { x: 20, y: 0 } },
+      lookup
+    })
+    expect(message).toMatch(/already placed/)
+  })
+})
+
+describe('locking', () => {
+  const lock = 'Part of sub-blueprint Unloader. Edit the source, or detach it.'
+
+  it('refuses property edits, moves and deletes of members', () => {
+    const doc = placed()
+    const member = [indexOf(doc, 9)]
+    expect(
+      refused(doc, setEntityProperty, { path, indexes: member, lookup, key: 'x', value: 1 })
+    ).toBe(lock)
+    expect(refused(doc, moveEntities, { path, indexes: member, lookup, dx: 1, dy: 0 })).toBe(lock)
+    expect(refused(doc, deleteEntities, { path, indexes: member, lookup })).toBe(lock)
+    // Even every member: whole instances go through transformInstances.
+    expect(
+      refused(doc, moveEntities, { path, indexes: memberIndexes(doc), lookup, dx: 1, dy: 0 })
+    ).toBe(lock)
+  })
+
+  it('allows edits to the parent’s own entities', () => {
+    const doc = placed()
+    const next = run(doc, moveEntities, { path, indexes: [indexOf(doc, 7)], lookup, dx: 0, dy: 2 })
+    expect(entity(next, 7).position).toEqual({ x: 8.5, y: 2.5 })
+    const deleted = run(next, deleteEntities, { path, indexes: [indexOf(next, 7)], lookup })
+    expect(entities(deleted)).toHaveLength(3)
+  })
+
+  it('refuses a wire between two members, and allows one to an outside entity', () => {
+    const doc = placed()
+    const inner = {
+      path,
+      a: { entity: 8, connector: 2 },
+      b: { entity: 9, connector: 2 },
+      db: null,
+      lookup
+    }
+    expect(refused(doc, connectWire, inner)).toBe(lock)
+    const outer = { ...inner, a: { entity: 7, connector: 2 } }
+    expect(wires(run(doc, connectWire, outer))).toContainEqual([7, 2, 9, 2])
+  })
+
+  it('refuses tile edits on the instance’s cells', () => {
+    const doc = placed()
+    expect(refused(doc, setTiles, { path, cells: [{ x: 10, y: 0 }], name: 'concrete' })).toBe(lock)
+    expect(refused(doc, setTiles, { path, cells: [{ x: 10, y: 0 }], name: null })).toBe(lock)
+    expect(
+      tiles(run(doc, setTiles, { path, cells: [{ x: 3, y: 3 }], name: 'concrete' }))
+    ).toHaveLength(2)
+  })
+
+  it('refuses a Raw JSON edit of a member', () => {
+    const doc = placed()
+    const index = indexOf(doc, 9)
+    const message = refused(doc, replaceEntity, {
+      path,
+      index,
+      entity: { ...entity(doc, 9), name: 'medium-electric-pole' }
+    })
+    expect(message).toBe(lock)
+  })
+
+  it('allows pasting over an instance, with the overlap warning', () => {
+    const doc = placed()
+    const clip = {
+      entities: [{ entity_number: 1, name: 'iron-chest', position: { x: 0.5, y: 0.5 } }],
+      item: 'blueprint'
+    } as unknown as Blueprint
+    const after = run(doc, pasteEntities, { path, clip, offset: { x: 10, y: 0 }, lookup })
+    expect(entities(after)).toHaveLength(5)
+    expect(after.warnings).toContain('1 entity overlap what is already there.')
+  })
+
+  it('refuses agent ops on members, op by op', () => {
+    const doc = placed()
+    const { results } = runOps(
+      doc.envelope,
+      [
+        { op: 'set_property', entities: [9], key: 'x', value: 1 },
+        { op: 'move', entities: [7], dx: 0, dy: 1 }
+      ],
+      { path, db: null, lookup },
+      doc.links
+    )
+    expect(results.map((r) => r.ok)).toEqual([false, true])
+    expect(results[0]!.error).toBe(lock)
+  })
+
+  it('lets everything through once the instance is detached', () => {
+    const doc = run(placed(), detachInstances, { path, ids: ['i1'] })
+    expect(doc.links).toEqual({})
+    const next = run(doc, deleteEntities, { path, indexes: [indexOf(doc, 9)], lookup })
+    expect(entities(next)).toHaveLength(3)
+    expect(doc.history.undo.at(-1)!.label).toBe('Detach sub-blueprint')
+    const back = undo(doc.envelope, doc.history, doc.links)!
+    expect(back.links.instances?.['']).toHaveLength(1)
+  })
+})
+
+describe('syncInstances', () => {
+  it('changes nothing for an unchanged source', () => {
+    const doc = placed()
+    const result = execute(
+      doc.envelope,
+      doc.history,
+      syncInstances,
+      {
+        path,
+        updates: [{ id: 'i1', source: 'src-a' }],
+        sources: { 'src-a': { title: 'Unloader', materialised: made(source()) } },
+        lookup
+      },
+      { links: doc.links }
+    )
+    expect(result.ok && result.changed).toBe(false)
+  })
+
+  it('keeps matched entities in place with their numbers, removes and adds the rest', () => {
+    const doc = placed()
+    const next = source()
+    const list = next['entities'] as unknown as BlueprintEntity[]
+    list[2] = {
+      entity_number: 3,
+      name: 'fast-inserter',
+      position: { x: 2.5, y: 0.5 },
+      direction: 4
+    }
+    list.splice(1, 1) // the pole goes, with its wire
+    list.push({ entity_number: 4, name: 'iron-chest', position: { x: 0.5, y: 1.5 } })
+    next['wires'] = []
+    const after = sync(doc, made(next))
+    expect(entities(after).map((e) => [e.entity_number, e.name])).toEqual([
+      [7, 'small-electric-pole'],
+      [8, 'constant-combinator'],
+      [10, 'fast-inserter'],
+      [11, 'iron-chest']
+    ])
+    expect(wires(after)).toEqual([])
+    expect(instance(after).members.map((m) => [m.entity, m.src])).toEqual([
+      [8, 1],
+      [10, 3],
+      [11, 4]
+    ])
+    expectPlaced(after)
+    expect(after.history.undo.at(-1)!.label).toBe('Update sub-blueprint')
+  })
+
+  it('keeps unchanged entities in place when the source was re-centred', () => {
+    const doc = placed()
+    const after = sync(doc, made(moved(source(), -3, 2)))
+    expect(entities(after)).toEqual(entities(doc))
+    expect(tiles(after)).toEqual(tiles(doc))
+    expect(instance(after).placement.offset).toEqual({ x: 13, y: -2 })
+    expectPlaced(after)
+  })
+
+  it('keeps unchanged entities in place when the source grew on one side', () => {
+    const doc = placed()
+    const grown = moved(source(), 2, 0)
+    ;(grown['entities'] as unknown as BlueprintEntity[]).unshift({
+      entity_number: 9,
+      name: 'iron-chest',
+      position: { x: 0.5, y: 0.5 }
+    })
+    const after = sync(doc, made(grown))
+    for (const n of [8, 9, 10]) expect(entity(after, n)).toEqual(entity(doc, n))
+    // It lands on the parent's pole: placed anyway, with the paste warning.
+    expect(entity(after, 11)).toMatchObject({ name: 'iron-chest', position: { x: 8.5, y: 0.5 } })
+    expect(after.warnings).toContain('1 entity overlaps what is already there.')
+    expectPlaced(after)
+  })
+
+  it('keeps wires to outside entities on matched members, and drops the others with a warning', () => {
+    let doc = placed()
+    doc = run(doc, connectWire, {
+      path,
+      a: { entity: 7, connector: 1 },
+      b: { entity: 9, connector: 1 },
+      db: null,
+      lookup
+    })
+    doc = run(doc, connectWire, {
+      path,
+      a: { entity: 7, connector: 2 },
+      b: { entity: 8, connector: 2 },
+      db: null,
+      lookup
+    })
+    const next = source()
+    ;(next['entities'] as unknown as BlueprintEntity[]).splice(1, 1)
+    next['wires'] = []
+    const after = sync(doc, made(next))
+    expect(wires(after)).toEqual([[7, 2, 8, 2]])
+    expect(after.warnings).toContain('Dropped 1 wire to entities no longer in Unloader.')
+  })
+
+  it('swaps to another source, keeping the placement and outside wires', () => {
+    let doc = placed()
+    doc = run(doc, connectWire, {
+      path,
+      a: { entity: 7, connector: 1 },
+      b: { entity: 9, connector: 1 },
+      db: null,
+      lookup
+    })
+    const copper = source()
+    ;(copper['entities'] as unknown as BlueprintEntity[])[2]!.name = 'long-handed-inserter'
+    const after = sync(doc, made(copper, 'Copper'), 'src-b', 'Copper')
+    expect(instance(after)).toMatchObject({ source: 'src-b', title: 'Copper' })
+    expect(entity(after, 10).name).toBe('long-handed-inserter')
+    expect(wires(after)).toContainEqual([7, 1, 9, 1])
+    expect(after.history.undo.at(-1)!.label).toBe('Swap to Copper')
+  })
+
+  it('refuses an empty source', () => {
+    const empty = { ...source(), entities: [], wires: [], tiles: [] }
+    const doc = placed()
+    expect(() => sync(doc, made(empty))).toThrow(/Unloader is empty/)
+  })
+
+  it('is one undo step', () => {
+    const doc = placed()
+    const next = source()
+    ;(next['entities'] as unknown as BlueprintEntity[]).pop()
+    const after = sync(doc, made(next))
+    const back = undo(after.envelope, after.history, after.links)!
+    expect(back.envelope).toEqual(doc.envelope)
+    expect(back.links).toEqual(doc.links)
+  })
+
+  it('keeps the placeholders an instance had', () => {
+    const withParameter = (): JsonObject => {
+      const b = source()
+      ;(b['entities'] as JsonObject[])[0]!['control_behavior'] = {
+        sections: {
+          sections: [{ index: 1, filters: [{ index: 1, name: 'parameter-0', count: 1 }] }]
+        }
+      }
+      b['parameters'] = [{ type: 'id', name: 'Provide', id: 'parameter-0' }]
+      return b
+    }
+    const host = start()
+    ;(blueprint(host) as JsonObject)['parameters'] = [
+      { type: 'id', name: 'Own', id: 'parameter-0' }
+    ]
+    const doc = placed(host, made(withParameter()))
+    expect(instance(doc).parameters).toEqual([{ from: 'parameter-0', to: 'parameter-1' }])
+    const next = withParameter()
+    ;(next['entities'] as unknown as BlueprintEntity[]).pop()
+    const after = sync(doc, made(next))
+    expect(instance(after).parameters).toEqual([{ from: 'parameter-0', to: 'parameter-1' }])
+    expect(blueprint(after)['parameters']).toEqual([
+      { type: 'id', name: 'Own', id: 'parameter-0' },
+      { type: 'id', name: 'Unloader: Provide', id: 'parameter-1' }
+    ])
+  })
+})
+
+describe('transformInstances', () => {
+  const transform = (doc: Doc, t: InstanceTransform, indexes = memberIndexes(doc)): Doc =>
+    run(doc, transformInstances, { path, indexes, lookup, transform: t })
+
+  const cases: [string, InstanceTransform[]][] = [
+    ['move', [{ kind: 'move', dx: 3, dy: -2 }]],
+    ['rotate', [{ kind: 'rotate', turn: 'cw' }]],
+    [
+      'rotate twice',
+      [
+        { kind: 'rotate', turn: 'cw' },
+        { kind: 'rotate', turn: 'cw' }
+      ]
+    ],
+    ['rotate ccw', [{ kind: 'rotate', turn: 'ccw' }]],
+    ['mirror', [{ kind: 'mirror', axis: 'horizontal' }]],
+    ['mirror vertically', [{ kind: 'mirror', axis: 'vertical' }]],
+    [
+      'mirror, then rotate',
+      [
+        { kind: 'mirror', axis: 'horizontal' },
+        { kind: 'rotate', turn: 'cw' }
+      ]
+    ]
+  ]
+
+  it.each(cases)('%s: the placement follows, and an update changes nothing', (_, steps) => {
+    let doc = placed()
+    for (const t of steps) doc = transform(doc, t)
+    expectPlaced(doc)
+    const [tile] = tiles(doc)
+    expect(instance(doc).tiles).toEqual([{ x: tile!.position.x, y: tile!.position.y }])
+    const result = execute(
+      doc.envelope,
+      doc.history,
+      syncInstances,
+      {
+        path,
+        updates: [{ id: 'i1', source: 'src-a' }],
+        sources: { 'src-a': { title: 'Unloader', materialised: made(source()) } },
+        lookup
+      },
+      { links: doc.links }
+    )
+    expect(result.ok && result.changed).toBe(false)
+  })
+
+  it('takes the parent’s own entities along', () => {
+    const doc = placed()
+    const after = transform(doc, { kind: 'rotate', turn: 'cw' }, [
+      indexOf(doc, 7),
+      ...memberIndexes(doc)
+    ])
+    expect(entity(after, 7).position).not.toEqual(entity(doc, 7).position)
+    expectPlaced(after)
+  })
+
+  it('refuses a selection with only some members', () => {
+    const doc = placed()
+    const message = refused(doc, transformInstances, {
+      path,
+      indexes: memberIndexes(doc).slice(1),
+      lookup,
+      transform: { kind: 'move', dx: 1, dy: 0 }
+    })
+    expect(message).toBe('Part of sub-blueprint Unloader. Edit the source, or detach it.')
+  })
+
+  it('deletes whole instances with their record and tiles, in one undo step', () => {
+    const doc = placed()
+    const after = transform(doc, { kind: 'delete' })
+    expect(entities(after).map((e) => e.entity_number)).toEqual([7])
+    expect(blueprint(after)['tiles']).toBeUndefined()
+    expect(blueprint(after)['wires']).toBeUndefined()
+    expect(after.links).toEqual({})
+    const back = undo(after.envelope, after.history, after.links)!
+    expect(back.envelope).toEqual(doc.envelope)
+    expect(back.links).toEqual(doc.links)
+  })
+
+  it('works like the entity command on a selection without instances', () => {
+    const doc = placed()
+    const after = transform(doc, { kind: 'move', dx: 0, dy: 1 }, [indexOf(doc, 7)])
+    expect(entity(after, 7).position).toEqual({ x: 8.5, y: 1.5 })
+    expect(after.history.undo.at(-1)!.label).toBe('Move entity')
+  })
+})

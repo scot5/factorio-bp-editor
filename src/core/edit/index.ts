@@ -266,3 +266,15 @@ export {
   type SetVariantValueArgs,
   type VariantIcons
 } from './variant'
+export {
+  composed,
+  detachInstances,
+  placeInstance,
+  syncInstances,
+  transformInstances,
+  type DetachInstancesArgs,
+  type InstanceTransform,
+  type PlaceInstanceArgs,
+  type SyncInstancesArgs,
+  type TransformInstancesArgs
+} from './subbp'

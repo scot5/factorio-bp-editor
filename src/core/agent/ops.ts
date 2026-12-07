@@ -16,7 +16,8 @@ import {
   setModules,
   setQuality,
   setRecipe,
-  type Command
+  type Command,
+  type DocumentLinks
 } from '../edit'
 import { copy } from '../edit/properties'
 import { getNode, type BlueprintEntity, type BookPath } from '../model'
@@ -230,16 +231,19 @@ export interface OpResult {
 
 /**
  * Applies the ops one by one: refused ops are skipped and reported, the rest
- * build the draft. Never throws for a refused op.
+ * build the draft. Never throws for a refused op. With the document's links,
+ * an op that changes the inside of a sub-blueprint is refused (11 § Locking).
  */
 export function runOps(
   envelope: BlueprintEnvelope,
   ops: readonly AgentOp[],
-  ctx: OpContext
+  ctx: OpContext,
+  links?: DocumentLinks
 ): { envelope: BlueprintEnvelope; results: OpResult[] } {
   let current = envelope
   const results = ops.map((op): OpResult => {
-    const result = execute(current, emptyHistory(), applyAgentOps, { ...ctx, ops: [op], label: '' })
+    const args = { ...ctx, ops: [op], label: '' }
+    const result = execute(current, emptyHistory(), applyAgentOps, args, { links })
     if (!result.ok) return { ok: false, error: result.message }
     current = result.envelope
     const out: OpResult = { ok: true }

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Blueprint } from '../model'
 import type { PrototypeLookup } from '../prototypes'
-import { alignmentOffset, diffBlueprints, jsonEqual } from './diff'
+import { diffBlueprints } from './diff'
+import { alignmentOffset, jsonEqual } from './match'
 import { compare } from './index'
 import { blueprintOf, powerDb } from './test-db'
 

@@ -1,7 +1,17 @@
 import { produce } from 'immer'
 import { describe, expect, it } from 'vitest'
 import { decode, encode, type BlueprintEnvelope, type JsonObject } from '@core/codec'
-import { railGridOrigin } from '@core/edit'
+import {
+  emptyHistory,
+  execute,
+  placeInstance,
+  railGridOrigin,
+  syncInstances,
+  transformInstances,
+  type DocumentLinks,
+  type ExecuteResult,
+  type InstanceTransform
+} from '@core/edit'
 import { migrate1to2 } from '@core/migrate'
 import { findAll, type Blueprint } from '@core/model'
 import { fallbackPrototypeLookup, type PrototypeDb } from '@core/prototypes'
@@ -241,5 +251,156 @@ describe('dependent formulas', () => {
     expect(entries).toHaveLength(8)
     expect(entries[2]).toMatchObject({ id: 'parameter-2', 'ingredient-of': 'parameter-1' })
     expect(result.warnings.some((w) => w.includes('no free parameter left'))).toBe(false)
+  })
+})
+
+/** A corpus blueprint moved by whole even tiles, as a re-export from the game re-centres it. */
+function recentred(blueprint: JsonObject, d: number): JsonObject {
+  const out = JSON.parse(JSON.stringify(blueprint)) as JsonObject
+  for (const key of ['entities', 'tiles']) {
+    for (const item of (out[key] ?? []) as { position: { x: number; y: number } }[]) {
+      item.position.x += d
+      item.position.y += d
+    }
+  }
+  return out
+}
+
+describe('sync every corpus blueprint', () => {
+  interface Doc {
+    envelope: BlueprintEnvelope
+    links: DocumentLinks
+  }
+  const update = (doc: Doc, m: Materialised): ExecuteResult =>
+    execute(
+      doc.envelope,
+      emptyHistory(),
+      syncInstances,
+      {
+        path: [],
+        updates: [{ id: 'i', source: 's' }],
+        sources: { s: { title: 'T', materialised: m } },
+        lookup
+      },
+      { links: doc.links }
+    )
+  const step = (doc: Doc, transform: InstanceTransform): Doc => {
+    const members = new Set(doc.links.instances!['']![0]!.members.map((mb) => mb.entity))
+    const indexes = ((doc.envelope['blueprint'] as Blueprint).entities ?? []).flatMap((e, i) =>
+      members.has(e.entity_number) ? [i] : []
+    )
+    const result = execute(
+      doc.envelope,
+      emptyHistory(),
+      transformInstances,
+      { path: [], indexes, lookup, transform },
+      { links: doc.links }
+    )
+    if (!result.ok) throw new Error(result.message)
+    return result
+  }
+
+  for (const { name, blueprint } of blueprints) {
+    const entities = (blueprint['entities'] as unknown[] | undefined)?.length ?? 0
+    if (!entities || entities > 1_000 || !name.endsWith('#0')) continue
+    it(`${name}: an unchanged or re-centred source keeps the parent as it is`, () => {
+      const m = materialise({ title: 'T', blueprint })
+      const parent = emptyParent()
+      const turned = { turns: 1 as const, mirror: true }
+      const offset = offsetFor(m, turned, parent['blueprint'] as Blueprint)
+      const first = execute(parent, emptyHistory(), placeInstance, {
+        path: [],
+        id: 'i',
+        source: 's',
+        title: 'T',
+        materialised: m,
+        placement: { ...turned, offset },
+        lookup
+      })
+      if (!first.ok) throw new Error(first.message)
+      let doc: Doc = first
+      const same = update(doc, m)
+      expect(same.ok && same.changed).toBe(false)
+
+      const moved = update(doc, materialise({ title: 'T', blueprint: recentred(blueprint, 4) }))
+      if (!moved.ok) throw new Error(moved.message)
+      expect(moved.envelope['blueprint']).toEqual(doc.envelope['blueprint'])
+
+      doc = step(step(doc, { kind: 'rotate', turn: 'cw' }), { kind: 'mirror', axis: 'vertical' })
+      const after = update(doc, m)
+      expect(after.ok && after.changed).toBe(false)
+    })
+  }
+})
+
+describe('instances of a base and its variants', () => {
+  it('updating the base updates each instance with its own values', () => {
+    const base = byName('provider_station.txt')
+    const variants = [
+      undefined,
+      { values: [value(base, 0, { name: 'iron-plate' })] },
+      { values: [value(base, 0, { name: 'copper-plate' })] }
+    ]
+    const sources = (blueprint: JsonObject): Materialised[] =>
+      variants.map((variant) =>
+        materialise({ title: 'P', blueprint, ...(variant ? { variant } : {}) })
+      )
+    let envelope: BlueprintEnvelope = emptyParent()
+    let links: DocumentLinks = {}
+    sources(base).forEach((m, k) => {
+      const offset = offsetFor(m, { turns: 0, mirror: false }, envelope['blueprint'] as Blueprint)
+      const r = execute(
+        envelope,
+        emptyHistory(),
+        placeInstance,
+        {
+          path: [],
+          id: `i${k}`,
+          source: `s${k}`,
+          title: 'P',
+          materialised: m,
+          placement: { turns: 0, mirror: false, offset: { x: offset.x + k * 40, y: offset.y } },
+          lookup
+        },
+        { links }
+      )
+      if (!r.ok) throw new Error(r.message)
+      ;({ envelope, links } = r)
+    })
+    const changed = JSON.parse(JSON.stringify(base)) as JsonObject
+    ;(changed['entities'] as JsonObject[]).push({
+      entity_number: 9999,
+      name: 'iron-chest',
+      position: { x: 0.5, y: -30.5 }
+    })
+    const next = sources(changed)
+    const r = execute(
+      envelope,
+      emptyHistory(),
+      syncInstances,
+      {
+        path: [],
+        updates: [0, 1, 2].map((k) => ({ id: `i${k}`, source: `s${k}` })),
+        sources: Object.fromEntries(next.map((m, k) => [`s${k}`, { title: 'P', materialised: m }])),
+        lookup
+      },
+      { links }
+    )
+    if (!r.ok) throw new Error(r.message)
+    const out = (r.envelope['blueprint'] as Blueprint).entities ?? []
+    const byNumber = new Map(out.map((e) => [e.entity_number, e]))
+    const instances = r.links.instances!['']!
+    const text = (k: number): string =>
+      JSON.stringify(instances[k]!.members.map((mb) => byNumber.get(mb.entity)))
+    expect(out.filter((e) => e.name === 'iron-chest')).toHaveLength(3)
+    expect(text(1)).toContain('iron-plate')
+    expect(text(1)).not.toContain('copper-plate')
+    expect(text(2)).toContain('copper-plate')
+    expect(text(0)).toContain('parameter-0')
+    // Unchanged members kept their numbers.
+    const before = links.instances!['']!.map((i) => i.members.map((mb) => mb.entity))
+    instances.forEach((i, k) =>
+      expect(i.members.map((mb) => mb.entity).slice(0, -1)).toEqual(before[k])
+    )
   })
 })
