@@ -1,0 +1,208 @@
+# 11 — Sub-blueprints
+
+A blueprint can contain other library blueprints as **sub-blueprints**. Drop a library blueprint (or one of its variants, [10](10-variants.md)) onto a larger blueprint and it is placed there as an **instance**. The editor remembers where each instance came from. When the source changes, every blueprint that uses it can be updated, and that carries on up the chain: an unloader inside a station inside a train grid.
+
+Example: a train grid holds 6 "Iron unloader", 4 "Copper unloader" and 2 "Coal loader" instances. The first two are variants of one unloader base, and the third is a variant of a loader base. Fixing the unloader base and saving it offers to update the grid. The 10 unloaders are rebuilt with the fix, and each keeps its own variant's values.
+
+Decided by the user on 2026-12-07 ([00](00-overview.md#decisions-formerly-open-questions)):
+
+- **Instances are locked.** Their entities cannot be edited inside the parent. An instance moves, turns, mirrors, swaps variant and is deleted as a unit. Wires between its entities and the parent's own entities are allowed. **Detach** turns an instance into ordinary entities.
+- **Saving a source asks before updating its users.** It lists every blueprint that uses the source, directly or through other sub-blueprints, all ticked, with a diff preview. One click updates and saves them in order. A user that is skipped shows an "out of date" bar when opened.
+- **A source can be a blueprint entry or a variant entry.** One parent can hold instances of several variants of the same base, and of the base itself.
+
+**Status:** specified, not built.
+
+## Principles
+
+- **The parent is always a complete blueprint.** An instance's entities are real entities in the parent (**materialised**), so the parent exports, analyses and simulates like any blueprint, and the game needs nothing special. Sub-blueprint links are stored next to the string in the library, never in it (02 § Round-trip guarantee).
+- **Links are part of the edit state** (10 § Edit state: `links.instances`). Placing, moving, updating and detaching are commands (05), undoable with the rest of the document's history.
+- **The source decides an instance's contents.** An update replaces them with the source's, so it is always clean. Only the placement, and the wires to outside entities, belong to the parent.
+- **Pure core.** Materialising, placing, updating and the lock checks live in `src/core/subbp/`. They take the source blueprints as input. Reading library files is the renderer's job, through the library bridge (08).
+- **No cycles.** A blueprint cannot contain itself, directly or through other sub-blueprints or variants.
+- **Degrade gracefully.** Everything works without game data, except computing dependent parameter values (§ Parameters) and the overlap check, which falls back to the size table as everywhere else.
+
+## Instance
+
+```ts
+interface Instance {
+  id: string                      // random, unique in the parent
+  source: string                  // the library entry id of a blueprint or a variant
+  title: string                   // the source's title when last synced, shown when the source is missing
+  placement: Placement            // source coordinates → parent coordinates
+  members: Member[]               // the parent entities that belong to it
+  tiles: { x: number; y: number }[]   // the parent tile cells it placed
+  parameters: { from: string; to: string }[]   // placeholder renumbering, e.g. parameter-0 → parameter-3 (§ Parameters)
+  hash: string                    // hash of the materialised source when last synced (§ Out of date)
+}
+
+interface Placement {
+  turns: 0 | 1 | 2 | 3            // quarter turns clockwise
+  mirror: boolean                 // horizontal mirror, applied before the turns
+  offset: { x: number; y: number }   // whole tiles; even on both axes when the source has rail-grid entities
+}
+
+interface Member {
+  entity: number                  // the parent's entity_number
+  src: number                     // the source's entity_number when last synced
+  name: string                    // the source entity's name and position when last synced, to match it on update
+  at: { x: number; y: number }
+}
+```
+
+- A parent's instances are stored per blueprint, by book path (`''` for a lone blueprint, `'0/2'` in a book, as 09 § Persistence). Book commands (`addItem`, `removeItem`, `moveItem`) move or drop the matching key in the same draft, so links follow their blueprint.
+- Members are found by `entity_number`, which the document never renumbers (05 § Export renumbers only the exported string).
+- An entity belongs to at most one instance. Nested sub-blueprints are already materialised in their source, so to the parent they are just entities of the outer instance.
+
+## Materialising
+
+`materialise(source, db?) → { blueprint, parameters, warnings }` turns a source into what the parent gets:
+
+1. A variant source is resolved first (`resolveVariant`, 10 § Resolving).
+2. **Parameters** are settled as in § Parameters.
+3. The source's `entities`, `wires`, `schedules`, `stock_connections` and `tiles` are kept. Its `label`, `description`, `icons`, snapping settings and `parameters` are not copied into the parent.
+
+`place(parent, materialised, placement)` adds the result like `pasteEntities` (05 § Copy and paste): mirror and turn with the paste rules (`mirrorClip`, `rotateClip`), move by `offset`, number new entities on from the parent's largest, remap the wires, schedules and stock connections, and write the tiles. An instance's own snapping does not apply inside the parent. Only the rail grid parity is kept (offsets even when rail-grid entities are present, 05 § Place).
+
+## Parameters
+
+A parent is a fixed layout: each instance's values are written into its entities and are not parameters of the parent. So, for a materialised source:
+
+- **Id parameters with a value** (a variant set them, or the entry names a real signal) are already in the entities. The parent does not list them.
+- **Id placeholders left unset** (`parameter-N` still in the entities) must be in the parent's parameter list, or the game cannot place the parent. They are renumbered to free placeholders of the parent (`parameter-0` … `parameter-9`), recorded in `Instance.parameters`, and their entries are added to the parent's `parameters` with the source's name, prefixed with the source's title ("Unloader: Provide"). Two instances of the same source each get their own placeholder. When the parent has no free placeholder left, the placement still happens, with a warning that the game will mix up the remaining placeholders.
+- **Number parameters** are literal values in the slots. The parent does not list them.
+- **Dependent number parameters** are computed from the formula with game data (stack sizes, recipe ingredients; 10 § Open questions lists the variables) and written into their slots. Without game data, or with an unknown variable, or when a formula depends on an unset placeholder, the literal stays as it is and the instance gets a warning ("Unloader: Priority Step needs game data, kept at 8").
+- The parent's own parameters are its own business, as before. A parent number parameter matched by value can also match an instance's literal, as in the game. The shared-value warning of 10 § Warnings reports it.
+
+## Updating an instance
+
+`syncInstances({ path, ids, sources, db?, lookup })` brings instances up to date. It is one command (one undo step, "Update sub-blueprints"), and is also used to swap an instance to another source ("Swap to Copper unloader").
+
+For each instance:
+
+1. Materialise the new source.
+2. **Align** it to the old one: find the shift that lines up the most of the old members' `name`/`at` with the new source's entities, with the alignment of the blueprint diff (06 § 7). A source re-exported from the game is re-centred, and a source that grew on one side would otherwise move in the parent. The placement's offset absorbs the shift, so unchanged entities stay where they are in the parent.
+3. **Match** old members to new entities with the diff's passes (06 § 7: identical, same name, same type, at the aligned position).
+4. **Write:**
+   - A matched entity is replaced in place: it keeps the parent `entity_number` and its place in `entities`.
+   - Unmatched old members are removed, with their wires (05 § Entity commands, Delete).
+   - New entities are appended with fresh numbers.
+   - All wires between members are replaced by the source's, remapped.
+   - **External wires** (one end a member, the other an entity outside the instance) are kept when their member was matched and still has that connector. Otherwise they are dropped and listed in the command's warnings ("Dropped 2 wires to entities no longer in Unloader").
+   - The instance's tiles are replaced by the new ones.
+5. Update `members`, `tiles`, `parameters` and `hash`.
+6. Overlaps with the parent's own entities or other instances are warnings, as for paste.
+
+A new source that is empty, is not a blueprint, or would form a cycle is refused (`CommandRejected`).
+
+## Locking
+
+Commands check membership (`lockedMembers` in `src/core/subbp/lock.ts`) and refuse changes to the inside of an instance with "Part of sub-blueprint Iron unloader. Edit the source, or detach it." This is the second exception to "the editor never blocks" (05 § Principles). Without it, an update would silently undo the edit.
+
+- **Refused:** property, recipe, quality, module, circuit and Raw JSON edits on a member; moving, turning, mirroring or deleting only some members of an instance; a wire between two members of the same instance; the tile brush on an instance's cells (those cells are skipped, and the status bar says how many).
+- **Allowed:** a wire between a member and an entity outside the instance; placing or pasting entities that overlap an instance (with the usual warning); any edit to the parent's own entities.
+- **Whole instances:** a selection that holds every member of an instance moves, turns, mirrors and deletes with the ordinary entity commands. Those commands also update the instance's `placement` (composed with the edit) or remove the instance. Selecting one member selects its whole instance (§ Canvas).
+- Agent proposals go through the same commands, so they are refused in the same way (07).
+
+## Out of date
+
+An instance is **out of date** when the hash of its materialised source differs from `Instance.hash`. The hash is a 64-bit FNV-1a over the materialised blueprint's JSON (pure core, `hash.ts`), so it changes when the source, its base (for a variant) or the game data behind a dependent formula changes, and not when a source is saved without changes.
+
+- On opening a document, the renderer reads every source of its instances (once each), and checks the hashes. Out-of-date instances get an orange outline and a bar: "3 sub-blueprints are out of date. [Update all] [Show changes]". **Show changes** opens the diff view (06 § 7) of the blueprint before and after the update.
+- An instance whose source entry no longer exists is **missing**. Its entities stay, its outline is red, and its inspector offers **Detach** and **Relink…** (pick another blueprint or variant from the library; a relink is a `syncInstances` with the new source).
+
+## Propagation on save
+
+Saving a blueprint or variant entry that other entries use opens **Update blueprints that use Unloader**:
+
+- The list holds every entry that uses the saved one, directly or indirectly, in update order (sources before their users). A base counts as used by everything that uses one of its variants. Each row shows the entry, how many instances it has to update, and **Show changes**. All rows are ticked.
+- **Update and save** goes down the list. For each entry: read it (string, history, links), run `syncInstances` for the out-of-date instances, and save it (string, history with the new step, links). Then its own users see the new content. An entry that is open in a tab is updated in that tab:
+  - When the tab is clean, it is saved too.
+  - When the tab has unsaved changes, the update is applied but not saved, and the entries that use it are skipped ("Station has unsaved changes. Save it to update Train grid").
+- A row that fails (unreadable entry, rejected command) is reported, and the entries that depend on it are skipped. The others go on.
+- **Skip** saves only the source. Users that are not updated show the out-of-date bar when opened.
+- The dialog is not shown when nothing uses the saved entry.
+
+## Library
+
+```
+userData/library/
+  entries/<id>.links.json      { version: 1, instances: { [path]: Instance[] } }
+```
+
+- Written with the string at every Save, validated with Zod on read and write (08 § Principles). An entry without instances has no file. A broken file is reported, and the entry opens without links: the entities stay, as plain entities.
+- `EntryMeta.uses?: string[]`: the source entry ids of its instances, written at Save. Main uses it to list users and to refuse cycles without reading every links file. A variant counts as using its base.
+- A document that is not in the library can have instances. They are saved with it when it is saved to the library for the first time.
+- **Deleting** an entry that others use asks first and names them ("Used by 3 blueprints. Their copies stay, without a link."). Their instances become missing.
+- **Panel:** entries that use sub-blueprints show a small "uses N" marker. The entry menu gets **Used by…**, which lists the users and opens one.
+- Limits: 10,000 instances per blueprint, 64 MB per links file.
+
+## Canvas and UI
+
+- **Placing:** drag a blueprint or variant entry from the Library panel onto the canvas, or choose **Place as sub-blueprint** from the entry's menu. The materialised source is then in hand like the paste ghost (05 § Copy and paste): `R` / `Shift+R` turn, `F` / `G` mirror, a click places an instance, and the source stays in hand, so a grid is laid by clicking along it. `Escape` drops it. A book, a planner, or a source that would form a cycle is refused with a message ("Train grid already uses Station, so it cannot go inside Station").
+- **Outlines:** each instance has a dashed outline around its members' footprint, labelled with the source title (and a "variant" badge). It is orange when out of date and red when the source is missing. **View › Sub-blueprint outlines** turns them off.
+- **Selection:** clicking a member selects the whole instance, and a box select takes whole instances. `Alt`+click selects one member to inspect (read-only).
+- **Inspector** for one instance: the source (with **Open source**), a **Variant** picker listing the base and all its variants (choosing one swaps the instance), the state (up to date, out of date, missing), its warnings, and the buttons **Update**, **Detach** and **Relink…**. For several instances: the counts, and Update, Detach and Swap when they share a base.
+- **Contents panel** (04): a Sub-blueprints group lists the instances of the shown blueprint by source, with their state. Clicking one selects it.
+- **Detach** (`detachInstances`) removes the instance records and leaves the entities as ordinary entities of the parent. Undo brings the link back.
+- Test ids: `subbp-outline` (with `data-id` and `data-state`), `subbp-inspector`, `subbp-variant-picker`, `subbp-update`, `subbp-detach`, `subbp-stale-bar`, `propagate-dialog`, `propagate-row`, `propagate-submit`. The canvas exposes `data-instances` (`12 stale 3 missing 0`) for tests.
+
+## Commands
+
+In `src/core/edit/subbp.ts`. They take `{ path, … , lookup }` like the entity commands (05).
+
+| Command | Notes |
+| --- | --- |
+| `placeInstance({ path, source, materialised, placement })` | § Materialising. Label "Place Iron unloader". |
+| `syncInstances({ path, ids, sources, db? })` | § Updating an instance. Also swap and relink. |
+| `detachInstances({ path, ids })` | § Canvas and UI. |
+| move, rotate, mirror, delete | The entity commands, with the instance rules in § Locking. |
+
+## Export and other features
+
+- **Export** is unchanged: the parent's materialised blueprint, renumbered as in 05 § Export. Links are never exported.
+- **Copy** of instance entities copies plain entities (the clipboard is a string, 05 § Copy and paste). Pasting does not make instances (§ Not yet). **New blueprint from the selection** makes plain entities too.
+- **Analysis, diff and the circuit debugger** work on the materialised blueprint, unchanged.
+- **Agent:** read tools see the materialised blueprint. Write proposals that touch members are refused when they are applied, with the lock message. Placing instances is not an agent tool yet.
+
+## Implementation layout
+
+- `src/core/subbp/`: `types.ts` (Instance, Placement and the links file schema), `materialise.ts`, `parameters.ts`, `formula.ts` (dependent formulas), `sync.ts` (align, match, write), `lock.ts`, `hash.ts`, `graph.ts` (users, update order and cycles, from `uses`)
+- `src/core/edit/subbp.ts`, and the lock checks in the existing commands
+- `src/main/library/`: the links file, `uses`, and new `LibraryCall` names (`readLinks`, `users`)
+- `src/renderer/store/subbp.ts` (placing, out-of-date checks, propagation), `components/PropagateDialog.tsx`, the instance inspector, outlines in `src/renderer/canvas/`
+
+## Testing
+
+- **Materialise and place** with every turn and mirror, including rail blueprints (the rail grid kept) and `train_with_schedule.txt` (schedules and stock connections remapped).
+- **Sync:** an unchanged source changes nothing. A source with added, removed and changed entities, a re-centred source (re-exported from the game) and a grown source keep unchanged entities in place, keep external wires to matched members, drop the others with a warning, and keep entity numbers of matched members.
+- **Variants:** one parent with instances of two variants and the base; updating the base updates all of them, each with its own values. A swap keeps the placement and external wires.
+- **Parameters:** placeholder renumbering, running out of placeholders, dependent formulas with and without game data.
+- **Locking:** each refused and allowed edit in § Locking, and agent ops.
+- **Cycles and order:** a chain of three, a diamond (two paths to one source), and a refused cycle through a variant.
+- **Propagation:** clean and dirty open tabs, a failing entry with its users skipped, and the persisted history step of an updated entry that was not open.
+- **Round trip:** the parent's exported string is an ordinary blueprint that round-trips (02), and a links file survives save and reopen.
+- **E2E:** drag two variants into a new blueprint, save it, change the base, save, accept the propagation dialog, and see the parent updated, with its undo step.
+
+## Build order
+
+Each step is one PR. 10's step 1 (the edit state) comes first.
+
+1. Core: materialise, place, parameters and formulas, hash, with unit tests.
+2. Core: sync (align, match, write) and the lock checks in the existing commands.
+3. Library: the links file, `uses`, cycles. Placing from the Library panel, with outlines.
+4. Selection, the instance inspector, swap, detach, relink, the Contents group.
+5. Out-of-date checks on open, the bar, and Show changes.
+6. Propagation on save.
+
+## Not yet
+
+- Per-instance changes (overrides of a member's settings that survive updates).
+- Per-instance parameter values without making a variant, and exposing an instance's parameters as parameters of the parent.
+- Sources inside books (needs a stable id for book items).
+- Pasting instances, duplicating an instance with a shortcut, and agent tools for sub-blueprints.
+- An analysis breakdown per sub-blueprint.
+
+## Open questions
+
+- Whether formula values can always be computed from the data dump. 10 § Open questions has the in-game checks.
+- Whether a parent should take over a source's `snap-to-grid` when the parent has none (for example, a grid built from fixed-size cells).
