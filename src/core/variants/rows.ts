@@ -1,29 +1,47 @@
 import type { JsonObject } from '../codec'
 import { matchValues } from './match'
 import type { VariantChanges } from './resolve'
+import { variantTargets } from './targets'
 import {
   keyOf,
   parametersOf,
   type BaseParameter,
   type ParameterKey,
   type ParameterValue,
+  type VariantName,
   type VariantSignal
 } from './types'
 
 /**
  * What the Parameters section shows (docs/spec/10-variants.md § Editing a
- * variant): one row per base parameter, in base order, with the variant's
- * value where it sets one, and the orphans below.
+ * variant): one row per base parameter, in base order, then one per settings
+ * value (§ Settings values), with the variant's value and name where it sets
+ * them, and the orphans below.
  */
 
 export interface ParameterRow {
   parameter: BaseParameter
+  /** The variant's name when it renames the parameter, else the base's title. */
   title: string
-  /** The key a value set on this parameter gets. */
+  /** The key a value or name set on this parameter gets. */
   key: ParameterKey
   /** Index in the definition's `values` of the value set on it; absent: inherited. */
   at?: number
   value?: ParameterValue
+  /** Index in the definition's `names` of the variant's name for it; absent: the base's. */
+  nameAt?: number
+  /** The variant's name for it. */
+  name?: string
+  /** Shown under Other values: neither the base nor the variant names it. */
+  hidden: boolean
+}
+
+export interface NameOrphanRow {
+  /** Index in the definition's `names`. */
+  at: number
+  title: string
+  /** "renamed to Ore" */
+  detail: string
 }
 
 export interface OrphanRow {
@@ -35,8 +53,14 @@ export interface OrphanRow {
   detail: string
 }
 
-/** How the UI names a parameter: its name, else its id, else its place in the list. */
-export function parameterTitle(parameter: Pick<BaseParameter, 'name' | 'id' | 'index'>): string {
+/**
+ * How the UI names a parameter: its name, else its id, else its place in the
+ * list. A settings value is its id or its amount.
+ */
+export function parameterTitle(
+  parameter: Pick<BaseParameter, 'name' | 'id' | 'index' | 'number'> & { setting?: boolean }
+): string {
+  if (parameter.setting) return parameter.id ?? `Amount ${parameter.number ?? '?'}`
   return parameter.name || parameter.id || `Parameter ${parameter.index + 1}`
 }
 
@@ -54,18 +78,26 @@ export function orphanText(value: ParameterValue): { title: string; detail: stri
 
 export function variantRows(
   base: JsonObject,
-  variant: Pick<VariantChanges, 'values'>
-): { rows: ParameterRow[]; orphans: OrphanRow[] } {
-  const parameters = parametersOf(base)
+  variant: Pick<VariantChanges, 'values' | 'names'>
+): { rows: ParameterRow[]; orphans: OrphanRow[]; nameOrphans: NameOrphanRow[] } {
+  const parameters = variantTargets(base)
   const { matches, orphans } = matchValues(parameters, variant.values)
   const byParameter = new Map(matches.map((m) => [m.parameter, m.value]))
+  const names = variant.names ?? []
+  const named = matchValues(parametersOf(base), names)
+  // parametersOf gives new objects: match names to rows by index.
+  const nameByIndex = new Map(named.matches.map((m) => [m.parameter.index, m.value]))
   const rows = parameters.map((parameter): ParameterRow => {
     const at = byParameter.get(parameter)
+    const nameAt = parameter.setting ? undefined : nameByIndex.get(parameter.index)
+    const name = nameAt === undefined ? undefined : names[nameAt]!.name
     return {
       parameter,
-      title: parameterTitle(parameter),
+      title: name ?? parameterTitle(parameter),
       key: keyOf(parameter, parameters),
-      ...(at === undefined ? {} : { at, value: variant.values[at]! })
+      ...(at === undefined ? {} : { at, value: variant.values[at]! }),
+      ...(nameAt === undefined ? {} : { nameAt, name }),
+      hidden: !parameter.name && name === undefined
     }
   })
   return {
@@ -73,8 +105,13 @@ export function variantRows(
     orphans: orphans.map((at) => {
       const value = variant.values[at]!
       return { at, value, ...orphanText(value) }
-    })
+    }),
+    nameOrphans: named.orphans.map((at) => nameOrphanText(names[at]!, at))
   }
+}
+
+function nameOrphanText(name: VariantName, at: number): NameOrphanRow {
+  return { at, title: parameterTitle(name.key), detail: `renamed to ${name.name}` }
 }
 
 /**
@@ -88,7 +125,7 @@ export function inheritBlocker(
   values: readonly ParameterValue[],
   at: number
 ): ParameterValue | undefined {
-  const parameters = parametersOf(base)
+  const parameters = variantTargets(base)
   const before = matchValues(parameters, values).matches.find((m) => m.value === at)
   if (!before) return undefined
   const rest = values.filter((_, i) => i !== at)

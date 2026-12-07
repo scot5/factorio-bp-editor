@@ -3,15 +3,18 @@ import { ITEM_ORDER } from '../edit/book'
 import { copy } from '../edit/properties'
 import { insertKey } from '../edit/wires'
 import type { PrototypeDb } from '../prototypes'
-import { replaceIds, replaceNumbers, type IdUse } from './fields'
+import { renameIds, replaceIds, replaceNumbers, type IdUse } from './fields'
 import { matchValues, type Match } from './match'
+import { variantTargets } from './targets'
 import {
+  isPlaceholder,
   keyOf,
   parametersOf,
   wholeNumber,
   type BaseParameter,
   type ParameterValue,
   type VariantDef,
+  type VariantName,
   type VariantSignal
 } from './types'
 import { variantWarnings, type VariantWarning } from './warnings'
@@ -22,7 +25,10 @@ import { variantWarnings, type VariantWarning } from './warnings'
  * same blueprint.
  */
 
-export type VariantChanges = Pick<VariantDef, 'label' | 'description' | 'icons' | 'values'>
+export type VariantChanges = Pick<
+  VariantDef,
+  'label' | 'description' | 'icons' | 'values' | 'names'
+>
 
 export interface ResolveResult {
   blueprint: JsonObject
@@ -30,6 +36,10 @@ export interface ResolveResult {
   values: ParameterValue[]
   /** Values that match no parameter of the base; they are skipped. */
   orphans: ParameterValue[]
+  /** The variant's names in order, with out-of-date keys refreshed. */
+  names: VariantName[]
+  /** Names that match no parameter entry of the base; they are skipped. */
+  nameOrphans: VariantName[]
   warnings: VariantWarning[]
 }
 
@@ -38,6 +48,15 @@ export interface IdChange {
   parameter: BaseParameter
   value: VariantSignal
   uses: IdUse[]
+}
+
+/**
+ * A set id value that is another placeholder (§ Resolving step 2): the
+ * references are renamed and keep their kind, and the entry stays asked.
+ */
+export interface PlaceholderChange {
+  parameter: BaseParameter
+  to: string
 }
 
 /** A set number value whose base value it replaces. */
@@ -60,7 +79,10 @@ export interface NumberConflict {
 
 interface Collected {
   ids: Map<string, IdChange>
+  renames: Map<string, PlaceholderChange>
   numbers: NumberChange[]
+  /** Dependent parameters the variant sets: no longer computed by the game. */
+  overridden: Set<number>
   conflicts: NumberConflict[]
   badNumbers: BaseParameter[]
   values: ParameterValue[]
@@ -72,33 +94,41 @@ export function resolveVariant(
   db?: PrototypeDb
 ): ResolveResult {
   const blueprint = copy(base)
-  const parameters = parametersOf(base)
+  const parameters = variantTargets(base)
   const { matches, orphans } = matchValues(parameters, variant.values)
 
-  const { ids, numbers, conflicts, badNumbers, values } = collect(parameters, variant, matches)
+  const collected = collect(parameters, variant, matches)
+  const { ids, renames, numbers, conflicts, badNumbers, values } = collected
 
   setMeta(blueprint, variant)
+  // Fills first, then renames: a placeholder renamed onto one that is filled is not filled.
   replaceIds(
     blueprint,
     new Map([...ids].map(([name, change]) => [name, change.value])),
     (name, use) => ids.get(name)?.uses.push(use)
   )
+  renameIds(blueprint, new Map([...renames].map(([from, change]) => [from, change.to])))
   replaceNumbers(blueprint, new Map(numbers.map((n) => [n.from, n.to])))
-  updateEntries(blueprint, parameters, ids, numbers)
+  updateEntries(blueprint, parameters, collected)
+  const named = applyNames(blueprint, parametersOf(base), variant.names ?? [])
 
   return {
     blueprint,
     values,
     orphans: orphans.map((i) => variant.values[i]!),
+    names: named.names,
+    nameOrphans: named.orphans,
     warnings: variantWarnings({
       base,
       blueprint,
       parameters,
       ids: [...ids.values()],
+      renames: [...renames.values()],
       numbers,
       conflicts,
       badNumbers,
       orphans: orphans.map((i) => variant.values[i]!),
+      nameOrphans: named.orphans,
       ...(db ? { db } : {})
     })
   }
@@ -112,7 +142,9 @@ function collect(
 ): Collected {
   const out: Collected = {
     ids: new Map(),
+    renames: new Map(),
     numbers: [],
+    overridden: new Set(),
     conflicts: [],
     badNumbers: [],
     values: [...variant.values]
@@ -125,9 +157,14 @@ function collect(
     const key = keyOf(parameter, parameters)
     if (JSON.stringify(key) !== JSON.stringify(value.key)) out.values[i] = { ...value, key }
     if (value.type === 'id') {
+      if (parameter.id === undefined) continue
+      if (isPlaceholder(value.value.name)) {
+        if (value.value.name !== parameter.id)
+          out.renames.set(parameter.id, { parameter, to: value.value.name })
+        continue
+      }
       // Also when the name is the same: the quality may be new, and the entry is filled in.
-      if (parameter.id !== undefined)
-        out.ids.set(parameter.id, { parameter, value: value.value, uses: [] })
+      out.ids.set(parameter.id, { parameter, value: value.value, uses: [] })
       continue
     }
     const from = wholeNumber(parameter.number)
@@ -137,7 +174,11 @@ function collect(
     }
     const kept = byBase.get(from)
     if (kept === undefined) byBase.set(from, { parameter, from, to: value.value })
-    else if (kept.to !== value.value) out.conflicts.push({ parameter, wanted: value.value, kept })
+    else if (kept.to !== value.value) {
+      out.conflicts.push({ parameter, wanted: value.value, kept })
+      continue
+    }
+    if (parameter.dependent) out.overridden.add(parameter.index)
   }
   out.numbers = [...byBase.values()].filter((n) => n.from !== n.to)
   return out
@@ -170,27 +211,39 @@ const ENTRY_REFERENCES = ['ingredient-of']
 /**
  * The parameter entries: a filled id entry names its value and is no longer
  * asked (`parameter: false`, the shape the game writes for a listed signal);
- * entries that refer to it (`ingredient-of`) follow. Every number entry whose
- * base value was replaced takes the new value, since its settings now hold it
- * (the game matches numbers by value).
+ * a renamed one names its new placeholder and stays asked; entries that refer
+ * to either (`ingredient-of`) follow. Every number entry whose base value was
+ * replaced takes the new value, since its settings now hold it (the game
+ * matches numbers by value), and a dependent entry the variant sets becomes a
+ * plain number. Settings values have no entry.
  */
 function updateEntries(
   blueprint: JsonObject,
   parameters: readonly BaseParameter[],
-  ids: ReadonlyMap<string, IdChange>,
-  numbers: readonly NumberChange[]
+  { ids, renames, numbers, overridden }: Collected
 ): void {
   const list = blueprint['parameters']
   if (!Array.isArray(list)) return
   const filled = new Map([...ids.values()].map((c) => [c.parameter.index, c]))
+  const renamed = new Map([...renames.values()].map((c) => [c.parameter.index, c]))
   const replaced = new Map(numbers.map((n) => [n.from, n.to]))
+  const follow = new Map<string, string>([
+    ...[...ids].map(([from, c]): [string, string] => [from, c.value.name]),
+    ...[...renames].map(([from, c]): [string, string] => [from, c.to])
+  ])
   for (const parameter of parameters) {
-    const entry = list[parameter.index]
+    const entry = parameter.setting ? undefined : list[parameter.index]
     if (!isJsonObject(entry)) continue
     const change = filled.get(parameter.index)
     if (change) fillEntry(entry, change.value)
-    followReferences(entry, ids)
+    const rename = renamed.get(parameter.index)
+    if (rename) entry['id'] = rename.to
+    followReferences(entry, follow)
     replaceEntryNumber(entry, parameter, replaced)
+    if (overridden.has(parameter.index)) {
+      delete entry['dependent']
+      delete entry['formula']
+    }
   }
 }
 
@@ -201,13 +254,39 @@ function fillEntry(entry: JsonObject, value: VariantSignal): void {
   else insertKey(entry, 'parameter', false, ENTRY_ORDER)
 }
 
-/** `ingredient-of` follows a filled id. */
-function followReferences(entry: JsonObject, ids: ReadonlyMap<string, IdChange>): void {
+/** `ingredient-of` follows a filled or renamed id. */
+function followReferences(entry: JsonObject, follow: ReadonlyMap<string, string>): void {
   for (const key of ENTRY_REFERENCES) {
     const target = entry[key]
-    const to = typeof target === 'string' ? ids.get(target) : undefined
-    if (to) entry[key] = to.value.name
+    const to = typeof target === 'string' ? follow.get(target) : undefined
+    if (to !== undefined) entry[key] = to
   }
+}
+
+/**
+ * The variant's own parameter names (§ Renaming), written into the entries
+ * they match (by the rules of § Matching, over the entries only). Returns the
+ * names with refreshed keys, and those that match nothing.
+ */
+function applyNames(
+  blueprint: JsonObject,
+  entries: readonly BaseParameter[],
+  names: readonly VariantName[]
+): { names: VariantName[]; orphans: VariantName[] } {
+  const out = [...names]
+  if (!names.length) return { names: out, orphans: [] }
+  const list = blueprint['parameters']
+  const { matches, orphans } = matchValues(entries, names)
+  for (const { value: i, parameter } of matches) {
+    const name = names[i]!
+    const key = keyOf(parameter, entries)
+    if (JSON.stringify(key) !== JSON.stringify(name.key)) out[i] = { ...name, key }
+    const entry = Array.isArray(list) ? list[parameter.index] : undefined
+    if (!isJsonObject(entry)) continue
+    if ('name' in entry) entry['name'] = name.name
+    else insertKey(entry, 'name', name.name, ENTRY_ORDER)
+  }
+  return { names: out, orphans: orphans.map((i) => names[i]!) }
 }
 
 /** A number entry whose base value was replaced takes the new one. */
@@ -229,7 +308,9 @@ function replaceEntryNumber(
  */
 export function rekeyVariant(base: BlueprintEnvelope, variant: VariantDef): VariantDef {
   const resolved = resolveEnvelope(base, variant)
-  return resolved ? { ...variant, values: resolved.result.values } : variant
+  if (!resolved) return variant
+  const { values, names } = resolved.result
+  return { ...variant, values, ...(variant.names ? { names } : {}) }
 }
 
 /**
@@ -258,7 +339,7 @@ export function newOrphans(
 ): ParameterValue[] {
   const orphansIn = (envelope: BlueprintEnvelope): Set<number> =>
     'blueprint' in envelope
-      ? new Set(matchValues(parametersOf(envelope.blueprint), variant.values).orphans)
+      ? new Set(matchValues(variantTargets(envelope.blueprint), variant.values).orphans)
       : new Set(variant.values.map((_, i) => i))
   const was = orphansIn(before)
   return [...orphansIn(after)].filter((i) => !was.has(i)).map((i) => variant.values[i]!)

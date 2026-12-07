@@ -387,11 +387,14 @@ describe('planner choices', () => {
 })
 
 describe('parameterValueChoices', () => {
-  it('lists signals, then visible recipes, without placeholders', () => {
+  it('lists the placeholders, then signals, then visible recipes', () => {
     const keys = parameterValueChoices(db).map((c) => c.key ?? c.name)
+    expect(keys.slice(0, 10)).toEqual(Array.from({ length: 10 }, (_, i) => `parameter-${i}`))
     expect(keys.slice(-3)).toEqual(['recipe/belt', 'recipe/plate', 'recipe/gear'])
     expect(keys).toContain('virtual/signal-A')
-    expect(keys.some((k) => k.includes('parameter-') || k.includes('recycling'))).toBe(false)
+    expect(keys.slice(10).some((k) => k.includes('parameter-') || k.includes('recycling'))).toBe(
+      false
+    )
   })
 
   it('round-trips parameter value keys, items without a type', () => {

@@ -208,6 +208,44 @@ export function replaceRichText(
   })
 }
 
+/** Signal types by rich text tag kind (the reverse of `TAG_OF_TYPE`). */
+const TYPE_OF_TAG: Record<string, string> = {
+  item: 'item',
+  fluid: 'fluid',
+  'virtual-signal': 'virtual',
+  recipe: 'recipe',
+  entity: 'entity'
+}
+
+/**
+ * The signals, items, fluids and recipes the settings refer to, by name, with
+ * the type they are first seen as (docs/spec/10-variants.md § Settings
+ * values): objects with a `name` (signals, filters), `recipe` strings and
+ * rich text tags. A schedule interrupt's `name` is its title, not a signal.
+ */
+export function settingSignals(blueprint: JsonObject): Map<string, string> {
+  const found = new Map<string, string>()
+  const add = (name: string, type: string): void => {
+    if (name && !found.has(name)) found.set(name, type)
+  }
+  walkSettings(
+    blueprint,
+    (_, key, value, path) => {
+      if (typeof value === 'string') {
+        if (key === 'recipe') add(value, 'recipe')
+        if (value.includes('['))
+          for (const m of value.matchAll(TAG)) add(m[2]!, TYPE_OF_TAG[m[1]!] ?? 'item')
+        return
+      }
+      if (!isJsonObject(value) || typeof value['name'] !== 'string') return
+      if (path.at(-2) === 'interrupts') return
+      add(value['name'], typeof value['type'] === 'string' ? value['type'] : 'item')
+    },
+    () => false
+  )
+  return found
+}
+
 /** Every name in the settings (signals, filters, plain strings, rich text tags) that `test` accepts. */
 export function idsInSettings(blueprint: JsonObject, test: (name: string) => boolean): Set<string> {
   const found = new Set<string>()

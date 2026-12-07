@@ -245,3 +245,57 @@ test('exports a variant, and the base with its variants as one book', async () =
     await expect(bookDialog.getByTestId('export-text')).toHaveValue(/^0/)
   })
 })
+
+test('renames a parameter, sets a dependent one and a value from the settings', async () => {
+  const userData = mkdtempSync(join(tmpdir(), 'fbe-e2e-'))
+  await withApp(userData, async (page) => {
+    await importCorpus(page, 'provider_station.txt', /entities/)
+    await page.keyboard.press('Control+s')
+    await page.getByTestId('save-title').fill('Provider')
+    await page.getByTestId('save-submit').click()
+    await expect(page.getByTestId('save-dialog')).toBeHidden()
+    await openPanel(page, 'inspector')
+    await page.getByTestId('parameters-new-variant').click()
+    await page.getByTestId('new-variant-submit').click()
+    await expect(page.getByTestId('variant-bar')).toBeVisible()
+
+    // Rename Train Limit (10 § Renaming); the base's name stays under it.
+    await page.getByTestId('parameter-name-2').click()
+    await page.getByTestId('parameter-name-2-input').fill('Wagons')
+    await page.getByTestId('parameter-name-2-input').press('Enter')
+    await expect(page.getByTestId('parameter-name-2')).toHaveText('Wagons')
+    const limitRow = page.locator('[data-testid="parameter-row"][data-index="2"]')
+    await expect(limitRow).toContainText('renamed from Train Limit')
+
+    // Priority Step is dependent (8*p0_s): it can be set, and is then no longer computed.
+    const step = page.getByTestId('parameter-value-1')
+    await expect(step).toHaveAttribute('placeholder', '8')
+    await step.fill('800')
+    await step.press('Enter')
+    await expect(page.locator('[data-testid="parameter-row"][data-index="1"]')).toHaveAttribute(
+      'data-set',
+      'true'
+    )
+    await expect(page.getByTestId('parameter-formula-1')).toContainText('set: not computed')
+
+    // Values in the settings that are no parameter are under Other values, collapsed.
+    const section = page.getByTestId('parameters-section')
+    await expect(section.getByTestId('parameter-row')).toHaveCount(7)
+    await page.getByTestId('variant-other-values').click()
+    await expect(page.getByTestId('variant-other-values')).toHaveAttribute('aria-expanded', 'true')
+    expect(await section.getByTestId('parameter-row').count()).toBeGreaterThan(7)
+
+    // Saved and reopened, the name and the value are kept.
+    await step.blur()
+    await page.keyboard.press('Control+s')
+    await expect(page.getByTestId('dirty')).toHaveCount(0)
+  })
+  await withApp(userData, async (page) => {
+    await openPanel(page, 'library')
+    await page.getByTestId('library-variants-toggle').click()
+    await page.getByTestId('library-variant').dblclick()
+    await openPanel(page, 'inspector')
+    await expect(page.getByTestId('parameter-name-2')).toHaveText('Wagons')
+    await expect(page.getByTestId('parameter-value-1')).toHaveValue('800')
+  })
+})

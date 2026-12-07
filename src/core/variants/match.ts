@@ -12,7 +12,11 @@ import type { BaseParameter, ParameterKey, ParameterValue } from './types'
  * 4. the same type at the same `index`, when the base still has as many
  *    parameters of that type as when the value was set.
  *
- * Dependent number parameters are never matched: the game computes them.
+ * Settings values (§ Settings values) have no name and no stable place:
+ * their keys match settings values only, by rules 1 and 3, and entry keys
+ * match entries only. So a parameter unticked in the base makes its value an
+ * orphan, which the user can assign to the settings value. Dependent number
+ * parameters can be matched too: a variant may set them (§ Resolving step 4).
  */
 
 export interface Match {
@@ -30,16 +34,14 @@ export interface MatchResult {
 }
 
 /**
- * A matching rule. `candidates` are the parameters of the value's type not yet
- * taken, `all` every settable one of that type, and `total` how many of that
- * type the base has, dependent ones included (as `keyOf` counts them).
+ * A matching rule. `candidates` are the parameters and settings values of the
+ * value's type not yet taken, and `entries` every entry of `parameters` of
+ * that type (their count is what `keyOf` records).
  */
 type Rule = (
   key: ParameterKey,
   candidates: BaseParameter[],
-  all: BaseParameter[],
-  total: number,
-  ofType: BaseParameter[]
+  entries: BaseParameter[]
 ) => BaseParameter | undefined
 
 const only = (list: BaseParameter[]): BaseParameter | undefined =>
@@ -48,35 +50,39 @@ const only = (list: BaseParameter[]): BaseParameter | undefined =>
 const RULES: Rule[] = [
   (key, candidates) =>
     key.id === undefined ? undefined : candidates.find((p) => p.type === 'id' && p.id === key.id),
-  (key, candidates, _all, _total, ofType) => {
-    if (key.name === undefined) return undefined
+  (key, candidates, entries) => {
+    if (key.name === undefined || key.setting) return undefined
     // Unique among every parameter of the type, dependent ones too.
-    const found = only(ofType.filter((p) => p.name === key.name))
+    const found = only(entries.filter((p) => p.name === key.name))
     return found && candidates.includes(found) ? found : undefined
   },
   (key, candidates) =>
     key.number === undefined
       ? undefined
       : only(candidates.filter((p) => p.number === key.number && p.formula === key.formula)),
-  (key, candidates, all, total) => {
-    const found = all.find((p) => p.index === key.index)
-    return found && candidates.includes(found) && key.count === total ? found : undefined
+  (key, candidates, entries) => {
+    if (key.setting) return undefined
+    const found = entries.find((p) => p.index === key.index)
+    return found && candidates.includes(found) && key.count === entries.length ? found : undefined
   }
 ]
 
 export function matchValues(
   parameters: readonly BaseParameter[],
-  values: readonly ParameterValue[]
+  values: readonly Pick<ParameterValue, 'key' | 'type'>[]
 ): MatchResult {
   const used = new Set<BaseParameter>()
   const matched = new Map<number, Match>()
   RULES.forEach((rule, ruleIndex) => {
     values.forEach((value, i) => {
       if (matched.has(i)) return
-      const ofType = parameters.filter((p) => p.type === value.type)
-      const all = ofType.filter((p) => !p.dependent)
-      const candidates = all.filter((p) => !used.has(p))
-      const parameter = rule(value.key, candidates, all, ofType.length, ofType)
+      const entries = parameters.filter((p) => p.type === value.type && !p.setting)
+      // Entry keys match entries, settings keys settings values: a value never moves between them unseen.
+      const setting = value.key.setting === true
+      const candidates = parameters.filter(
+        (p) => p.type === value.type && !used.has(p) && (p.setting === true) === setting
+      )
+      const parameter = rule(value.key, candidates, entries)
       if (!parameter) return
       used.add(parameter)
       matched.set(i, { value: i, parameter, loose: ruleIndex > 0 })

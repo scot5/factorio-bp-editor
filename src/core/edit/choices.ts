@@ -108,10 +108,15 @@ export function signalChoices(db: PrototypeDb): Choice[] {
 
 /**
  * What an id parameter's value can be (docs/spec/10-variants.md § Editing a
- * variant): signals and recipes, without the `parameter-N` placeholders.
+ * variant): the `parameter-N` placeholders, then signals and recipes.
  * Recipe keys are `recipe/<name>` (see `parameterValueKey`).
  */
 export function parameterValueChoices(db: PrototypeDb): Choice[] {
+  // Placeholders first, as items: picking one renames the parameter (10 § Resolving step 2).
+  const placeholders = Array.from({ length: 10 }, (_, i): Choice => {
+    const name = `parameter-${i}`
+    return { name, kind: 'item', label: displayName(db, 'item', name) }
+  })
   const signals = signalChoices(db).filter((c) => !isPlaceholder(c.name))
   const keys = Object.entries(db.recipes)
     .filter(
@@ -125,7 +130,7 @@ export function parameterValueChoices(db: PrototypeDb): Choice[] {
     ...c,
     key: `recipe/${c.name}`
   }))
-  return [...signals, ...recipes]
+  return [...placeholders, ...signals, ...recipes]
 }
 
 /** The picker key of a parameter value: a signal key, or `recipe/<name>`. */

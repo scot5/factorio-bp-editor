@@ -1,9 +1,16 @@
 import { isJsonObject, type JsonObject } from '../codec'
 import type { PrototypeDb } from '../prototypes'
 import { numberSlotValues } from './fields'
-import type { IdChange, NumberChange, NumberConflict } from './resolve'
+import type { IdChange, NumberChange, NumberConflict, PlaceholderChange } from './resolve'
 import { orphanText, parameterTitle, signalText } from './rows'
-import { wholeNumber, type BaseParameter, type ParameterValue } from './types'
+import {
+  isPlaceholder,
+  parametersOf,
+  wholeNumber,
+  type BaseParameter,
+  type ParameterValue,
+  type VariantName
+} from './types'
 
 /**
  * What a variant should tell the user before it is exported
@@ -11,7 +18,13 @@ import { wholeNumber, type BaseParameter, type ParameterValue } from './types'
  */
 
 export type VariantWarningKind =
-  'orphan' | 'shared-value' | 'wrong-kind' | 'quality' | 'ingredient-of' | 'bad-number'
+  | 'orphan'
+  | 'shared-value'
+  | 'wrong-kind'
+  | 'quality'
+  | 'ingredient-of'
+  | 'bad-number'
+  | 'same-placeholder'
 
 export interface VariantWarning {
   kind: VariantWarningKind
@@ -23,23 +36,50 @@ export interface WarningInput {
   blueprint: JsonObject
   parameters: readonly BaseParameter[]
   ids: readonly IdChange[]
+  renames?: readonly PlaceholderChange[]
   numbers: readonly NumberChange[]
   conflicts: readonly NumberConflict[]
   badNumbers: readonly BaseParameter[]
   orphans: readonly ParameterValue[]
+  nameOrphans?: readonly VariantName[]
   db?: PrototypeDb
 }
 
 export function variantWarnings(input: WarningInput): VariantWarning[] {
   return [
     ...input.orphans.map(orphanWarning),
+    ...(input.nameOrphans ?? []).map((n) => ({
+      kind: 'orphan' as const,
+      message: `No longer in the base: ${parameterTitle(n.key)} (renamed to ${n.name}).`
+    })),
     ...input.badNumbers.map((p) => ({
       kind: 'bad-number' as const,
       message: `${parameterTitle(p)} has no whole number in the base, so it was left as it is.`
     })),
     ...sharedValues(input),
-    ...input.ids.flatMap((change) => idWarnings(change, input))
+    ...input.ids.flatMap((change) => idWarnings(change, input)),
+    ...samePlaceholder(input)
   ]
+}
+
+/**
+ * Asked id entries that use one placeholder after a rename: the game asks
+ * for it once, so they get the same value.
+ */
+function samePlaceholder(input: WarningInput): VariantWarning[] {
+  const renamed = new Set((input.renames ?? []).map((r) => r.parameter.index))
+  if (renamed.size === 0) return []
+  const byId = new Map<string, number[]>()
+  for (const p of parametersOf(input.blueprint))
+    if (p.type === 'id' && p.asked && isPlaceholder(p.id))
+      byId.set(p.id, [...(byId.get(p.id) ?? []), p.index])
+  const titles = new Map(input.parameters.map((p) => [p.index, parameterTitle(p)]))
+  return [...byId]
+    .filter(([, indexes]) => indexes.length > 1 && indexes.some((i) => renamed.has(i)))
+    .map(([id, indexes]) => ({
+      kind: 'same-placeholder' as const,
+      message: `${indexes.map((i) => titles.get(i) ?? `Parameter ${i + 1}`).join(' and ')} ${indexes.length === 2 ? 'both' : 'all'} use ${id}; the game will ask for it once.`
+    }))
 }
 
 function orphanWarning(value: ParameterValue): VariantWarning {

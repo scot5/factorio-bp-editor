@@ -257,12 +257,16 @@ export {
 } from './tiles'
 export {
   assignOrphan,
+  clearVariantName,
   clearVariantValue,
   setVariantMeta,
+  setVariantName,
   setVariantValue,
   type AssignOrphanArgs,
+  type ClearVariantNameArgs,
   type ClearVariantValueArgs,
   type SetVariantMetaArgs,
+  type SetVariantNameArgs,
   type SetVariantValueArgs,
   type VariantIcons
 } from './variant'
