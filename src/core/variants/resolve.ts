@@ -1,0 +1,222 @@
+import { isJsonObject, type JsonObject, type JsonValue } from '../codec'
+import { ITEM_ORDER } from '../edit/book'
+import { copy } from '../edit/properties'
+import { insertKey } from '../edit/wires'
+import type { PrototypeDb } from '../prototypes'
+import { replaceIds, replaceNumbers, type IdUse } from './fields'
+import { matchValues, type Match } from './match'
+import {
+  keyOf,
+  parametersOf,
+  wholeNumber,
+  type BaseParameter,
+  type ParameterValue,
+  type VariantDef,
+  type VariantSignal
+} from './types'
+import { variantWarnings, type VariantWarning } from './warnings'
+
+/**
+ * Works out a variant's blueprint from its base (docs/spec/10-variants.md
+ * § Resolving). Pure: the base is not changed, and the same inputs give the
+ * same blueprint.
+ */
+
+export type VariantChanges = Pick<VariantDef, 'label' | 'description' | 'icons' | 'values'>
+
+export interface ResolveResult {
+  blueprint: JsonObject
+  /** The variant's values in order, with out-of-date keys refreshed (saved with the variant). */
+  values: ParameterValue[]
+  /** Values that match no parameter of the base; they are skipped. */
+  orphans: ParameterValue[]
+  warnings: VariantWarning[]
+}
+
+/** A set id value, and where it was used, for the warnings. */
+export interface IdChange {
+  parameter: BaseParameter
+  value: VariantSignal
+  uses: IdUse[]
+}
+
+/** A set number value whose base value it replaces. */
+export interface NumberChange {
+  parameter: BaseParameter
+  from: number
+  to: number
+}
+
+/**
+ * A set number value that could not apply: another set parameter with the
+ * same base value took that value first (lower in the list). The game matches
+ * numbers by value, so the two cannot differ.
+ */
+export interface NumberConflict {
+  parameter: BaseParameter
+  wanted: number
+  kept: NumberChange
+}
+
+interface Collected {
+  ids: Map<string, IdChange>
+  numbers: NumberChange[]
+  conflicts: NumberConflict[]
+  badNumbers: BaseParameter[]
+  values: ParameterValue[]
+}
+
+export function resolveVariant(
+  base: JsonObject,
+  variant: VariantChanges,
+  db?: PrototypeDb
+): ResolveResult {
+  const blueprint = copy(base)
+  const parameters = parametersOf(base)
+  const { matches, orphans } = matchValues(parameters, variant.values)
+
+  const { ids, numbers, conflicts, badNumbers, values } = collect(parameters, variant, matches)
+
+  setMeta(blueprint, variant)
+  replaceIds(
+    blueprint,
+    new Map([...ids].map(([name, change]) => [name, change.value])),
+    (name, use) => ids.get(name)?.uses.push(use)
+  )
+  replaceNumbers(blueprint, new Map(numbers.map((n) => [n.from, n.to])))
+  updateEntries(blueprint, parameters, ids, numbers)
+
+  return {
+    blueprint,
+    values,
+    orphans: orphans.map((i) => variant.values[i]!),
+    warnings: variantWarnings({
+      base,
+      blueprint,
+      parameters,
+      ids: [...ids.values()],
+      numbers,
+      conflicts,
+      badNumbers,
+      orphans: orphans.map((i) => variant.values[i]!),
+      ...(db ? { db } : {})
+    })
+  }
+}
+
+/** Sorts the matched values into id and number changes, and refreshes out-of-date keys. */
+function collect(
+  parameters: readonly BaseParameter[],
+  variant: VariantChanges,
+  matches: readonly Match[]
+): Collected {
+  const out: Collected = {
+    ids: new Map(),
+    numbers: [],
+    conflicts: [],
+    badNumbers: [],
+    values: [...variant.values]
+  }
+  const byBase = new Map<number, NumberChange>()
+  // Lower in the list wins when two set parameters share a base value.
+  const ordered = [...matches].sort((a, b) => a.parameter.index - b.parameter.index)
+  for (const { value: i, parameter } of ordered) {
+    const value = variant.values[i]!
+    const key = keyOf(parameter, parameters)
+    if (JSON.stringify(key) !== JSON.stringify(value.key)) out.values[i] = { ...value, key }
+    if (value.type === 'id') {
+      // Also when the name is the same: the quality may be new, and the entry is filled in.
+      if (parameter.id !== undefined)
+        out.ids.set(parameter.id, { parameter, value: value.value, uses: [] })
+      continue
+    }
+    const from = wholeNumber(parameter.number)
+    if (from === undefined) {
+      out.badNumbers.push(parameter)
+      continue
+    }
+    const kept = byBase.get(from)
+    if (kept === undefined) byBase.set(from, { parameter, from, to: value.value })
+    else if (kept.to !== value.value) out.conflicts.push({ parameter, wanted: value.value, kept })
+  }
+  out.numbers = [...byBase.values()].filter((n) => n.from !== n.to)
+  return out
+}
+
+/** Label, description and icons, where the variant has its own. */
+function setMeta(blueprint: JsonObject, variant: VariantChanges): void {
+  const order = ITEM_ORDER.blueprint
+  const set = (key: string, value: JsonValue | undefined): void => {
+    if (value === undefined) delete blueprint[key]
+    else if (key in blueprint) blueprint[key] = value
+    else insertKey(blueprint, key, value, order)
+  }
+  if (variant.label !== undefined) set('label', variant.label || undefined)
+  if (variant.description !== undefined) set('description', variant.description || undefined)
+  if (variant.icons === null) set('icons', undefined)
+  else if (variant.icons !== undefined)
+    set(
+      'icons',
+      variant.icons.map(({ signal, index }) => ({ signal: { ...signal }, index }))
+    )
+}
+
+/** Where a new `parameter` key goes: right after `id`, as in the corpus. */
+const ENTRY_ORDER = ['type', 'name', 'id', 'parameter']
+
+/** Entry keys that refer to another id parameter. */
+const ENTRY_REFERENCES = ['ingredient-of']
+
+/**
+ * The parameter entries: a filled id entry names its value and is no longer
+ * asked (`parameter: false`, the shape the game writes for a listed signal);
+ * entries that refer to it (`ingredient-of`) follow. Every number entry whose
+ * base value was replaced takes the new value, since its settings now hold it
+ * (the game matches numbers by value).
+ */
+function updateEntries(
+  blueprint: JsonObject,
+  parameters: readonly BaseParameter[],
+  ids: ReadonlyMap<string, IdChange>,
+  numbers: readonly NumberChange[]
+): void {
+  const list = blueprint['parameters']
+  if (!Array.isArray(list)) return
+  const filled = new Map([...ids.values()].map((c) => [c.parameter.index, c]))
+  const replaced = new Map(numbers.map((n) => [n.from, n.to]))
+  for (const parameter of parameters) {
+    const entry = list[parameter.index]
+    if (!isJsonObject(entry)) continue
+    const change = filled.get(parameter.index)
+    if (change) fillEntry(entry, change.value)
+    followReferences(entry, ids)
+    replaceEntryNumber(entry, parameter, replaced)
+  }
+}
+
+/** A filled id entry names its value and is listed, unticked. */
+function fillEntry(entry: JsonObject, value: VariantSignal): void {
+  entry['id'] = value.name
+  if ('parameter' in entry) entry['parameter'] = false
+  else insertKey(entry, 'parameter', false, ENTRY_ORDER)
+}
+
+/** `ingredient-of` follows a filled id. */
+function followReferences(entry: JsonObject, ids: ReadonlyMap<string, IdChange>): void {
+  for (const key of ENTRY_REFERENCES) {
+    const target = entry[key]
+    const to = typeof target === 'string' ? ids.get(target) : undefined
+    if (to) entry[key] = to.value.name
+  }
+}
+
+/** A number entry whose base value was replaced takes the new one. */
+function replaceEntryNumber(
+  entry: JsonObject,
+  parameter: BaseParameter,
+  replaced: ReadonlyMap<number, number>
+): void {
+  if (parameter.type !== 'number') return
+  const to = replaced.get(wholeNumber(parameter.number) ?? Number.NaN)
+  if (to !== undefined) entry['number'] = String(to)
+}

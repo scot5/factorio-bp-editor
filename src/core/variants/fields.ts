@@ -1,0 +1,232 @@
+import { isJsonObject, type JsonObject, type JsonValue } from '../codec'
+import type { VariantSignal } from './types'
+
+/**
+ * Where a blueprint refers to an id parameter, and which numbers a number
+ * parameter replaces (docs/spec/10-variants.md § Resolving).
+ *
+ * Settings live in the entities (minus their structural keys), the train and
+ * platform schedules, and the icons. Tiles, wires, stock connections,
+ * snapping and the parameter list itself are never walked.
+ *
+ * Number parameters: the game replaces every use of the value in settings
+ * (checked in game, 2026-12-07). Settings also hold numbers that are not
+ * amounts: indexes, enum modes, speaker instrument and note ids, colour
+ * components. Those are skipped, so a parameter whose value is 0 or 1 does
+ * not rewrite them.
+ */
+
+type Key = string | number
+type Path = readonly Key[]
+type Container = JsonObject | JsonValue[]
+type Visit = (parent: Container, key: Key, value: JsonValue, path: Path) => void
+
+/** Entity keys that are not settings. */
+const ENTITY_STRUCTURE = new Set([
+  'entity_number',
+  'name',
+  'position',
+  'direction',
+  'orientation',
+  'mirror',
+  'quality',
+  'items',
+  'tags'
+])
+
+/** Keys whose numbers are never amounts, wherever they are. */
+const NOT_AMOUNTS = new Set(['index', 'locomotives', 'color', 'x', 'y', 'stack', 'inventory'])
+/** Enum keys: read modes (`*_mode`), `circuit_mode_of_operation`, speaker instrument and note ids. */
+const isNotAmount = (key: string): boolean =>
+  NOT_AMOUNTS.has(key) ||
+  key.endsWith('_mode') ||
+  key.endsWith('_of_operation') ||
+  key.endsWith('_id')
+
+/** Visits every value below `value` (not `value` itself), skipping keys `skip` names. */
+function walk(value: JsonValue, path: Path, visit: Visit, skip: (key: string) => boolean): void {
+  if (Array.isArray(value)) {
+    value.forEach((item, i) => {
+      const at = [...path, i]
+      visit(value, i, item, at)
+      walk(item, at, visit, skip)
+    })
+  } else if (isJsonObject(value)) {
+    for (const key of Object.keys(value)) {
+      if (skip(key)) continue
+      const item = value[key]!
+      const at = [...path, key]
+      visit(value, key, item, at)
+      walk(item, at, visit, skip)
+    }
+  }
+}
+
+/** Visits every settings value of a blueprint: entities, schedules and icons. */
+function walkSettings(blueprint: JsonObject, visit: Visit, skip: (key: string) => boolean): void {
+  const entities = blueprint['entities']
+  if (Array.isArray(entities)) {
+    entities.forEach((entity, i) => {
+      if (!isJsonObject(entity)) return
+      const settings = Object.fromEntries(
+        Object.entries(entity).filter(([key]) => !ENTITY_STRUCTURE.has(key))
+      )
+      // Walk a view without the structural keys, but write through to the entity.
+      for (const key of Object.keys(settings)) {
+        if (skip(key)) continue
+        const at = ['entities', i, key]
+        visit(entity, key, entity[key]!, at)
+        walk(entity[key]!, at, visit, skip)
+      }
+    })
+  }
+  for (const key of ['schedules', 'icons']) {
+    const list = blueprint[key]
+    if (list !== undefined) walk(list, [key], visit, skip)
+  }
+}
+
+const isInteger = (value: JsonValue): value is number =>
+  typeof value === 'number' && Number.isInteger(value)
+
+/** Every whole-number amount in the blueprint's settings (for warnings). */
+export function numberSlotValues(blueprint: JsonObject): number[] {
+  const out: number[] = []
+  walkSettings(
+    blueprint,
+    (_, __, value) => {
+      if (isInteger(value)) out.push(value)
+    },
+    isNotAmount
+  )
+  return out
+}
+
+/**
+ * Replaces every whole-number amount that `map` has a key for with its value,
+ * in one pass, so swapped values do not chain. Returns how many were replaced.
+ */
+export function replaceNumbers(blueprint: JsonObject, map: ReadonlyMap<number, number>): number {
+  let count = 0
+  walkSettings(
+    blueprint,
+    (parent, key, value) => {
+      if (isInteger(value) && map.has(value)) {
+        const target = parent as Record<Key, JsonValue>
+        target[key] = map.get(value)!
+        count++
+      }
+    },
+    isNotAmount
+  )
+  return count
+}
+
+/** What kind of reference an id was found in, for the wrong-kind warning. */
+export type IdUse = 'signal' | 'recipe' | 'item' | 'other'
+
+/**
+ * The kind of a reference at `path`: inserter, loader, wagon and request
+ * filters (and a splitter's `filter`) hold items; constant combinator sections
+ * (under `control_behavior`) and conditions hold signals of any kind.
+ */
+function useAt(path: Path): IdUse {
+  const keys = path.filter((k): k is string => typeof k === 'string')
+  const owner = keys.at(-1)
+  if (owner === 'filter') return 'item'
+  if (owner === 'filters' && !keys.includes('control_behavior')) return 'item'
+  return 'signal'
+}
+
+/**
+ * Replaces references to the names in `map` with their new signals, in one
+ * pass. An object whose `name` is replaced is a signal or a filter: its `type`
+ * follows the new signal (left out for items, as the game writes it), and it
+ * takes the signal's quality when it had none. A plain string equal to a name
+ * (`recipe`, `ingredient-of`) becomes the new name. `onUse` hears of every
+ * replaced reference.
+ */
+export function replaceIds(
+  blueprint: JsonObject,
+  map: ReadonlyMap<string, VariantSignal>,
+  onUse: (name: string, use: IdUse) => void = () => {}
+): void {
+  walkSettings(
+    blueprint,
+    (parent, key, value, path) => {
+      if (typeof value === 'string') {
+        if (typeof key !== 'string' || key === 'name' || key === 'type') return
+        const signal = map.get(value)
+        const target = parent as JsonObject
+        if (signal) {
+          target[key] = signal.name
+          onUse(value, key === 'recipe' ? 'recipe' : 'other')
+        } else if (value.includes('[')) {
+          const text = replaceRichText(value, map, (name) => onUse(name, 'other'))
+          if (text !== value) target[key] = text
+        }
+        return
+      }
+      if (!isJsonObject(value) || typeof value['name'] !== 'string') return
+      const signal = map.get(value['name'])
+      if (!signal) return
+      onUse(value['name'], useAt(path))
+      renameSignal(value, signal)
+    },
+    () => false
+  )
+}
+
+/** Rich text tag kinds by signal type (`[item=iron-plate]`, `[virtual-signal=signal-P]`). */
+const TAG_OF_TYPE: Record<string, string> = {
+  item: 'item',
+  fluid: 'fluid',
+  virtual: 'virtual-signal',
+  recipe: 'recipe',
+  entity: 'entity'
+}
+const TAG = /\[(item|fluid|virtual-signal|recipe|entity)=([^,\]]+)((?:,[^\]]*)?)\]/g
+
+/**
+ * Replaces signal tags in rich text (a station name such as
+ * `[item=parameter-0]`), which the game fills in on placement too. The tag
+ * kind follows the new signal; its quality is added when the tag had none.
+ */
+export function replaceRichText(
+  text: string,
+  map: ReadonlyMap<string, VariantSignal>,
+  onUse: (name: string) => void = () => {}
+): string {
+  return text.replaceAll(TAG, (tag, _kind: string, name: string, rest: string) => {
+    const signal = map.get(name)
+    if (!signal) return tag
+    onUse(name)
+    const kind = TAG_OF_TYPE[signal.type ?? 'item'] ?? 'item'
+    const quality =
+      signal.quality !== undefined && !rest.includes('quality=') ? `,quality=${signal.quality}` : ''
+    return `[${kind}=${signal.name}${rest}${quality}]`
+  })
+}
+
+type Entry = [string, JsonValue]
+
+/** Points a signal or filter object at another signal, keeping its key order. */
+function renameSignal(object: JsonObject, signal: VariantSignal): void {
+  const type = signal.type && signal.type !== 'item' ? signal.type : undefined
+  const out = Object.entries(object).flatMap(([key, value]): Entry[] => {
+    // An existing `type` stays where it is; an item's is left out.
+    if (key === 'type') return type === undefined ? [] : [['type', type]]
+    if (key === 'name') return renamedName(object, signal, type)
+    return [[key, value]]
+  })
+  for (const key of Object.keys(object)) delete object[key]
+  for (const [key, value] of out) object[key] = value
+}
+
+/** What takes the place of `name`: a new `type` before it, a new `quality` after it. */
+function renamedName(object: JsonObject, signal: VariantSignal, type: string | undefined): Entry[] {
+  const before: Entry[] = type !== undefined && !('type' in object) ? [['type', type]] : []
+  const after: Entry[] =
+    signal.quality !== undefined && !('quality' in object) ? [['quality', signal.quality]] : []
+  return [...before, ['name', signal.name], ...after]
+}
