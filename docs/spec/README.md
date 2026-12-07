@@ -14,6 +14,8 @@ This folder describes what the Factorio Blueprint Editor should do and how it is
 | 07 | [Agent integration (ACP)](07-agent-acp.md) | Claude via ACP, blueprint tools, permissions |
 | 08 | [Blueprint library](08-library.md) | Saved blueprints, folders, search, persistent undo and chat |
 | 09 | [Circuit debugger](09-circuit-debugger.md) | Tick-by-tick circuit simulation, scenarios, train stops, breakpoints, watches |
+| 10 | [Blueprint variants](10-variants.md) | Variants of a parametrised blueprint that follow its updates |
+| 11 | [Sub-blueprints](11-sub-blueprints.md) | Library blueprints and variants placed inside other blueprints, updated when their source changes |
 
 ## Target game version
 

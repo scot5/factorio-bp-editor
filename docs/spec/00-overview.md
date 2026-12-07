@@ -47,6 +47,9 @@ Blueprint strings are opaque. Inside the game you can place them and look at the
 | **M8 — Library** | Local blueprint library with folders and search, persistent undo history and agent chat ([08](08-library.md)). |
 | **M9 — Circuit debugger** | Tick-by-tick circuit simulation with scenarios and scripted trains, breakpoints, step back, watches, canvas probes, shared scenario library, agent tools ([09](09-circuit-debugger.md)). |
 
+| **M10 — Variants** | Variants of a parametrised library blueprint that keep their own values and follow updates to it ([10](10-variants.md)). |
+| **M11 — Sub-blueprints** | Library blueprints and variants placed inside other blueprints as linked instances, updated when their source changes ([11](11-sub-blueprints.md)). |
+
 M1 is the foundation for everything else. M6 depends only on M1, M4 and M5, so it can start before M7.
 
 **Status:** M1–M8 are done and shipped in 0.1.0, the first release. Gaps that remain are listed as "Not yet" in the area specs.
@@ -65,3 +68,8 @@ Answered by the user on 2026-11-29:
 Answered by the user on 2026-11-30:
 
 - **Circuit debugger:** yes ([09](09-circuit-debugger.md)). The world around the circuits comes from a scenario (no item physics). Trains follow a scripted timeline (no rail pathing). Breakpoints, step back, watches with a graph, canvas probes and agent access are all in scope. Scenarios are saved with the library entry and can also go into a shared scenario library, binding to another blueprint's entities when applied. The blueprint stays editable while debugging (hot reload). The UI is a Debug tool window plus a timeline strip.
+
+Answered by the user on 2026-12-07:
+
+- **Blueprint variants:** yes ([10](10-variants.md)). A variant changes a library blueprint's parameter values, label, description and icons, and nothing else. It is stored as those changes only, so it follows every update to its base. Its exported string stays parametrised: the game still asks for each parameter, with the variant's value filled in.
+- **Sub-blueprints:** yes ([11](11-sub-blueprints.md)). Library blueprints and variants can be dropped onto a blueprint as instances, several variants of one base in the same parent. Instances are locked (moved, turned, swapped and deleted as a unit, or detached into plain entities). Saving a source asks to update every blueprint that uses it, directly or indirectly, all ticked, with a diff preview. Skipped ones show an "out of date" bar when opened.

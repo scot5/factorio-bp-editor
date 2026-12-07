@@ -4,7 +4,7 @@
 
 - Every change goes through a **command**: a pure function `(doc, args) → doc` in `src/core/edit`. The UI, keyboard shortcuts and the agent all use the same commands.
 - Commands run inside Immer `produce` with patches enabled. The inverse patches go on the undo stack. The forward patches tell the canvas which entities to redraw.
-- Commands that would make the blueprint invalid (overlapping collision boxes, an unknown prototype) still apply, but raise **warnings** (06). The editor never silently blocks the user. The one exception: an edit that would make the export unreadable to the game (for example a duplicate `entity_number`) MUST be rejected.
+- Commands that would make the blueprint invalid (overlapping collision boxes, an unknown prototype) still apply, but raise **warnings** (06). The editor never silently blocks the user. Two exceptions: an edit that would make the export unreadable to the game (for example a duplicate `entity_number`) MUST be rejected, and so is an edit to the inside of a locked sub-blueprint instance, which the next update would silently undo ([11 § Locking](11-sub-blueprints.md#locking)).
 
 ## Document model
 
@@ -28,7 +28,7 @@ For documents in the blueprint library, the history is saved with the entry and 
 
 Implemented in `src/core/edit` (`command.ts`, `history.ts`, `invariants.ts`). Everything is immutable: `execute`, `undo` and `redo` take an envelope and a `History` and return new ones.
 
-- **Commands** are `{ name, label(args), mergeKey?(args), run(draft, args) }`. `run` changes a draft of the *whole envelope* (so book commands and entity commands share one shape) and may return `{ warnings }`. Commands address their target by book path in their arguments. A command throws `CommandRejected` to refuse an edit; any other error is a bug and propagates.
+- **Commands** are `{ name, label(args), mergeKey?(args), run(draft, args) }`. `run` changes a draft of the *whole envelope* (so book commands and entity commands share one shape) and may return `{ warnings }`. Commands address their target by book path in their arguments. A command throws `CommandRejected` to refuse an edit; any other error is a bug and propagates. Planned with variants: the draft becomes the document's edit state, `{ envelope, links }`, so variant definitions and sub-blueprint links are undoable too, and history files move to version 2 ([10 § Edit state](10-variants.md#edit-state); not built yet).
 - **Rejection:** after a command runs, the blueprints its patches touch are checked for invalid or duplicate `entity_number` values (the whole envelope when a patch lies above any blueprint, e.g. a book slot is added or removed). Only problems the edit *adds* reject it, so a blueprint imported with a duplicate can still be edited. A rejected edit changes nothing and adds no step; the store returns `{ ok: false, message }` for the UI to show.
 - **Steps:** each step stores forward and inverse patches, its label ("Set label"), and the `activePath` at the time. Undo and redo switch back to that blueprint (and clear the selection) when it still exists. A command that changes nothing adds no step. A new edit clears the redo stack. At most **200** steps are kept per document; older ones are dropped.
 - **Merging:** consecutive edits with the same `mergeKey` less than **1 s** apart merge into one step (typing into a field, and later dragging). A step is never merged into the saved step, so the dirty state stays right.
