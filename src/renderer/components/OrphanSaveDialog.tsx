@@ -1,4 +1,5 @@
 import * as Dialog from '@radix-ui/react-dialog'
+import { textKeys } from './keys'
 
 /** At most this many values are named; the rest are counted. */
 const SHOWN = 8
@@ -37,8 +38,8 @@ export function OrphanSaveDialog({
             assign them to another parameter or remove them.
           </Dialog.Description>
           <ul className="m-0 space-y-0.5 pl-4 text-[12px]" data-testid="orphan-save-list">
-            {lines.slice(0, SHOWN).map((line, i) => (
-              <li key={i}>{line}</li>
+            {textKeys(lines.slice(0, SHOWN)).map(({ key, text }) => (
+              <li key={key}>{text}</li>
             ))}
             {n > SHOWN && <li className="list-none text-ink-muted">and {n - SHOWN} more</li>}
           </ul>

@@ -144,6 +144,7 @@ test('sets a parameter, then follows the base when it is replaced from a string'
     blueprint['label'] = 'Provider v2'
     await page.locator('body').click({ position: { x: 5, y: 5 } })
     await page.keyboard.press('Control+Shift+v')
+    await expect(page.getByTestId('replace-text')).toBeFocused()
     await page.getByTestId('replace-text').fill(encode(next))
     await page.getByTestId('replace-submit').click()
     await expect(page.getByTestId('replace-dialog')).toBeHidden()

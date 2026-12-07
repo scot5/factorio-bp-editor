@@ -48,7 +48,6 @@ export function ReplaceDialog({
             follow it once you save.
           </Dialog.Description>
           <textarea
-            autoFocus
             spellCheck={false}
             value={text}
             onChange={(e) => setText(e.target.value)}

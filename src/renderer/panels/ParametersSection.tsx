@@ -28,6 +28,7 @@ import {
   type VariantSignal
 } from '@core/variants'
 import { EditableText } from '../components/EditableText'
+import { textKeys } from '../components/keys'
 import { NewVariantDialog } from '../components/NewVariantDialog'
 import { NumberField } from '../components/NumberField'
 import { useAssets } from '../store/assets'
@@ -181,9 +182,9 @@ function VariantParameters({
         <>
           <div className="panel-title mt-2">Warnings ({warnings.length})</div>
           <ul className="mx-3 my-0 space-y-1 pl-0 text-[11px]" data-testid="variant-warnings">
-            {warnings.map((w, i) => (
-              <li key={i} className="list-none text-accent">
-                {w.message}
+            {textKeys(warnings.map((w) => w.message)).map(({ key, text }) => (
+              <li key={key} className="list-none text-accent">
+                {text}
               </li>
             ))}
           </ul>
