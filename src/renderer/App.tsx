@@ -32,6 +32,8 @@ import { useDebugMode } from './sim/use-debug-mode'
 import { PanelResizer } from './components/PanelResizer'
 import { Timeline } from './components/Timeline'
 import { UpdateNotice } from './components/UpdateNotice'
+import { OrphanSaveDialog } from './components/OrphanSaveDialog'
+import { ReplaceDialog } from './components/ReplaceDialog'
 import { SaveDialog } from './components/SaveDialog'
 import { VariantBar } from './components/VariantBar'
 import {
@@ -44,7 +46,8 @@ import {
 } from './components/ToolIcons'
 import { ToolStripe, type StripeTool } from './components/ToolStripe'
 import { loadPanels, useOpenTools, usePanelLayout, usePanels } from './store/panels'
-import { saveDocument, VARIANT_SAVE_AS_NEW } from './store/library'
+import { orphansOnSave, saveDocument, VARIANT_SAVE_AS_NEW } from './store/library'
+import { canReplace } from './store/replace-actions'
 import { LibraryPanel } from './panels/LibraryPanel'
 import type { LeftTool, RightTool } from '@core/panels'
 import { loadSections } from './store/sections'
@@ -122,6 +125,9 @@ export function App(): React.JSX.Element {
   const [exportOpen, setExportOpen] = useState(false)
   // Save to library (08): the dialog for a document not in the library yet, or Save as new.
   const [saveFor, setSaveFor] = useState<{ docId: string; title: string; key: number } | null>(null)
+  // Saving a base that would orphan variant values asks first (10 § Updating the base).
+  const [orphanSave, setOrphanSave] = useState<OrphanSave | null>(null)
+  const [replaceOpen, setReplaceOpen] = useState(false)
   const [toast, setToast] = useState<Toast | null>(null)
   const [hover, setHover] = useState<CanvasHover | null>(null)
   const [cursor, setCursor] = useState<Position | null>(null)
@@ -168,13 +174,21 @@ export function App(): React.JSX.Element {
   const reportRef = useRef(report)
 
   const requestSave = (asNew: boolean): void => {
-    if (doc) saveOrAsk(doc, asNew, { ask: setSaveFor, toast: setToast })
+    if (doc) saveOrAsk(doc, asNew, { ask: setSaveFor, confirm: setOrphanSave, toast: setToast })
   }
   const saveRef = useRef(requestSave)
+  // Replace from string (Ctrl+Shift+V) on a library blueprint; false leaves the key to paste.
+  const requestReplace = (): boolean => {
+    const can = canReplace(doc)
+    if (can) setReplaceOpen(true)
+    return can
+  }
+  const replaceRef = useRef(requestReplace)
   const hoverRef = useRef(hover)
   useLayoutEffect(() => {
     reportRef.current = report
     saveRef.current = requestSave
+    replaceRef.current = requestReplace
     hoverRef.current = hover
   })
 
@@ -360,7 +374,7 @@ export function App(): React.JSX.Element {
       else if (clipboardKey(key, target, store.selection.length)) {
         const run = key === 'c' ? copyToClipboard : cutToClipboard
         void run().then((result) => reportRef.current(result))
-      } else return
+      } else if (!(key === 'v' && event.shiftKey && replaceRef.current())) return
       event.preventDefault()
     }
     window.addEventListener('keydown', onKeyDown)
@@ -480,6 +494,16 @@ export function App(): React.JSX.Element {
           >
             Export
           </button>
+          {canReplace(doc) && (
+            <button
+              className="btn"
+              onClick={() => setReplaceOpen(true)}
+              title="Replace this blueprint with a string from the game (Ctrl+Shift+V)"
+              data-testid="replace-button"
+            >
+              Replace…
+            </button>
+          )}
         </div>
         <ToolGroup>
           <UndoRedo history={doc?.history} onResult={report} />
@@ -800,6 +824,16 @@ export function App(): React.JSX.Element {
           }}
         />
       )}
+      {orphanSave && (
+        <OrphanSaveDialog
+          lines={orphanSave.lines}
+          onSave={() => saveNow(orphanSave, setToast)}
+          onClose={() => setOrphanSave(null)}
+        />
+      )}
+      {replaceOpen && doc && (
+        <ReplaceDialog title={doc.title} onResult={report} onClose={() => setReplaceOpen(false)} />
+      )}
       {doc && <ExportDialog doc={doc} node={node} open={exportOpen} onOpenChange={setExportOpen} />}
     </div>
   )
@@ -887,6 +921,9 @@ function useDropToolsWhen(readOnly: boolean): void {
 
 type Toast = { kind: 'error' | 'info'; text: string }
 
+/** A base save waiting for the user to confirm the variant values it orphans. */
+type OrphanSave = { docId: string; title: string; lines: string[] }
+
 /**
  * Save (Ctrl+S) overwrites the library entry; a new document, or Save as new,
  * asks for a title and folder first (08). A variant cannot be saved as new (10).
@@ -896,6 +933,7 @@ function saveOrAsk(
   asNew: boolean,
   ui: {
     ask(dialog: { docId: string; title: string; key: number }): void
+    confirm(save: OrphanSave): void
     toast(toast: Toast): void
   }
 ): void {
@@ -907,10 +945,19 @@ function saveOrAsk(
     ui.ask({ docId: doc.id, title: doc.title, key: Date.now() })
     return
   }
-  void saveDocument(doc.id).then((result) =>
-    ui.toast(
+  void orphansOnSave(doc.id).then((lines) => {
+    const save = { docId: doc.id, title: doc.title, lines }
+    if (lines.length) ui.confirm(save)
+    else saveNow(save, ui.toast)
+  })
+}
+
+/** Saves a document to its library entry and says how it went. */
+function saveNow(save: { docId: string; title: string }, toast: (toast: Toast) => void): void {
+  void saveDocument(save.docId).then((result) =>
+    toast(
       result.ok
-        ? { kind: 'info', text: `Saved “${doc.title}” to the library.` }
+        ? { kind: 'info', text: `Saved “${save.title}” to the library.` }
         : { kind: 'error', text: result.message }
     )
   )

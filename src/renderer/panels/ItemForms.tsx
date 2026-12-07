@@ -28,18 +28,47 @@ interface Props {
 }
 
 export function IconsEditor({ node, onResult }: Readonly<Props>): React.JSX.Element {
-  const db = useAssets((s) => s.db)
   const runCommand = useDocuments((s) => s.runCommand)
-  const icons = iconsOf(node)
-  const set = (slot: number, signal: (typeof icons)[number]): void => {
+  return (
+    <IconSlots
+      icons={iconsOf(node)}
+      onChange={(icons) => onResult(runCommand(setIcons, { path: node.path, icons }))}
+      testId="item-icons"
+      slotTestId="item-icon"
+    />
+  )
+}
+
+/** The four icon slots, each a signal picker; `onChange` gets all four. */
+export function IconSlots({
+  icons,
+  onChange,
+  testId,
+  slotTestId
+}: Readonly<{
+  icons: readonly (SignalValue | undefined)[]
+  onChange(icons: (SignalValue | undefined)[]): void
+  testId: string
+  /** Slot `n` gets `<slotTestId>-<n>`. */
+  slotTestId: string
+}>): React.JSX.Element {
+  const db = useAssets((s) => s.db)
+  const set = (slot: number, signal: SignalValue | undefined): void => {
     const next = [...icons]
     next[slot] = signal
-    onResult(runCommand(setIcons, { path: node.path, icons: next }))
+    onChange(next)
   }
   return (
-    <div className="space-y-1 px-3 text-[12px]" data-testid="item-icons">
+    <div className="space-y-1 px-3 text-[12px]" data-testid={testId}>
       {SLOTS.map((n) => (
-        <IconRow key={n} n={n} db={db} signal={icons[n - 1]} onSet={(s) => set(n - 1, s)} />
+        <IconRow
+          key={n}
+          n={n}
+          db={db}
+          signal={icons[n - 1]}
+          onSet={(s) => set(n - 1, s)}
+          testId={`${slotTestId}-${n}`}
+        />
       ))}
     </div>
   )
@@ -49,30 +78,26 @@ function IconRow({
   n,
   db,
   signal,
-  onSet
+  onSet,
+  testId
 }: Readonly<{
   n: number
   db: PrototypeDb | null
   signal: SignalValue | undefined
   onSet(signal: SignalValue | undefined): void
+  testId: string
 }>): React.JSX.Element {
   return (
     <div className="flex items-center gap-1.5">
       <span className="w-3 shrink-0 text-right font-mono text-[10px] text-ink-muted">{n}</span>
       <div className="min-w-0 flex-1">
-        <SignalField
-          db={db}
-          value={signal}
-          onPick={onSet}
-          placeholder="No icon"
-          testId={`item-icon-${n}`}
-        />
+        <SignalField db={db} value={signal} onPick={onSet} placeholder="No icon" testId={testId} />
       </div>
       {signal && (
         <RemoveButton
           label={`Remove icon ${n}`}
           onClick={() => onSet(undefined)}
-          testId={`item-icon-${n}-remove`}
+          testId={`${testId}-remove`}
         />
       )}
     </div>

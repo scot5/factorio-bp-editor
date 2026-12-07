@@ -1,14 +1,15 @@
 import { create } from 'zustand'
-import { decode, DecodeError, encode, rootPayload } from '@core/codec'
+import { decode, DecodeError, encode, rootPayload, type BlueprintEnvelope } from '@core/codec'
 import { historyFile } from '@core/edit'
 import {
   emptyLibrary,
+  variantsOf,
   type LibraryEntry,
   type LibraryIndex,
   type LibraryResult
 } from '@core/library'
 import { richTextToPlain } from '@core/richtext'
-import { rekeyVariant, resolveEnvelope } from '@core/variants'
+import { newOrphans, orphanText, rekeyVariant, resolveEnvelope } from '@core/variants'
 import { persistChat, restoreChat } from './agent'
 import { useDocuments, type OpenDocument } from './documents'
 import { persistSim, restoreSim } from './sim-persist'
@@ -126,6 +127,33 @@ export async function saveDocument(
   await persistChat(docId)
   await persistSim(docId)
   return { ok: true }
+}
+
+/**
+ * What saving a base document would orphan (10 § Updating the base): one line
+ * per variant value that matches a parameter of the saved base but none of the
+ * document's, as "Iron unloader › Train Limit". Empty for anything else.
+ */
+export async function orphansOnSave(docId: string): Promise<string[]> {
+  const doc = find(docId)
+  if (!doc?.libraryId || doc.base || doc.kind !== 'blueprint') return []
+  const variants = variantsOf(useLibrary.getState().index, doc.libraryId)
+  const lines = await Promise.all(
+    variants.map(async (entry) => {
+      const read = await window.api.library.readVariant(entry.id)
+      if (!read.ok) return []
+      let saved: BlueprintEnvelope
+      try {
+        saved = decode(read.value.base.string)
+      } catch {
+        return []
+      }
+      return newOrphans(saved, doc.envelope, read.value.variant).map(
+        (value) => `${entry.title} › ${orphanText(value).title}`
+      )
+    })
+  )
+  return lines.flat()
 }
 
 /** Saves a variant document's definition and history. */

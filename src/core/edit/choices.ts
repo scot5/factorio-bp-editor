@@ -1,5 +1,6 @@
 import { moduleLimits } from '../analysis/effects'
 import { byOrder, displayName, type NameCategory, type PrototypeDb } from '../prototypes'
+import { isPlaceholder, type VariantSignal } from '../variants/types'
 
 /**
  * Option lists for the inspector's pickers (docs/spec/05-editing.md § Inspector
@@ -103,6 +104,40 @@ export function signalChoices(db: PrototypeDb): Choice[] {
       })
     }
   return keyed.toSorted(menuOrder).map((k) => k.choice)
+}
+
+/**
+ * What an id parameter's value can be (docs/spec/10-variants.md § Editing a
+ * variant): signals and recipes, without the `parameter-N` placeholders.
+ * Recipe keys are `recipe/<name>` (see `parameterValueKey`).
+ */
+export function parameterValueChoices(db: PrototypeDb): Choice[] {
+  const signals = signalChoices(db).filter((c) => !isPlaceholder(c.name))
+  const keys = Object.entries(db.recipes)
+    .filter(
+      ([name, r]) => !r.hidden && !r.categories.includes(PARAMETER_CATEGORY) && !isPlaceholder(name)
+    )
+    .map(([name, r]) => {
+      const main = r.results[0]?.type === 'item' ? r.results[0].name : undefined
+      return { ...(main ? itemSortKey(db, main) : itemSortKey(db, name)), name }
+    })
+  const recipes = choices(db, keys, 'recipe', 'recipe').map((c) => ({
+    ...c,
+    key: `recipe/${c.name}`
+  }))
+  return [...signals, ...recipes]
+}
+
+/** The picker key of a parameter value: a signal key, or `recipe/<name>`. */
+export function parameterValueKey(value: VariantSignal): string {
+  return value.type === 'recipe' ? `recipe/${value.name}` : signalKey(value.type, value.name)
+}
+
+/** The value a parameter picker key stands for; items without `type`, as the game writes them. */
+export function parameterValueOfKey(key: string): VariantSignal {
+  if (key.startsWith('recipe/')) return { type: 'recipe', name: key.slice('recipe/'.length) }
+  const signal = signalOfKey(key)
+  return signal.type === 'item' ? { name: signal.name } : signal
 }
 
 /**

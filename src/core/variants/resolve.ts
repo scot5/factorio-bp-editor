@@ -245,3 +245,21 @@ export function resolveEnvelope(
   const result = resolveVariant(base.blueprint, variant, db)
   return { envelope: { blueprint: result.blueprint }, result }
 }
+
+/**
+ * The values of `variant` that match a parameter of the saved base `before`
+ * but none of `after` (10 § Updating the base): what saving `after` would
+ * turn into orphans.
+ */
+export function newOrphans(
+  before: BlueprintEnvelope,
+  after: BlueprintEnvelope,
+  variant: Pick<VariantDef, 'values'>
+): ParameterValue[] {
+  const orphansIn = (envelope: BlueprintEnvelope): Set<number> =>
+    'blueprint' in envelope
+      ? new Set(matchValues(parametersOf(envelope.blueprint), variant.values).orphans)
+      : new Set(variant.values.map((_, i) => i))
+  const was = orphansIn(before)
+  return [...orphansIn(after)].filter((i) => !was.has(i)).map((i) => variant.values[i]!)
+}

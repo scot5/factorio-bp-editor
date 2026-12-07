@@ -1,0 +1,145 @@
+import { describe, expect, it } from 'vitest'
+import type { BlueprintEnvelope } from '../codec'
+import type { ParameterValue, VariantDef } from '../variants'
+import { emptyHistory, execute, redo, undo, type ExecuteResult } from './history'
+import { assignOrphan, clearVariantValue, setVariantMeta, setVariantValue } from './variant'
+
+const BASE = '0b6c3c2e-1a7b-4c1e-9a55-0d3d5c1b2a10'
+const ENVELOPE: BlueprintEnvelope = { blueprint: { item: 'blueprint', version: 1 } }
+
+const limit = (value: number, index = 1): ParameterValue => ({
+  key: { name: 'Train Limit', index, count: 2, number: '3' },
+  type: 'number',
+  value
+})
+const provide: ParameterValue = {
+  key: { id: 'parameter-0', name: 'Provide', index: 0, count: 1 },
+  type: 'id',
+  value: { name: 'iron-plate' }
+}
+
+function variant(values: ParameterValue[] = []): VariantDef {
+  return { version: 1, base: BASE, values }
+}
+
+function run<A>(
+  command: Parameters<typeof execute<A>>[2],
+  args: A,
+  def: VariantDef = variant(),
+  history = emptyHistory()
+): Extract<ExecuteResult, { ok: true }> {
+  const result = execute(ENVELOPE, history, command, args, { links: { variant: def } })
+  if (!result.ok) throw new Error(result.message)
+  return result
+}
+
+describe('variant commands', () => {
+  it('set a new value, replace it, and undo', () => {
+    const first = run(setVariantValue, { value: provide, title: 'Provide' })
+    expect(first.links.variant?.values).toEqual([provide])
+    expect(first.history.undo[0]!.label).toBe('Set Provide')
+    expect(first.envelope).toBe(ENVELOPE)
+
+    const copper = { ...provide, value: { name: 'copper-plate' } }
+    const second = run(
+      setVariantValue,
+      { value: copper, at: 0, title: 'Provide' },
+      first.links.variant,
+      first.history
+    )
+    expect(second.links.variant?.values).toEqual([copper])
+
+    const undone = undo(second.envelope, second.history, second.links)!
+    expect(undone.links.variant?.values).toEqual([provide])
+    const redone = redo(undone.envelope, undone.history, undone.links)!
+    expect(redone.links.variant?.values).toEqual([copper])
+  })
+
+  it('merge typing into a number into one step', () => {
+    const a = run(setVariantValue, { value: limit(2), title: 'Train Limit' })
+    const b = run(
+      setVariantValue,
+      { value: limit(25), at: 0, title: 'Train Limit' },
+      a.links.variant,
+      a.history
+    )
+    expect(b.history.undo).toHaveLength(1)
+    expect(b.links.variant?.values).toEqual([limit(25)])
+  })
+
+  it('refuse a value of another type, a missing value, or a document that is no variant', () => {
+    const def = variant([provide])
+    const wrongType = execute(
+      ENVELOPE,
+      emptyHistory(),
+      setVariantValue,
+      { value: limit(2), at: 0, title: 'x' },
+      { links: { variant: def } }
+    )
+    expect(wrongType.ok).toBe(false)
+    const missing = execute(
+      ENVELOPE,
+      emptyHistory(),
+      clearVariantValue,
+      { at: 3, title: 'x' },
+      { links: { variant: def } }
+    )
+    expect(missing).toMatchObject({ ok: false, message: 'That parameter value no longer exists.' })
+    const plain = execute(ENVELOPE, emptyHistory(), clearVariantValue, { at: 0, title: 'x' })
+    expect(plain).toMatchObject({ ok: false, message: 'This document is not a variant.' })
+  })
+
+  it('inherit (clear) a value, or remove an orphan', () => {
+    const cleared = run(
+      clearVariantValue,
+      { at: 0, title: 'Provide' },
+      variant([provide, limit(2)])
+    )
+    expect(cleared.links.variant?.values).toEqual([limit(2)])
+    expect(cleared.history.undo[0]!.label).toBe('Inherit Provide')
+    const removed = run(
+      clearVariantValue,
+      { at: 1, title: 'Train Limit', orphan: true },
+      variant([provide, limit(2)])
+    )
+    expect(removed.history.undo[0]!.label).toBe('Remove Train Limit')
+  })
+
+  it('assign an orphan, replacing the value the parameter had', () => {
+    const orphan = limit(7, 5)
+    const key = { name: 'Priority', index: 2, count: 2, number: '50' }
+    const result = run(
+      assignOrphan,
+      { at: 1, key, replace: 0, title: 'Priority' },
+      variant([limit(2), orphan])
+    )
+    expect(result.links.variant?.values).toEqual([{ ...orphan, key }])
+    const kept = run(assignOrphan, { at: 0, key, title: 'Priority' }, variant([orphan]))
+    expect(kept.links.variant?.values).toEqual([{ ...orphan, key }])
+  })
+
+  it('set label, description and icons in schema order, and inherit them again', () => {
+    const icons = run(setVariantMeta, {
+      field: 'icons',
+      value: [{ index: 1, signal: { name: 'iron-plate' } }]
+    })
+    const label = run(
+      setVariantMeta,
+      { field: 'label', value: 'Iron' },
+      icons.links.variant,
+      icons.history
+    )
+    expect(Object.keys(label.links.variant!)).toEqual([
+      'version',
+      'base',
+      'label',
+      'icons',
+      'values'
+    ])
+    const none = run(setVariantMeta, { field: 'icons', value: null }, label.links.variant)
+    expect(none.links.variant?.icons).toBeNull()
+    const inherit = run(setVariantMeta, { field: 'label', value: undefined }, label.links.variant)
+    expect('label' in inherit.links.variant!).toBe(false)
+    expect(inherit.history.undo[0]!.label).toBe('Inherit label')
+  })
+})

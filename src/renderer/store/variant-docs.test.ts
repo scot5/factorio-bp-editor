@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { encode, type BlueprintEnvelope } from '@core/codec'
-import { defineStateCommand, emptyHistory, setLabel } from '@core/edit'
-import { emptyVariant } from '@core/variants'
+import { defineStateCommand, emptyHistory, setLabel, setVariantValue } from '@core/edit'
+import { emptyVariant, keyOf, parametersOf } from '@core/variants'
 import { useDocuments, VARIANT_READ_ONLY } from './documents'
 
 /** Variant documents (docs/spec/10-variants.md § Editing a variant). */
@@ -90,5 +90,35 @@ describe('variant documents', () => {
     expect(
       store().openVariant(ENTRY, 'V', emptyVariant(BASE), { id: BASE, title: 'Book', string: book })
     ).toEqual({ ok: false, message: '“Book” is no longer a blueprint.' })
+  })
+
+  it('resolve a number value set with the variant commands, and undo it', () => {
+    for (const d of store().documents) store().closeDocument(d.id)
+    const parametrised: BlueprintEnvelope = {
+      blueprint: {
+        item: 'blueprint',
+        entities: [
+          { entity_number: 1, name: 'train-stop', position: { x: 1, y: 1 }, manual_trains_limit: 3 }
+        ],
+        parameters: [{ type: 'number', number: '3', name: 'Train Limit' }],
+        version: 1
+      }
+    }
+    store().openVariant(ENTRY, 'Iron', emptyVariant(BASE), {
+      id: BASE,
+      title: 'Unloader',
+      string: encode(parametrised)
+    })
+    const all = parametersOf(parametrised.blueprint)
+    const result = store().runCommand(setVariantValue, {
+      value: { key: keyOf(all[0]!, all), type: 'number', value: 2 },
+      title: 'Train Limit'
+    })
+    expect(result).toEqual({ ok: true, warnings: [] })
+    expect(variantDoc().envelope).toMatchObject({
+      blueprint: { entities: [{ manual_trains_limit: 2 }], parameters: [{ number: '2' }] }
+    })
+    store().undo()
+    expect(variantDoc().envelope).toEqual(parametrised)
   })
 })
