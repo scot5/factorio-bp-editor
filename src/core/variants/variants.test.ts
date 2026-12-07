@@ -10,8 +10,10 @@ import {
   readVariantDef,
   replaceRichText,
   resolveVariant,
+  variantBook,
   variantRows,
   type ParameterValue,
+  type VariantDef,
   type VariantChanges
 } from '.'
 
@@ -598,5 +600,74 @@ describe('readVariantDef', () => {
     expect(
       readVariantDef({ ...def, values: [{ key: { index: 0 }, type: 'number', value: 2 ** 31 }] })
     ).toBeNull()
+  })
+})
+
+describe('variantBook', () => {
+  const def = (values: ParameterValue[], label?: string): VariantDef => ({
+    version: 1,
+    base: BASE_ID,
+    values,
+    ...(label === undefined ? {} : { label })
+  })
+
+  it('holds the base in slot 0 and the variants resolved after it, in title order', () => {
+    const base = unloader()
+    const book = variantBook({ blueprint: base }, 'Unloader entry', [
+      { title: 'Iron', variant: def([value(base, 0, { name: 'iron-plate' })], 'Iron unloader') },
+      { title: 'Copper', variant: def([value(base, 1, 2)]) }
+    ])!
+    const root = book.envelope as { blueprint_book: JsonObject }
+    expect(Object.keys(root.blueprint_book)).toEqual([
+      'blueprints',
+      'item',
+      'label',
+      'active_index',
+      'version'
+    ])
+    expect(root.blueprint_book).toMatchObject({
+      item: 'blueprint-book',
+      label: 'Unloader',
+      active_index: 0,
+      version: base['version']
+    })
+    const slots = root.blueprint_book['blueprints'] as JsonObject[]
+    expect(slots.map((s) => s['index'])).toEqual([0, 1, 2])
+    expect(slots[0]!['blueprint']).toEqual(base)
+    const copper = slots[1]!['blueprint'] as JsonObject
+    const iron = slots[2]!['blueprint'] as JsonObject
+    expect(copper['label']).toBe('Unloader')
+    expect(entities(copper)[2]!['manual_trains_limit']).toBe(2)
+    expect(iron['label']).toBe('Iron unloader')
+    expect(entities(iron)[1]!['recipe']).toBe('iron-plate')
+    expect(book.warnings).toEqual([])
+  })
+
+  it('does not share objects with the base, and names each warning by its variant', () => {
+    const base = unloader()
+    const before = JSON.stringify(base)
+    const book = variantBook({ blueprint: base }, 'Unloader', [
+      {
+        title: 'Broken',
+        variant: def([{ key: { index: 9, name: 'Gone', count: 1 }, type: 'number', value: 1 }])
+      }
+    ])!
+    const slots = (book.envelope as { blueprint_book: JsonObject }).blueprint_book[
+      'blueprints'
+    ] as JsonObject[]
+    expect(slots[0]!['blueprint']).not.toBe(base)
+    expect(JSON.stringify(base)).toBe(before)
+    expect(book.warnings.map((w) => [w.title, w.warning.kind])).toEqual([['Broken', 'orphan']])
+  })
+
+  it('takes the entry title when the base has no label, and refuses a book base', () => {
+    const base = unloader()
+    delete base['label']
+    const book = variantBook({ blueprint: base }, 'Unloader entry', [])!
+    expect(book.label).toBe('Unloader entry')
+    expect((book.envelope as { blueprint_book: JsonObject }).blueprint_book['label']).toBe(
+      'Unloader entry'
+    )
+    expect(variantBook({ blueprint_book: { blueprints: [] } }, 'Book', [])).toBeNull()
   })
 })

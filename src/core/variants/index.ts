@@ -37,4 +37,5 @@ export {
   type ParameterRow
 } from './rows'
 export { variantWarnings, type VariantWarning, type VariantWarningKind } from './warnings'
+export { variantBook, type BookVariant, type VariantBook } from './book'
 export { MAX_VARIANT_FILE_BYTES, emptyVariant, readVariantFile, variantFile } from './file'
