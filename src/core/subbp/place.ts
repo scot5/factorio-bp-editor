@@ -1,4 +1,4 @@
-import type { BlueprintEnvelope, JsonObject, JsonValue } from '../codec'
+import { isJsonObject, type BlueprintEnvelope, type JsonObject, type JsonValue } from '../codec'
 import { mirrorClip, pasteEntities, rotateClip } from '../edit/clipboard'
 import { CommandRejected } from '../edit/command'
 import { selectionOnRailGrid } from '../edit/entities'
@@ -196,9 +196,10 @@ function addParameters(
   entries: JsonValue[],
   renamed: ReadonlySet<string>
 ): void {
-  const added = entries.filter(
-    (e) => typeof e === 'object' && e !== null && !Array.isArray(e) && renamed.has(String(e['id']))
-  )
+  const added = entries.filter((e) => {
+    const id = isJsonObject(e) ? e['id'] : undefined
+    return typeof id === 'string' && renamed.has(id)
+  })
   if (!added.length) return
   const list = parent['parameters']
   if (Array.isArray(list)) list.push(...added)

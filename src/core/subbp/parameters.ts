@@ -46,67 +46,77 @@ class Missing {
  * in every corpus blueprint that is also `parameter-N`.
  */
 export function computeDependents(blueprint: JsonObject, db?: PrototypeDb): Dependents {
-  const parameters = parametersOf(blueprint)
-  const list = Array.isArray(blueprint['parameters']) ? blueprint['parameters'] : []
-  const out: Dependents = { values: new Map(), inputs: {}, kept: [] }
-  const named = new Map<string, BaseParameter>()
-  for (const p of parameters) {
-    const entry = list[p.index]
-    const variable = isJsonObject(entry) ? entry['variable'] : undefined
-    if (p.type === 'number' && typeof variable === 'string' && variable) named.set(variable, p)
+  const solver = new Solver(blueprint, db)
+  const out: Dependents = { values: new Map(), inputs: solver.inputs, kept: [] }
+  const seen = new Map<number, number>()
+  for (const p of solver.parameters) {
+    if (p.type !== 'number' || !p.dependent || p.formula === undefined) continue
+    const reason = record(p, solver.valueOf(p, new Set()), seen, out.values)
+    if (reason !== undefined) out.kept.push({ parameter: p, reason })
   }
-  const done = new Map<number, number | Missing>()
+  return out
+}
 
-  const gameValue = (name: string, m: RegExpExecArray): number | Missing => {
-    const target = parameters.find((p) => p.index === Number(m[1]))
-    if (target?.type !== 'id' || target.id === undefined)
-      return new Missing(`uses ${name}, which names no id parameter`)
-    if (isPlaceholder(target.id))
-      return new Missing(`uses the unset parameter ${parameterTitle(target)}`)
-    if (!db) return new Missing('needs game data')
-    if (m[2] === 's') {
-      const size = db.items[target.id]?.stackSize
-      return size ?? new Missing(`needs the stack size of ${target.id}, which is unknown`)
+/**
+ * Notes a dependent's value for `replaceNumbers`, or says why its literal is
+ * kept. The game matches numbers by value: of two dependents with one
+ * literal, the first in the list wins.
+ */
+function record(
+  p: BaseParameter,
+  value: number | Missing,
+  seen: Map<number, number>,
+  values: Map<number, number>
+): string | undefined {
+  if (value instanceof Missing) return value.reason
+  const from = wholeNumber(p.number)
+  if (from === undefined) return 'is not a whole number'
+  if (seen.has(from) && seen.get(from) !== value)
+    return 'shares its value with another dependent parameter'
+  seen.set(from, value)
+  if (from !== value) values.set(from, value)
+  return undefined
+}
+
+/** Works out formulas, each dependent once, following named variables. */
+class Solver {
+  readonly parameters: BaseParameter[]
+  /** The game data read, by variable. */
+  readonly inputs: Record<string, number> = {}
+  private readonly named = new Map<string, BaseParameter>()
+  private readonly done = new Map<number, number | Missing>()
+
+  constructor(
+    blueprint: JsonObject,
+    private readonly db: PrototypeDb | undefined
+  ) {
+    this.parameters = parametersOf(blueprint)
+    const list = Array.isArray(blueprint['parameters']) ? blueprint['parameters'] : []
+    for (const p of this.parameters) {
+      const entry = list[p.index]
+      const variable = isJsonObject(entry) ? entry['variable'] : undefined
+      if (p.type === 'number' && typeof variable === 'string' && variable)
+        this.named.set(variable, p)
     }
-    if (m[3] !== undefined) {
-      const recipe = db.recipes[target.id]
-      if (!recipe) return new Missing(`needs the recipe ${target.id}, which is unknown`)
-      return recipe.ingredients[Number(m[3]) - 1]?.amount ?? 0
-    }
-    // Crafting time (seconds or ticks?) and rocket capacity (item weights) are not in the dump.
-    return new Missing(`uses ${name}, which the editor cannot work out`)
   }
 
-  const variableValue = (name: string, stack: Set<number>): number | Missing => {
-    const m = GAME_VARIABLE.exec(name)
-    if (m) {
-      const value = gameValue(name, m)
-      if (typeof value === 'number') out.inputs[name] = value
-      return value
-    }
-    const p = named.get(name)
-    if (!p) return new Missing(`uses the unknown variable ${name}`)
-    if (p.dependent && p.formula !== undefined) return valueOf(p, stack)
-    return wholeNumber(p.number) ?? new Missing(`uses ${name}, which is not a whole number`)
-  }
-
-  const valueOf = (p: BaseParameter, stack: Set<number>): number | Missing => {
-    const known = done.get(p.index)
+  valueOf(p: BaseParameter, stack: Set<number>): number | Missing {
+    const known = this.done.get(p.index)
     if (known !== undefined) return known
     if (stack.has(p.index)) return new Missing('has a formula that uses itself')
     stack.add(p.index)
-    const result = compute(p.formula ?? '', stack)
+    const result = this.compute(p.formula ?? '', stack)
     stack.delete(p.index)
-    done.set(p.index, result)
+    this.done.set(p.index, result)
     return result
   }
 
-  const compute = (text: string, stack: Set<number>): number | Missing => {
+  private compute(text: string, stack: Set<number>): number | Missing {
     const formula = parseFormula(text)
     if (!formula) return new Missing('has a formula the editor cannot read')
     const values = new Map<string, number>()
     for (const name of variablesOf(formula)) {
-      const value = variableValue(name, stack)
+      const value = this.variable(name, stack)
       if (value instanceof Missing) return value
       values.set(name, value)
     }
@@ -117,22 +127,38 @@ export function computeDependents(blueprint: JsonObject, db?: PrototypeDb): Depe
     return value
   }
 
-  const seen = new Map<number, number>()
-  for (const p of parameters) {
-    if (p.type !== 'number' || !p.dependent || p.formula === undefined) continue
-    const from = wholeNumber(p.number)
-    const value = valueOf(p, new Set())
-    if (value instanceof Missing) out.kept.push({ parameter: p, reason: value.reason })
-    else if (from === undefined) out.kept.push({ parameter: p, reason: 'is not a whole number' })
-    else if (seen.has(from) && seen.get(from) !== value)
-      // The game matches numbers by value: the first parameter with this literal wins.
-      out.kept.push({ parameter: p, reason: 'shares its value with another dependent parameter' })
-    else {
-      seen.set(from, value)
-      if (from !== value) out.values.set(from, value)
+  private variable(name: string, stack: Set<number>): number | Missing {
+    const m = GAME_VARIABLE.exec(name)
+    if (m) {
+      const value = this.gameValue(name, m)
+      if (typeof value === 'number') this.inputs[name] = value
+      return value
     }
+    const p = this.named.get(name)
+    if (!p) return new Missing(`uses the unknown variable ${name}`)
+    if (p.dependent && p.formula !== undefined) return this.valueOf(p, stack)
+    return wholeNumber(p.number) ?? new Missing(`uses ${name}, which is not a whole number`)
   }
-  return out
+
+  private gameValue(name: string, m: RegExpExecArray): number | Missing {
+    const target = this.parameters.find((p) => p.index === Number(m[1]))
+    if (target?.type !== 'id' || target.id === undefined)
+      return new Missing(`uses ${name}, which names no id parameter`)
+    if (isPlaceholder(target.id))
+      return new Missing(`uses the unset parameter ${parameterTitle(target)}`)
+    if (!this.db) return new Missing('needs game data')
+    if (m[2] === 's') {
+      const size = this.db.items[target.id]?.stackSize
+      return size ?? new Missing(`needs the stack size of ${target.id}, which is unknown`)
+    }
+    if (m[3] !== undefined) {
+      const recipe = this.db.recipes[target.id]
+      if (!recipe) return new Missing(`needs the recipe ${target.id}, which is unknown`)
+      return recipe.ingredients[Number(m[3]) - 1]?.amount ?? 0
+    }
+    // Crafting time (seconds or ticks?) and rocket capacity (item weights) are not in the dump.
+    return new Missing(`uses ${name}, which the editor cannot work out`)
+  }
 }
 
 /** Placeholders a blueprint uses: in its settings and its parameter list. */
