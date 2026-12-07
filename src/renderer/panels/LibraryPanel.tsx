@@ -13,6 +13,7 @@ import {
 } from '@core/library'
 import { KindBadge } from '../components/KindBadge'
 import { NewVariantDialog } from '../components/NewVariantDialog'
+import { VariantBookDialog } from '../components/VariantBookDialog'
 import { useDocuments } from '../store/documents'
 import { detachVariant, openEntry, useLibrary, type LibraryOutcome } from '../store/library'
 
@@ -34,6 +35,7 @@ interface PanelActions {
   open(id: string): void
   drop(target: string | null, event: React.DragEvent): void
   newVariant(base: LibraryEntry): void
+  exportVariants(base: string): void
   detach(id: string): void
 }
 
@@ -44,6 +46,7 @@ export function LibraryPanel(): React.JSX.Element {
   const [renaming, setRenaming] = useState<Item | null>(null)
   const [confirm, setConfirm] = useState<{ item: Item; text: string } | null>(null)
   const [variantOf, setVariantOf] = useState<LibraryEntry | null>(null)
+  const [bookOf, setBookOf] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -86,6 +89,7 @@ export function LibraryPanel(): React.JSX.Element {
       )
     },
     newVariant: setVariantOf,
+    exportVariants: setBookOf,
     detach(id) {
       void detachVariant(id).then(report)
     }
@@ -210,6 +214,7 @@ export function LibraryPanel(): React.JSX.Element {
           onClose={() => setVariantOf(null)}
         />
       )}
+      {bookOf && <VariantBookDialog base={bookOf} onClose={() => setBookOf(null)} />}
     </div>
   )
 }
@@ -328,25 +333,45 @@ function EntryRow({
   )
 }
 
-/** Hover buttons of an entry besides rename and delete: New variant, or Detach variant. */
+/**
+ * Hover buttons of an entry besides rename and delete: New variant and, with
+ * variants, Export with variants; or Detach variant.
+ */
 function EntryButtons({
   entry,
   actions
 }: Readonly<{ entry: LibraryEntry; actions: PanelActions }>): React.JSX.Element | null {
+  const hasVariants = useLibrary((s) => variantsOf(s.index, entry.id).length > 0)
   if (entry.kind === 'blueprint')
     return (
-      <button
-        className="px-0.5 text-ink-muted hover:text-ink"
-        title="New variant"
-        aria-label={`New variant of ${entry.title}`}
-        onClick={(e) => {
-          e.stopPropagation()
-          actions.newVariant(entry)
-        }}
-        data-testid="library-new-variant"
-      >
-        <span aria-hidden>⧉</span>
-      </button>
+      <>
+        {hasVariants && (
+          <button
+            className="px-0.5 text-ink-muted hover:text-ink"
+            title="Export with variants: one book with the blueprint and its variants"
+            aria-label={`Export ${entry.title} with its variants`}
+            onClick={(e) => {
+              e.stopPropagation()
+              actions.exportVariants(entry.id)
+            }}
+            data-testid="library-export-variants"
+          >
+            <span aria-hidden>⇪</span>
+          </button>
+        )}
+        <button
+          className="px-0.5 text-ink-muted hover:text-ink"
+          title="New variant"
+          aria-label={`New variant of ${entry.title}`}
+          onClick={(e) => {
+            e.stopPropagation()
+            actions.newVariant(entry)
+          }}
+          data-testid="library-new-variant"
+        >
+          <span aria-hidden>⧉</span>
+        </button>
+      </>
     )
   if (entry.kind === 'variant')
     return (
@@ -401,6 +426,8 @@ function Row({
 }>): React.JSX.Element {
   const renaming = actions.renaming?.kind === item.kind && actions.renaming.id === item.id
   const onKeyDown = (event: React.KeyboardEvent): void => {
+    // Keys on a hover button belong to the button (Enter clicks it), not the row.
+    if (event.target !== event.currentTarget) return
     if (event.key === 'Enter') onActivate()
     else if (event.key === 'F2') actions.startRename(item)
     else if (event.key === 'Delete') actions.askDelete(item)

@@ -14,8 +14,11 @@ import {
   orphanText,
   rekeyVariant,
   resolveEnvelope,
+  variantBook,
+  type BookVariant,
   type VariantDef
 } from '@core/variants'
+import type { PrototypeDb } from '@core/prototypes'
 import { persistChat, restoreChat } from './agent'
 import { useDocuments, type OpenDocument } from './documents'
 import { persistSim, restoreSim } from './sim-persist'
@@ -251,6 +254,60 @@ export async function detachVariant(id: string): Promise<LibraryOutcome> {
       ...(typeof description === 'string' ? { description: richTextToPlain(description) } : {})
     })
   )
+}
+
+/** Export with variants (10 § Export): the book, and what to tell the user first. */
+export interface VariantBookExport {
+  envelope: BlueprintEnvelope
+  /** The book's label, for the file name. */
+  label: string
+  /** Each variant's warnings ("Iron: …"), and variants that could not be read. */
+  warnings: string[]
+}
+
+/**
+ * Builds the Export with variants book from the library: the saved base and
+ * the saved variant definitions, so it matches what each variant shows when
+ * opened. Unsaved changes in open tabs are not included. A variant that
+ * cannot be read is left out, with a warning.
+ */
+export async function exportWithVariants(
+  baseId: string,
+  db?: PrototypeDb
+): Promise<LibraryResult<VariantBookExport>> {
+  const entry = useLibrary.getState().index.entries.find((e) => e.id === baseId)
+  if (entry?.kind !== 'blueprint')
+    return { ok: false, message: 'That blueprint is no longer in the library.' }
+  const read = await window.api.library.read(baseId)
+  if (!read.ok) return read
+  let base: BlueprintEnvelope
+  try {
+    base = decode(read.value.string)
+  } catch (error) {
+    return { ok: false, message: error instanceof DecodeError ? error.userMessage : String(error) }
+  }
+  const reads = await Promise.all(
+    variantsOf(useLibrary.getState().index, baseId).map(async (v) => ({
+      title: v.title,
+      result: await window.api.library.readVariant(v.id)
+    }))
+  )
+  const unread: string[] = []
+  const variants: BookVariant[] = []
+  for (const { title, result } of reads) {
+    if (result.ok) variants.push({ title, variant: result.value.variant })
+    else unread.push(`${title}: ${result.message} It was left out.`)
+  }
+  const book = variantBook(base, entry.title, variants, db)
+  if (!book) return { ok: false, message: `“${entry.title}” is not a blueprint.` }
+  return {
+    ok: true,
+    value: {
+      envelope: book.envelope,
+      label: book.label,
+      warnings: [...unread, ...book.warnings.map((w) => `${w.title}: ${w.warning.message}`)]
+    }
+  }
 }
 
 /** Opens an entry as a document, or shows it when it is already open. */

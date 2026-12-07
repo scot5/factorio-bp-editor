@@ -11,7 +11,7 @@ Decided by the user on 2026-12-07 ([00](00-overview.md#decisions-formerly-open-q
 - **Id values are filled in** (decided 2026-12-07, after the in-game check in § Background showed that the game cannot pre-fill an id parameter). The value is written into the entities, and the entry stays in the parameter list unticked (`parameter: false`), so the game does not ask for it and the user can tick it again in game. Id parameters the variant does not set stay parameters. Nothing is taken out of the parameter list.
 - Variants can be placed as sub-blueprints, and one parent can hold several variants of the same base ([11](11-sub-blueprints.md)).
 
-**Status:** the edit state (§ Edit state, build step 1), the core (matching, resolving and warnings, build step 2; `src/core/variants/`), library storage with read-only variant documents (build step 3), and the Parameters section, the variant commands and Replace from string (build step 4) are built. Export is specified, not built.
+**Status:** the edit state (§ Edit state, build step 1), the core (matching, resolving and warnings, build step 2; `src/core/variants/`), library storage with read-only variant documents (build step 3), the Parameters section, the variant commands and Replace from string (build step 4), and export (build step 5) are built.
 
 ## Background: parameters in the game
 
@@ -137,7 +137,7 @@ userData/library/
 - **Index rules** (`sanitizeLibraryIndex`): a variant whose base is missing or is not a blueprint is dropped, `base` is removed from anything that is not a variant, and a variant's `folder` is always its base's.
 - **Calls:** `createVariant({ base, title })` (an empty definition), `readVariant(id)` (`{ variant, history, base: { id, title, string } }`, so the renderer resolves it from the saved base in one call), `updateVariant(id, { variant, description?, history? })`. Main checks the definition with Zod and the 64 KB limit, and refuses one whose `base` is not the entry's. `read` and `update` refuse a variant, and `update` refuses to turn a base with variants into anything but a blueprint. A broken `.variant.json` is reported ("The variant file of "Iron" could not be read."), and the entry is kept.
 - **Panel:** a variant is listed under its base as a child row (indented, with a "V" variant badge), by title. A base with variants has an arrow that expands and collapses them (open state per session, like folders). Variants move with their base: dragging the base moves them, and a variant cannot be dragged. Search matches variant titles and their base's title and folder, and shows them with "folder › base" as their path. Test ids: `library-variant` (with `data-id`), `library-variants-toggle`, `library-new-variant`, `library-detach-variant`.
-- **New variant:** from a blueprint entry's hover buttons, or (build step 4) the **New variant** button in a library document's Parameters section. A dialog asks for the variant's name, prefilled with the base's title (decided by the user on 2026-12-07). The name is the entry's `title` only: the variant's label still follows the base until the variant sets its own. It creates an empty definition (everything inherited), shows it under its base, and opens it. Test ids: `new-variant-dialog`, `new-variant-name`, `new-variant-submit`.
+- **New variant:** from a blueprint entry's hover buttons, or (build step 4) the **New variant** button in a library document's Parameters section, which also has **Export with variants** once the base has a variant (§ Export). A dialog asks for the variant's name, prefilled with the base's title (decided by the user on 2026-12-07). The name is the entry's `title` only: the variant's label still follows the base until the variant sets its own. It creates an empty definition (everything inherited), shows it under its base, and opens it. Test ids: `new-variant-dialog`, `new-variant-name`, `new-variant-submit`.
 - **Deleting the base** deletes its variants too, also when its folder is deleted. The confirmation names how many ("Delete "Unloader" and its 2 variants from the library?"), and from build step S3 on how many blueprints use the base or its variants as sub-blueprints (11 § Library). A variant can be deleted alone.
 - **Detach variant** (hover button on a variant): saves the resolved blueprint as a new ordinary entry with the variant's title in the base's folder. The variant is kept.
 - **Save as new** (`Ctrl+Shift+S`) on a variant document is refused with "A variant is saved with its base. To make it a blueprint of its own, use Detach variant in the library."
@@ -183,9 +183,9 @@ interface DocumentLinks {
 
 ## Export
 
-- **Export** in a variant document exports the resolved blueprint, with the rules of 05 § Export (renumbering, game version stamp). The export dialog lists the warnings of § Warnings first.
-- **Export with variants** (base entry menu, and in a base document's Parameters section): one blueprint book, labelled with the base's label, holding the base in slot 0 and each variant after it, in title order. Each item is resolved and exported as above.
-- Library entries can be exported as before (08). A variant entry exports its resolved blueprint.
+- **Export** in a variant document exports the resolved blueprint, with the rules of 05 § Export (renumbering, game version stamp). The export dialog lists the warnings of § Warnings first (`export-warnings`), with the checks that need game data when it is loaded. Exporting a variant never marks it saved: it belongs to the library (05 § Undo history).
+- **Export with variants** (a hover button on a blueprint entry that has variants, `library-export-variants`, and in a base document's Parameters section, `parameters-export-variants`; dialog `variant-book-dialog`): one blueprint book holding the base in slot 0 and each variant after it, in title order. The book is `{ blueprints, item: 'blueprint-book', label, active_index: 0, version }`, labelled with the base's label (the base entry's title when the base has none, so the book has a name in game) and carrying the base's version; it has no icons of its own. Each item is resolved and exported as above, and the dialog lists each variant's warnings first, prefixed with its title ("Iron: …"). A variant whose file cannot be read is left out, with a warning. The book is made from what is **saved** in the library, the base string and the variant files, as a variant follows only its saved base (§ Editing a variant): unsaved changes in open tabs are not included, and the dialog says so (decided in build step 5). `variantBook` in `src/core/variants/book.ts`, `exportWithVariants` in `store/library.ts`.
+- Library entries are exported by opening them (08). A variant entry exports its resolved blueprint.
 
 ## Updating the base
 
@@ -201,9 +201,9 @@ Not yet. Read tools see a variant document's resolved blueprint like any other b
 
 - `src/core/variants/`: `types.ts` (the definition and its Zod schema, `parametersOf`, `keyOf`, `readVariantDef`), `fields.ts` (`replaceIds`, `replaceRichText`, `replaceNumbers`, `numberSlotValues`), `match.ts` (§ Matching), `resolve.ts` (`resolveVariant`, `newOrphans`), `rows.ts` (`variantRows`, `parameterTitle`, `orphanText`), `warnings.ts`
 - `src/core/edit/variant.ts`: the variant commands. `parameterValueChoices` in `choices.ts`. `src/core/edit/` changes for the edit state (§ Edit state)
-- `src/core/variants/file.ts`: `emptyVariant`, `variantFile`, `readVariantFile` (64 KB). `resolveEnvelope` in `resolve.ts`
+- `src/core/variants/file.ts`: `emptyVariant`, `variantFile`, `readVariantFile` (64 KB). `resolveEnvelope` in `resolve.ts`. `src/core/variants/book.ts`: `variantBook` (Export with variants)
 - `src/core/library/`: the `variant` kind, `base`, `variantsOf`, `entryPath`. `src/main/library/`: storage, with new `LibraryCall` names (`createVariant`, `readVariant`, `updateVariant`)
-- `src/renderer/store/documents.ts` (`openVariant`, `rebaseVariants`, the read-only check), `store/library.ts` (`newVariant`, `detachVariant`, saving a variant), variant rows in `LibraryPanel.tsx`, `components/NewVariantDialog.tsx`, `components/VariantBar.tsx`, `src/renderer/panels/ParametersSection.tsx`, `store/replace-actions.ts`, `components/ReplaceDialog.tsx` and `components/OrphanSaveDialog.tsx`
+- `src/renderer/store/documents.ts` (`openVariant`, `rebaseVariants`, the read-only check), `store/library.ts` (`newVariant`, `detachVariant`, saving a variant), variant rows in `LibraryPanel.tsx`, `components/NewVariantDialog.tsx`, `components/VariantBar.tsx`, `src/renderer/panels/ParametersSection.tsx`, `store/replace-actions.ts`, `components/ReplaceDialog.tsx` and `components/OrphanSaveDialog.tsx`; `components/ExportDialog.tsx` (`ExportBody`, shared with `components/VariantBookDialog.tsx`)
 
 ## Testing
 
@@ -212,8 +212,9 @@ Not yet. Read tools see a variant document's resolved blueprint like any other b
 - **Round trip:** resolving number values and then their base values again gives back the base exactly.
 - **Matching:** renumbered, renamed, reordered, added and removed parameters, with the expected orphans (`src/core/variants/variants.test.ts`).
 - **Commands:** each variant command, undo and redo, merging, and refusals (`src/core/edit/variant.test.ts`). Replace from string (`src/renderer/store/replace-actions.test.ts`).
+- **Export with variants:** the book's layout, slot order, label and version, the items resolved, and the warnings named by variant (`variantBook` in `src/core/variants/variants.test.ts`).
 - **Library:** create, save, reopen, delete with the base, detach. History version 1 files still load (`src/main/library/store.test.ts`, `src/core/library/index.test.ts`, `src/renderer/store/variant-docs.test.ts`, `tests/e2e/variants.spec.ts`).
-- **E2E:** create a variant of a parametrised blueprint from its Parameters section, set a value and save, replace the base from a string, confirm the orphan on Save, and see the variant follow it and list the orphan (`tests/e2e/variants.spec.ts`). Export: build step 5.
+- **E2E:** create a variant of a parametrised blueprint from its Parameters section, set a value and save, replace the base from a string, confirm the orphan on Save, and see the variant follow it and list the orphan. Export a variant with its warnings, and Export with variants from the library and from the base's Parameters section (`tests/e2e/variants.spec.ts`).
 
 ## Build order
 

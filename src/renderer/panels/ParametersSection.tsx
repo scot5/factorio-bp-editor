@@ -13,6 +13,7 @@ import {
   type SignalValue,
   type VariantIcons
 } from '@core/edit'
+import { variantsOf } from '@core/library'
 import type { EnvelopeNode } from '@core/model'
 import type { PrototypeDb } from '@core/prototypes'
 import {
@@ -33,8 +34,10 @@ import { EditableText } from '../components/EditableText'
 import { textKeys } from '../components/keys'
 import { NewVariantDialog } from '../components/NewVariantDialog'
 import { NumberField } from '../components/NumberField'
+import { VariantBookDialog } from '../components/VariantBookDialog'
 import { useAssets } from '../store/assets'
 import { useDocuments, type CommandResult, type OpenDocument } from '../store/documents'
+import { useLibrary } from '../store/library'
 import { Check, NameField, QualitySelect, RemoveButton } from './FormParts'
 import { SELECT, SMALL_BUTTON } from './form-styles'
 import { IconSlots } from './ItemForms'
@@ -76,9 +79,13 @@ function BaseParameters({
   node
 }: Readonly<{ doc: OpenDocument; node: EnvelopeNode }>): React.JSX.Element | null {
   const [asking, setAsking] = useState(false)
+  const [exporting, setExporting] = useState(false)
   const parameters = useMemo(() => parametersOf(node.payload), [node.payload])
   // A library blueprint can be a base (10 § Variant definition); a blueprint in a book not yet.
   const canBeBase = doc.libraryId !== undefined && doc.kind === 'blueprint'
+  const hasVariants = useLibrary(
+    (s) => canBeBase && doc.libraryId !== undefined && variantsOf(s.index, doc.libraryId).length > 0
+  )
   if (parameters.length === 0 && !canBeBase) return null
   return (
     <>
@@ -106,9 +113,23 @@ function BaseParameters({
             New variant
           </button>
         )}
+        {hasVariants && (
+          <button
+            type="button"
+            className="btn mt-1 ml-1"
+            onClick={() => setExporting(true)}
+            title="One book with this blueprint and its variants, as saved in the library"
+            data-testid="parameters-export-variants"
+          >
+            Export with variants
+          </button>
+        )}
       </div>
       {asking && doc.libraryId && (
         <NewVariantDialog base={doc.libraryId} title={doc.title} onClose={() => setAsking(false)} />
+      )}
+      {exporting && doc.libraryId && (
+        <VariantBookDialog base={doc.libraryId} onClose={() => setExporting(false)} />
       )}
     </>
   )

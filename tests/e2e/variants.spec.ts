@@ -167,3 +167,81 @@ test('sets a parameter, then follows the base when it is replaced from a string'
     await expect(page.getByTestId('variant-orphan')).toHaveCount(0)
   })
 })
+
+/** How many `constant` keys anywhere in a blueprint's entities equal `value` (Train Limit is used in three). */
+function constants(blueprint: JsonObject, value: number): number {
+  let count = 0
+  const visit = (node: unknown): void => {
+    if (Array.isArray(node)) node.forEach(visit)
+    else if (node !== null && typeof node === 'object')
+      for (const [key, child] of Object.entries(node)) {
+        if (key === 'constant' && child === value) count++
+        else visit(child)
+      }
+  }
+  visit(blueprint['entities'])
+  return count
+}
+
+test('exports a variant, and the base with its variants as one book', async () => {
+  const userData = mkdtempSync(join(tmpdir(), 'fbe-e2e-'))
+  await withApp(userData, async (page) => {
+    await importCorpus(page, 'provider_station.txt', /entities/)
+    await page.keyboard.press('Control+s')
+    await page.getByTestId('save-title').fill('Provider')
+    await page.getByTestId('save-submit').click()
+    await expect(page.getByTestId('save-dialog')).toBeHidden()
+
+    // A variant with Train Limit 2, saved.
+    await openPanel(page, 'inspector')
+    await expect(page.getByTestId('parameters-export-variants')).toHaveCount(0)
+    await page.getByTestId('parameters-new-variant').click()
+    await page.getByTestId('new-variant-name').fill('Iron provider')
+    await page.getByTestId('new-variant-submit').click()
+    const limit = page.getByTestId('parameter-value-2')
+    await limit.fill('2')
+    await limit.press('Enter')
+    await limit.blur()
+    await page.keyboard.press('Control+s')
+    await expect(page.getByTestId('dirty')).toHaveCount(0)
+
+    // Export in the variant: the resolved blueprint, its warnings first.
+    await page.getByTestId('export-button').click()
+    const dialog = page.getByTestId('export-dialog')
+    await expect(dialog.getByTestId('export-warnings')).toContainText('Train Limit is now 2')
+    const variant = decode(await dialog.getByTestId('export-text').inputValue())
+    const resolved = (variant as { blueprint: JsonObject }).blueprint
+    expect(constants(resolved, 3)).toBe(0)
+    // The base already has a 2 elsewhere: the shared-value warning above.
+    const original = (decode(corpus('provider_station.txt')) as { blueprint: JsonObject }).blueprint
+    expect(constants(resolved, 2)).toBe(constants(original, 2) + 3)
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+
+    // Export with variants from the library: the base in slot 0, the variant after it.
+    await openPanel(page, 'library')
+    const base = page.getByTestId('library-entry')
+    await base.hover()
+    await base.getByTestId('library-export-variants').click()
+    const bookDialog = page.getByTestId('variant-book-dialog')
+    await expect(bookDialog.getByTestId('export-warnings')).toContainText(
+      'Iron provider: Train Limit is now 2'
+    )
+    const book = decode(await bookDialog.getByTestId('export-text').inputValue()) as {
+      blueprint_book: JsonObject
+    }
+    expect(book.blueprint_book['label']).toBe('Provider')
+    const slots = book.blueprint_book['blueprints'] as JsonObject[]
+    expect(slots.map((s) => s['index'])).toEqual([0, 1])
+    expect(constants(slots[0]!['blueprint'] as JsonObject, 3)).toBe(3)
+    expect(constants(slots[1]!['blueprint'] as JsonObject, 3)).toBe(0)
+    await page.keyboard.press('Escape')
+    await expect(bookDialog).toBeHidden()
+
+    // The same from the base document's Parameters section.
+    await page.getByTestId('variant-open-base').click()
+    await openPanel(page, 'inspector')
+    await page.getByTestId('parameters-export-variants').click()
+    await expect(bookDialog.getByTestId('export-text')).toHaveValue(/^0/)
+  })
+})
