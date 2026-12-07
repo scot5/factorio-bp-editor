@@ -188,17 +188,35 @@ function updateEntries(
     const entry = list[parameter.index]
     if (!isJsonObject(entry)) continue
     const change = filled.get(parameter.index)
-    if (change) {
-      entry['id'] = change.value.name
-      if ('parameter' in entry) entry['parameter'] = false
-      else insertKey(entry, 'parameter', false, ENTRY_ORDER)
-    }
-    for (const key of ENTRY_REFERENCES) {
-      const target = entry[key]
-      const to = typeof target === 'string' ? ids.get(target) : undefined
-      if (to) entry[key] = to.value.name
-    }
-    const from = parameter.type === 'number' ? wholeNumber(parameter.number) : undefined
-    if (from !== undefined && replaced.has(from)) entry['number'] = String(replaced.get(from))
+    if (change) fillEntry(entry, change.value)
+    followReferences(entry, ids)
+    replaceEntryNumber(entry, parameter, replaced)
   }
+}
+
+/** A filled id entry names its value and is listed, unticked. */
+function fillEntry(entry: JsonObject, value: VariantSignal): void {
+  entry['id'] = value.name
+  if ('parameter' in entry) entry['parameter'] = false
+  else insertKey(entry, 'parameter', false, ENTRY_ORDER)
+}
+
+/** `ingredient-of` follows a filled id. */
+function followReferences(entry: JsonObject, ids: ReadonlyMap<string, IdChange>): void {
+  for (const key of ENTRY_REFERENCES) {
+    const target = entry[key]
+    const to = typeof target === 'string' ? ids.get(target) : undefined
+    if (to) entry[key] = to.value.name
+  }
+}
+
+/** A number entry whose base value was replaced takes the new one. */
+function replaceEntryNumber(
+  entry: JsonObject,
+  parameter: BaseParameter,
+  replaced: ReadonlyMap<number, number>
+): void {
+  if (parameter.type !== 'number') return
+  const to = replaced.get(wholeNumber(parameter.number) ?? Number.NaN)
+  if (to !== undefined) entry['number'] = String(to)
 }
