@@ -298,10 +298,10 @@ class ParentWriter {
     const taken = this.ctx.takenCells
     const fresh = taken ? moved.filter((t) => !taken.has(cellKey(t.position))) : moved
     const skipped = moved.length - fresh.length
-    if (skipped)
-      this.warnings.push(
-        `${title}: ${skipped === 1 ? '1 tile' : `${skipped} tiles`} left to other sub-blueprints.`
-      )
+    if (skipped) {
+      const count = skipped === 1 ? '1 tile' : `${skipped} tiles`
+      this.warnings.push(`${title}: ${count} left to other sub-blueprints.`)
+    }
     this.newTiles.push(...fresh)
     const cells = fresh.map((t) => ({ x: t.position.x, y: t.position.y }))
     const keep = new Set(cells.map(cellKey))
@@ -406,7 +406,8 @@ class ParentWriter {
     const value = this.base[key]
     const list = Array.isArray(value) ? value : []
     // The same entries in another order (jobs in another order) are no change.
-    const sorted = (items: JsonValue[]): string[] => items.map((i) => JSON.stringify(i)).sort()
+    const sorted = (items: JsonValue[]): string[] =>
+      items.map((i) => JSON.stringify(i)).sort((a, b) => a.localeCompare(b))
     if (jsonEqual(sorted(list.filter(inner)), sorted(wanted))) return
     setList(this.parent, key, [...list.filter((item) => !inner(item)), ...wanted])
   }
