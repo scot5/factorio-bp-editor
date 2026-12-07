@@ -4,6 +4,7 @@ import { getNode, type BookPath } from '../model'
 import {
   CommandRejected,
   defineCommand,
+  defineStateCommand,
   emptyHistory,
   execute,
   HISTORY_LIMIT,
@@ -160,6 +161,80 @@ describe('execute, undo and redo', () => {
       }
     })
     expect(ok(execute(book(), emptyHistory(), warn, null)).warnings).toEqual(['careful'])
+  })
+})
+
+/** Test links: the real fields arrive with variants (10) and sub-blueprints (11). */
+type TestLinks = { note?: string }
+const linksOf = (links: unknown): TestLinks => links as TestLinks
+
+/** Test state command: set a note in the links, and optionally the root label. */
+const setNote = defineStateCommand<{ note: string; label?: string; duplicate?: boolean }>({
+  name: 'setNote',
+  label: () => 'Set note',
+  run(draft, { note, label, duplicate }) {
+    ;(draft.links as TestLinks).note = note
+    if (label !== undefined) payload(draft.envelope, [0])['label'] = label
+    if (duplicate) {
+      const entities = payload(draft.envelope, [0])['entities'] as JsonObject[]
+      entities[1]!['entity_number'] = 1
+    }
+  }
+})
+
+describe('edit state: commands that change links', () => {
+  it('records a links-only edit as a step, leaving the envelope as it was', () => {
+    const start = book()
+    const result = ok(execute(start, emptyHistory(), setNote, { note: 'a' }))
+    expect(result.changed).toBe(true)
+    expect(result.envelope).toBe(start)
+    expect(linksOf(result.links).note).toBe('a')
+    expect(result.patches).toEqual([])
+    expect(result.history.undo[0]!.patches).toEqual([
+      { op: 'add', path: ['links', 'note'], value: 'a' }
+    ])
+
+    const undone = undo(result.envelope, result.history, result.links)!
+    expect(linksOf(undone.links).note).toBeUndefined()
+    expect(undone.envelope).toBe(start)
+    const redone = redo(undone.envelope, undone.history, undone.links)!
+    expect(linksOf(redone.links).note).toBe('a')
+  })
+
+  it('changes links and the envelope in one step, and undoes both', () => {
+    const start = book()
+    const result = ok(execute(start, emptyHistory(), setNote, { note: 'a', label: 'Both' }))
+    expect(payload(result.envelope, [0])['label']).toBe('Both')
+    expect(result.patches).toEqual([
+      {
+        op: 'replace',
+        path: ['blueprint_book', 'blueprints', 0, 'blueprint', 'label'],
+        value: 'Both'
+      }
+    ])
+    const undone = undo(result.envelope, result.history, result.links)!
+    expect(payload(undone.envelope, [0])['label']).toBe('First')
+    expect(linksOf(undone.links).note).toBeUndefined()
+  })
+
+  it('keeps the links of earlier steps through envelope commands', () => {
+    const first = ok(execute(book(), emptyHistory(), setNote, { note: 'kept' }))
+    const second = ok(
+      execute(
+        first.envelope,
+        first.history,
+        setLabel,
+        { path: [0], text: 'X' },
+        { links: first.links }
+      )
+    )
+    expect(linksOf(second.links).note).toBe('kept')
+    expect(second.history.undo[1]!.patches[0]!.path[0]).toBe('envelope')
+  })
+
+  it('still rejects an envelope change the game could not read', () => {
+    const result = execute(book(), emptyHistory(), setNote, { note: 'a', duplicate: true })
+    expect(result.ok).toBe(false)
   })
 })
 

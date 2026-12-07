@@ -14,10 +14,13 @@ import {
   emptyHistory,
   execute,
   markClean,
+  NO_LINKS,
   redo,
   undo,
   type Command,
+  type DocumentLinks,
   type History,
+  type StateCommand,
   type StepResult
 } from '@core/edit'
 import { migrateOptions } from './assets'
@@ -47,6 +50,8 @@ export interface OpenDocument {
   title: string
   kind: RootKind
   envelope: BlueprintEnvelope
+  /** What the document links to outside its string (10 § Edit state); changed only by commands. */
+  links: DocumentLinks
   activePath: number[]
   issues: ValidationIssue[]
   migration: MigrationInfo | null
@@ -87,7 +92,7 @@ interface DocumentState {
   selectNetwork(indexes: number[], wires: number[]): void
   clearSelection(): void
   /** Runs an edit command on the active document. */
-  runCommand<A>(command: Command<A>, args: A): CommandResult
+  runCommand<A>(command: Command<A> | StateCommand<A>, args: A): CommandResult
   /** Undoes the last step; fails only when a step restored from the library no longer applies. */
   undo(): CommandResult
   redo(): CommandResult
@@ -226,7 +231,8 @@ export const useDocuments = create<DocumentState>()(
       const doc = activeDocument(get())
       if (!doc) return { ok: false, message: 'No document is open.' }
       const result = execute(doc.envelope, doc.history, command, args, {
-        activePath: doc.activePath
+        activePath: doc.activePath,
+        links: doc.links
       })
       if (!result.ok) return result
       if (result.changed) {
@@ -234,7 +240,7 @@ export const useDocuments = create<DocumentState>()(
           const target = state.documents.find((d) => d.id === doc.id)
           if (!target) return
           const before = entityCount(target.envelope, target.activePath)
-          applyEnvelope(target, result.envelope, result.history)
+          applyEnvelope(target, result.envelope, result.links, result.history)
           keepSelection(state, before, entityCount(result.envelope, target.activePath))
         })
       }
@@ -271,6 +277,7 @@ function newDocument(
     title: documentTitle(envelope, fileName),
     kind: rootKind(envelope),
     envelope,
+    links: NO_LINKS,
     activePath: [...defaultPath(envelope)],
     issues: validateEnvelope(envelope),
     migration,
@@ -297,13 +304,17 @@ function openDocument(doc: OpenDocument): void {
 const OK: CommandResult = { ok: true, warnings: [] }
 
 function step(
-  apply: (envelope: BlueprintEnvelope, history: History) => StepResult | undefined
+  apply: (
+    envelope: BlueprintEnvelope,
+    history: History,
+    links: DocumentLinks
+  ) => StepResult | undefined
 ): CommandResult {
   const doc = activeDocument(useDocuments.getState())
   if (!doc) return OK
   let result: StepResult | undefined
   try {
-    result = apply(doc.envelope, doc.history)
+    result = apply(doc.envelope, doc.history, doc.links)
   } catch {
     // A step restored from the library (08 § Undo history) that no longer fits
     // the document: drop the stale steps rather than half-apply them.
@@ -321,7 +332,7 @@ function step(
     const target = state.documents.find((d) => d.id === doc.id)
     if (!target) return
     const before = entityCount(target.envelope, target.activePath)
-    applyEnvelope(target, result.envelope, result.history)
+    applyEnvelope(target, result.envelope, result.links, result.history)
     keepSelection(state, before, entityCount(result.envelope, target.activePath))
     const path = result.entry.activePath
     if (path.join('/') !== target.activePath.join('/') && getNode(result.envelope, path)) {
@@ -352,13 +363,15 @@ function keepSelection(state: Draft<DocumentState>, before: number, after: numbe
   state.wireHighlight = []
 }
 
-/** Stores an edited envelope and refreshes what is derived from it. */
+/** Stores an edited envelope and links, and refreshes what is derived from them. */
 function applyEnvelope(
   doc: Draft<OpenDocument>,
   envelope: BlueprintEnvelope,
+  links: DocumentLinks,
   history: History
 ): void {
   doc.envelope = castDraft(envelope)
+  doc.links = castDraft(links)
   doc.history = castDraft(history)
   doc.issues = validateEnvelope(envelope)
   doc.title = documentTitle(envelope, doc.source.fileName)

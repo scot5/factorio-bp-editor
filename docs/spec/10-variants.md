@@ -10,7 +10,7 @@ Decided by the user on 2026-12-07 ([00](00-overview.md#decisions-formerly-open-q
 - **Exports stay parametrised.** A variant's string keeps every parameter of the base. The variant's values become the parameters' values, so the game still asks for each parameter when the blueprint is placed, with the variant's value already filled in. Nothing is taken out of the parameter list.
 - Variants can be placed as sub-blueprints, and one parent can hold several variants of the same base ([11](11-sub-blueprints.md)).
 
-**Status:** specified, not built.
+**Status:** the edit state (§ Edit state, build step 1) is built. The rest is specified, not built.
 
 ## Background: parameters in the game
 
@@ -152,7 +152,7 @@ interface DocumentLinks {
 }
 ```
 
-- Existing commands keep working on `draft.envelope`. Patch paths gain the `envelope` or `links` prefix.
+- Existing commands keep working on a draft of the envelope, unchanged. Commands that change links are state commands (`defineStateCommand`), whose draft is the whole edit state (05 § Undo history). Patch paths gain the `envelope` or `links` prefix.
 - History files on disk (08) move to `version: 2`. Version 1 files are read by prefixing every patch path with `envelope`.
 - Links never go into the blueprint string. They are saved next to it in the library (this spec and 11).
 

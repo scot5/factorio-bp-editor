@@ -3,12 +3,24 @@ import type { BlueprintEnvelope } from '../codec'
 import type { BookPath } from '../model'
 import { CommandRejected, type Command } from './command'
 import { newInvariantProblem } from './invariants'
+import {
+  envelopePatches,
+  NO_LINKS,
+  type DocumentLinks,
+  type EditState,
+  type StateCommand
+} from './state'
 
 /**
  * Undo/redo per document with Immer patches. See docs/spec/05-editing.md § Undo history.
  *
  * Everything here is immutable: each call returns a new envelope and history.
  * Envelopes stay frozen (Immer's auto-freeze); edits copy only the changed path.
+ *
+ * Steps record patches over the whole edit state (`{ envelope, links }`,
+ * docs/spec/10-variants.md § Edit state), so their paths start with
+ * `'envelope'` or `'links'`. What callers get back as `patches` are the
+ * envelope patches alone, rooted at the envelope, for the canvas.
  */
 
 enablePatches()
@@ -22,6 +34,7 @@ export interface HistoryEntry {
   /** Unique within its history, increasing. 0 is reserved for "no edits". */
   readonly id: number
   readonly label: string
+  /** Patches over the edit state: paths start with `'envelope'` or `'links'`. */
   readonly patches: readonly Patch[]
   readonly inverse: readonly Patch[]
   /** The blueprint shown when the edit was made; undo and redo go back to it. */
@@ -73,6 +86,8 @@ export interface ExecuteOptions {
   activePath?: BookPath
   /** Current time in ms (tests pass it); defaults to `Date.now()`. */
   now?: number
+  /** The document's links before the edit; defaults to none. */
+  links?: DocumentLinks
 }
 
 export type ExecuteResult =
@@ -81,37 +96,50 @@ export type ExecuteResult =
       /** `false` when the command changed nothing; no undo step is added. */
       changed: boolean
       envelope: BlueprintEnvelope
+      links: DocumentLinks
       history: History
-      /** Forward patches of this edit alone (the canvas redraws from them). */
+      /** Forward envelope patches of this edit alone (the canvas redraws from them). */
       patches: readonly Patch[]
       warnings: string[]
     }
   | { ok: false; message: string }
 
-/** Runs a command and records it as an undo step. */
+const isStateCommand = <A>(command: Command<A> | StateCommand<A>): command is StateCommand<A> =>
+  'scope' in command && command.scope === 'state'
+
+/**
+ * Runs a command and records it as an undo step. An ordinary command changes
+ * the envelope; a state command (`defineStateCommand`) can change the links too.
+ */
 export function execute<A>(
   envelope: BlueprintEnvelope,
   history: History,
-  command: Command<A>,
+  command: Command<A> | StateCommand<A>,
   args: A,
   options: ExecuteOptions = {}
 ): ExecuteResult {
+  const links = options.links ?? NO_LINKS
+  const state: EditState = { envelope, links }
   let warnings: string[] = []
-  let next: BlueprintEnvelope
+  let next: EditState
   let patches: Patch[]
   let inverse: Patch[]
   try {
-    ;[next, patches, inverse] = produceWithPatches(envelope, (draft) => {
-      warnings = command.run(draft as BlueprintEnvelope, args)?.warnings ?? []
+    ;[next, patches, inverse] = produceWithPatches(state, (draft) => {
+      const outcome = isStateCommand(command)
+        ? command.run(draft as EditState, args)
+        : command.run(draft.envelope as BlueprintEnvelope, args)
+      warnings = outcome?.warnings ?? []
     })
   } catch (error) {
     if (error instanceof CommandRejected) return { ok: false, message: error.message }
     throw error
   }
   if (patches.length === 0)
-    return { ok: true, changed: false, envelope, history, patches: [], warnings }
+    return { ok: true, changed: false, envelope, links, history, patches: [], warnings }
 
-  const problem = newInvariantProblem(envelope, next, patches)
+  const changedEnvelope = envelopePatches(patches)
+  const problem = newInvariantProblem(envelope, next.envelope, changedEnvelope)
   if (problem !== undefined) return { ok: false, message: problem }
 
   const now = options.now ?? Date.now()
@@ -122,7 +150,7 @@ export function execute<A>(
     top?.mergeKey === mergeKey &&
     top.id !== history.cleanId &&
     now - top.time <= MERGE_WINDOW_MS
-  const orderBefore = keyOrders(envelope, patches)
+  const orderBefore = keyOrders(state, patches)
   const orderAfter = keyOrders(next, patches)
   const entry: HistoryEntry = {
     id: history.nextId,
@@ -140,49 +168,69 @@ export function execute<A>(
   return {
     ok: true,
     changed: true,
-    envelope: next,
+    envelope: next.envelope,
+    links: next.links,
     history: {
       undo: [...kept, entry].slice(-HISTORY_LIMIT),
       redo: [],
       cleanId: history.cleanId,
       nextId: history.nextId + 1
     },
-    patches,
+    patches: changedEnvelope,
     warnings
   }
 }
 
 export interface StepResult {
   envelope: BlueprintEnvelope
+  links: DocumentLinks
   history: History
   /** The step that was undone or redone. */
   entry: HistoryEntry
-  /** The patches applied (inverse ones for undo). */
+  /** The envelope patches applied (inverse ones for undo), rooted at the envelope. */
   patches: readonly Patch[]
 }
 
 /** Undoes the last step, or returns `undefined` if there is none. */
-export function undo(envelope: BlueprintEnvelope, history: History): StepResult | undefined {
+export function undo(
+  envelope: BlueprintEnvelope,
+  history: History,
+  links: DocumentLinks = NO_LINKS
+): StepResult | undefined {
   const entry = history.undo.at(-1)
   if (!entry) return undefined
+  const state = applyStep({ envelope, links }, entry.inverse, entry.orderBefore)
   return {
-    envelope: restoreKeyOrder(applyPatches(envelope, entry.inverse as Patch[]), entry.orderBefore),
+    ...state,
     history: { ...history, undo: history.undo.slice(0, -1), redo: [...history.redo, entry] },
     entry,
-    patches: entry.inverse
+    patches: envelopePatches(entry.inverse)
   }
 }
 
 /** Redoes the last undone step, or returns `undefined` if there is none. */
-export function redo(envelope: BlueprintEnvelope, history: History): StepResult | undefined {
+export function redo(
+  envelope: BlueprintEnvelope,
+  history: History,
+  links: DocumentLinks = NO_LINKS
+): StepResult | undefined {
   const entry = history.redo.at(-1)
   if (!entry) return undefined
+  const state = applyStep({ envelope, links }, entry.patches, entry.orderAfter)
   return {
-    envelope: restoreKeyOrder(applyPatches(envelope, entry.patches as Patch[]), entry.orderAfter),
+    ...state,
     history: { ...history, undo: [...history.undo, entry], redo: history.redo.slice(0, -1) },
     entry,
-    patches: entry.patches
+    patches: envelopePatches(entry.patches)
   }
+}
+
+function applyStep(
+  state: EditState,
+  patches: readonly Patch[],
+  orders: readonly KeyOrder[]
+): EditState {
+  return restoreKeyOrder(applyPatches(state, patches as Patch[]), orders)
 }
 
 type PathKey = string | number
@@ -220,19 +268,16 @@ function unionOrders(first: readonly KeyOrder[], second: readonly KeyOrder[]): K
 }
 
 /** Rebuilds objects whose keys came back in another order. Same key set only. */
-function restoreKeyOrder(
-  envelope: BlueprintEnvelope,
-  orders: readonly KeyOrder[]
-): BlueprintEnvelope {
+function restoreKeyOrder(state: EditState, orders: readonly KeyOrder[]): EditState {
   const wrong = orders.filter((order) => {
-    const parent = valueAt(envelope, order.path)
+    const parent = valueAt(state, order.path)
     if (!isPlainObject(parent)) return false
     const keys = Object.keys(parent)
     if (keys.length !== order.keys.length || !order.keys.every((k) => k in parent)) return false
     return keys.some((k, i) => k !== order.keys[i])
   })
-  if (wrong.length === 0) return envelope
-  return produce(envelope, (draft) => {
+  if (wrong.length === 0) return state
+  return produce(state, (draft) => {
     for (const order of wrong) {
       const parent = valueAt(draft, order.path) as Record<string, unknown>
       const values = order.keys.map((k) => parent[k])

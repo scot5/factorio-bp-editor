@@ -80,10 +80,46 @@ describe('history files', () => {
     expect(trimmed.undo.map((e) => e.id)).toEqual([withRedo.undo[1]!.id])
   })
 
+  it('writes paths from the edit state', () => {
+    const { history } = edited()
+    const file = historyFile(history, 0)
+    expect(file.version).toBe(2)
+    const paths = file.history.undo.flatMap((e) => [...e.patches, ...e.inverse].map((p) => p.path))
+    expect(paths.every((path) => path[0] === 'envelope')).toBe(true)
+  })
+
+  it('reads version 1 files, whose paths start at the envelope', () => {
+    const { envelope, history } = edited()
+    const strip = <T extends { path: readonly (string | number)[] }>(item: T): T => ({
+      ...item,
+      path: item.path.slice(1)
+    })
+    const v1 = {
+      version: 1,
+      history: {
+        ...history,
+        undo: history.undo.map((e) => ({
+          ...e,
+          patches: e.patches.map(strip),
+          inverse: e.inverse.map(strip),
+          orderBefore: e.orderBefore.map(strip),
+          orderAfter: e.orderAfter.map(strip)
+        }))
+      }
+    }
+    const restored = readHistoryFile(throughDisk(v1))!
+    expect(restored).toEqual(throughDisk(history))
+
+    let state = decode(encode(envelope))
+    let h = restored
+    for (let i = 0; i < 3; i++) ({ envelope: state, history: h } = undo(state, h)!)
+    expect(encode(state)).toBe(encode(start))
+  })
+
   it('refuses anything malformed', () => {
     const { history } = edited()
     const good = throughDisk(historyFile(history, 0)) as { history: History }
-    expect(readHistoryFile({ ...good, version: 2 })).toBeNull()
+    expect(readHistoryFile({ ...good, version: 3 })).toBeNull()
     expect(
       readHistoryFile({ version: HISTORY_FILE_VERSION, history: { ...good.history, nextId: 1 } })
     ).toBeNull()
