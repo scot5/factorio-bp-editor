@@ -426,6 +426,8 @@ function Row({
 }>): React.JSX.Element {
   const renaming = actions.renaming?.kind === item.kind && actions.renaming.id === item.id
   const onKeyDown = (event: React.KeyboardEvent): void => {
+    // Keys on a hover button belong to the button (Enter clicks it), not the row.
+    if (event.target !== event.currentTarget) return
     if (event.key === 'Enter') onActivate()
     else if (event.key === 'F2') actions.startRename(item)
     else if (event.key === 'Delete') actions.askDelete(item)

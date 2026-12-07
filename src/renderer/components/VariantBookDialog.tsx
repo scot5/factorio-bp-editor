@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import type { LibraryResult } from '@core/library'
 import { useAssets } from '../store/assets'
 import { exportWithVariants, type VariantBookExport } from '../store/library'
 import { ExportBody, ExportShell } from './ExportDialog'
@@ -12,21 +13,21 @@ export function VariantBookDialog({
   onClose
 }: Readonly<{ base: string; onClose(): void }>): React.JSX.Element {
   const db = useAssets((s) => s.db)
-  const [book, setBook] = useState<VariantBookExport | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  // One result per read, so a later read replaces an earlier failure.
+  const [result, setResult] = useState<LibraryResult<VariantBookExport> | null>(null)
 
   useEffect(() => {
     let current = true
-    void exportWithVariants(base, db ?? undefined).then((result) => {
-      if (!current) return
-      if (result.ok) setBook(result.value)
-      else setError(result.message)
+    void exportWithVariants(base, db ?? undefined).then((read) => {
+      if (current) setResult(read)
     })
     return () => {
       current = false
     }
   }, [base, db])
 
+  const book = result?.ok ? result.value : null
+  const error = result && !result.ok ? result.message : null
   return (
     <ExportShell
       open

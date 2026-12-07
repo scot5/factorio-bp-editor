@@ -168,9 +168,20 @@ test('sets a parameter, then follows the base when it is replaced from a string'
   })
 })
 
-/** How many combinator constants of a blueprint are `value` (Train Limit is used in three). */
-const constants = (blueprint: JsonObject, value: number): number =>
-  JSON.stringify(blueprint['entities']).split(`"constant":${value}`).length - 1
+/** How many `constant` keys anywhere in a blueprint's entities equal `value` (Train Limit is used in three). */
+function constants(blueprint: JsonObject, value: number): number {
+  let count = 0
+  const visit = (node: unknown): void => {
+    if (Array.isArray(node)) node.forEach(visit)
+    else if (node !== null && typeof node === 'object')
+      for (const [key, child] of Object.entries(node)) {
+        if (key === 'constant' && child === value) count++
+        else visit(child)
+      }
+  }
+  visit(blueprint['entities'])
+  return count
+}
 
 test('exports a variant, and the base with its variants as one book', async () => {
   const userData = mkdtempSync(join(tmpdir(), 'fbe-e2e-'))
@@ -201,7 +212,9 @@ test('exports a variant, and the base with its variants as one book', async () =
     const variant = decode(await dialog.getByTestId('export-text').inputValue())
     const resolved = (variant as { blueprint: JsonObject }).blueprint
     expect(constants(resolved, 3)).toBe(0)
-    expect(constants(resolved, 2)).toBeGreaterThanOrEqual(3)
+    // The base already has a 2 elsewhere: the shared-value warning above.
+    const original = (decode(corpus('provider_station.txt')) as { blueprint: JsonObject }).blueprint
+    expect(constants(resolved, 2)).toBe(constants(original, 2) + 3)
     await page.keyboard.press('Escape')
     await expect(dialog).toBeHidden()
 
