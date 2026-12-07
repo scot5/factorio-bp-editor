@@ -202,22 +202,28 @@ export function renumberPlaceholders(
 ): Renumbering {
   const free = PLACEHOLDERS.filter((p) => !parent.has(p))
   const sorted = [...source].sort(placeholderOrder)
+  if (free.length < sorted.length) return scarceRenumbering(sorted, parent, free)
+  return { map: new Map(sorted.map((from, i) => [from, free[i]!])), clashing: [] }
+}
+
+/**
+ * Not enough free placeholders for all: those the parent does not use keep
+ * their names, so a kept name can never be the target of another placeholder.
+ */
+function scarceRenumbering(
+  sorted: readonly string[],
+  parent: ReadonlySet<string>,
+  free: readonly string[]
+): Renumbering {
   const map = new Map<string, string>()
+  for (const from of sorted) if (!parent.has(from)) map.set(from, from)
+  const left = free.filter((p) => !map.has(p))
   const clashing: string[] = []
-  if (free.length < sorted.length) {
-    // Not enough for all: those the parent does not use keep their names, so
-    // a kept name can never be the target of another placeholder.
-    for (const from of sorted) if (!parent.has(from)) map.set(from, from)
-    const left = free.filter((p) => !map.has(p))
-    for (const from of sorted) {
-      if (map.has(from)) continue
-      const to = left.shift()
-      if (to === undefined) clashing.push(from)
-      else map.set(from, to)
-    }
-    return { map, clashing }
+  for (const from of sorted.filter((p) => !map.has(p))) {
+    const to = left.shift()
+    if (to === undefined) clashing.push(from)
+    else map.set(from, to)
   }
-  for (const from of sorted) map.set(from, free.shift()!)
   return { map, clashing }
 }
 
