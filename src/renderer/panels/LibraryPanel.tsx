@@ -2,21 +2,24 @@ import { SharedScenarios } from './SharedScenarios'
 import clsx from 'clsx'
 import { useEffect, useRef, useState } from 'react'
 import {
+  entryPath,
   folderChildren,
   folderEntryCount,
-  folderPath,
   searchLibrary,
+  variantsOf,
   type LibraryEntry,
   type LibraryFolder,
   type LibraryResult
 } from '@core/library'
 import { KindBadge } from '../components/KindBadge'
+import { NewVariantDialog } from '../components/NewVariantDialog'
 import { useDocuments } from '../store/documents'
-import { openEntry, useLibrary, type LibraryOutcome } from '../store/library'
+import { detachVariant, openEntry, useLibrary, type LibraryOutcome } from '../store/library'
 
 /**
  * The Library tool window (docs/spec/08-library.md § Library panel): folders
  * and entries, search, open, rename, delete, and moving by drag and drop.
+ * A blueprint's variants are listed under it (docs/spec/10-variants.md § Library).
  */
 
 type Item = { kind: 'entry' | 'folder'; id: string }
@@ -30,6 +33,8 @@ interface PanelActions {
   askDelete(item: Item): void
   open(id: string): void
   drop(target: string | null, event: React.DragEvent): void
+  newVariant(base: LibraryEntry): void
+  detach(id: string): void
 }
 
 export function LibraryPanel(): React.JSX.Element {
@@ -38,6 +43,7 @@ export function LibraryPanel(): React.JSX.Element {
   const [query, setQuery] = useState('')
   const [renaming, setRenaming] = useState<Item | null>(null)
   const [confirm, setConfirm] = useState<{ item: Item; text: string } | null>(null)
+  const [variantOf, setVariantOf] = useState<LibraryEntry | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -78,13 +84,20 @@ export function LibraryPanel(): React.JSX.Element {
           ? window.api.library.moveEntry(item.id, target)
           : window.api.library.moveFolder(item.id, target)
       )
+    },
+    newVariant: setVariantOf,
+    detach(id) {
+      void detachVariant(id).then(report)
     }
   }
 
   function deleteQuestion(item: Item): string {
     if (item.kind === 'entry') {
       const title = index.entries.find((e) => e.id === item.id)?.title ?? 'this entry'
-      return `Delete “${title}” from the library?`
+      const n = variantsOf(index, item.id).length
+      if (n === 0) return `Delete “${title}” from the library?`
+      const what = n === 1 ? 'its variant' : `its ${n} variants`
+      return `Delete “${title}” and ${what} from the library?`
     }
     const name = index.folders.find((f) => f.id === item.id)?.name ?? 'this folder'
     const n = folderEntryCount(index, item.id)
@@ -190,6 +203,13 @@ export function LibraryPanel(): React.JSX.Element {
         {!results && <FolderContents parent={null} depth={0} actions={actions} />}
       </div>
       <SharedScenarios />
+      {variantOf && (
+        <NewVariantDialog
+          base={variantOf.id}
+          title={variantOf.title}
+          onClose={() => setVariantOf(null)}
+        />
+      )}
     </div>
   )
 }
@@ -258,24 +278,90 @@ function EntryRow({
   showPath?: boolean
 }>): React.JSX.Element {
   const index = useLibrary((s) => s.index)
+  const open = useLibrary((s) => s.expanded[entry.id] ?? false)
   const isOpen = useDocuments((s) =>
     s.documents.some((d) => d.libraryId === entry.id && d.id === s.activeId)
   )
-  const path = showPath ? folderPath(index, entry.folder) : ''
+  const isVariant = entry.kind === 'variant'
+  // Search results list variants on their own, with their base in the path.
+  const variants = showPath || isVariant ? [] : variantsOf(index, entry.id)
+  const path = showPath ? entryPath(index, entry) : ''
   return (
-    <Row
-      item={{ kind: 'entry', id: entry.id }}
-      depth={depth}
-      selected={isOpen}
-      actions={actions}
-      name={entry.title}
-      testId="library-entry"
-      onActivate={() => actions.open(entry.id)}
-      detail={path || savedAgo(entry.updatedAt)}
-    >
-      <KindBadge kind={entry.kind} />
-    </Row>
+    <>
+      <Row
+        item={{ kind: 'entry', id: entry.id }}
+        depth={depth}
+        selected={isOpen}
+        expanded={variants.length ? open : undefined}
+        movable={!isVariant}
+        actions={actions}
+        name={entry.title}
+        testId={isVariant ? 'library-variant' : 'library-entry'}
+        onActivate={() => actions.open(entry.id)}
+        detail={path || savedAgo(entry.updatedAt)}
+        buttons={<EntryButtons entry={entry} actions={actions} />}
+      >
+        {variants.length > 0 && (
+          <button
+            className="w-3 shrink-0 text-ink-muted hover:text-ink"
+            aria-label={
+              open ? `Hide the variants of ${entry.title}` : `Show the variants of ${entry.title}`
+            }
+            onClick={(e) => {
+              e.stopPropagation()
+              useLibrary.getState().toggleFolder(entry.id)
+            }}
+            data-testid="library-variants-toggle"
+          >
+            <span aria-hidden>{open ? '▾' : '▸'}</span>
+          </button>
+        )}
+        <KindBadge kind={entry.kind} />
+      </Row>
+      {open &&
+        variants.map((variant) => (
+          <EntryRow key={variant.id} entry={variant} depth={depth + 1} actions={actions} />
+        ))}
+    </>
   )
+}
+
+/** Hover buttons of an entry besides rename and delete: New variant, or Detach variant. */
+function EntryButtons({
+  entry,
+  actions
+}: Readonly<{ entry: LibraryEntry; actions: PanelActions }>): React.JSX.Element | null {
+  if (entry.kind === 'blueprint')
+    return (
+      <button
+        className="px-0.5 text-ink-muted hover:text-ink"
+        title="New variant"
+        aria-label={`New variant of ${entry.title}`}
+        onClick={(e) => {
+          e.stopPropagation()
+          actions.newVariant(entry)
+        }}
+        data-testid="library-new-variant"
+      >
+        <span aria-hidden>⧉</span>
+      </button>
+    )
+  if (entry.kind === 'variant')
+    return (
+      <button
+        className="px-0.5 text-ink-muted hover:text-ink"
+        title="Detach variant: save it as a blueprint of its own"
+        aria-label={`Detach ${entry.title}`}
+        onClick={(e) => {
+          e.stopPropagation()
+          actions.detach(entry.id)
+        }}
+        data-testid="library-detach-variant"
+      >
+        <span aria-hidden>⇱</span>
+      </button>
+    )
+  return null
 }
 
 /** One tree row: rename in place (F2), delete (Delete), drag to move, activate with a double-click or Enter. */
@@ -284,10 +370,12 @@ function Row({
   depth,
   selected,
   expanded,
+  movable = true,
   actions,
   name,
   testId,
   detail,
+  buttons,
   onActivate,
   onDrop,
   children
@@ -295,12 +383,16 @@ function Row({
   item: Item
   depth: number
   selected: boolean
-  /** Folders: whether they are open. */
+  /** Folders, and blueprints with variants: whether they are open. */
   expanded?: boolean
+  /** Whether it can be dragged to another folder (variants move with their base). */
+  movable?: boolean
   actions: PanelActions
   name: string
   testId: string
   detail?: string
+  /** More hover buttons, before Rename and Delete. */
+  buttons?: React.ReactNode
   onActivate(): void
   onDrop?(event: React.DragEvent): void
   children: React.ReactNode
@@ -324,7 +416,7 @@ function Row({
       aria-selected={selected}
       aria-expanded={expanded}
       tabIndex={0}
-      draggable={!renaming}
+      draggable={movable && !renaming}
       onDragStart={(e) => e.dataTransfer.setData(DRAG_TYPE, JSON.stringify(item))}
       onDragOver={onDrop ? (e) => e.preventDefault() : undefined}
       onDrop={onDrop}
@@ -347,6 +439,7 @@ function Row({
       )}
       {!renaming && (
         <span className="hidden shrink-0 gap-0.5 group-hover:flex">
+          {buttons}
           <button
             className="px-0.5 text-ink-muted hover:text-ink"
             title="Rename (F2)"

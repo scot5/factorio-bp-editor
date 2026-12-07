@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import {
   MAX_LIBRARY_ENTRIES,
   MAX_LIBRARY_FOLDERS,
+  MAX_VARIANTS_PER_BASE,
   canMoveFolder,
   emptyLibrary,
   folderSubtree,
@@ -16,8 +17,12 @@ import {
   type LibraryEntryUpdate,
   type LibraryFolder,
   type LibraryIndex,
-  type NewLibraryEntry
+  type LibraryVariantData,
+  type LibraryVariantUpdate,
+  type NewLibraryEntry,
+  type NewLibraryVariant
 } from '@core/library'
+import { emptyVariant, readVariantDef, readVariantFile, variantFile } from '@core/variants'
 import { readChatFile, type ChatFile } from '@core/agent'
 import { HISTORY_FILE_VERSION, readHistoryFile } from '@core/edit'
 import { MAX_SIM_FILE_BYTES, readSimFile, type SimFile, type SimRead } from '@core/sim'
@@ -49,15 +54,33 @@ export class LibraryStore {
 
   /** The blueprint string of an entry, and its undo history when one was saved and parses. */
   async read(id: string): Promise<LibraryEntryData> {
-    const entry = (await this.load()).entries.find((e) => e.id === id)
-    if (!entry) throw new LibraryError('That library entry no longer exists.')
-    let string: string
+    const entry = this.entry(await this.load(), id)
+    if (entry.kind === 'variant') throw new LibraryError('A variant has no blueprint string.')
+    return { string: await this.readString(entry), history: await this.readHistory(id) }
+  }
+
+  /**
+   * A variant's definition and history, with its base's string to resolve it
+   * from (docs/spec/10-variants.md § Library). A broken file is reported.
+   */
+  async readVariant(id: string): Promise<LibraryVariantData> {
+    const index = await this.load()
+    const entry = this.variant(index, id)
+    const base = this.entry(index, entry.base ?? '')
+    let text: string
     try {
-      string = await readFile(this.file(id, 'txt'), 'utf8')
+      text = await readFile(this.file(id, 'variant.json'), 'utf8')
     } catch {
-      throw new LibraryError(`The library file of "${entry.title}" could not be read.`)
+      text = ''
     }
-    return { string, history: await this.readHistory(id) }
+    const variant = readVariantFile(text)
+    if (variant?.base !== base.id)
+      throw new LibraryError(`The variant file of "${entry.title}" could not be read.`)
+    return {
+      variant,
+      history: await this.readHistory(id),
+      base: { id: base.id, title: base.title, string: await this.readString(base) }
+    }
   }
 
   create(input: NewLibraryEntry): Promise<LibraryEntry> {
@@ -84,10 +107,57 @@ export class LibraryStore {
     })
   }
 
+  /** A new variant of a blueprint entry, with nothing set yet (10 § Library). */
+  createVariant(input: NewLibraryVariant): Promise<LibraryEntry> {
+    return this.change(async (index) => {
+      if (index.entries.length >= MAX_LIBRARY_ENTRIES)
+        throw new LibraryError('The library is full.')
+      const base = this.entry(index, input.base)
+      if (base.kind !== 'blueprint') throw new LibraryError('Only a blueprint can have variants.')
+      if (index.entries.filter((e) => e.base === base.id).length >= MAX_VARIANTS_PER_BASE)
+        throw new LibraryError('This blueprint has too many variants.')
+      const title = this.name(input.title)
+      const now = new Date().toISOString()
+      const entry: LibraryEntry = {
+        id: randomUUID(),
+        title,
+        kind: 'variant',
+        base: base.id,
+        folder: base.folder,
+        createdAt: now,
+        updatedAt: now
+      }
+      await this.write(this.file(entry.id, 'variant.json'), JSON.stringify(emptyVariant(base.id)))
+      index.entries.push(entry)
+      return entry
+    })
+  }
+
+  /** Overwrites a variant's definition (Save on a variant document). */
+  updateVariant(id: string, input: LibraryVariantUpdate): Promise<LibraryEntry> {
+    const variant = readVariantDef(input.variant)
+    if (!variant) return Promise.reject(new LibraryError('The variant could not be saved.'))
+    const text = variantFile(variant)
+    if (text === null) return Promise.reject(new LibraryError('The variant is too large to save.'))
+    return this.change(async (index) => {
+      const entry = this.variant(index, id)
+      if (variant.base !== entry.base) throw new LibraryError('A variant cannot change its base.')
+      await this.write(this.file(id, 'variant.json'), text)
+      await this.writeHistory(id, input.history)
+      entry.updatedAt = new Date().toISOString()
+      delete entry.description
+      Object.assign(entry, describe(input.description))
+      return { ...entry }
+    })
+  }
+
   /** Overwrites an entry's string (Save on a document from the library). */
   update(id: string, input: LibraryEntryUpdate): Promise<LibraryEntry> {
     return this.change(async (index) => {
       const entry = this.entry(index, id)
+      if (entry.kind === 'variant') throw new LibraryError('A variant has no blueprint string.')
+      if (input.kind !== 'blueprint' && index.entries.some((e) => e.base === id))
+        throw new LibraryError('This blueprint has variants, so it must stay a blueprint.')
       checkString(input.string)
       await this.write(this.file(id, 'txt'), input.string)
       await this.writeHistory(id, input.history)
@@ -164,17 +234,23 @@ export class LibraryStore {
     })
   }
 
+  /** Moves an entry, and its variants with it; a variant cannot move on its own. */
   moveEntry(id: string, folder: string | null): Promise<void> {
     return this.change((index) => {
-      this.entry(index, id).folder = this.folderOf(index, folder)
+      const entry = this.entry(index, id)
+      if (entry.kind === 'variant') throw new LibraryError('A variant moves with its base.')
+      const target = this.folderOf(index, folder)
+      for (const e of index.entries) if (e.id === id || e.base === id) e.folder = target
     })
   }
 
+  /** Deletes an entry, and its variants with it (10 § Library). */
   removeEntry(id: string): Promise<void> {
     return this.change(async (index) => {
       this.entry(index, id)
-      index.entries = index.entries.filter((e) => e.id !== id)
-      await this.removeFiles([id])
+      const gone = new Set([id, ...index.entries.filter((e) => e.base === id).map((e) => e.id)])
+      index.entries = index.entries.filter((e) => !gone.has(e.id))
+      await this.removeFiles([...gone])
     })
   }
 
@@ -213,7 +289,11 @@ export class LibraryStore {
     return this.change(async (index) => {
       this.folder(index, id)
       const gone = folderSubtree(index, id)
-      const entries = index.entries.filter((e) => e.folder !== null && gone.has(e.folder))
+      const inside = (e: LibraryEntry): boolean => e.folder !== null && gone.has(e.folder)
+      const bases = new Set(index.entries.filter(inside).map((e) => e.id))
+      const entries = index.entries.filter(
+        (e) => inside(e) || (e.base !== undefined && bases.has(e.base))
+      )
       index.folders = index.folders.filter((f) => !gone.has(f.id))
       index.entries = index.entries.filter((e) => !entries.includes(e))
       await this.removeFiles(entries.map((e) => e.id))
@@ -274,7 +354,9 @@ export class LibraryStore {
 
   private async removeFiles(ids: readonly string[]): Promise<void> {
     const files = ids.flatMap((id) =>
-      ['txt', 'history.json', 'chat.json', 'sim.json'].map((ext) => this.file(id, ext))
+      ['txt', 'variant.json', 'history.json', 'chat.json', 'sim.json'].map((ext) =>
+        this.file(id, ext)
+      )
     )
     await Promise.all(files.map((file) => rm(file, { force: true })))
   }
@@ -288,6 +370,20 @@ export class LibraryStore {
     const name = libraryName(value)
     if (name === null) throw new LibraryError('Names are 1 to 100 characters.')
     return name
+  }
+
+  private async readString(entry: LibraryEntry): Promise<string> {
+    try {
+      return await readFile(this.file(entry.id, 'txt'), 'utf8')
+    } catch {
+      throw new LibraryError(`The library file of "${entry.title}" could not be read.`)
+    }
+  }
+
+  private variant(index: LibraryIndex, id: string): LibraryEntry {
+    const entry = this.entry(index, id)
+    if (entry.kind !== 'variant') throw new LibraryError('That entry is not a variant.')
+    return entry
   }
 
   private entry(index: LibraryIndex, id: string): LibraryEntry {

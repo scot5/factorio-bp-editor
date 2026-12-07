@@ -15,6 +15,7 @@ export {
 export { matchValues, type Match, type MatchResult } from './match'
 export { numberSlotValues, replaceIds, replaceNumbers, replaceRichText, type IdUse } from './fields'
 export {
+  resolveEnvelope,
   resolveVariant,
   type IdChange,
   type NumberChange,
@@ -28,3 +29,4 @@ export {
   type VariantWarning,
   type VariantWarningKind
 } from './warnings'
+export { MAX_VARIANT_FILE_BYTES, emptyVariant, readVariantFile, variantFile } from './file'

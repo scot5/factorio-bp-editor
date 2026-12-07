@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   canMoveFolder,
+  entryPath,
   folderChildren,
   folderEntryCount,
   folderPath,
@@ -10,6 +11,7 @@ import {
   sanitizeLibraryIndex,
   searchLibrary,
   searchDescription,
+  variantsOf,
   type LibraryEntry,
   type LibraryFolder,
   type LibraryIndex
@@ -131,5 +133,60 @@ describe('searchLibrary', () => {
     expect(searchLibrary(lib, 'IRON').map((e) => e.title)).toEqual(['Copper mine', 'Iron station'])
     expect(searchLibrary(lib, 'trains iron').map((e) => e.title)).toEqual(['Iron station'])
     expect(searchLibrary(lib, '  ')).toEqual([])
+  })
+})
+
+describe('variants', () => {
+  const base = entry(2, 'Unloader', { folder: uuid(1) })
+  const variant = (n: number, title: string, extra: Partial<LibraryEntry> = {}): LibraryEntry =>
+    entry(n, title, { kind: 'variant', base: uuid(2), folder: uuid(1), ...extra })
+
+  it('keeps variants of blueprint entries, in their base’s folder', () => {
+    const clean = sanitizeLibraryIndex({
+      folders: [folder(1, 'Trains')],
+      entries: [base, variant(3, 'Iron', { folder: null })]
+    })
+    expect(clean.entries).toEqual([base, variant(3, 'Iron')])
+  })
+
+  it('drops variants without a base, of a missing base or of a non-blueprint', () => {
+    const book = entry(4, 'Book', { kind: 'blueprint_book' })
+    const clean = sanitizeLibraryIndex({
+      folders: [folder(1, 'Trains')],
+      entries: [
+        base,
+        book,
+        variant(5, 'No base', { base: undefined }),
+        variant(6, 'Missing', { base: uuid(99) }),
+        variant(7, 'Of a book', { base: uuid(4) }),
+        variant(8, 'Of a variant', { base: uuid(3) }),
+        entry(9, 'Not a variant', { base: uuid(2) })
+      ]
+    })
+    expect(clean.entries.map((e) => e.title)).toEqual(['Unloader', 'Book', 'Not a variant'])
+    expect(clean.entries[2]).not.toHaveProperty('base')
+  })
+
+  it('keeps at most 1,000 variants per base', () => {
+    const many = Array.from({ length: 1_001 }, (_, i) => variant(100 + i, `V${i}`))
+    const clean = sanitizeLibraryIndex({ folders: [folder(1, 'Trains')], entries: [base, ...many] })
+    expect(clean.entries).toHaveLength(1_001)
+  })
+
+  it('lists variants under their base by title, not in the folder', () => {
+    const lib = index(
+      [folder(1, 'Trains')],
+      [base, variant(3, 'Iron'), variant(4, 'Copper'), entry(5, 'Other', { folder: uuid(1) })]
+    )
+    expect(variantsOf(lib, uuid(2)).map((e) => e.title)).toEqual(['Copper', 'Iron'])
+    expect(folderChildren(lib, uuid(1)).entries.map((e) => e.title)).toEqual(['Other', 'Unloader'])
+  })
+
+  it('finds variants by title and by their base, showing the base in the path', () => {
+    const lib = index([folder(1, 'Trains')], [base, variant(3, 'Iron')])
+    const found = searchLibrary(lib, 'unloader')
+    expect(found.map((e) => e.title)).toEqual(['Iron', 'Unloader'])
+    expect(entryPath(lib, found[0]!)).toBe('Trains › Unloader')
+    expect(entryPath(lib, base)).toBe('Trains')
   })
 })

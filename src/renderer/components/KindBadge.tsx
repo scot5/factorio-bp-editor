@@ -1,8 +1,7 @@
 import clsx from 'clsx'
-import type { RootKind } from '@core/codec'
-import { KIND_STYLES } from './kinds'
+import { KIND_STYLES, type BadgeKind } from './kinds'
 
-export function KindBadge({ kind }: { kind: RootKind }): React.JSX.Element {
+export function KindBadge({ kind }: { kind: BadgeKind }): React.JSX.Element {
   const k = KIND_STYLES[kind]
   return (
     <span

@@ -22,13 +22,13 @@ userData/library/
   entries/<id>.chat.json     the agent chat (§ Agent chat)
   entries/<id>.sim.json      circuit debugger scenarios, breakpoints, watches (09 § Persistence)
   scenarios/                 the shared scenario library (09 § Scenario library)
-  entries/<id>.variant.json  a variant's definition, instead of a string (10 § Library; not built yet)
+  entries/<id>.variant.json  a variant's definition, instead of a string (10 § Library)
   entries/<id>.links.json    the entry's sub-blueprint instances (11 § Library; not built yet)
 ```
 
 - `Folder`: `{ id, name, parent: id | null }`. Names are 1–100 characters, trimmed; siblings may share a name.
-- `EntryMeta`: `{ id, title, kind, folder: id | null, createdAt, updatedAt, description? }`: `kind` is the root kind (`blueprint`, `blueprint_book`, `deconstruction_planner`, `upgrade_planner`); `title` defaults to the document title (root label, else file name, else kind) and can be renamed without changing the item's own label; `description` is the root description as plain text (first 500 characters) for search. Times are ISO strings. Planned: the kind `variant` with `base: id` (10 § Library), and `uses?: id[]`, the sources of the entry's sub-blueprints (11 § Library).
-- The renderer calls main over one channel, `library:call`, naming the call (`list`, `read`, `create`, `update`, `renameEntry`, `moveEntry`, `removeEntry`, `createFolder`, `renameFolder`, `moveFolder`, `removeFolder`); main checks every argument and answers `{ ok: true, value }` or `{ ok: false, message }` for a library error (missing entry, bad name, full library). Malformed arguments throw.
+- `EntryMeta`: `{ id, title, kind, folder: id | null, createdAt, updatedAt, description? }`: `kind` is the root kind (`blueprint`, `blueprint_book`, `deconstruction_planner`, `upgrade_planner`); `title` defaults to the document title (root label, else file name, else kind) and can be renamed without changing the item's own label; `description` is the root description as plain text (first 500 characters) for search. Times are ISO strings. A variant has the kind `variant` and `base: id` (10 § Library). Planned: `uses?: id[]`, the sources of the entry's sub-blueprints (11 § Library).
+- The renderer calls main over one channel, `library:call`, naming the call (`list`, `read`, `create`, `update`, `readVariant`, `createVariant`, `updateVariant` (10 § Library), `renameEntry`, `moveEntry`, `removeEntry`, `createFolder`, `renameFolder`, `moveFolder`, `removeFolder`); main checks every argument and answers `{ ok: true, value }` or `{ ok: false, message }` for a library error (missing entry, bad name, full library). Malformed arguments throw.
 - Ids are random (`crypto.randomUUID()` in main), matched by `^[0-9a-f-]{36}$` before any path is built from them.
 - Limits: a blueprint string up to 64 MB (the decode limit of 02), at most 10,000 entries and 1,000 folders.
 

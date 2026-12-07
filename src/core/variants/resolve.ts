@@ -1,4 +1,4 @@
-import { isJsonObject, type JsonObject, type JsonValue } from '../codec'
+import { isJsonObject, type BlueprintEnvelope, type JsonObject, type JsonValue } from '../codec'
 import { ITEM_ORDER } from '../edit/book'
 import { copy } from '../edit/properties'
 import { insertKey } from '../edit/wires'
@@ -219,4 +219,18 @@ function replaceEntryNumber(
   if (parameter.type !== 'number') return
   const to = replaced.get(wholeNumber(parameter.number) ?? Number.NaN)
   if (to !== undefined) entry['number'] = String(to)
+}
+
+/**
+ * A variant's envelope from its base's envelope (10 § Editing a variant), or
+ * null when the base is no single blueprint.
+ */
+export function resolveEnvelope(
+  base: BlueprintEnvelope,
+  variant: VariantChanges,
+  db?: PrototypeDb
+): { envelope: BlueprintEnvelope; result: ResolveResult } | null {
+  if (!('blueprint' in base)) return null
+  const result = resolveVariant(base.blueprint, variant, db)
+  return { envelope: { blueprint: result.blueprint }, result }
 }

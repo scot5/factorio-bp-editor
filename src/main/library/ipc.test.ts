@@ -50,5 +50,31 @@ describe('library calls', () => {
     await expect(call(s, 'dropTables')).rejects.toThrow('Invalid arguments')
     await expect(call(s, 'readSim', '../x')).rejects.toThrow('Invalid arguments')
     await expect(call(s, 'writeSim', 7, {})).rejects.toThrow('Invalid arguments')
+    await expect(call(s, 'createVariant', { base: '../x', title: 'V' })).rejects.toThrow(
+      'Invalid arguments'
+    )
+    await expect(call(s, 'updateVariant', '../x', {})).rejects.toThrow('Invalid arguments')
+    await expect(call(s, 'readVariant', 7)).rejects.toThrow('Invalid arguments')
+  })
+
+  it('creates, saves and reads a variant', async () => {
+    const s = store()
+    const base = await call(s, 'create', {
+      title: 'Unloader',
+      kind: 'blueprint',
+      folder: null,
+      string: '0eN…'
+    })
+    if (!base.ok) throw new Error(base.message)
+    const baseId = (base.value as { id: string }).id
+    const variant = await call(s, 'createVariant', { base: baseId, title: 'Iron' })
+    if (!variant.ok) throw new Error(variant.message)
+    const id = (variant.value as { id: string }).id
+    const def = { version: 1, base: baseId, label: 'Iron', values: [] }
+    expect(await call(s, 'updateVariant', id, { variant: def })).toMatchObject({ ok: true })
+    expect(await call(s, 'readVariant', id)).toMatchObject({
+      ok: true,
+      value: { variant: def, base: { id: baseId, title: 'Unloader' } }
+    })
   })
 })

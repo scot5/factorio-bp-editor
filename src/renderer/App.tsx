@@ -33,6 +33,7 @@ import { PanelResizer } from './components/PanelResizer'
 import { Timeline } from './components/Timeline'
 import { UpdateNotice } from './components/UpdateNotice'
 import { SaveDialog } from './components/SaveDialog'
+import { VariantBar } from './components/VariantBar'
 import {
   AgentIcon,
   DebugIcon,
@@ -43,7 +44,7 @@ import {
 } from './components/ToolIcons'
 import { ToolStripe, type StripeTool } from './components/ToolStripe'
 import { loadPanels, useOpenTools, usePanelLayout, usePanels } from './store/panels'
-import { saveDocument } from './store/library'
+import { saveDocument, VARIANT_SAVE_AS_NEW } from './store/library'
 import { LibraryPanel } from './panels/LibraryPanel'
 import type { LeftTool, RightTool } from '@core/panels'
 import { loadSections } from './store/sections'
@@ -164,6 +165,10 @@ export function App(): React.JSX.Element {
   /** Save (Ctrl+S) overwrites the library entry; a new document, or Save as new, asks first (08). */
   const requestSave = (asNew: boolean): void => {
     if (!doc) return
+    if (asNew && doc.base) {
+      setToast({ kind: 'error', text: VARIANT_SAVE_AS_NEW })
+      return
+    }
     if (asNew || !doc.libraryId) {
       setSaveFor({ docId: doc.id, title: doc.title, key: Date.now() })
       return
@@ -291,6 +296,17 @@ export function App(): React.JSX.Element {
     [before, diffOverlayOn, diffReport, blueprint, diffAfter]
   )
 
+  // A variant document is read-only: no tool in hand (10 § Editing a variant).
+  const readOnly = doc?.base !== undefined
+  useEffect(() => {
+    if (!readOnly) return
+    const tool = useTool.getState()
+    tool.setPlace(null)
+    tool.setWire(null)
+    tool.setPaste(null)
+    tool.setTile(null)
+  }, [readOnly])
+
   // An agent proposal for the blueprint on screen is previewed on the canvas, read-only (07 § Proposal review).
   const preview = useProposalPreview(doc, db, lookup, spriteResolver)
   const canvasView = preview
@@ -314,10 +330,11 @@ export function App(): React.JSX.Element {
         wires,
         wireHighlight,
         diff: diffOverlay,
-        placeTool,
-        wireTool,
-        pasteTool,
-        tileTool,
+        // A variant's entities come from its base (10 § Editing a variant).
+        placeTool: readOnly ? null : placeTool,
+        wireTool: readOnly ? null : wireTool,
+        pasteTool: readOnly ? null : pasteTool,
+        tileTool: readOnly ? null : tileTool,
         sim: debug.sim,
         onSelect: select
       }
@@ -610,7 +627,7 @@ export function App(): React.JSX.Element {
                     <p className="px-3 text-ink-muted">No document open.</p>
                   )}
                 </div>
-                {layout && (
+                {layout && !readOnly && (
                   <div className="flex min-h-0 flex-1 flex-col border-t border-edge">
                     <div className="panel-title">Palette</div>
                     <Palette searchRef={paletteSearch} />
@@ -647,6 +664,12 @@ export function App(): React.JSX.Element {
                   ? 'Select a blueprint in the book.'
                   : 'Planners have no layout to show; see the inspector.'}
               </div>
+            )}
+            {doc?.base && !preview && (
+              <VariantBar
+                doc={doc}
+                onResult={(message) => setToast(message ? { kind: 'error', text: message } : null)}
+              />
             )}
             {preview && (
               <div
