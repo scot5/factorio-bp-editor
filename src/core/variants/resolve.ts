@@ -4,10 +4,11 @@ import { copy } from '../edit/properties'
 import { insertKey } from '../edit/wires'
 import type { PrototypeDb } from '../prototypes'
 import { replaceIds, replaceNumbers, type IdUse } from './fields'
-import { matchValues } from './match'
+import { matchValues, type Match } from './match'
 import {
   keyOf,
   parametersOf,
+  wholeNumber,
   type BaseParameter,
   type ParameterValue,
   type VariantDef,
@@ -46,6 +47,25 @@ export interface NumberChange {
   to: number
 }
 
+/**
+ * A set number value that could not apply: another set parameter with the
+ * same base value took that value first (lower in the list). The game matches
+ * numbers by value, so the two cannot differ.
+ */
+export interface NumberConflict {
+  parameter: BaseParameter
+  wanted: number
+  kept: NumberChange
+}
+
+interface Collected {
+  ids: Map<string, IdChange>
+  numbers: NumberChange[]
+  conflicts: NumberConflict[]
+  badNumbers: BaseParameter[]
+  values: ParameterValue[]
+}
+
 export function resolveVariant(
   base: JsonObject,
   variant: VariantChanges,
@@ -55,23 +75,7 @@ export function resolveVariant(
   const parameters = parametersOf(base)
   const { matches, orphans } = matchValues(parameters, variant.values)
 
-  const ids = new Map<string, IdChange>()
-  const numbers: NumberChange[] = []
-  const badNumbers: BaseParameter[] = []
-  const values = [...variant.values]
-  for (const { value: i, parameter } of matches) {
-    const value = variant.values[i]!
-    const key = keyOf(parameter, parameters)
-    if (JSON.stringify(key) !== JSON.stringify(value.key)) values[i] = { ...value, key }
-    if (value.type === 'id') {
-      if (parameter.id !== undefined && value.value.name !== parameter.id)
-        ids.set(parameter.id, { parameter, value: value.value, uses: [] })
-      continue
-    }
-    const from = Number(parameter.number)
-    if (!Number.isInteger(from)) badNumbers.push(parameter)
-    else if (from !== value.value) numbers.push({ parameter, from, to: value.value })
-  }
+  const { ids, numbers, conflicts, badNumbers, values } = collect(parameters, variant, matches)
 
   setMeta(blueprint, variant)
   replaceIds(
@@ -80,7 +84,7 @@ export function resolveVariant(
     (name, use) => ids.get(name)?.uses.push(use)
   )
   replaceNumbers(blueprint, new Map(numbers.map((n) => [n.from, n.to])))
-  updateEntries(blueprint, ids, numbers)
+  updateEntries(blueprint, parameters, ids, numbers)
 
   return {
     blueprint,
@@ -92,11 +96,51 @@ export function resolveVariant(
       parameters,
       ids: [...ids.values()],
       numbers,
+      conflicts,
       badNumbers,
       orphans: orphans.map((i) => variant.values[i]!),
       ...(db ? { db } : {})
     })
   }
+}
+
+/** Sorts the matched values into id and number changes, and refreshes out-of-date keys. */
+function collect(
+  parameters: readonly BaseParameter[],
+  variant: VariantChanges,
+  matches: readonly Match[]
+): Collected {
+  const out: Collected = {
+    ids: new Map(),
+    numbers: [],
+    conflicts: [],
+    badNumbers: [],
+    values: [...variant.values]
+  }
+  const byBase = new Map<number, NumberChange>()
+  // Lower in the list wins when two set parameters share a base value.
+  const ordered = [...matches].sort((a, b) => a.parameter.index - b.parameter.index)
+  for (const { value: i, parameter } of ordered) {
+    const value = variant.values[i]!
+    const key = keyOf(parameter, parameters)
+    if (JSON.stringify(key) !== JSON.stringify(value.key)) out.values[i] = { ...value, key }
+    if (value.type === 'id') {
+      // Also when the name is the same: the quality may be new, and the entry is filled in.
+      if (parameter.id !== undefined)
+        out.ids.set(parameter.id, { parameter, value: value.value, uses: [] })
+      continue
+    }
+    const from = wholeNumber(parameter.number)
+    if (from === undefined) {
+      out.badNumbers.push(parameter)
+      continue
+    }
+    const kept = byBase.get(from)
+    if (kept === undefined) byBase.set(from, { parameter, from, to: value.value })
+    else if (kept.to !== value.value) out.conflicts.push({ parameter, wanted: value.value, kept })
+  }
+  out.numbers = [...byBase.values()].filter((n) => n.from !== n.to)
+  return out
 }
 
 /** Label, description and icons, where the variant has its own. */
@@ -120,37 +164,41 @@ function setMeta(blueprint: JsonObject, variant: VariantChanges): void {
 /** Where a new `parameter` key goes: right after `id`, as in the corpus. */
 const ENTRY_ORDER = ['type', 'name', 'id', 'parameter']
 
+/** Entry keys that refer to another id parameter. */
+const ENTRY_REFERENCES = ['ingredient-of']
+
 /**
  * The parameter entries: a filled id entry names its value and is no longer
  * asked (`parameter: false`, the shape the game writes for a listed signal);
- * other entries that point at it (`ingredient-of`) follow. A number entry
- * takes the new value as the one the game asks with.
+ * entries that refer to it (`ingredient-of`) follow. Every number entry whose
+ * base value was replaced takes the new value, since its settings now hold it
+ * (the game matches numbers by value).
  */
 function updateEntries(
   blueprint: JsonObject,
+  parameters: readonly BaseParameter[],
   ids: ReadonlyMap<string, IdChange>,
   numbers: readonly NumberChange[]
 ): void {
   const list = blueprint['parameters']
   if (!Array.isArray(list)) return
-  const filled = new Set([...ids.values()].map((c) => c.parameter.index))
-  list.forEach((entry, index) => {
-    if (!isJsonObject(entry)) return
-    if (filled.has(index)) {
-      const change = [...ids.values()].find((c) => c.parameter.index === index)!
+  const filled = new Map([...ids.values()].map((c) => [c.parameter.index, c]))
+  const replaced = new Map(numbers.map((n) => [n.from, n.to]))
+  for (const parameter of parameters) {
+    const entry = list[parameter.index]
+    if (!isJsonObject(entry)) continue
+    const change = filled.get(parameter.index)
+    if (change) {
       entry['id'] = change.value.name
       if ('parameter' in entry) entry['parameter'] = false
       else insertKey(entry, 'parameter', false, ENTRY_ORDER)
     }
-    for (const key of Object.keys(entry)) {
-      const value = entry[key]
-      if (key === 'id' || typeof value !== 'string') continue
-      const change = ids.get(value)
-      if (change) entry[key] = change.value.name
+    for (const key of ENTRY_REFERENCES) {
+      const target = entry[key]
+      const to = typeof target === 'string' ? ids.get(target) : undefined
+      if (to) entry[key] = to.value.name
     }
-  })
-  for (const change of numbers) {
-    const entry = list[change.parameter.index]
-    if (isJsonObject(entry)) entry['number'] = String(change.to)
+    const from = parameter.type === 'number' ? wholeNumber(parameter.number) : undefined
+    if (from !== undefined && replaced.has(from)) entry['number'] = String(replaced.get(from))
   }
 }

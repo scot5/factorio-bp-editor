@@ -3,6 +3,7 @@ export {
   keyOf,
   parametersOf,
   readVariantDef,
+  wholeNumber,
   VARIANT_VERSION,
   VariantDefSchema,
   type BaseParameter,
@@ -17,6 +18,7 @@ export {
   resolveVariant,
   type IdChange,
   type NumberChange,
+  type NumberConflict,
   type ResolveResult,
   type VariantChanges
 } from './resolve'

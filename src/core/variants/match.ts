@@ -38,7 +38,8 @@ type Rule = (
   key: ParameterKey,
   candidates: BaseParameter[],
   all: BaseParameter[],
-  total: number
+  total: number,
+  ofType: BaseParameter[]
 ) => BaseParameter | undefined
 
 const only = (list: BaseParameter[]): BaseParameter | undefined =>
@@ -47,10 +48,10 @@ const only = (list: BaseParameter[]): BaseParameter | undefined =>
 const RULES: Rule[] = [
   (key, candidates) =>
     key.id === undefined ? undefined : candidates.find((p) => p.type === 'id' && p.id === key.id),
-  (key, candidates, all) => {
+  (key, candidates, _all, _total, ofType) => {
     if (key.name === undefined) return undefined
-    const named = all.filter((p) => p.name === key.name)
-    const found = only(named)
+    // Unique among every parameter of the type, dependent ones too.
+    const found = only(ofType.filter((p) => p.name === key.name))
     return found && candidates.includes(found) ? found : undefined
   },
   (key, candidates) =>
@@ -75,7 +76,7 @@ export function matchValues(
       const ofType = parameters.filter((p) => p.type === value.type)
       const all = ofType.filter((p) => !p.dependent)
       const candidates = all.filter((p) => !used.has(p))
-      const parameter = rule(value.key, candidates, all, ofType.length)
+      const parameter = rule(value.key, candidates, all, ofType.length, ofType)
       if (!parameter) return
       used.add(parameter)
       matched.set(i, { value: i, parameter, loose: ruleIndex > 0 })

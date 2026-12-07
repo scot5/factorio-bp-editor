@@ -121,6 +121,11 @@ export function keyOf(parameter: BaseParameter, all: readonly BaseParameter[]): 
   }
 }
 
+/** A number entry's value as a whole number, or undefined (blank, fractional, not a number). */
+export function wholeNumber(text: string | undefined): number | undefined {
+  return text !== undefined && /^-?\d+$/.test(text) ? Number(text) : undefined
+}
+
 /** A variant definition read from untrusted JSON, or null when it does not parse. */
 export function readVariantDef(value: unknown): VariantDef | null {
   const parsed = VariantDefSchema.safeParse(value)

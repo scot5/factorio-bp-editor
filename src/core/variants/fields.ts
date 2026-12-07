@@ -36,8 +36,12 @@ const ENTITY_STRUCTURE = new Set([
 
 /** Keys whose numbers are never amounts, wherever they are. */
 const NOT_AMOUNTS = new Set(['index', 'locomotives', 'color', 'x', 'y', 'stack', 'inventory'])
+/** Enum keys: read modes (`*_mode`), `circuit_mode_of_operation`, speaker instrument and note ids. */
 const isNotAmount = (key: string): boolean =>
-  NOT_AMOUNTS.has(key) || key.endsWith('_mode') || key.endsWith('_id')
+  NOT_AMOUNTS.has(key) ||
+  key.endsWith('_mode') ||
+  key.endsWith('_of_operation') ||
+  key.endsWith('_id')
 
 /** Visits every value below `value` (not `value` itself), skipping keys `skip` names. */
 function walk(value: JsonValue, path: Path, visit: Visit, skip: (key: string) => boolean): void {

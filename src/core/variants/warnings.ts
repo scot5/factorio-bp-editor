@@ -1,8 +1,8 @@
 import { isJsonObject, type JsonObject } from '../codec'
 import type { PrototypeDb } from '../prototypes'
 import { numberSlotValues } from './fields'
-import type { IdChange, NumberChange } from './resolve'
-import type { BaseParameter, ParameterValue } from './types'
+import type { IdChange, NumberChange, NumberConflict } from './resolve'
+import { wholeNumber, type BaseParameter, type ParameterValue } from './types'
 
 /**
  * What a variant should tell the user before it is exported
@@ -23,6 +23,7 @@ export interface WarningInput {
   parameters: readonly BaseParameter[]
   ids: readonly IdChange[]
   numbers: readonly NumberChange[]
+  conflicts: readonly NumberConflict[]
   badNumbers: readonly BaseParameter[]
   orphans: readonly ParameterValue[]
   db?: PrototypeDb
@@ -60,52 +61,82 @@ function orphanWarning(value: ParameterValue): VariantWarning {
 }
 
 /**
- * Number parameters are matched by value in game, so two of them with the same
- * value, or one with the value of another setting, change together.
+ * Number parameters are matched by value in game, so parameters that share a
+ * value, or a parameter and another setting with that value, change together.
  */
 function sharedValues(input: WarningInput): VariantWarning[] {
-  return [...sameAsParameters(input), ...sameAsSettings(input)]
+  return [
+    ...input.conflicts.map(conflictWarning),
+    ...sharedBase(input),
+    ...sameAsParameters(input),
+    ...sameAsSettings(input)
+  ]
 }
 
-/** Two number parameters that end up with the same value. */
-function sameAsParameters(input: WarningInput): VariantWarning[] {
-  const valueOf = new Map<BaseParameter, number>()
-  for (const p of input.parameters) {
-    const n = Number(p.number)
-    if (p.type === 'number' && p.asked && Number.isInteger(n)) valueOf.set(p, n)
-  }
-  for (const change of input.numbers) valueOf.set(change.parameter, change.to)
+const SHARED = 'shared-value' as const
 
+function conflictWarning(conflict: NumberConflict): VariantWarning {
+  const kept = conflict.kept
+  return {
+    kind: SHARED,
+    message: `${parameterTitle(kept.parameter)} and ${parameterTitle(conflict.parameter)} both hold ${kept.from} in the base, so they cannot differ: ${parameterTitle(conflict.parameter)} gets ${kept.to}, not ${conflict.wanted}.`
+  }
+}
+
+/** Other parameters (dependent ones too) whose base value a set parameter replaces. */
+function sharedBase(input: WarningInput): VariantWarning[] {
+  const conflicted = new Set(input.conflicts.map((c) => c.parameter))
+  return input.numbers.flatMap((change) =>
+    input.parameters
+      .filter(
+        (p) =>
+          p.type === 'number' &&
+          p !== change.parameter &&
+          !conflicted.has(p) &&
+          wholeNumber(p.number) === change.from
+      )
+      .map((other) => ({
+        kind: SHARED,
+        message: `${parameterTitle(change.parameter)} and ${parameterTitle(other)} both hold ${change.from} in the base; the game cannot tell their settings apart, so ${parameterTitle(other)} changes to ${change.to} too.`
+      }))
+  )
+}
+
+/** Asked number parameters with different base values that end up with the same value. */
+function sameAsParameters(input: WarningInput): VariantWarning[] {
+  const replaced = new Map(input.numbers.map((n) => [n.from, n.to]))
+  const asked = input.parameters.flatMap((p) => {
+    const from = p.type === 'number' && p.asked ? wholeNumber(p.number) : undefined
+    return from === undefined ? [] : [{ parameter: p, from, to: replaced.get(from) ?? from }]
+  })
+  const changed = new Set(input.numbers.map((n) => n.parameter))
   const out: VariantWarning[] = []
-  const reported = new Set<string>()
-  for (const change of input.numbers) {
-    const others = [...valueOf].filter(([p, v]) => p !== change.parameter && v === change.to)
-    for (const [other] of others) {
-      const pair = [change.parameter.index, other.index].sort((a, b) => a - b).join(',')
-      if (reported.has(pair)) continue
-      reported.add(pair)
+  asked.forEach((a, i) => {
+    for (const b of asked.slice(i + 1)) {
+      if (a.from === b.from || a.to !== b.to) continue
+      if (!changed.has(a.parameter) && !changed.has(b.parameter)) continue
       out.push({
-        kind: 'shared-value',
-        message: `${parameterTitle(change.parameter)} and ${parameterTitle(other)} are both ${change.to}; the game will change them together.`
+        kind: SHARED,
+        message: `${parameterTitle(a.parameter)} and ${parameterTitle(b.parameter)} are both ${a.to}; the game will change them together.`
       })
     }
-  }
+  })
   return out
 }
 
-/** A number parameter whose new value is already held by a setting that is no parameter's. */
+/** A set number whose new value a setting that is no asked parameter's already holds. */
 function sameAsSettings(input: WarningInput): VariantWarning[] {
-  const parameterValues = new Set(
+  const askedValues = new Set(
     input.parameters
-      .filter((p) => p.type === 'number')
-      .map((p) => Number(p.number))
-      .filter(Number.isInteger)
+      .filter((p) => p.type === 'number' && p.asked)
+      .map((p) => wholeNumber(p.number))
+      .filter((v) => v !== undefined)
   )
-  const plain = new Set(numberSlotValues(input.base).filter((v) => !parameterValues.has(v)))
+  const plain = new Set(numberSlotValues(input.base).filter((v) => !askedValues.has(v)))
   return input.numbers
     .filter((change) => plain.has(change.to))
     .map((change) => ({
-      kind: 'shared-value',
+      kind: SHARED,
       message: `${parameterTitle(change.parameter)} is now ${change.to}, the same as another setting; the game will change them together.`
     }))
 }
@@ -143,8 +174,11 @@ function idWarnings(change: IdChange, input: WarningInput): VariantWarning[] {
 
 /** Asked parameters that are ingredients of a parameter the variant fills in. */
 function ingredientWarnings(change: IdChange, input: WarningInput): VariantWarning[] {
+  // Still asked after resolving: an ingredient the variant fills in too is not asked.
   const dependents = input.parameters.filter(
-    (p) => p.asked && entryAt(input.base, p.index)?.['ingredient-of'] === change.parameter.id
+    (p) =>
+      entryAt(input.base, p.index)?.['ingredient-of'] === change.parameter.id &&
+      entryAt(input.blueprint, p.index)?.['parameter'] !== false
   )
   if (dependents.length === 0) return []
   const names = dependents.map(parameterTitle).join(', ')

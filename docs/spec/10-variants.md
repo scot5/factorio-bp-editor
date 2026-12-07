@@ -84,9 +84,12 @@ interface ParameterKey {                  // how a value finds its parameter aga
    - An object whose `name` is the id (a signal, or a filter) is pointed at the value. Its `type` follows the value: left out for items, as the game writes them (02 § Version handling), else written before `name` (or kept where it was). Any `quality` it has is kept; the value's quality is added only where it had none.
    - A plain string equal to the id (`recipe`) becomes the value's name.
    - Signal tags in rich text (`[item=parameter-0]` in a station name; also `fluid`, `virtual-signal`, `recipe` and `entity` tags) become tags of the value's kind, with its quality when the tag had none (`replaceRichText`). Rich text in the blueprint's own label and description is not changed (§ Open questions).
-   - The entry's `id` becomes the value's name, and it gets `parameter: false` (right after `id`, as the corpus writes it), so it stays listed, unticked, and the game no longer asks for it (§ Background). Other entries that name the id (`ingredient-of`) follow it.
-3. **Number parameters** (`replaceNumbers`). Every whole number in the settings that equals a set parameter's base `number` gets the variant's value, in one pass, and the entry's `number` becomes the value as a string. Numbers that are not amounts are skipped, so a parameter whose value is 0 or 1 does not rewrite them: keys `index`, `x`, `y`, `stack`, `inventory`, `locomotives`, `color` (its components), and any key ending in `_mode` or `_id` (read modes, speaker instrument and note ids). A corpus-wide test checks that only amounts change.
-4. **Dependent parameters** keep their `formula`, `number` and slots. The game computes them when the blueprint is placed. A number value that matches a dependent parameter is an orphan, since it cannot be set.
+   - A value with the same name as the entry's `id` still applies (its quality may be new, and the entry is filled in).
+   - The entry's `id` becomes the value's name, and it gets `parameter: false` (right after `id`, as the corpus writes it), so it stays listed, unticked, and the game no longer asks for it (§ Background). Other entries' `ingredient-of` follows it; their names and other keys are not changed.
+3. **Number parameters** (`replaceNumbers`). Every whole number in the settings that equals a set parameter's base `number` gets the variant's value, in one pass, and the entry's `number` becomes the value as a string. Numbers that are not amounts are skipped, so a parameter whose value is 0 or 1 does not rewrite them: keys `index`, `x`, `y`, `stack`, `inventory`, `locomotives`, `color` (its components), and any key ending in `_mode`, `_of_operation` or `_id` (read modes, a tank's `circuit_mode_of_operation`, speaker instrument and note ids). A corpus-wide test checks that only amounts change.
+   - A base `number` that is not a whole number (blank, fractional) is left as it is, with a warning.
+   - **Shared base values.** The game matches numbers by value, so parameters whose base `number` is the same share their settings. When a set parameter's value replaces them, every number entry with that base value (dependent ones too) takes the new value, so the list and the settings agree, and a warning names the others. When two set parameters share a base value and want different values, the one earlier in the list wins and the other is reported.
+4. **Dependent parameters** keep their `formula`, `number` and slots (unless they share a base value, as above). The game computes them when the blueprint is placed. A number value that matches a dependent parameter is an orphan, since it cannot be set.
 5. **Label, description, icons** are replaced when the variant has its own. The icons the base contributes go through step 2, so an icon of `parameter-0` shows the variant's item.
 6. `version` stays the base's.
 
@@ -107,10 +110,14 @@ Anything else is an orphan. The variant shows it as "No longer in the base: Trai
 
 Shown in the variant's panel and in the export dialog. None of them block the export (05 § Principles).
 
-- **Shared value:** after substitution, two number parameters have the same value, or a number parameter's value equals a number in another slot that is not a parameter. The game would treat them as one ("Train Limit and Priority Step are both 8; the game will change them together").
+- **Shared value:** the game would treat two things as one:
+  - after substitution, two asked number parameters with different base values have the same value ("Train Limit and Priority Step are both 8; the game will change them together");
+  - a set value equals a setting that is no asked parameter's value (unticked entries count as settings);
+  - a set parameter's base value is shared with other number parameters, dependent ones too, which change with it;
+  - two set parameters share a base value but want different values (§ Resolving step 3).
 - **Wrong kind** (needs game data): an id value of the wrong kind for its references, for example a fluid for a parameter used as a recipe or an inserter filter.
 - **Quality condition** (needs game data): the value's quality fails the entry's `quality-condition`.
-- **Ingredients:** other asked parameters are `ingredient-of` an id parameter the variant fills in ("Ingredient 1 is an ingredient of Recipe, which this variant fills in. Check in game that the game still asks for it.").
+- **Ingredients:** parameters that are `ingredient-of` an id parameter the variant fills in, and are still asked after resolving ("Ingredient 1 is an ingredient of Recipe, which this variant fills in. Check in game that the game still asks for it.").
 - **Not a number:** a number parameter whose base `number` is not a whole number is left as it is.
 - **Orphans**, as above.
 

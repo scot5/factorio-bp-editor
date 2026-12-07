@@ -400,6 +400,119 @@ describe('warnings', () => {
   })
 })
 
+describe('review cases', () => {
+  const messages = (r: { warnings: { message: string }[] }): string[] =>
+    r.warnings.map((w) => w.message)
+
+  it('a dependent parameter that shares the base value changes too, with a warning', () => {
+    const base = unloader()
+    entries(base)[2]!['number'] = '3'
+    const result = resolveVariant(base, changes([value(base, 1, 2)]))
+    expect(entities(result.blueprint)[2]!['manual_trains_limit']).toBe(2)
+    expect(entries(result.blueprint)[2]!['number']).toBe('2')
+    expect(messages(result)).toContain(
+      'Train Limit and Stack both hold 3 in the base; the game cannot tell their settings apart, so Stack changes to 2 too.'
+    )
+  })
+
+  it('two set parameters with the same base value cannot differ: the first in the list wins', () => {
+    const base = unloader()
+    entries(base)[3]!['number'] = '3'
+    const result = resolveVariant(base, changes([value(base, 3, 6), value(base, 1, 5)]))
+    expect(entities(result.blueprint)[2]!['manual_trains_limit']).toBe(5)
+    expect(entries(result.blueprint)[1]!['number']).toBe('5')
+    expect(entries(result.blueprint)[3]!['number']).toBe('5')
+    expect(messages(result)).toContain(
+      'Train Limit and Priority both hold 3 in the base, so they cannot differ: Priority gets 5, not 6.'
+    )
+  })
+
+  it('never rewrites circuit_mode_of_operation', () => {
+    const base = unloader()
+    entities(base).push({
+      entity_number: 4,
+      name: 'storage-tank',
+      position: { x: 9.5, y: 9.5 },
+      control_behavior: { circuit_mode_of_operation: 0, circuit_condition: { constant: 0 } }
+    })
+    entries(base).push({ type: 'number', number: '0', name: 'Zero' })
+    const { blueprint } = resolveVariant(base, changes([value(base, 4, 2)]))
+    expect(entities(blueprint)[3]!['control_behavior']).toEqual({
+      circuit_mode_of_operation: 0,
+      circuit_condition: { constant: 2 }
+    })
+  })
+
+  it('a name is unique only when no other parameter of the type has it, dependent ones included', () => {
+    const base: JsonObject = {
+      parameters: [
+        { type: 'number', number: '3', name: 'Limit' },
+        { type: 'number', number: '1', name: 'Other' }
+      ]
+    }
+    const values = [value(base, 0, 7)]
+    const changed: JsonObject = {
+      parameters: [
+        { type: 'number', number: '9', name: 'Limit', formula: '9*p0_s', dependent: true },
+        { type: 'number', number: '8', name: 'Limit' },
+        { type: 'number', number: '1', name: 'Other' }
+      ]
+    }
+    expect(matchValues(parametersOf(changed), values).orphans).toEqual([0])
+  })
+
+  it('applies an id value with the same name, for its quality, and fills the entry in', () => {
+    const base = unloader()
+    entries(base)[0]!['id'] = 'iron-plate'
+    const json = JSON.stringify(base).replaceAll('parameter-0', 'iron-plate')
+    const named = JSON.parse(json) as JsonObject
+    const { blueprint } = resolveVariant(
+      named,
+      changes([value(named, 0, { name: 'iron-plate', quality: 'legendary' })])
+    )
+    const condition = (entities(blueprint)[0]!['control_behavior'] as JsonObject)[
+      'circuit_condition'
+    ] as JsonObject
+    expect(condition['first_signal']).toEqual({ name: 'iron-plate', quality: 'legendary' })
+    expect(entries(blueprint)[0]!['parameter']).toBe(false)
+  })
+
+  it('treats a blank base number as no number, so zeros stay', () => {
+    const base = unloader()
+    entries(base)[3]!['number'] = ' '
+    ;(entities(base)[0]!['control_behavior'] as JsonObject)['circuit_condition'] = { constant: 0 }
+    const result = resolveVariant(base, changes([value(base, 3, 4)]))
+    expect(result.warnings.map((w) => w.kind)).toEqual(['bad-number'])
+    expect(JSON.stringify(result.blueprint)).toBe(JSON.stringify(base))
+  })
+
+  it("keeps an entry's display name, even one that reads like a placeholder", () => {
+    const base = unloader()
+    entries(base)[0]!['name'] = 'parameter-0'
+    const { blueprint } = resolveVariant(base, changes([value(base, 0, { name: 'iron-plate' })]))
+    expect(entries(blueprint)[0]).toMatchObject({ name: 'parameter-0', id: 'iron-plate' })
+  })
+
+  it('counts an unticked number entry as a plain setting for the shared-value warning', () => {
+    const base = unloader()
+    entries(base)[1]!['parameter'] = false
+    const result = resolveVariant(base, changes([value(base, 3, 3)]))
+    expect(messages(result)).toContain(
+      'Priority is now 3, the same as another setting; the game will change them together.'
+    )
+  })
+
+  it('does not warn about an ingredient the variant fills in as well', () => {
+    const base = unloader()
+    entries(base).push({ type: 'id', id: 'parameter-1', 'ingredient-of': 'parameter-0' })
+    const both = resolveVariant(
+      base,
+      changes([value(base, 0, { name: 'iron-gear-wheel' }), value(base, 4, { name: 'iron-plate' })])
+    )
+    expect(both.warnings.map((w) => w.kind)).not.toContain('ingredient-of')
+  })
+})
+
 describe('readVariantDef', () => {
   it('accepts a valid definition and refuses a malformed one', () => {
     const def = {
