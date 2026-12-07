@@ -1,4 +1,11 @@
-import type { ParameterKey, ParameterValue, VariantDef, VariantSignal } from '../variants'
+import {
+  MAX_VARIANT_DESCRIPTION,
+  MAX_VARIANT_LABEL,
+  type ParameterKey,
+  type ParameterValue,
+  type VariantDef,
+  type VariantSignal
+} from '../variants/types'
 import { CommandRejected } from './command'
 import { defineStateCommand, type EditState } from './state'
 
@@ -120,6 +127,13 @@ export const setVariantMeta = defineStateCommand<SetVariantMetaArgs>({
     args.field !== 'icons' && args.value !== undefined ? `setVariantMeta:${args.field}` : undefined,
   run(draft, args) {
     const variant = variantOf(draft) as Record<string, unknown>
+    if (typeof args.value === 'string') {
+      const max = args.field === 'label' ? MAX_VARIANT_LABEL : MAX_VARIANT_DESCRIPTION
+      if (args.value.length > max)
+        throw new CommandRejected(
+          `The ${args.field} is too long: at most ${max.toLocaleString('en')} characters.`
+        )
+    }
     if (args.value === undefined) {
       delete variant[args.field]
       return

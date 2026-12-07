@@ -1,6 +1,8 @@
 export {
   isPlaceholder,
   keyOf,
+  MAX_VARIANT_DESCRIPTION,
+  MAX_VARIANT_LABEL,
   parametersOf,
   readVariantDef,
   wholeNumber,
@@ -26,6 +28,7 @@ export {
   type VariantChanges
 } from './resolve'
 export {
+  inheritBlocker,
   orphanText,
   parameterTitle,
   signalText,

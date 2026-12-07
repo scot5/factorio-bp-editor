@@ -76,3 +76,22 @@ export function variantRows(
     })
   }
 }
+
+/**
+ * The value that would take over a parameter if the value at `at` were
+ * cleared: an orphan that then matches the same parameter by a looser rule
+ * (§ Matching; two parameters that shared a base number, one since removed).
+ * Inherit must not silently turn into that value.
+ */
+export function inheritBlocker(
+  base: JsonObject,
+  values: readonly ParameterValue[],
+  at: number
+): ParameterValue | undefined {
+  const parameters = parametersOf(base)
+  const before = matchValues(parameters, values).matches.find((m) => m.value === at)
+  if (!before) return undefined
+  const rest = values.filter((_, i) => i !== at)
+  const after = matchValues(parameters, rest).matches.find((m) => m.parameter === before.parameter)
+  return after ? rest[after.value] : undefined
+}

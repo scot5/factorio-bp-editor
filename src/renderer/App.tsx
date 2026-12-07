@@ -46,7 +46,7 @@ import {
 } from './components/ToolIcons'
 import { ToolStripe, type StripeTool } from './components/ToolStripe'
 import { loadPanels, useOpenTools, usePanelLayout, usePanels } from './store/panels'
-import { orphansOnSave, saveDocument, VARIANT_SAVE_AS_NEW } from './store/library'
+import { orphansOnSave, saveDocument, VARIANT_SAVE_AS_NEW, type OrphanCheck } from './store/library'
 import { canReplace } from './store/replace-actions'
 import { LibraryPanel } from './panels/LibraryPanel'
 import type { LeftTool, RightTool } from '@core/panels'
@@ -827,7 +827,8 @@ export function App(): React.JSX.Element {
       {orphanSave && (
         <OrphanSaveDialog
           lines={orphanSave.lines}
-          onSave={() => saveNow(orphanSave, setToast)}
+          unchecked={orphanSave.unchecked}
+          onSave={() => saveAnyway(orphanSave, { confirm: setOrphanSave, toast: setToast })}
           onClose={() => setOrphanSave(null)}
         />
       )}
@@ -922,7 +923,12 @@ function useDropToolsWhen(readOnly: boolean): void {
 type Toast = { kind: 'error' | 'info'; text: string }
 
 /** A base save waiting for the user to confirm the variant values it orphans. */
-type OrphanSave = { docId: string; title: string; lines: string[] }
+type OrphanSave = OrphanCheck & { docId: string; title: string }
+
+interface SaveUi {
+  confirm(save: OrphanSave): void
+  toast(toast: Toast): void
+}
 
 /**
  * Save (Ctrl+S) overwrites the library entry; a new document, or Save as new,
@@ -931,11 +937,7 @@ type OrphanSave = { docId: string; title: string; lines: string[] }
 function saveOrAsk(
   doc: OpenDocument,
   asNew: boolean,
-  ui: {
-    ask(dialog: { docId: string; title: string; key: number }): void
-    confirm(save: OrphanSave): void
-    toast(toast: Toast): void
-  }
+  ui: SaveUi & { ask(dialog: { docId: string; title: string; key: number }): void }
 ): void {
   if (asNew && doc.base) {
     ui.toast({ kind: 'error', text: VARIANT_SAVE_AS_NEW })
@@ -945,11 +947,35 @@ function saveOrAsk(
     ui.ask({ docId: doc.id, title: doc.title, key: Date.now() })
     return
   }
-  void orphansOnSave(doc.id).then((lines) => {
-    const save = { docId: doc.id, title: doc.title, lines }
-    if (lines.length) ui.confirm(save)
+  checkThenSave({ docId: doc.id, title: doc.title }, ui)
+}
+
+/**
+ * Saves after checking what the save does to the variants (10 § Updating the
+ * base), asking first when values would be orphaned or a variant could not be
+ * checked. An edit, undo or redo while the check runs makes it check again.
+ */
+function checkThenSave(save: { docId: string; title: string }, ui: SaveUi): void {
+  void orphansOnSave(save.docId).then((check) => {
+    if (changedSince(save.docId, check.envelope)) {
+      checkThenSave(save, ui)
+      return
+    }
+    if (check.lines.length || check.unchecked.length) ui.confirm({ ...save, ...check })
     else saveNow(save, ui.toast)
   })
+}
+
+/** Save anyway: saves what was checked, or checks again when the document changed since. */
+function saveAnyway(save: OrphanSave, ui: SaveUi): void {
+  if (changedSince(save.docId, save.envelope)) checkThenSave(save, ui)
+  else saveNow(save, ui.toast)
+}
+
+/** Whether an open document no longer shows `envelope` (a closed one has nothing to check). */
+function changedSince(docId: string, envelope: OrphanCheck['envelope']): boolean {
+  const current = useDocuments.getState().documents.find((d) => d.id === docId)?.envelope
+  return current !== undefined && current !== envelope
 }
 
 /** Saves a document to its library entry and says how it went. */

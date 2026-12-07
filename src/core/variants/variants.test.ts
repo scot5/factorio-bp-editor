@@ -3,6 +3,7 @@ import type { JsonObject } from '../codec'
 import type { PrototypeDb } from '../prototypes'
 import {
   keyOf,
+  inheritBlocker,
   matchValues,
   newOrphans,
   parametersOf,
@@ -548,6 +549,22 @@ describe('variantRows', () => {
       { at: 1, value: gone, title: 'Wagons', detail: 'was 4, set to 2' },
       { at: 2, value: signal, title: 'parameter-5', detail: 'set to iron-plate (rare)' }
     ])
+  })
+})
+
+describe('inheritBlocker', () => {
+  it('finds an orphan that would take over a parameter when its value is cleared', () => {
+    const base = unloader()
+    entries(base)[3] = { type: 'number', number: '3', name: 'Wagons' }
+    const limit = value(base, 1, 5)
+    const wagons = value(base, 3, 7)
+    // The base loses Wagons: its value is an orphan with base number 3, like Train Limit.
+    const next = unloader()
+    entries(next).splice(3, 1)
+    expect(variantRows(next, { values: [limit, wagons] }).orphans.map((o) => o.at)).toEqual([1])
+    expect(inheritBlocker(next, [limit, wagons], 0)).toBe(wagons)
+    expect(inheritBlocker(next, [limit], 0)).toBeUndefined()
+    expect(inheritBlocker(next, [limit, wagons], 1)).toBeUndefined()
   })
 })
 

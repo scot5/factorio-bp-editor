@@ -138,6 +138,14 @@ describe('variant commands', () => {
     ])
     const none = run(setVariantMeta, { field: 'icons', value: null }, label.links.variant)
     expect(none.links.variant?.icons).toBeNull()
+    const long = execute(
+      ENVELOPE,
+      emptyHistory(),
+      setVariantMeta,
+      { field: 'label', value: 'x'.repeat(10_001) },
+      { links: { variant: variant() } }
+    )
+    expect(long).toMatchObject({ ok: false, message: expect.stringContaining('too long') })
     const inherit = run(setVariantMeta, { field: 'label', value: undefined }, label.links.variant)
     expect('label' in inherit.links.variant!).toBe(false)
     expect(inherit.history.undo[0]!.label).toBe('Inherit label')

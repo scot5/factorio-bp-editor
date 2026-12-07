@@ -16,7 +16,9 @@ import {
 import type { EnvelopeNode } from '@core/model'
 import type { PrototypeDb } from '@core/prototypes'
 import {
+  inheritBlocker,
   isPlaceholder,
+  orphanText,
   parametersOf,
   parameterTitle,
   resolveEnvelope,
@@ -159,7 +161,11 @@ function VariantParameters({
         )}
         {rows.map((row) => (
           <ValueRow
-            key={row.parameter.index}
+            // A rebase that puts another parameter at this place remounts the row, so a
+            // number still being typed is never stored for the other parameter.
+            key={JSON.stringify(row.key)}
+            base={base}
+            values={variant.values}
             row={row}
             db={db}
             choices={choices}
@@ -196,11 +202,15 @@ function VariantParameters({
 
 function ValueRow({
   row,
+  base,
+  values,
   db,
   choices,
   onResult
 }: Readonly<{
   row: ParameterRow
+  base: JsonObject
+  values: VariantDef['values']
   db: PrototypeDb | null
   choices: readonly Choice[]
   onResult: Run
@@ -208,7 +218,18 @@ function ValueRow({
   const runCommand = useDocuments((s) => s.runCommand)
   const { parameter: p, title, key, at, value } = row
   const inherit = (): void => {
-    if (at !== undefined) onResult(runCommand(clearVariantValue, { at, title }))
+    if (at === undefined) return
+    // An orphan that would match this parameter once it is cleared would replace the base value.
+    const blocker = inheritBlocker(base, values, at)
+    if (blocker) {
+      const other = orphanText(blocker).title
+      onResult({
+        ok: false,
+        message: `“${other}” is no longer in the base but would take ${title}'s place. Assign or remove it first.`
+      })
+      return
+    }
+    onResult(runCommand(clearVariantValue, { at, title }))
   }
   const setId = (signal: VariantSignal): void =>
     onResult(

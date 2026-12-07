@@ -9,7 +9,13 @@ import {
   type LibraryResult
 } from '@core/library'
 import { richTextToPlain } from '@core/richtext'
-import { newOrphans, orphanText, rekeyVariant, resolveEnvelope } from '@core/variants'
+import {
+  newOrphans,
+  orphanText,
+  rekeyVariant,
+  resolveEnvelope,
+  type VariantDef
+} from '@core/variants'
 import { persistChat, restoreChat } from './agent'
 import { useDocuments, type OpenDocument } from './documents'
 import { persistSim, restoreSim } from './sim-persist'
@@ -129,31 +135,60 @@ export async function saveDocument(
   return { ok: true }
 }
 
+/** What saving a base would do to its variants' values (10 § Updating the base). */
+export interface OrphanCheck {
+  /** The envelope the check was made on; a save of any other must check again. */
+  envelope: BlueprintEnvelope
+  /** One per value that would become an orphan: "Iron unloader › Train Limit". */
+  lines: string[]
+  /** Variants that could not be checked, with the reason. */
+  unchecked: string[]
+}
+
 /**
- * What saving a base document would orphan (10 § Updating the base): one line
- * per variant value that matches a parameter of the saved base but none of the
- * document's, as "Iron unloader › Train Limit". Empty for anything else.
+ * Checks a base document's variants before it is saved: values that match a
+ * parameter of the saved base but none of the document's. An open variant is
+ * checked with the definition it holds, unsaved values included, since it is
+ * resolved again on the save. A variant that cannot be read is reported, not
+ * skipped. Empty for anything but a library blueprint.
  */
-export async function orphansOnSave(docId: string): Promise<string[]> {
+export async function orphansOnSave(docId: string): Promise<OrphanCheck> {
   const doc = find(docId)
-  if (!doc?.libraryId || doc.base || doc.kind !== 'blueprint') return []
-  const variants = variantsOf(useLibrary.getState().index, doc.libraryId)
-  const lines = await Promise.all(
-    variants.map(async (entry) => {
-      const read = await window.api.library.readVariant(entry.id)
-      if (!read.ok) return []
-      let saved: BlueprintEnvelope
-      try {
-        saved = decode(read.value.base.string)
-      } catch {
-        return []
-      }
-      return newOrphans(saved, doc.envelope, read.value.variant).map(
-        (value) => `${entry.title} › ${orphanText(value).title}`
-      )
-    })
+  const envelope = doc?.envelope ?? { blueprint: {} }
+  const none: OrphanCheck = { envelope, lines: [], unchecked: [] }
+  if (!doc?.libraryId || doc.base || doc.kind !== 'blueprint') return none
+  const results = await Promise.all(
+    variantsOf(useLibrary.getState().index, doc.libraryId).map((entry) =>
+      checkVariant(entry, envelope)
+    )
   )
-  return lines.flat()
+  return {
+    envelope,
+    lines: results.flatMap((r) => r.lines),
+    unchecked: results.flatMap((r) => r.unchecked)
+  }
+}
+
+async function checkVariant(
+  entry: LibraryEntry,
+  next: BlueprintEnvelope
+): Promise<Omit<OrphanCheck, 'envelope'>> {
+  const lines = (saved: BlueprintEnvelope, variant: VariantDef): Omit<OrphanCheck, 'envelope'> => ({
+    lines: newOrphans(saved, next, variant).map(
+      (value) => `${entry.title} › ${orphanText(value).title}`
+    ),
+    unchecked: []
+  })
+  const open = useDocuments.getState().documents.find((d) => d.libraryId === entry.id)
+  if (open?.base && open.links.variant) return lines(open.base.envelope, open.links.variant)
+  const read = await window.api.library.readVariant(entry.id)
+  if (!read.ok) return { lines: [], unchecked: [`${entry.title}: ${read.message}`] }
+  try {
+    return lines(decode(read.value.base.string), read.value.variant)
+  } catch (error) {
+    const message = error instanceof DecodeError ? error.userMessage : String(error)
+    return { lines: [], unchecked: [`${entry.title}: ${message}`] }
+  }
 }
 
 /** Saves a variant document's definition and history. */
