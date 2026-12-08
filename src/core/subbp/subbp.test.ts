@@ -15,11 +15,11 @@ import {
   orientPoint,
   parseFormula,
   place,
+  entryKey,
+  mergeEntries,
   readLinksFile,
-  renumberPlaceholders,
   sourceHash,
   staleInstances,
-  usedPlaceholders,
   variablesOf,
   type Materialised,
   type Placement,
@@ -347,55 +347,70 @@ describe('computeDependents', () => {
   })
 })
 
-describe('placeholders', () => {
-  it('finds placeholders in settings, rich text and the parameter list', () => {
-    const b = unloader()
-    list(b, 'parameters').push({ type: 'id', id: 'parameter-4' })
-    expect([...usedPlaceholders(b)].sort()).toEqual(['parameter-0', 'parameter-4'])
+describe('parent entries', () => {
+  it('keys id entries by placeholder, number entries by variable, name or value', () => {
+    expect(entryKey({ type: 'id', name: 'Item', id: 'parameter-0' })).toBe('id:parameter-0')
+    expect(entryKey({ type: 'number', number: '1', name: 'Stack', variable: 'stack' })).toBe(
+      'variable:stack'
+    )
+    expect(entryKey({ type: 'number', number: '3', name: 'Max Trains' })).toBe('name:Max Trains')
+    expect(entryKey({ type: 'number', number: '3' })).toBe('number:3')
+    expect(entryKey({ condition: {} })).toBeUndefined()
   })
 
-  it('takes free placeholders in order, and reports when they run out', () => {
-    const r = renumberPlaceholders(
-      new Set(['parameter-1', 'parameter-0']),
-      new Set(['parameter-0', 'parameter-2'])
+  const stack = { type: 'number', number: '101', name: 'Stack', variable: 'stack', formula: 'p0_s' }
+  const item = { type: 'id', name: 'Item', id: 'parameter-0' }
+
+  it('adds what the parent lacks once, and keeps what it has, warning when a number differs', () => {
+    const mine = { type: 'id', name: 'Mine', id: 'parameter-0' }
+    const other = { ...stack, formula: 'p1_s' }
+    const merged = mergeEntries(
+      [mine, other],
+      [
+        { title: 'A', entries: [item, stack] },
+        { title: 'B', entries: [item, { type: 'number', number: '3', name: 'Max' }] }
+      ],
+      new Set(),
+      new Set()
     )
-    expect([...r.map]).toEqual([
-      ['parameter-0', 'parameter-1'],
-      ['parameter-1', 'parameter-3']
+    expect(merged.list).toEqual([mine, other, { type: 'number', number: '3', name: 'Max' }])
+    expect(merged.warnings).toEqual([
+      "A: the parent already has Stack with other values; the parent's is kept."
     ])
-    const all = new Set(Array.from({ length: 9 }, (_, i) => `parameter-${i}`))
-    const full = renumberPlaceholders(new Set(['parameter-0', 'parameter-1']), all)
-    expect([...full.map]).toEqual([['parameter-0', 'parameter-9']])
-    expect(full.clashing).toEqual(['parameter-1'])
   })
 
-  it('never renames onto a placeholder that keeps its name when they run out', () => {
-    const parent = new Set(Array.from({ length: 9 }, (_, i) => `parameter-${i}`))
-    const r = renumberPlaceholders(new Set(['parameter-0', 'parameter-9']), parent)
-    expect([...r.map]).toEqual([['parameter-9', 'parameter-9']])
-    expect(r.clashing).toEqual(['parameter-0'])
-    const some = renumberPlaceholders(
-      new Set(['parameter-0', 'parameter-1', 'parameter-9']),
-      new Set(Array.from({ length: 8 }, (_, i) => `parameter-${i}`))
+  it('updates and removes the entries the updated instances held, unless others need them', () => {
+    const old = { ...stack, number: '100' }
+    const limit = { type: 'number', number: '3', name: 'Max' }
+    const current = [item, old, limit]
+    const owned = new Set(['id:parameter-0', 'variable:stack', 'name:Max'])
+    const updated = mergeEntries(current, [{ title: 'A', entries: [stack] }], owned, new Set())
+    expect(updated.list).toEqual([stack])
+    const shared = mergeEntries(
+      current,
+      [{ title: 'A', entries: [stack] }],
+      owned,
+      new Set(['name:Max', 'variable:stack'])
     )
-    expect([...some.map]).toEqual([
-      ['parameter-9', 'parameter-9'],
-      ['parameter-0', 'parameter-8']
-    ])
-    expect(some.clashing).toEqual(['parameter-1'])
+    expect(shared.list).toEqual([old, limit])
+    expect(shared.warnings).toHaveLength(1)
+    // Nothing to change gives the same list back.
+    expect(
+      mergeEntries(current, [{ title: 'A', entries: [item, old, limit] }], owned, new Set()).list
+    ).toBe(current)
   })
 })
 
 describe('materialise', () => {
-  it('keeps only the placed parts, and lists unset placeholders with the source title', () => {
+  it('keeps only the placed parts, and the entries as the source has them', () => {
     const m = materialise({ title: 'Unloader', blueprint: unloader() })
     expect(Object.keys(m.blueprint)).toEqual(['entities', 'wires', 'tiles', 'item', 'version'])
-    expect(m.parameters).toEqual([{ type: 'id', name: 'Unloader: Provide', id: 'parameter-0' }])
-    expect(m.placeholders).toEqual(['parameter-0'])
-    expect(m.warnings).toEqual(['Unloader: Stack uses the unset parameter Provide, kept at 24.'])
+    expect(m.parameters).toEqual(list(unloader(), 'parameters'))
+    expect(m.warnings).toEqual([])
+    expect(m.hash).not.toMatch(/:/)
   })
 
-  it('resolves a variant and works out its formulas', () => {
+  it('resolves a variant, leaves its formulas to the game, and warns about a filled placeholder', () => {
     const m = materialise(
       {
         title: 'Iron',
@@ -406,37 +421,54 @@ describe('materialise', () => {
     )
     const [inserter, , stop] = list(m.blueprint as JsonObject, 'entities')
     expect(inserter!['control_behavior']).toEqual({
-      circuit_condition: { first_signal: { name: 'iron-plate' }, constant: 2400 }
+      circuit_condition: { first_signal: { name: 'iron-plate' }, constant: 24 }
     })
     expect(stop!['station']).toBe('[item=iron-plate] Unload')
     expect(stop!['manual_trains_limit']).toBe(2)
-    expect(m.parameters).toEqual([])
-    expect(m.placeholders).toEqual([])
-    expect(m.warnings).toEqual([])
-    expect(m.hash).toMatch(/:/)
+    expect(m.parameters).toEqual([
+      { type: 'number', number: '2', name: 'Train Limit' },
+      { type: 'number', number: '24', name: 'Stack', formula: '24*p0_s', dependent: true }
+    ])
+    expect(m.warnings).toEqual([
+      "Iron: Stack reads parameter-0, which it fills in; in the parent the game reads the parent's parameter-0."
+    ])
+    expect(m.hash).not.toMatch(/:/)
   })
 
-  it('names the missing game data in its warning', () => {
-    const m = materialise({ title: 'Iron', blueprint: unloader(), variant: { values: [iron()] } })
-    expect(m.warnings).toEqual(['Iron: Stack needs game data, kept at 24.'])
-    expect(m.hash).not.toMatch(/:/)
-    expect(list(m.blueprint as JsonObject, 'entities')[0]!['control_behavior']).toMatchObject({
-      circuit_condition: { constant: 24 }
+  it("takes a variant's renamed placeholder, names and variables", () => {
+    const b = unloader()
+    list(b, 'parameters')[2]!['variable'] = 'stack'
+    const all = parametersOf(b)
+    const m = materialise({
+      title: 'Copper',
+      blueprint: b,
+      variant: {
+        values: [value(b, 0, { name: 'parameter-1' })],
+        names: [{ key: keyOf(all[0]!, all), type: 'id', name: 'Copper' }],
+        variables: [{ key: keyOf(all[2]!, all), type: 'number', variable: 'copper_stack' }]
+      }
     })
+    expect(m.parameters).toEqual([
+      { type: 'id', name: 'Copper', id: 'parameter-1' },
+      { type: 'number', number: '3', name: 'Train Limit' },
+      {
+        type: 'number',
+        number: '24',
+        name: 'Stack',
+        variable: 'copper_stack',
+        formula: '24*p1_s',
+        dependent: true
+      }
+    ])
+    expect(list(m.blueprint as JsonObject, 'entities')[2]!['station']).toBe(
+      '[item=parameter-1] Unload'
+    )
   })
 
   it('does not change the source', () => {
     const source = unloader()
     materialise({ title: 'Iron', blueprint: source, variant: { values: [iron()] } }, db)
     expect(source).toEqual(unloader())
-  })
-
-  it('names an unnamed placeholder after the source', () => {
-    const b = unloader()
-    delete list(b, 'parameters')[0]!['name']
-    expect(materialise({ title: 'U', blueprint: b }).parameters).toEqual([
-      { type: 'id', name: 'U', id: 'parameter-0' }
-    ])
   })
 })
 
@@ -492,10 +524,11 @@ describe('place', () => {
       ],
       tiles: [{ x: 10, y: 4 }],
       parameters: [],
+      entries: ['name:Train Limit', 'name:Stack'],
       hash: m.hash
     })
-    expect(b['parameters']).toBeUndefined()
-    expect(result.warnings).toEqual([])
+    expect(b['parameters']).toEqual(m.parameters)
+    expect(result.warnings).toEqual(m.warnings)
     expect(() => encode(envelope)).not.toThrow()
   })
 
@@ -514,37 +547,38 @@ describe('place', () => {
       }
   })
 
-  it('renumbers unset placeholders to free ones and lists them in the parent', () => {
+  it('shares placeholders with the parent, and lists each entry once', () => {
     const m = materialise({ title: 'Unloader', blueprint: unloader() })
     const own = parent({ parameters: [{ type: 'id', name: 'Mine', id: 'parameter-0' }] })
     const first = placeIn(own, m, at({ x: 0, y: 0 }))
     const second = placeIn(first.envelope, m, at({ x: 10, y: 0 }), 'b')
-    expect(first.result.instance.parameters).toEqual([{ from: 'parameter-0', to: 'parameter-1' }])
-    expect(second.result.instance.parameters).toEqual([{ from: 'parameter-0', to: 'parameter-2' }])
+    expect(first.result.instance.parameters).toEqual([])
+    // parameter-0 is the parent's own entry: the instance uses it, and does not record it.
+    expect(first.result.instance.entries).toEqual(['name:Train Limit', 'name:Stack'])
     const b = bp(second.envelope)
     expect(b['parameters']).toEqual([
       { type: 'id', name: 'Mine', id: 'parameter-0' },
-      { type: 'id', name: 'Unloader: Provide', id: 'parameter-1' },
-      { type: 'id', name: 'Unloader: Provide', id: 'parameter-2' }
+      { type: 'number', number: '3', name: 'Train Limit' },
+      { type: 'number', number: '24', name: 'Stack', formula: '24*p0_s', dependent: true }
     ])
     const stations = list(b, 'entities')
       .filter((e) => e['name'] === 'train-stop')
       .map((e) => e['station'])
-    expect(stations).toEqual(['[item=parameter-1] Unload', '[item=parameter-2] Unload'])
-    // The source still says parameter-0.
-    expect(m.placeholders).toEqual(['parameter-0'])
+    expect(stations).toEqual(['[item=parameter-0] Unload', '[item=parameter-0] Unload'])
+    expect(second.result.warnings).toEqual([])
   })
 
-  it('still places when the placeholders run out, with a warning', () => {
-    const full = parent({
-      parameters: Array.from({ length: 10 }, (_, i) => ({ type: 'id', id: `parameter-${i}` }))
-    })
+  it('keeps a number entry the parent has, with a warning when it differs', () => {
     const m = materialise({ title: 'Unloader', blueprint: unloader() })
-    const { envelope, result } = placeIn(full, m, at({ x: 0, y: 0 }))
-    expect(result.instance.parameters).toEqual([])
-    expect(list(bp(envelope), 'parameters')).toHaveLength(10)
+    const own = parent({ parameters: [{ type: 'number', number: '5', name: 'Train Limit' }] })
+    const { envelope, result } = placeIn(own, m, at({ x: 0, y: 0 }))
+    expect(list(bp(envelope), 'parameters')[0]).toEqual({
+      type: 'number',
+      number: '5',
+      name: 'Train Limit'
+    })
     expect(result.warnings).toContain(
-      "Unloader: no free parameter left for parameter-0; the game will treat it as the parent's own."
+      "Unloader: the parent already has Train Limit with other values; the parent's is kept."
     )
   })
 

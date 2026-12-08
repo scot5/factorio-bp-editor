@@ -1,4 +1,4 @@
-import { isJsonObject, type BlueprintEnvelope, type JsonObject, type JsonValue } from '../codec'
+import { type BlueprintEnvelope, type JsonObject, type JsonValue } from '../codec'
 import { mirrorClip, pasteEntities, rotateClip } from '../edit/clipboard'
 import { CommandRejected } from '../edit/command'
 import { selectionOnRailGrid } from '../edit/entities'
@@ -9,14 +9,14 @@ import { mirrorPosition, rotatePosition, type Position } from '../geometry'
 import { getNode, type Blueprint, type BlueprintEntity, type BookPath } from '../model'
 import type { PrototypeLookup } from '../prototypes'
 import type { Materialised } from './materialise'
-import { applyRenumbering, renumberPlaceholders, usedPlaceholders } from './parameters'
+import { entryKey, mergeEntries, type MergedEntries } from './parameters'
 import type { Instance, Member, Placement } from './types'
 
 /**
  * Placing a materialised source in a parent (docs/spec/11-sub-blueprints.md
  * § Materialising): mirrored and turned with the paste rules, moved by the
- * placement's offset, numbered on from the parent's largest entity number,
- * with its placeholders renumbered to free ones of the parent.
+ * placement's offset, numbered on from the parent's largest entity number.
+ * Its placeholders keep their names, so they are the parent's (§ Parameters).
  */
 
 const ORIGIN: Position = { x: 0, y: 0 }
@@ -101,6 +101,8 @@ export interface PlaceArgs {
   lookup: PrototypeLookup
   /** The new instance's id, unique in the parent. */
   id: string
+  /** Parent entries (`entryKey`) the parent's other instances hold (§ Parameters). */
+  otherEntries?: ReadonlySet<string>
   /** The source's library entry id. */
   source: string
   title: string
@@ -122,17 +124,6 @@ export function place(draft: BlueprintEnvelope, args: PlaceArgs): PlaceResult {
   const parent = node.payload
 
   const clip = copy(materialised.blueprint as unknown as JsonObject)
-  const entries = copy(materialised.parameters as unknown as JsonValue[])
-  const { map, clashing } = renumberPlaceholders(
-    new Set(materialised.placeholders),
-    usedPlaceholders(parent)
-  )
-  // Picked by their source ids, before renaming.
-  const added = entries.filter((e) => {
-    const id = isJsonObject(e) ? e['id'] : undefined
-    return typeof id === 'string' && map.has(id)
-  })
-  applyRenumbering(clip, entries, map)
   const oriented = orient(clip as unknown as Blueprint, placement, lookup)
   checkRailGrid(parent as Blueprint, oriented, placement, lookup)
 
@@ -153,15 +144,10 @@ export function place(draft: BlueprintEnvelope, args: PlaceArgs): PlaceResult {
     x: t.position.x + placement.offset.x,
     y: t.position.y + placement.offset.y
   }))
-  addParameters(parent, added)
+  const others = args.otherEntries ?? new Set<string>()
+  const merged = addParameters(parent, args.title, materialised.parameters, others)
 
-  const warnings = [...materialised.warnings, ...(outcome?.warnings ?? [])]
-  if (clashing.length)
-    warnings.push(
-      `${args.title}: no free parameter left for ${clashing.join(', ')}; the game will treat ${
-        clashing.length === 1 ? 'it' : 'them'
-      } as the parent's own.`
-    )
+  const warnings = [...materialised.warnings, ...(outcome?.warnings ?? []), ...merged.warnings]
   return {
     instance: {
       id: args.id,
@@ -170,7 +156,8 @@ export function place(draft: BlueprintEnvelope, args: PlaceArgs): PlaceResult {
       placement: copy(placement as unknown as JsonObject) as unknown as Placement,
       members,
       tiles,
-      parameters: [...map].map(([from, to]) => ({ from, to })),
+      parameters: [],
+      entries: entryKeys(materialised.parameters).filter((k) => !merged.parents.has(k)),
       hash: materialised.hash
     },
     warnings
@@ -195,10 +182,23 @@ export function checkRailGrid(
     throw new CommandRejected('That would put the rails off the rail grid.')
 }
 
-/** Appends the renumbered placeholder entries to the parent's parameter list. */
-function addParameters(parent: JsonObject, added: JsonValue[]): void {
-  if (!added.length) return
-  const list = parent['parameters']
-  if (Array.isArray(list)) list.push(...added)
-  else insertKey(parent, 'parameters', added, BLUEPRINT_ORDER)
+/** The keys of a source's entries, once each. */
+export const entryKeys = (entries: readonly JsonObject[]): string[] => [
+  ...new Set(entries.flatMap((e) => entryKey(e) ?? []))
+]
+
+/** Merges the source's entries into the parent's list (§ Parameters). */
+function addParameters(
+  parent: JsonObject,
+  title: string,
+  entries: readonly JsonObject[],
+  others: ReadonlySet<string>
+): MergedEntries {
+  const current = parent['parameters']
+  const list: JsonValue[] = Array.isArray(current) ? current : []
+  const merged = mergeEntries(list, [{ title, entries }], new Set(), others)
+  if (merged.list === list) return merged
+  if (Array.isArray(current)) parent['parameters'] = merged.list
+  else insertKey(parent, 'parameters', merged.list, BLUEPRINT_ORDER)
+  return merged
 }

@@ -401,7 +401,63 @@ describe('syncInstances', () => {
     expect(back.links).toEqual(doc.links)
   })
 
-  it('keeps the placeholders an instance had', () => {
+  it('shares placeholders, updates its own entries and leaves the parent’s', () => {
+    const withParameters = (limit: string, extra = false): JsonObject => {
+      const b = source()
+      ;(b['entities'] as JsonObject[])[0]!['control_behavior'] = {
+        sections: {
+          sections: [{ index: 1, filters: [{ index: 1, name: 'parameter-0', count: 1 }] }]
+        }
+      }
+      b['parameters'] = [
+        { type: 'id', name: 'Provide', id: 'parameter-0' },
+        { type: 'number', number: limit, name: 'Max' },
+        ...(extra ? [{ type: 'number', number: '7', name: 'Extra' }] : [])
+      ]
+      return b
+    }
+    const host = start()
+    blueprint(host)['parameters'] = [{ type: 'id', name: 'Own', id: 'parameter-0' }]
+    const doc = placed(host, made(withParameters('3')))
+    // parameter-0 is the parent's own: shared, and never the instance's to change.
+    expect(instance(doc).entries).toEqual(['name:Max'])
+    const after = sync(doc, made(withParameters('4', true)))
+    expect(blueprint(after)['parameters']).toEqual([
+      { type: 'id', name: 'Own', id: 'parameter-0' },
+      { type: 'number', number: '4', name: 'Max' },
+      { type: 'number', number: '7', name: 'Extra' }
+    ])
+    expect(instance(after).entries).toEqual(['name:Max', 'name:Extra'])
+    // The member's filter still names the parent's parameter-0.
+    expect(JSON.stringify(entity(after, instance(after).members[0]!.entity))).toContain(
+      'parameter-0'
+    )
+    // An entry no instance needs any more goes; the parent's own stays.
+    const plain = sync(after, made(source()))
+    expect(blueprint(plain)['parameters']).toEqual([{ type: 'id', name: 'Own', id: 'parameter-0' }])
+  })
+
+  it('leaves an entry another instance still needs', () => {
+    const withLimit = (limit: string): JsonObject => ({
+      ...source(),
+      parameters: [{ type: 'number', number: limit, name: 'Max' }]
+    })
+    const one = placed(start(), made(withLimit('3')))
+    const two = run(one, placeInstance, {
+      path,
+      id: 'i2',
+      source: 'src-a',
+      title: 'Unloader',
+      materialised: made(withLimit('3')),
+      placement: { turns: 0, mirror: false, offset: { x: 20, y: 0 } },
+      lookup
+    })
+    expect(blueprint(two)['parameters']).toEqual([{ type: 'number', number: '3', name: 'Max' }])
+    const after = sync(two, made(source()))
+    expect(blueprint(after)['parameters']).toEqual([{ type: 'number', number: '3', name: 'Max' }])
+  })
+
+  it('moves a record from before build step 7 back to the source’s placeholders', () => {
     const withParameter = (): JsonObject => {
       const b = source()
       ;(b['entities'] as JsonObject[])[0]!['control_behavior'] = {
@@ -412,20 +468,41 @@ describe('syncInstances', () => {
       b['parameters'] = [{ type: 'id', name: 'Provide', id: 'parameter-0' }]
       return b
     }
-    const host = start()
-    ;(blueprint(host) as JsonObject)['parameters'] = [
-      { type: 'id', name: 'Own', id: 'parameter-0' }
-    ]
-    const doc = placed(host, made(withParameter()))
-    expect(instance(doc).parameters).toEqual([{ from: 'parameter-0', to: 'parameter-1' }])
+    const doc = placed(start(), made(withParameter()))
+    // As the old code left it: renumbered to parameter-1, with a prefixed entry.
+    const old: Doc = {
+      ...doc,
+      envelope: {
+        blueprint: {
+          ...blueprint(doc),
+          entities: JSON.parse(
+            JSON.stringify(blueprint(doc)['entities']).replaceAll('parameter-0', 'parameter-1')
+          ) as JsonObject[],
+          parameters: [
+            { type: 'id', name: 'Own', id: 'parameter-0' },
+            { type: 'id', name: 'Unloader: Provide', id: 'parameter-1' }
+          ]
+        }
+      },
+      links: {
+        instances: {
+          '': [
+            {
+              ...(JSON.parse(JSON.stringify(instance(doc))) as Instance),
+              parameters: [{ from: 'parameter-0', to: 'parameter-1' }],
+              entries: undefined
+            } as unknown as Instance
+          ]
+        }
+      }
+    }
+    delete (old.links.instances![''] as unknown as JsonObject[])[0]!['entries']
     const next = withParameter()
-    ;(next['entities'] as unknown as BlueprintEntity[]).pop()
-    const after = sync(doc, made(next))
-    expect(instance(after).parameters).toEqual([{ from: 'parameter-0', to: 'parameter-1' }])
-    expect(blueprint(after)['parameters']).toEqual([
-      { type: 'id', name: 'Own', id: 'parameter-0' },
-      { type: 'id', name: 'Unloader: Provide', id: 'parameter-1' }
-    ])
+    ;(next['entities'] as JsonObject[])[2]!['direction'] = 8
+    const after = sync(old, made(next))
+    expect(blueprint(after)['parameters']).toEqual([{ type: 'id', name: 'Own', id: 'parameter-0' }])
+    expect(JSON.stringify(blueprint(after)['entities'])).not.toContain('parameter-1')
+    expect(instance(after).parameters).toEqual([])
   })
 })
 
@@ -638,43 +715,10 @@ describe('review fixes', () => {
     expect(doc.links).toEqual({})
   })
 
-  it('replaces a tile whose data changed, and warns when placeholders run out', () => {
+  it('replaces a tile whose data changed', () => {
     const doc = placed()
     const next = source()
     ;(next['tiles'] as JsonObject[])[0]!['extra'] = 1
     expect(tiles(sync(doc, made(next)))[0]).toMatchObject({ extra: 1 })
-
-    const host = start()
-    blueprint(host)['parameters'] = Array.from({ length: 10 }, (_, i) => ({
-      type: 'id',
-      id: `parameter-${i}`
-    }))
-    const plain = placed(host)
-    const withParameter = source()
-    ;(withParameter['entities'] as JsonObject[])[0]!['control_behavior'] = {
-      sections: {
-        sections: [{ index: 1, filters: [{ index: 1, name: 'parameter-3', count: 1 }] }]
-      }
-    }
-    withParameter['parameters'] = [{ type: 'id', name: 'Provide', id: 'parameter-3' }]
-    const after = sync(plain, made(withParameter))
-    expect(after.warnings).toContain(
-      "Unloader: no free parameter left for parameter-3; the game will treat it as the parent's own."
-    )
-  })
-
-  it('keeps a parameter used by the parent’s icons for the parent', () => {
-    const host = start()
-    blueprint(host)['icons'] = [{ index: 1, signal: { name: 'parameter-0' } }]
-    const plain = placed(host)
-    const withParameter = source()
-    withParameter['parameters'] = [{ type: 'id', name: 'Provide', id: 'parameter-0' }]
-    ;(withParameter['entities'] as JsonObject[])[0]!['control_behavior'] = {
-      sections: {
-        sections: [{ index: 1, filters: [{ index: 1, name: 'parameter-0', count: 1 }] }]
-      }
-    }
-    const after = sync(plain, made(withParameter))
-    expect(instance(after).parameters).toEqual([{ from: 'parameter-0', to: 'parameter-1' }])
   })
 })

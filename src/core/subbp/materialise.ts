@@ -5,21 +5,21 @@ import type { PrototypeDb } from '../prototypes'
 import {
   isPlaceholder,
   parameterTitle,
-  replaceNumbers,
+  parametersOf,
   resolveVariant,
   type VariantChanges
 } from '../variants'
+import { parseFormula, variablesOf } from './formula'
 import { sourceHash } from './hash'
-import { computeDependents, placeholderOrder, usedPlaceholders } from './parameters'
 
 /**
  * What a parent gets of a source (docs/spec/11-sub-blueprints.md
- * § Materialising): the variant resolved, dependent formulas worked out, and
- * only the parts that are placed.
+ * § Materialising): the variant resolved, and only the parts that are placed,
+ * with the parameter entries the parent shares.
  */
 
 export interface SubSource {
-  /** The entry's title, used in parameter names and warnings. */
+  /** The entry's title, used in warnings. */
   title: string
   /** The entry's blueprint, or a variant's base. */
   blueprint: JsonObject
@@ -31,13 +31,12 @@ export interface Materialised {
   /** `entities`, `wires`, `schedules`, `stock_connections` and `tiles`, plus `item` and `version`. */
   blueprint: Blueprint
   /**
-   * The parameter entries of placeholders left unset, for the parent's list:
-   * named "<title>: <name>", ids still the source's (renumbered by `place`).
+   * The entries the parent's list gets (11 § Parameters), as the source has
+   * them: id entries of placeholders, and every number entry, with their
+   * names, variables and formulas.
    */
   parameters: JsonObject[]
-  /** Every placeholder the placed parts use, in order. */
-  placeholders: string[]
-  /** `sourceHash` of the resolved source and the formula inputs (11 § Out of date). */
+  /** `sourceHash` of the resolved source (11 § Out of date). */
   hash: string
   warnings: string[]
 }
@@ -53,47 +52,52 @@ const PLACED_KEYS = new Set([
   'version'
 ])
 
+/** A formula's game variables (`p0_s`): their placeholder's number. */
+const GAME_VARIABLE = /^p(\d+)_(?:s|t|r|i[1-6])$/
+
 export function materialise(source: SubSource, db?: PrototypeDb): Materialised {
   const resolved = source.variant
     ? resolveVariant(source.blueprint, source.variant, db).blueprint
     : copy(source.blueprint)
-  const dependents = computeDependents(resolved, db)
-  const hash = sourceHash(resolved, dependents.inputs)
-  replaceNumbers(resolved, dependents.values)
+  const hash = sourceHash(resolved)
 
   const blueprint: JsonObject = {}
   for (const key of Object.keys(resolved)) if (PLACED_KEYS.has(key)) blueprint[key] = resolved[key]!
   blueprint['item'] = 'blueprint'
 
-  const placeholders = usedPlaceholders({ ...blueprint, parameters: resolved['parameters'] ?? [] })
   const list = Array.isArray(resolved['parameters']) ? resolved['parameters'] : []
-  const parameters = list.filter(isJsonObject).flatMap((entry): JsonObject[] => {
-    if (entry['type'] !== 'id' || !isPlaceholder(entry['id'])) return []
-    const name = typeof entry['name'] === 'string' && entry['name'] ? entry['name'] : undefined
-    return [renamed(entry, name ? `${source.title}: ${name}` : source.title)]
-  })
-
-  const warnings = dependents.kept.map(
-    ({ parameter, reason }) =>
-      `${source.title}: ${parameterTitle(parameter)} ${reason}, kept at ${parameter.number ?? '?'}.`
-  )
+  const parameters = list
+    .filter(isJsonObject)
+    .filter(
+      (entry) =>
+        entry['type'] === 'number' || (entry['type'] === 'id' && isPlaceholder(entry['id']))
+    )
   return {
     blueprint: blueprint as Blueprint,
     parameters,
-    placeholders: [...placeholders].sort(placeholderOrder),
     hash,
-    warnings
+    warnings: filledReads(source.title, parameters)
   }
 }
 
-/** A copy of a parameter entry with a new `name`, where the game puts it (after `type`). */
-function renamed(entry: JsonObject, name: string): JsonObject {
-  const out: JsonObject = {}
-  for (const [key, value] of Object.entries(entry)) {
-    if (key === 'name') continue
-    out[key] = value
-    if (key === 'type') out['name'] = name
-  }
-  if (!('name' in out)) return { name, ...out }
-  return out
+/**
+ * Formulas that read a placeholder the source no longer has (a variant
+ * filled it in): in the parent, `pN` reads the parent's `parameter-N`.
+ */
+function filledReads(title: string, entries: readonly JsonObject[]): string[] {
+  const placeholders = new Set(
+    entries.flatMap((e) => (e['type'] === 'id' && typeof e['id'] === 'string' ? [e['id']] : []))
+  )
+  return parametersOf({ parameters: [...entries] }).flatMap((p) => {
+    const formula = p.formula === undefined ? null : parseFormula(p.formula)
+    if (!formula) return []
+    const missing = variablesOf(formula).flatMap((name) => {
+      const m = GAME_VARIABLE.exec(name)
+      return m && !placeholders.has(`parameter-${m[1]}`) ? [`parameter-${m[1]}`] : []
+    })
+    return [...new Set(missing)].map(
+      (placeholder) =>
+        `${title}: ${parameterTitle(p)} reads ${placeholder}, which it fills in; in the parent the game reads the parent's ${placeholder}.`
+    )
+  })
 }

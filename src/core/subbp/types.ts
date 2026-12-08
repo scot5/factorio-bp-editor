@@ -42,10 +42,17 @@ export const InstanceSchema = z.object({
   members: z.array(MemberSchema),
   /** The parent tile cells it placed (their top-left corners). */
   tiles: z.array(PositionSchema),
-  /** Placeholder renumbering: `parameter-0` → `parameter-3` (11 § Parameters). */
+  /**
+   * Placeholder renumbering, `parameter-0` → `parameter-3`, from before build
+   * step 7 (11 § Parameters): placeholders are no longer renumbered, so new
+   * records have none. An old record's entries are the id entries of its
+   * targets.
+   */
   parameters: z.array(
     z.object({ from: z.string().min(1).max(100), to: z.string().min(1).max(100) })
   ),
+  /** The parent entries it needs, by `entryKey` (11 § Parameters). */
+  entries: z.array(z.string().min(1).max(1_000)).max(1_000).optional(),
   /** `sourceHash` of the materialised source when last synced (11 § Out of date). */
   hash: z.string().max(100)
 })

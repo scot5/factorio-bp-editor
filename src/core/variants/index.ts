@@ -22,10 +22,8 @@ export {
 export { variantTargets } from './targets'
 export { matchValues, type Match, type MatchResult } from './match'
 export {
-  idsInSettings,
   numberSlotValues,
   renameFormulaVariables,
-  renameIds,
   replaceIds,
   replaceNumbers,
   replaceRichText,

@@ -15,13 +15,13 @@ export {
 export { fnv1a64, HASHED_KEYS, isOutOfDate, sourceHash, staleInstances } from './hash'
 export { evaluateFormula, parseFormula, variablesOf, type Formula } from './formula'
 export {
-  applyRenumbering,
   computeDependents,
-  placeholderOrder,
-  renumberPlaceholders,
-  usedPlaceholders,
+  entryKey,
+  instanceEntryKeys,
+  mergeEntries,
   type Dependents,
-  type Renumbering
+  type InstanceEntries,
+  type MergedEntries
 } from './parameters'
 export { materialise, type Materialised, type SubSource } from './materialise'
 export { orient, orientPoint, place, type PlaceArgs, type PlaceResult } from './place'

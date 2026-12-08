@@ -1,27 +1,28 @@
 import { isJsonObject, type JsonObject, type JsonValue } from '../codec'
 import type { PrototypeDb } from '../prototypes'
+import { jsonEqual } from '../analysis/match'
+import { copy } from '../edit/properties'
 import {
-  idsInSettings,
   isPlaceholder,
   parametersOf,
   parameterTitle,
-  renameIds,
   wholeNumber,
   type BaseParameter
 } from '../variants'
 import { evaluateFormula, parseFormula, variablesOf } from './formula'
+import type { Instance } from './types'
 
 /**
- * A materialised source's parameters (docs/spec/11-sub-blueprints.md
- * § Parameters): dependent formulas worked out with game data, and unset
- * placeholders renumbered to free placeholders of the parent.
+ * Parameters and sub-blueprints (docs/spec/11-sub-blueprints.md
+ * § Parameters): a source's entries merged into the parent's list, and
+ * dependent formulas worked out with game data (for a variant's Use N,
+ * 10 § Editing a variant).
  */
 
 const INT32_MIN = -2_147_483_648
 const INT32_MAX = 2_147_483_647
 /** `pN_s`, `pN_t`, `pN_r`, `pN_i1` … `pN_i6` (10 § Background). */
 const GAME_VARIABLE = /^p(\d+)_(s|t|r|i([1-6]))$/
-const PLACEHOLDERS = Array.from({ length: 10 }, (_, i) => `parameter-${i}`)
 
 export interface Dependents {
   /** Base literal → computed value, for `replaceNumbers`. */
@@ -180,78 +181,116 @@ class Solver {
   }
 }
 
-/** Placeholders a blueprint uses: in its settings and its parameter list. */
-export function usedPlaceholders(blueprint: JsonObject): Set<string> {
-  const used = idsInSettings(blueprint, isPlaceholder)
-  for (const p of parametersOf(blueprint))
-    if (p.id !== undefined && isPlaceholder(p.id)) used.add(p.id)
-  return used
+/**
+ * Which parent entry a source entry is (docs/spec/11-sub-blueprints.md
+ * § Parameters): an id entry by its placeholder, a number entry by its
+ * formula variable, else its name, else its value. Undefined for anything
+ * else.
+ */
+export function entryKey(entry: JsonValue): string | undefined {
+  if (!isJsonObject(entry)) return undefined
+  if (entry['type'] === 'id')
+    return typeof entry['id'] === 'string' ? `id:${entry['id']}` : undefined
+  if (entry['type'] !== 'number') return undefined
+  const { variable, name, number } = entry
+  if (typeof variable === 'string' && variable) return `variable:${variable}`
+  if (typeof name === 'string' && name) return `name:${name}`
+  return typeof number === 'string' ? `number:${number}` : undefined
 }
 
-export interface Renumbering {
-  /** Old placeholder → new one, for the placeholders that got a free one. */
-  map: Map<string, string>
-  /** Placeholders left as they were: the parent had no free placeholder left. */
-  clashing: string[]
+/** One instance's entries, for `mergeEntries`. */
+export interface InstanceEntries {
+  title: string
+  entries: readonly JsonObject[]
+}
+
+export interface MergedEntries {
+  /** The parent's new list; the same array when nothing changed. */
+  list: JsonValue[]
+  /**
+   * Keys the parent had as its own (no instance held them): the instances
+   * use the parent's entry and do not record it, so it is never theirs to
+   * change or remove.
+   */
+  parents: Set<string>
+  warnings: string[]
 }
 
 /**
- * Free placeholders of the parent for the source's placeholders, lowest
- * first. When there are not enough, the source's placeholders the parent does
- * not use keep their names, the rest take what is left, and any still without
- * one keep their names (`clashing`: the game will treat them as the
- * parent's own).
+ * Puts instances' entries into the parent's parameter list. An entry the
+ * parent already has (by `entryKey`) is shared: the parent's stays, with a
+ * warning when a number entry differs. One the updated instances held before
+ * (`owned`) and no other instance needs (`others`) is theirs: it takes the
+ * new contents, or is removed when no instance needs it any more. New ones
+ * are appended in order.
  */
-export function renumberPlaceholders(
-  source: ReadonlySet<string>,
-  parent: ReadonlySet<string>
-): Renumbering {
-  const free = PLACEHOLDERS.filter((p) => !parent.has(p))
-  const sorted = [...source].sort(placeholderOrder)
-  if (free.length < sorted.length) return scarceRenumbering(sorted, parent, free)
-  return { map: new Map(sorted.map((from, i) => [from, free[i]!])), clashing: [] }
+export function mergeEntries(
+  current: readonly JsonValue[],
+  added: readonly InstanceEntries[],
+  owned: ReadonlySet<string>,
+  others: ReadonlySet<string>
+): MergedEntries {
+  const merger = new EntryMerger(current, added, owned, others)
+  for (const { title, entries } of added) for (const entry of entries) merger.put(title, entry)
+  const { list, parents, warnings } = merger
+  return { list: jsonEqual(list, current) ? (current as JsonValue[]) : list, parents, warnings }
 }
 
-/**
- * Not enough free placeholders for all: those the parent does not use keep
- * their names, so a kept name can never be the target of another placeholder.
- */
-function scarceRenumbering(
-  sorted: readonly string[],
-  parent: ReadonlySet<string>,
-  free: readonly string[]
-): Renumbering {
-  const map = new Map<string, string>()
-  for (const from of sorted) if (!parent.has(from)) map.set(from, from)
-  const left = free.filter((p) => !map.has(p))
-  const clashing: string[] = []
-  for (const from of sorted.filter((p) => !map.has(p))) {
-    const to = left.shift()
-    if (to === undefined) clashing.push(from)
-    else map.set(from, to)
+/** The state of one `mergeEntries`. */
+class EntryMerger {
+  readonly list: JsonValue[]
+  readonly parents = new Set<string>()
+  readonly warnings: string[] = []
+  /** Keys whose entry this merge wrote: the first instance to bring one wins. */
+  private readonly written = new Set<string>()
+
+  constructor(
+    current: readonly JsonValue[],
+    added: readonly InstanceEntries[],
+    private readonly owned: ReadonlySet<string>,
+    private readonly others: ReadonlySet<string>
+  ) {
+    const needed = new Set(added.flatMap((a) => a.entries.map(entryKey)))
+    this.list = current.filter((e) => {
+      const key = entryKey(e)
+      return key === undefined || !this.ours(key) || needed.has(key)
+    })
   }
-  return { map, clashing }
-}
 
-/** Sorts placeholders by their number. */
-export const placeholderOrder = (a: string, b: string): number =>
-  Number(a.slice('parameter-'.length)) - Number(b.slice('parameter-'.length))
+  /** Held by the updated instances and by no other: theirs to change or remove. */
+  private ours(key: string): boolean {
+    return this.owned.has(key) && !this.others.has(key)
+  }
 
-/**
- * Renames placeholders in a blueprint's settings and in parameter entries
- * (their `id` and `ingredient-of`), in place.
- */
-export function applyRenumbering(
-  blueprint: JsonObject,
-  entries: JsonValue[],
-  map: ReadonlyMap<string, string>
-): void {
-  renameIds(blueprint, map)
-  for (const entry of entries) {
-    if (!isJsonObject(entry)) continue
-    for (const key of ['id', 'ingredient-of']) {
-      const value = entry[key]
-      if (typeof value === 'string' && map.has(value)) entry[key] = map.get(value)!
+  put(title: string, entry: JsonObject): void {
+    const key = entryKey(entry)
+    if (key === undefined) return
+    const at = this.list.findIndex((e) => entryKey(e) === key)
+    if (at < 0) {
+      this.list.push(copy(entry))
+      this.written.add(key)
+      return
     }
+    if (this.ours(key) && !this.written.has(key)) {
+      if (!jsonEqual(this.list[at], entry)) this.list[at] = copy(entry)
+      this.written.add(key)
+      return
+    }
+    if (!this.owned.has(key) && !this.others.has(key) && !this.written.has(key))
+      this.parents.add(key)
+    if (entry['type'] === 'number' && !jsonEqual(this.list[at], entry))
+      this.warnings.push(
+        `${title}: the parent already has ${parameterTitle(
+          parametersOf({ parameters: [entry] })[0]!
+        )} with other values; the parent's is kept.`
+      )
   }
+}
+
+/**
+ * The parent entries an instance holds: its `entries`, or for a record from
+ * before build step 7 the id entries of its renumbered placeholders.
+ */
+export function instanceEntryKeys(instance: Pick<Instance, 'entries' | 'parameters'>): string[] {
+  return instance.entries ?? instance.parameters.map((p) => `id:${p.to}`)
 }

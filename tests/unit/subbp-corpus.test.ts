@@ -110,8 +110,6 @@ function orientationsFor(name: string, entities: number): Omit<Placement, 'offse
   return index < 3 && entities <= 1_000 ? ALL_ORIENTATIONS : [{ turns: 1, mirror: true }]
 }
 
-const count = (values: number[], n: number): number => values.filter((v) => v === n).length
-
 describe('materialise and place every corpus blueprint', () => {
   for (const { name, blueprint } of blueprints) {
     const entities = (blueprint['entities'] as unknown[] | undefined)?.length ?? 0
@@ -174,10 +172,9 @@ describe('schedules and stock connections', () => {
   })
 })
 
-describe('dependent formulas', () => {
-  it("provider station: Priority Step and Train Size follow Provide's stack size", () => {
+describe('parameters in the parent', () => {
+  it('provider station filled in: the formulas go to the parent as they are, with a warning', () => {
     const base = byName('provider_station.txt')
-    const before = numberSlotValues(base)
     const m = materialise(
       {
         title: 'Provider',
@@ -186,54 +183,36 @@ describe('dependent formulas', () => {
       },
       db
     )
-    const after = numberSlotValues(m.blueprint as JsonObject)
-    expect(count(after, 800)).toBe(count(before, 8) + count(before, 800))
-    expect(count(after, 7900)).toBe(count(before, 79) + count(before, 7900))
-    expect(count(after, 8)).toBe(0)
-    expect(m.warnings).toEqual([])
-    expect(m.parameters).toEqual([])
+    // The game computes the dependents: the slots keep their literals.
+    expect(numberSlotValues(m.blueprint as JsonObject)).toEqual(numberSlotValues(base))
+    const entries = (base['parameters'] as JsonObject[]).filter((e) => e['type'] === 'number')
+    expect(m.parameters).toEqual(entries)
+    expect(m.warnings).toEqual([
+      "Provider: Priority Step reads parameter-0, which it fills in; in the parent the game reads the parent's parameter-0.",
+      "Provider: Train Size reads parameter-0, which it fills in; in the parent the game reads the parent's parameter-0."
+    ])
   })
 
-  it('requester station: named variables chain (Maximum = 4·ts)', () => {
-    const base = byName('requester_station.txt')
-    const before = numberSlotValues(base)
-    const m = materialise(
-      {
-        title: 'Requester',
-        blueprint: base,
-        variant: { values: [value(base, 0, { name: 'iron-plate' })] }
-      },
-      db
-    )
-    const after = numberSlotValues(m.blueprint as JsonObject)
-    expect(count(after, -800)).toBe(count(before, -8))
-    expect(count(after, 8000)).toBe(count(before, 80))
-    expect(count(after, 32000)).toBe(count(before, 320))
-    expect(m.warnings).toEqual([])
-  })
-
-  it('provider station without a value: the placeholder is listed and formulas kept', () => {
+  it('provider station without a value: every entry but the real signal, with its own names', () => {
     const base = byName('provider_station.txt')
     const m = materialise({ title: 'Provider', blueprint: base }, db)
-    expect(m.parameters.map((p) => [p['name'], p['id']])).toEqual([
-      ['Provider: Provide', 'parameter-0']
+    expect(m.parameters.map((p) => p['name'])).toEqual([
+      'Provide',
+      'Priority Step',
+      'Train Limit',
+      'Priority Decrease For Incoming Trains',
+      'Train Size',
+      'Enable Alarm (any positive)'
     ])
-    expect(m.warnings).toEqual([
-      'Provider: Priority Step uses the unset parameter Provide, kept at 8.',
-      'Provider: Train Size uses the unset parameter Provide, kept at 79.'
-    ])
+    expect(m.warnings).toEqual([])
     expect(m.hash).toBe(sourceHash(base))
   })
 
-  it('quality assembler: ingredient placeholders stay parameters of the parent', () => {
+  it('quality assembler: shares parameter-0 with the parent, the ingredients follow it', () => {
     const base = byName('quality_assembler.txt')
     const m = materialise({ title: 'QA', blueprint: base }, db)
-    expect(m.parameters).toHaveLength(7)
-    expect(m.parameters[1]).toMatchObject({
-      name: 'QA',
-      id: 'parameter-1',
-      'ingredient-of': 'parameter-0'
-    })
+    // 7 id entries and 7 number entries (Max and 6 formulas).
+    expect(m.parameters).toEqual(base['parameters'])
     const into: BlueprintEnvelope = {
       blueprint: {
         item: 'blueprint',
@@ -246,11 +225,98 @@ describe('dependent formulas', () => {
       { turns: 0, mirror: false, offset: { x: 0, y: 0 } },
       into
     )
-    expect(result.instance.parameters.at(0)).toEqual({ from: 'parameter-0', to: 'parameter-1' })
+    expect(result.instance.parameters).toEqual([])
     const entries = out['parameters'] as JsonObject[]
-    expect(entries).toHaveLength(8)
-    expect(entries[2]).toMatchObject({ id: 'parameter-2', 'ingredient-of': 'parameter-1' })
-    expect(result.warnings.some((w) => w.includes('no free parameter left'))).toBe(false)
+    expect(entries).toHaveLength(14)
+    expect(entries[0]).toEqual({ type: 'id', id: 'parameter-0' })
+    expect(entries[1]).toMatchObject({ id: 'parameter-1', 'ingredient-of': 'parameter-0' })
+    expect(result.warnings).toEqual([])
+  })
+
+  it('updated stations: a variant on parameter-1 with its own variables sits next to the other', () => {
+    const provider = byName('updated_provider_station.txt')
+    const requester = byName('updated_requester_station.txt')
+    const all = parametersOf(requester)
+    const variable = (
+      name: string,
+      to: string
+    ): { key: ReturnType<typeof keyOf>; type: 'number'; variable: string } => ({
+      key: keyOf(
+        all.find((p) => p.variable === name)!,
+        all
+      ),
+      type: 'number',
+      variable: to
+    })
+    const sources = [
+      materialise({ title: 'Provider', blueprint: provider }),
+      materialise({
+        title: 'Requester',
+        blueprint: requester,
+        variant: {
+          values: [value(requester, 0, { name: 'parameter-1' })],
+          variables: [variable('stack', 'r_stack'), variable('train', 'r_train')]
+        }
+      })
+    ]
+    let envelope: BlueprintEnvelope = emptyParent()
+    let links: DocumentLinks = {}
+    const warnings: string[] = []
+    sources.forEach((m, k) => {
+      const offset = offsetFor(m, { turns: 0, mirror: false }, envelope['blueprint'] as Blueprint)
+      const r = execute(
+        envelope,
+        emptyHistory(),
+        placeInstance,
+        {
+          path: [],
+          id: `i${k}`,
+          source: `s${k}`,
+          title: k ? 'Requester' : 'Provider',
+          materialised: m,
+          placement: { turns: 0, mirror: false, offset: { x: offset.x + k * 60, y: offset.y } },
+          lookup
+        },
+        { links }
+      )
+      if (!r.ok) throw new Error(r.message)
+      ;({ envelope, links } = r)
+      warnings.push(...r.warnings.filter((w) => w.includes('parameter') || w.includes('parent')))
+    })
+    expect(warnings).toEqual([])
+    const entries = (envelope['blueprint'] as JsonObject)['parameters'] as JsonObject[]
+    expect(entries.slice(0, 8)).toEqual(provider['parameters'])
+    expect(
+      entries.slice(8).map((e) => [e['name'], e['id'] ?? e['variable'], e['formula']])
+    ).toEqual([
+      ['Request', 'parameter-1', undefined],
+      ['Base (Maximum) Priority', undefined, undefined],
+      ['Stack Size', 'r_stack', 'p1_s'],
+      ['Full Train', 'r_train', 'r_stack*160'],
+      ['Request Maximum Items', undefined, 'r_train*3'],
+      ['Priority Decrease', undefined, '-r_train/10']
+    ])
+    expect(() => encode(envelope)).not.toThrow()
+
+    // Two of the same source share their entries: nothing is added twice.
+    const again = execute(
+      envelope,
+      emptyHistory(),
+      placeInstance,
+      {
+        path: [],
+        id: 'i2',
+        source: 's0',
+        title: 'Provider',
+        materialised: sources[0]!,
+        placement: { turns: 0, mirror: false, offset: { x: 140, y: 0 } },
+        lookup
+      },
+      { links }
+    )
+    if (!again.ok) throw new Error(again.message)
+    expect((again.envelope['blueprint'] as JsonObject)['parameters']).toEqual(entries)
+    expect(again.links.instances!['']![2]!.entries).toEqual(links.instances!['']![0]!.entries)
   })
 })
 

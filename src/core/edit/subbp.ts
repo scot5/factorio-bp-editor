@@ -13,6 +13,7 @@ import type { PrototypeDb, PrototypeLookup } from '../prototypes'
 import { pathKey } from '../model'
 import { lockedCells, lockedMembers, lockMessage } from '../subbp/lock'
 import type { Materialised } from '../subbp/materialise'
+import { instanceEntryKeys } from '../subbp/parameters'
 import { place } from '../subbp/place'
 import { syncInstancesIn, syncOverlaps, type SyncSource } from '../subbp/sync'
 import type { Instance, Placement } from '../subbp/types'
@@ -92,7 +93,11 @@ export const placeInstance = defineStateCommand<PlaceInstanceArgs>({
     const key = pathKey(args.path)
     if (all[key]?.some((i) => i.id === args.id))
       throw new CommandRejected('That sub-blueprint is already placed.')
-    const { instance, warnings } = place(draft.envelope as BlueprintEnvelope, args)
+    const otherEntries = new Set((all[key] ?? []).flatMap((i) => instanceEntryKeys(i)))
+    const { instance, warnings } = place(draft.envelope as BlueprintEnvelope, {
+      ...args,
+      otherEntries
+    })
     all[key] ??= []
     all[key].push(instance)
     return { warnings }
@@ -146,7 +151,8 @@ export const syncInstances = defineStateCommand<SyncInstancesArgs>({
     })
     const others = list.filter((i) => !ids.has(i.id))
     const takenCells = new Set(lockedCells(others).keys())
-    const outcome = syncInstancesIn(parent, jobs, { ...args, takenCells })
+    const otherEntries = new Set(others.flatMap((i) => instanceEntryKeys(i)))
+    const outcome = syncInstancesIn(parent, jobs, { ...args, takenCells, otherEntries })
     outcome.instances.forEach((instance, n) => replaceRecord(list, at[n]!, instance))
     const warnings = [...outcome.warnings]
     const overlaps = syncOverlaps(
