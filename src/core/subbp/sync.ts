@@ -436,15 +436,7 @@ class ParentWriter {
       !dropped.some(Boolean) &&
       old.size === this.innerWires.length &&
       this.innerWires.every((w) => old.has(wireKey(w)))
-    if (same) return dropped
-    const seen = new Set<string>()
-    const list = [...kept, ...this.innerWires].filter((w) => {
-      const key = wireKey(w)
-      if (seen.has(key)) return false
-      seen.add(key)
-      return true
-    })
-    setList(this.parent, 'wires', list as unknown as JsonValue[])
+    if (!same) setList(this.parent, 'wires', uniqueWires([...kept, ...this.innerWires]))
     return dropped
   }
 
@@ -552,6 +544,17 @@ function shifted(e: BlueprintEntity, offset: Position): BlueprintEntity {
     ...e,
     position: { ...e.position, x: e.position.x + offset.x, y: e.position.y + offset.y }
   }
+}
+
+/** The wires once each, whichever way round they were stored; the first copy is kept. */
+function uniqueWires(wires: readonly number[][]): JsonValue[] {
+  const seen = new Set<string>()
+  return wires.filter((w) => {
+    const key = wireKey(w)
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
 }
 
 /** Sets a list of the blueprint, or removes the key when it is empty (as the game writes it). */
