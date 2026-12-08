@@ -3,7 +3,13 @@ import { ITEM_ORDER } from '../edit/book'
 import { copy } from '../edit/properties'
 import { insertKey } from '../edit/wires'
 import type { PrototypeDb } from '../prototypes'
-import { renameFormulaPlaceholders, replaceIds, replaceNumbers, type IdUse } from './fields'
+import {
+  renameFormulaPlaceholders,
+  renameFormulaVariables,
+  replaceIds,
+  replaceNumbers,
+  type IdUse
+} from './fields'
 import { matchValues, type Match } from './match'
 import { variantTargets } from './targets'
 import {
@@ -15,7 +21,8 @@ import {
   type ParameterValue,
   type VariantDef,
   type VariantName,
-  type VariantSignal
+  type VariantSignal,
+  type VariantVariable
 } from './types'
 import { variantWarnings, type VariantWarning } from './warnings'
 
@@ -27,7 +34,7 @@ import { variantWarnings, type VariantWarning } from './warnings'
 
 export type VariantChanges = Pick<
   VariantDef,
-  'label' | 'description' | 'icons' | 'values' | 'names'
+  'label' | 'description' | 'icons' | 'values' | 'names' | 'variables'
 >
 
 export interface ResolveResult {
@@ -40,6 +47,10 @@ export interface ResolveResult {
   names: VariantName[]
   /** Names that match no parameter entry of the base; they are skipped. */
   nameOrphans: VariantName[]
+  /** The variant's formula variables in order, with out-of-date keys refreshed. */
+  variables: VariantVariable[]
+  /** Variables that match no number entry of the base; they are skipped. */
+  variableOrphans: VariantVariable[]
   warnings: VariantWarning[]
 }
 
@@ -51,12 +62,15 @@ export interface IdChange {
 }
 
 /**
- * A set id value that is another placeholder (§ Resolving step 2): the
- * references are renamed and keep their kind, and the entry stays asked.
+ * A set id value that is a placeholder (§ Resolving step 2): another one
+ * renames the references, which keep their kind, and the entry stays asked.
+ * A quality is set on every reference, also when the placeholder is the
+ * parameter's own.
  */
 export interface PlaceholderChange {
   parameter: BaseParameter
   to: string
+  quality?: string
 }
 
 /** A set number value whose base value it replaces. */
@@ -104,13 +118,18 @@ export function resolveVariant(
     blueprint,
     new Map<string, VariantSignal>([
       ...[...ids].map(([name, change]): [string, VariantSignal] => [name, change.value]),
-      ...[...renames].map(([name, change]): [string, VariantSignal] => [name, { name: change.to }])
+      ...[...renames].map(([name, change]): [string, VariantSignal] => [
+        name,
+        { name: change.to, ...(change.quality === undefined ? {} : { quality: change.quality }) }
+      ])
     ]),
     (name, use) => ids.get(name)?.uses.push(use)
   )
   replaceNumbers(blueprint, new Map(numbers.map((n) => [n.from, n.to])))
   updateEntries(blueprint, parameters, collected)
-  const named = applyNames(blueprint, parametersOf(base), variant.names ?? [])
+  const entries = parametersOf(base)
+  const named = applyNames(blueprint, entries, variant.names ?? [])
+  const variables = applyVariables(blueprint, entries, variant.variables ?? [])
 
   return {
     blueprint,
@@ -118,6 +137,8 @@ export function resolveVariant(
     orphans: orphans.map((i) => variant.values[i]!),
     names: named.names,
     nameOrphans: named.orphans,
+    variables: variables.variables,
+    variableOrphans: variables.orphans,
     warnings: variantWarnings({
       base,
       blueprint,
@@ -129,6 +150,7 @@ export function resolveVariant(
       badNumbers,
       orphans: orphans.map((i) => variant.values[i]!),
       nameOrphans: named.orphans,
+      variableOrphans: variables.orphans,
       ...(db ? { db } : {})
     })
   }
@@ -170,8 +192,13 @@ function collect(
 function collectId(out: Collected, parameter: BaseParameter, value: VariantSignal): void {
   if (parameter.id === undefined) return
   if (isPlaceholder(value.name)) {
-    if (value.name !== parameter.id && !parameter.setting)
-      out.renames.set(parameter.id, { parameter, to: value.name })
+    const { quality } = value
+    if (!parameter.setting && (value.name !== parameter.id || quality !== undefined))
+      out.renames.set(parameter.id, {
+        parameter,
+        to: value.name,
+        ...(quality === undefined ? {} : { quality })
+      })
     return
   }
   // Also when the name is the same: the quality may be new, and the entry is filled in.
@@ -213,8 +240,22 @@ function setMeta(blueprint: JsonObject, variant: VariantChanges): void {
     )
 }
 
-/** Where a new `parameter` key goes: right after `id`, as in the corpus. */
-const ENTRY_ORDER = ['type', 'name', 'id', 'parameter']
+/**
+ * Where a new entry key goes, as in the corpus: `parameter` and
+ * `quality-condition` after `id`, `variable` after `name`.
+ */
+const ENTRY_ORDER = [
+  'type',
+  'not-parametrised',
+  'number',
+  'name',
+  'variable',
+  'id',
+  'parameter',
+  'quality-condition',
+  'formula',
+  'dependent'
+]
 
 /** Entry keys that refer to another id parameter. */
 const ENTRY_REFERENCES = ['ingredient-of']
@@ -239,7 +280,9 @@ function updateEntries(
   const filled = new Map([...ids.values()].map((c) => [c.parameter.index, c]))
   const renamed = new Map([...renames.values()].map((c) => [c.parameter.index, c]))
   const replaced = new Map(numbers.map((n) => [n.from, n.to]))
-  const placeholders = new Map([...renames].map(([from, c]): [string, string] => [from, c.to]))
+  const placeholders = new Map(
+    [...renames].flatMap(([from, c]): [string, string][] => (from === c.to ? [] : [[from, c.to]]))
+  )
   const follow = new Map<string, string>([
     ...[...ids].map(([from, c]): [string, string] => [from, c.value.name]),
     ...placeholders
@@ -250,7 +293,11 @@ function updateEntries(
     const change = filled.get(parameter.index)
     if (change) fillEntry(entry, change.value)
     const rename = renamed.get(parameter.index)
-    if (rename) entry['id'] = rename.to
+    if (rename) {
+      entry['id'] = rename.to
+      if (rename.quality !== undefined) setCondition(entry, rename.quality, true)
+    }
+    if (change?.value.quality !== undefined) setCondition(entry, change.value.quality, false)
     followReferences(entry, follow)
     const formula = entry['formula']
     if (typeof formula === 'string')
@@ -264,6 +311,20 @@ function fillEntry(entry: JsonObject, value: VariantSignal): void {
   entry['id'] = value.name
   if ('parameter' in entry) entry['parameter'] = false
   else insertKey(entry, 'parameter', false, ENTRY_ORDER)
+}
+
+/**
+ * A value's quality becomes the entry's `quality-condition`, `=` that
+ * quality, so the game's check agrees with the references (asked by the user
+ * on 2026-12-08). An asked entry without one gets it too, in the shape the
+ * game writes; a filled one is no longer asked, so none is added.
+ */
+function setCondition(entry: JsonObject, quality: string, add: boolean): void {
+  const condition = entry['quality-condition']
+  if (isJsonObject(condition)) {
+    condition['quality'] = quality
+    condition['comparator'] = '='
+  } else if (add) insertKey(entry, 'quality-condition', { quality, comparator: '=' }, ENTRY_ORDER)
 }
 
 /** `ingredient-of` follows a filled or renamed id. */
@@ -301,6 +362,41 @@ function applyNames(
   return { names: out, orphans: orphans.map((i) => names[i]!) }
 }
 
+/**
+ * The variant's own formula variables (§ Renaming), written into the number
+ * entries they match (as names are matched), and every formula of the list
+ * that reads a renamed variable follows, in one pass. Returns the variables
+ * with refreshed keys, and those that match nothing.
+ */
+function applyVariables(
+  blueprint: JsonObject,
+  entries: readonly BaseParameter[],
+  variables: readonly VariantVariable[]
+): { variables: VariantVariable[]; orphans: VariantVariable[] } {
+  const out = [...variables]
+  const list = blueprint['parameters']
+  if (!variables.length || !Array.isArray(list)) return { variables: out, orphans: [...variables] }
+  const { matches, orphans } = matchValues(entries, variables, { byNumber: false })
+  const renamed = new Map<string, string>()
+  for (const { value: i, parameter } of matches) {
+    const variable = variables[i]!
+    const key = keyOf(parameter, entries)
+    if (JSON.stringify(key) !== JSON.stringify(variable.key)) out[i] = { ...variable, key }
+    const entry = list[parameter.index]
+    if (!isJsonObject(entry)) continue
+    if (parameter.variable !== undefined && parameter.variable !== variable.variable)
+      renamed.set(parameter.variable, variable.variable)
+    if ('variable' in entry) entry['variable'] = variable.variable
+    else insertKey(entry, 'variable', variable.variable, ENTRY_ORDER)
+  }
+  for (const entry of list) {
+    const formula = isJsonObject(entry) ? entry['formula'] : undefined
+    if (typeof formula === 'string')
+      (entry as JsonObject)['formula'] = renameFormulaVariables(formula, renamed)
+  }
+  return { variables: out, orphans: orphans.map((i) => variables[i]!) }
+}
+
 /** A number entry whose base value was replaced takes the new one. */
 function replaceEntryNumber(
   entry: JsonObject,
@@ -321,8 +417,13 @@ function replaceEntryNumber(
 export function rekeyVariant(base: BlueprintEnvelope, variant: VariantDef): VariantDef {
   const resolved = resolveEnvelope(base, variant)
   if (!resolved) return variant
-  const { values, names } = resolved.result
-  return { ...variant, values, ...(variant.names ? { names } : {}) }
+  const { values, names, variables } = resolved.result
+  return {
+    ...variant,
+    values,
+    ...(variant.names ? { names } : {}),
+    ...(variant.variables ? { variables } : {})
+  }
 }
 
 /**

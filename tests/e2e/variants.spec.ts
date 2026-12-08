@@ -299,3 +299,47 @@ test('renames a parameter, sets a dependent one and a value from the settings', 
     await expect(page.getByTestId('parameter-value-1')).toHaveValue('800')
   })
 })
+
+test('renames a formula variable, and the formulas that read it follow', async () => {
+  const userData = mkdtempSync(join(tmpdir(), 'fbe-e2e-'))
+  await withApp(userData, async (page) => {
+    await importCorpus(page, 'updated_provider_station.txt', /entities/)
+    await page.keyboard.press('Control+s')
+    await page.getByTestId('save-title').fill('Provider')
+    await page.getByTestId('save-submit').click()
+    await expect(page.getByTestId('save-dialog')).toBeHidden()
+    await openPanel(page, 'inspector')
+    await page.getByTestId('parameters-new-variant').click()
+    await page.getByTestId('new-variant-submit').click()
+    await expect(page.getByTestId('variant-bar')).toBeVisible()
+
+    // Stack (index 2) has the variable stack; Wagon (index 3) is stack*40.
+    await expect(page.getByTestId('parameter-variable-2')).toHaveText('stack')
+    await expect(page.getByTestId('parameter-formula-3')).toContainText('stack*40')
+    await page.getByTestId('parameter-variable-2').click()
+    await page.getByTestId('parameter-variable-2-input').fill('iron_stack')
+    await page.getByTestId('parameter-variable-2-input').press('Enter')
+    await expect(page.getByTestId('parameter-variable-2')).toHaveText('iron_stack')
+    await expect(page.getByTestId('parameter-formula-3')).toContainText('iron_stack*40')
+    await expect(page.locator('[data-testid="parameter-row"][data-index="2"]')).toContainText(
+      'was stack'
+    )
+
+    // A game variable is refused.
+    await page.getByTestId('parameter-variable-3').click()
+    await page.getByTestId('parameter-variable-3-input').fill('p0_s')
+    await page.getByTestId('parameter-variable-3-input').press('Enter')
+    await expect(page.getByTestId('parameter-variable-3')).toHaveText('wagon')
+
+    await page.keyboard.press('Control+s')
+    await expect(page.getByTestId('dirty')).toHaveCount(0)
+  })
+  await withApp(userData, async (page) => {
+    await openPanel(page, 'library')
+    await page.getByTestId('library-variants-toggle').click()
+    await page.getByTestId('library-variant').dblclick()
+    await openPanel(page, 'inspector')
+    await expect(page.getByTestId('parameter-variable-2')).toHaveText('iron_stack')
+    await expect(page.getByTestId('parameter-formula-3')).toContainText('iron_stack*40')
+  })
+})

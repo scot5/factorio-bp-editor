@@ -1,9 +1,11 @@
 export {
   isPlaceholder,
+  isVariableName,
   keyOf,
   MAX_PARAMETER_NAME,
   MAX_VARIANT_DESCRIPTION,
   MAX_VARIANT_LABEL,
+  MAX_VARIABLE,
   parametersOf,
   readVariantDef,
   wholeNumber,
@@ -14,13 +16,15 @@ export {
   type ParameterValue,
   type VariantDef,
   type VariantName,
-  type VariantSignal
+  type VariantSignal,
+  type VariantVariable
 } from './types'
 export { variantTargets } from './targets'
 export { matchValues, type Match, type MatchResult } from './match'
 export {
   idsInSettings,
   numberSlotValues,
+  renameFormulaVariables,
   renameIds,
   replaceIds,
   replaceNumbers,

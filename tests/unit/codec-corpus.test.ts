@@ -18,7 +18,7 @@ function referenceDecode(text: string): unknown {
 describe('blueprint corpus', () => {
   it('has the expected number of strings', () => {
     // Update when strings are added to tests/corpus (and describe them in its README).
-    expect(corpus.length).toBe(30)
+    expect(corpus.length).toBe(32)
   })
 
   describe.each(corpus)('$name', ({ category, text }) => {

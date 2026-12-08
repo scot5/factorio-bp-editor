@@ -141,11 +141,13 @@ function referenceKind(path: Path): IdUse {
 /**
  * Replaces references to the names in `map` with their new signals, in one
  * pass. A placeholder (`parameter-N`) only renames: the reference keeps its
- * type, quality and tag kind. Otherwise an object whose `name` is replaced is
- * a signal or a filter: its `type` follows the new signal (left out for items, as the game writes it), and it
- * takes the signal's quality when it had none. A plain string equal to a name
- * (`recipe`, `ingredient-of`) becomes the new name. `onUse` hears of every
- * replaced reference.
+ * type and tag kind. Otherwise an object whose `name` is replaced is a signal
+ * or a filter: its `type` follows the new signal (left out for items, as the
+ * game writes it). Either way a signal with a quality sets the reference's
+ * quality, also over one it had (asked by the user on 2026-12-08: the station
+ * strings write `quality: 'normal'` on every reference); a signal without one
+ * leaves it. A plain string equal to a name (`recipe`, `ingredient-of`)
+ * becomes the new name. `onUse` hears of every replaced reference.
  */
 export function replaceIds(
   blueprint: JsonObject,
@@ -195,9 +197,26 @@ function replaceSignal(
   const signal = map.get(name)
   if (!signal) return
   onUse(name, referenceKind(path))
-  // A placeholder renames the reference: its type and quality stay.
-  if (isPlaceholder(signal.name)) value['name'] = signal.name
-  else renameSignal(value, signal)
+  // A placeholder renames the reference: its type stays.
+  if (isPlaceholder(signal.name)) {
+    value['name'] = signal.name
+    if (signal.quality !== undefined) setQuality(value, signal.quality)
+  } else renameSignal(value, signal)
+}
+
+/** Sets a signal's quality where it is, or right after its `name`. */
+function setQuality(object: JsonObject, quality: string): void {
+  if ('quality' in object) {
+    object['quality'] = quality
+    return
+  }
+  const entries = Object.entries(object)
+  for (const key of Object.keys(object)) delete object[key]
+  for (const [key, value] of entries) {
+    object[key] = value
+    if (key === 'name') object['quality'] = quality
+  }
+  if (!('quality' in object)) object['quality'] = quality
 }
 
 /** Rich text tag kinds by signal type (`[item=iron-plate]`, `[virtual-signal=signal-P]`). */
@@ -210,10 +229,14 @@ const TAG_OF_TYPE: Record<string, string> = {
 }
 const TAG = /\[(item|fluid|virtual-signal|recipe|entity)=([^,\]]+)((?:,[^\]]*)?)\]/g
 
+/** A tag's `,quality=…` part. */
+const TAG_QUALITY = /,quality=[^,\]]*/
+
 /**
  * Replaces signal tags in rich text (a station name such as
  * `[item=parameter-0]`), which the game fills in on placement too. The tag
- * kind follows the new signal; its quality is added when the tag had none.
+ * kind follows the new signal (a placeholder keeps it); the signal's quality,
+ * when it has one, replaces the tag's.
  */
 export function replaceRichText(
   text: string,
@@ -224,12 +247,19 @@ export function replaceRichText(
     const signal = map.get(name)
     if (!signal) return tag
     onUse(name)
-    if (isPlaceholder(signal.name)) return `[${tagKind}=${signal.name}${rest}]`
-    const kind = TAG_OF_TYPE[signal.type ?? 'item'] ?? 'item'
-    const quality =
-      signal.quality !== undefined && !rest.includes('quality=') ? `,quality=${signal.quality}` : ''
-    return `[${kind}=${signal.name}${rest}${quality}]`
+    const kind = isPlaceholder(signal.name)
+      ? tagKind
+      : (TAG_OF_TYPE[signal.type ?? 'item'] ?? 'item')
+    return `[${kind}=${signal.name}${withTagQuality(rest, signal.quality)}]`
   })
+}
+
+/** A tag's parameters with `quality` set, in place of the one it had. */
+function withTagQuality(rest: string, quality: string | undefined): string {
+  if (quality === undefined) return rest
+  return TAG_QUALITY.test(rest)
+    ? rest.replace(TAG_QUALITY, `,quality=${quality}`)
+    : `${rest},quality=${quality}`
 }
 
 /** Signal types by rich text tag kind (the reverse of `TAG_OF_TYPE`). */
@@ -333,6 +363,19 @@ export function renameFormulaPlaceholders(
   })
 }
 
+/** A formula's names: game variables and the entries' variables. */
+const FORMULA_NAME = /\b[A-Za-z_]\w*\b/g
+
+/**
+ * Points a formula at renamed variables, in one pass, so two variables can
+ * swap (`stack` → `iron_stack` makes `stack*40` read `iron_stack*40`,
+ * docs/spec/10-variants.md § Renaming).
+ */
+export function renameFormulaVariables(formula: string, map: ReadonlyMap<string, string>): string {
+  if (!map.size) return formula
+  return formula.replaceAll(FORMULA_NAME, (name) => map.get(name) ?? name)
+}
+
 type Entry = [string, JsonValue]
 
 /** Points a signal or filter object at another signal, keeping its key order. */
@@ -342,6 +385,8 @@ function renameSignal(object: JsonObject, signal: VariantSignal): void {
     // An existing `type` stays where it is; an item's is left out.
     if (key === 'type') return type === undefined ? [] : [['type', type]]
     if (key === 'name') return renamedName(object, signal, type)
+    // The signal's quality replaces the reference's.
+    if (key === 'quality' && signal.quality !== undefined) return [['quality', signal.quality]]
     return [[key, value]]
   })
   for (const key of Object.keys(object)) delete object[key]

@@ -259,15 +259,18 @@ export {
   assignOrphan,
   clearVariantName,
   clearVariantValue,
+  clearVariantVariable,
   setVariantMeta,
   setVariantName,
   setVariantValue,
+  setVariantVariable,
   type AssignOrphanArgs,
   type ClearVariantNameArgs,
   type ClearVariantValueArgs,
   type SetVariantMetaArgs,
   type SetVariantNameArgs,
   type SetVariantValueArgs,
+  type SetVariantVariableArgs,
   type VariantIcons
 } from './variant'
 export {

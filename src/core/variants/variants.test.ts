@@ -172,7 +172,7 @@ describe('resolveVariant', () => {
     expect(entities(blueprint)[2]!['station']).toBe('Unload [item=iron-plate]')
   })
 
-  it('writes the type of a non-item signal before its name, and the quality where none was', () => {
+  it('writes the type of a non-item signal before its name, and its quality over any other', () => {
     const base = unloader()
     const { blueprint } = resolveVariant(
       base,
@@ -189,7 +189,25 @@ describe('resolveVariant', () => {
       'name',
       'quality'
     ])
-    // The filter already had a quality, which is kept.
+    // The filter had a quality: the value's replaces it, in its place.
+    const filter = (entities(blueprint)[0]!['filters'] as JsonObject[])[0]!
+    expect(filter).toEqual({
+      index: 3,
+      type: 'fluid',
+      name: 'water',
+      quality: 'rare',
+      comparator: '='
+    })
+    // The filled entry's condition agrees.
+    expect(entries(blueprint)[0]!['quality-condition']).toEqual({
+      quality: 'rare',
+      comparator: '='
+    })
+  })
+
+  it('leaves the references their quality when the value has none', () => {
+    const base = unloader()
+    const { blueprint } = resolveVariant(base, changes([value(base, 0, { name: 'iron-plate' })]))
     expect((entities(blueprint)[0]!['filters'] as JsonObject[])[0]!['quality']).toBe('normal')
   })
 
@@ -307,9 +325,12 @@ describe('replaceRichText', () => {
     )
   })
 
-  it('keeps a quality the tag has, and leaves other tags and text alone', () => {
+  it("replaces a tag's quality with the signal's, and leaves other tags and text alone", () => {
     expect(replaceRichText('[item=parameter-1,quality=epic] [color=red]x[/color]', map)).toBe(
-      '[fluid=water,quality=epic] [color=red]x[/color]'
+      '[fluid=water,quality=rare] [color=red]x[/color]'
+    )
+    expect(replaceRichText('[item=parameter-0,quality=epic]', map)).toBe(
+      '[item=iron-plate,quality=epic]'
     )
     expect(replaceRichText('[item=parameter-5] [virtual-signal=signal-P]', map)).toBe(
       '[item=parameter-5] [virtual-signal=signal-P]'
@@ -405,12 +426,16 @@ describe('warnings', () => {
       'Provide is used as an item filter, but water is a fluid.',
       'Provide is used as a recipe, but there is no recipe named water.'
     ])
+    // A value with a quality sets the condition; one without is checked against it.
+    entries(base)[0]!['quality-condition'] = { quality: 'normal', comparator: '>' }
+    const plain = resolveVariant(base, changes([value(base, 0, { name: 'iron-gear-wheel' })]), db)
+    expect(plain.warnings.map((w) => w.kind)).toEqual(['wrong-kind', 'quality'])
     const rare = resolveVariant(
       base,
       changes([value(base, 0, { name: 'iron-gear-wheel', quality: 'rare' })]),
       db
     )
-    expect(rare.warnings.map((w) => w.kind)).toEqual(['wrong-kind', 'quality'])
+    expect(rare.warnings.map((w) => w.kind)).toEqual(['wrong-kind'])
   })
 })
 
@@ -956,5 +981,71 @@ describe('review fixes (build step 6)', () => {
     expect(result.warnings.map((w) => w.message)).toContain(
       'Amount 50 is now 3, the same as Train Limit; the game will change them together.'
     )
+  })
+})
+
+describe('quality of a placeholder (build step 7)', () => {
+  it('sets the quality on every reference and the condition, keeping the parameter asked', () => {
+    const base = unloader()
+    entities(base)[2]!['station'] = '[item=parameter-0,quality=normal] Unload [item=parameter-0]'
+    const result = resolveVariant(
+      base,
+      changes([value(base, 0, { name: 'parameter-0', quality: 'uncommon' })])
+    )
+    const [inserter, , stop] = entities(result.blueprint)
+    expect(inserter!['filters']).toEqual([
+      { index: 3, name: 'parameter-0', quality: 'uncommon', comparator: '=' }
+    ])
+    // A signal without a quality gets it after its name.
+    const condition = (inserter!['control_behavior'] as JsonObject)['circuit_condition']
+    expect((condition as JsonObject)['first_signal']).toEqual({
+      name: 'parameter-0',
+      quality: 'uncommon'
+    })
+    expect(stop!['station']).toBe(
+      '[item=parameter-0,quality=uncommon] Unload [item=parameter-0,quality=uncommon]'
+    )
+    expect(entries(result.blueprint)[0]).toEqual({
+      type: 'id',
+      name: 'Provide',
+      id: 'parameter-0',
+      'quality-condition': { quality: 'uncommon', comparator: '=' }
+    })
+    expect(result.warnings).toEqual([])
+  })
+
+  it('renames and sets the quality together, adding a condition to an entry without one', () => {
+    const base = unloader()
+    delete entries(base)[0]!['quality-condition']
+    const result = resolveVariant(
+      base,
+      changes([value(base, 0, { name: 'parameter-2', quality: 'rare' })])
+    )
+    expect((entities(result.blueprint)[0]!['filters'] as JsonObject[])[0]).toMatchObject({
+      name: 'parameter-2',
+      quality: 'rare'
+    })
+    expect(entries(result.blueprint)[0]).toEqual({
+      type: 'id',
+      name: 'Provide',
+      id: 'parameter-2',
+      'quality-condition': { quality: 'rare', comparator: '=' }
+    })
+    expect(entries(result.blueprint)[2]!['formula']).toBe('24*p2_s')
+  })
+
+  it("changes nothing for the parameter's own placeholder without a quality", () => {
+    const base = unloader()
+    const result = resolveVariant(base, changes([value(base, 0, { name: 'parameter-0' })]))
+    expect(JSON.stringify(result.blueprint)).toBe(JSON.stringify(base))
+  })
+})
+
+describe('not-parametrised number entries', () => {
+  it('reads them as listed, not asked', () => {
+    const params = parametersOf({
+      parameters: [{ type: 'number', 'not-parametrised': true, number: '100', name: 'Base' }]
+    })
+    expect(params[0]).toMatchObject({ name: 'Base', asked: false })
   })
 })
