@@ -32,6 +32,9 @@ export function InstanceInspector({
     setBusy(true)
     try {
       onResult(await action())
+    } catch (error) {
+      // A failed library read: report it rather than leave an unhandled rejection.
+      onResult({ ok: false, message: error instanceof Error ? error.message : String(error) })
     } finally {
       setBusy(false)
     }

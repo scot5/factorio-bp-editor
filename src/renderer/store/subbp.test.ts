@@ -273,7 +273,7 @@ describe('instances in the parent', () => {
     // Updating an unchanged source adds no step.
     const steps = doc().history.undo.length
     expect((await updateInstances(ids)).ok).toBe(true)
-    expect(doc().history.undo.length).toBe(steps)
+    expect(doc().history.undo).toHaveLength(steps)
   })
 
   it('refuses to update a missing source, and detaches with undo', async () => {
