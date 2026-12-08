@@ -760,6 +760,59 @@ describe('transformInstances', () => {
     expect(blueprint(after)['parameters']).toEqual([own, provide, stack])
   })
 
+  it('keeps what a kept formula reads, through the chain', () => {
+    // The parent's Wagon reads ts; ts (the instance's) reads p0_s, so parameter-0 stays too.
+    const host = start()
+    const own = { type: 'number', number: '200', name: 'Wagon', formula: '4*ts' }
+    blueprint(host)['parameters'] = [own]
+    const chained = { ...stack, formula: 'p0_s' }
+    const extra = { type: 'number', number: '7', name: 'Extra', variable: 'x' }
+    const doc = placed(host, made(withEntries([provide, chained, extra])))
+    const after = transform(doc, { kind: 'delete' })
+    expect(blueprint(after)['parameters']).toEqual([own, provide, chained])
+  })
+
+  it('keeps every name a formula the parser cannot read mentions', () => {
+    const host = start()
+    const own = { type: 'number', number: '100', name: 'Cap', formula: 'min(ts,100)' }
+    blueprint(host)['parameters'] = [own]
+    const doc = placed(host, made(withEntries([provide, stack])))
+    const after = transform(doc, { kind: 'delete' })
+    expect(blueprint(after)['parameters']).toEqual([own, stack])
+  })
+
+  it('keeps the placeholder a kept entry names in ingredient-of', () => {
+    const host = start()
+    const own = {
+      type: 'id',
+      name: 'Ingredient',
+      id: 'parameter-1',
+      'ingredient-of': 'parameter-0'
+    }
+    blueprint(host)['parameters'] = [own]
+    const doc = placed(host, made(withEntries([provide])))
+    const after = transform(doc, { kind: 'delete' })
+    expect(blueprint(after)['parameters']).toEqual([own, provide])
+  })
+
+  it('makes detached entries the parent’s, so deleting another instance keeps them', () => {
+    const one = placed(start(), made(withEntries([provide, stack])))
+    const two = run(one, placeInstance, {
+      path,
+      id: 'i2',
+      source: 'src-a',
+      title: 'Unloader',
+      materialised: made(withEntries([provide, stack])),
+      placement: { turns: 0, mirror: false, offset: { x: 20, y: 0 } },
+      lookup
+    })
+    expect(instance(two, 'i2').entries).toEqual(['id:parameter-0', 'variable:ts'])
+    const detached = run(two, detachInstances, { path, ids: ['i1'] })
+    expect(instance(detached, 'i2').entries).toEqual([])
+    const after = transform(detached, { kind: 'delete' }, memberIndexes(detached, 'i2'))
+    expect(blueprint(after)['parameters']).toEqual([provide, stack])
+  })
+
   it('keeps the entries when the instance is detached', () => {
     const doc = placed(start(), made(withEntries([provide, stack])))
     const after = run(doc, detachInstances, { path, ids: ['i1'] })

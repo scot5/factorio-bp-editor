@@ -197,6 +197,10 @@ export const detachInstances = defineStateCommand<DetachInstancesArgs>({
     if (!list.some((i) => ids.has(i.id)))
       throw new CommandRejected('That sub-blueprint no longer exists.')
     const kept = list.filter((i) => !ids.has(i.id))
+    releaseEntries(
+      list.filter((i) => ids.has(i.id)),
+      kept
+    )
     instancesOf(draft)[pathKey(args.path)] = kept
     tidy(draft, args.path)
   }
@@ -464,6 +468,22 @@ function moveTiles(parent: JsonObject, instances: readonly Instance[], pointMap:
     (t) => !cells.has(cellKey(t.position)) && !target.has(cellKey(t.position))
   )
   parent['tiles'] = [...rest, ...target.values()] as unknown as JsonObject[]
+}
+
+/**
+ * The detached instances' entries become the parent's own (11 § Parameters):
+ * the instances that shared them no longer hold them, so neither their
+ * updates nor deleting them can change or remove what the detached entities
+ * use.
+ */
+function releaseEntries(detached: readonly Instance[], kept: Instance[]): void {
+  const released = new Set(detached.flatMap((i) => instanceEntryKeys(i)))
+  if (!released.size) return
+  for (const instance of kept) {
+    const keys = instanceEntryKeys(instance)
+    const left = keys.filter((k) => !released.has(k))
+    if (left.length !== keys.length) instance.entries = left
+  }
 }
 
 /**

@@ -292,9 +292,10 @@ class EntryMerger {
  * § Parameters): an entry the deleted instances held (`gone`) and no other
  * instance holds (`others`) is removed, unless the parent still uses it: an
  * id entry whose placeholder is still in the parent's settings (`used`, asked
- * only when an id entry would go) or
- * read by a formula left in the list, or a number entry whose variable a
- * formula left in the list reads. The same array when nothing goes.
+ * only when an id entry would go), or read by a kept entry's formula or named
+ * by its `ingredient-of`; a number entry whose variable a kept entry's formula
+ * reads. An entry kept that way keeps what it reads in turn. The same array
+ * when nothing goes.
  */
 export function dropEntries(
   current: readonly JsonValue[],
@@ -307,36 +308,56 @@ export function dropEntries(
     return key !== undefined && gone.has(key) && !others.has(key)
   }
   if (!current.some(ours)) return current as JsonValue[]
-  const read = formulaReads(current.filter((e) => !ours(e)))
-  const left = current.filter((e) => !ours(e) || stillUsed(e as JsonObject, used, read))
+  const kept = new Set(current.filter((e) => !ours(e)))
+  const reads = new Reads(used)
+  for (const e of kept) reads.add(e)
+  // Keeping an entry can make another one needed (`ts = p0_s`): repeat until nothing changes.
+  let grew = true
+  while (grew) {
+    grew = false
+    for (const e of current)
+      if (!kept.has(e) && reads.needs(e as JsonObject)) {
+        kept.add(e)
+        reads.add(e)
+        grew = true
+      }
+  }
+  const left = current.filter((e) => kept.has(e))
   return left.length === current.length ? (current as JsonValue[]) : left
 }
 
-/** The variables the formulas of a list read (`ts`, `p0_s`). */
-function formulaReads(list: readonly JsonValue[]): Set<string> {
-  const read = new Set<string>()
-  for (const e of list) {
-    if (!isJsonObject(e) || typeof e['formula'] !== 'string') continue
-    const formula = parseFormula(e['formula'])
-    if (formula) for (const name of variablesOf(formula)) read.add(name)
-  }
-  return read
-}
+/** What the kept entries read: formula variables (`ts`, `p0_s`) and `ingredient-of` placeholders. */
+class Reads {
+  private readonly names = new Set<string>()
+  private readonly placeholders = new Set<string>()
 
-/** Whether the parent still uses an entry a deleted instance held. */
-function stillUsed(
-  entry: JsonObject,
-  used: () => ReadonlySet<string>,
-  read: ReadonlySet<string>
-): boolean {
-  if (entry['type'] === 'id') {
-    const id = entry['id'] as string
-    if (used().has(id)) return true
-    const n = /^parameter-(\d+)$/.exec(id)?.[1]
-    return n !== undefined && [...read].some((v) => GAME_VARIABLE.exec(v)?.[1] === n)
+  constructor(private readonly used: () => ReadonlySet<string>) {}
+
+  add(entry: JsonValue): void {
+    if (!isJsonObject(entry)) return
+    const ingredientOf = entry['ingredient-of']
+    if (typeof ingredientOf === 'string') this.placeholders.add(ingredientOf)
+    const text = entry['formula']
+    if (typeof text !== 'string') return
+    const formula = parseFormula(text)
+    // A formula the parser cannot read (`min(ts,100)`) still keeps every name it mentions.
+    const names = formula ? variablesOf(formula) : (text.match(/[A-Za-z_]\w*/g) ?? [])
+    for (const name of names) {
+      this.names.add(name)
+      const n = GAME_VARIABLE.exec(name)?.[1]
+      if (n !== undefined) this.placeholders.add(`parameter-${n}`)
+    }
   }
-  const variable = entry['variable']
-  return typeof variable === 'string' && read.has(variable)
+
+  /** Whether an entry a deleted instance held is still needed. */
+  needs(entry: JsonObject): boolean {
+    if (entry['type'] === 'id') {
+      const id = entry['id'] as string
+      return this.placeholders.has(id) || this.used().has(id)
+    }
+    const variable = entry['variable']
+    return typeof variable === 'string' && this.names.has(variable)
+  }
 }
 
 /**
