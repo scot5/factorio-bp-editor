@@ -5,11 +5,26 @@ import { isJsonObject, type JsonObject, type JsonValue } from '../codec'
 import { appendList, entityIndex, remapReferences } from '../edit/clipboard'
 import { CommandRejected } from '../edit/command'
 import { removeReferences } from '../edit/entities'
-import { nextEntityNumber } from '../edit/place'
+import { nextEntityNumber } from '../edit/grid'
 import { copy } from '../edit/properties'
-import { BLUEPRINT_ORDER, insertKey, wireConnectors } from '../edit/wires'
+import {
+  connectorTest,
+  incomingWires,
+  planReplacement,
+  replaceWarnings,
+  type EndEntity,
+  type LockedMembers
+} from '../edit/replace'
+import { BLUEPRINT_ORDER, insertKey, wireConnectors, wireTuple } from '../edit/wires'
 import type { Position } from '../geometry'
-import { layoutBlueprint, type Blueprint, type BlueprintEntity, type BlueprintTile } from '../model'
+import {
+  layoutBlueprint,
+  layoutEntity,
+  type Blueprint,
+  type BlueprintEntity,
+  type BlueprintTile,
+  type EntityLayout
+} from '../model'
 import type { PrototypeDb, PrototypeLookup } from '../prototypes'
 import type { Materialised } from './materialise'
 import { instanceEntryKeys, mergeEntries, type InstanceEntries } from './parameters'
@@ -43,6 +58,11 @@ export interface SyncContext {
   takenCells?: ReadonlySet<string>
   /** Parent entries (`entryKey`) instances not in the update need: they are left alone. */
   otherEntries?: ReadonlySet<string>
+  /**
+   * Members of every instance in the parent, before the update: a new entity
+   * that lands on one of another instance is left out (05 § Replacing).
+   */
+  locked?: LockedMembers
 }
 
 export interface SyncJob {
@@ -82,7 +102,9 @@ export function syncInstancesIn(
   return { instances, changed, warnings }
 }
 
-const wireKey = (w: readonly number[]): string => w.join(':')
+/** A wire's key with its lower end first, so a wire stored either way round matches. */
+const wireKey = (w: readonly number[]): string =>
+  wireTuple({ entity: w[0]!, connector: w[1]! }, { entity: w[2]!, connector: w[3]! }).join(':')
 const cellKey = (p: Position): string => `${p.x},${p.y}`
 
 /** What happens to one old member, for the wires to outside entities. */
@@ -106,6 +128,14 @@ class ParentWriter {
 
   private readonly fates = new Map<number, MemberFate>()
   private readonly removed = new Set<number>()
+  /** The parent's own entities that new entities replace → the entity that takes their wires. */
+  private readonly replacedBy = new Map<number, EndEntity>()
+  /** Entities of other instances that stood in for a job's source entities before the update, by job. */
+  private readonly oldShared = new Map<number, Set<number>>()
+  /** The parent laid out before the update, for what new entities land on; made when first needed. */
+  private layout: readonly EntityLayout[] | undefined
+  private readonly has: (name: string, connector: number) => boolean
+  private droppedByReplace = 0
   private readonly appended: JsonValue[] = []
   private readonly innerWires: number[][] = []
   private readonly schedules: JsonValue[] = []
@@ -125,6 +155,7 @@ class ParentWriter {
     this.baseEntities = (this.base['entities'] ?? []) as unknown as BlueprintEntity[]
     this.baseEntities.forEach((e, i) => this.indexOf.set(e.entity_number, i))
     this.next = nextEntityNumber(this.baseEntities)
+    this.has = connectorTest(ctx)
   }
 
   update(n: number): Instance {
@@ -153,23 +184,37 @@ class ParentWriter {
     for (const [i, j] of pairs) this.keep(old[i]!, placed[j]!, numbers, changed)
     for (const e of old)
       if (this.fates.get(e.entity_number)!.name === undefined) this.removed.add(e.entity_number)
-    for (const e of placed) if (!numbers.has(e.entity_number)) this.add(e, numbers, changed)
+    const shared = this.addNew(n, old, placed, numbers, changed)
 
-    const refs = remapReferences(oriented, numbers)
-    this.innerWires.push(...((refs['wires'] ?? []) as number[][]))
+    const kept = new Map(shared.map((k) => [k.src, k.end]))
+    const own = new Map([...numbers].filter(([src]) => !kept.has(src)))
+    const refs = remapReferences(oriented, own)
+    const wires = incomingWires(oriented, numbers, kept, [], this.has)
+    this.droppedByReplace += wires.dropped
+    this.innerWires.push(...wires.wires)
     this.schedules.push(...((refs['schedules'] ?? []) as JsonValue[]))
     this.stock.push(...((refs['stock_connections'] ?? []) as JsonValue[]))
     const tiles = this.planTiles(instance, title, oriented, placement.offset)
     this.entries.push({ title, entries: materialised.parameters })
 
-    const members: Member[] = sourceEntities.map((e) => ({
-      entity: numbers.get(e.entity_number)!,
-      src: e.entity_number,
-      name: e.name,
-      at: { x: e.position.x, y: e.position.y }
-    }))
+    const members: Member[] = sourceEntities.flatMap((e) =>
+      kept.has(e.entity_number)
+        ? []
+        : [
+            {
+              entity: numbers.get(e.entity_number)!,
+              src: e.entity_number,
+              name: e.name,
+              at: { x: e.position.x, y: e.position.y }
+            }
+          ]
+    )
+    // `shared` keeps its place in the record, so an unchanged update compares equal.
+    const record = copy(instance as unknown as JsonObject) as unknown as Instance
+    if (shared.length) record.shared = shared.map((k) => ({ src: k.src, entity: k.end.entity }))
+    else delete record.shared
     return {
-      ...(copy(instance as unknown as JsonObject) as unknown as Instance),
+      ...record,
       source: sourceId,
       title,
       placement,
@@ -179,6 +224,58 @@ class ParentWriter {
       entries: entryKeys(materialised.parameters),
       hash: materialised.hash
     }
+  }
+
+  /**
+   * Adds the source entities no member matched, with the rules of placing
+   * (05 § Replacing): they replace the parent's own entities they land on,
+   * and one that lands on a member of another instance is left out, its
+   * wires going to that member. Returns the entities left out.
+   */
+  private addNew(
+    n: number,
+    old: readonly BlueprintEntity[],
+    placed: readonly BlueprintEntity[],
+    numbers: Map<number, number>,
+    changed: number[]
+  ): { src: number; end: EndEntity & { instance: string } }[] {
+    const { instance } = this.jobs[n]!
+    const fresh = placed.filter((e) => !numbers.has(e.entity_number))
+    for (const s of instance.shared ?? []) {
+      const set = this.oldShared.get(s.entity) ?? new Set<number>()
+      set.add(n)
+      this.oldShared.set(s.entity, set)
+    }
+    if (!fresh.length) return []
+    const locked = this.ctx.locked ?? new Map<number, never>()
+    this.layout ??= layoutBlueprint(this.base as Blueprint, this.ctx.lookup).entities
+    const mine = new Set(old.map((e) => e.entity_number))
+    const near = this.layout.filter((e) => !mine.has(e.entity.entity_number))
+    const incoming = fresh.map((e, i) => layoutEntity(e, i, this.ctx.lookup(e.name)))
+    const plan = planReplacement(near, incoming, this.ctx.lookup, locked)
+
+    const before = new Set((instance.shared ?? []).map((k) => k.src))
+    const shared: { src: number; end: EndEntity & { instance: string } }[] = []
+    const newlyKept: { title: string }[] = []
+    fresh.forEach((e, i) => {
+      const member = plan.kept.get(i)
+      if (member === undefined) return this.add(e, numbers, changed)
+      const owner = locked.get(member)
+      const name = this.baseEntities[this.indexOf.get(member)!]?.name ?? ''
+      numbers.set(e.entity_number, member)
+      shared.push({
+        src: e.entity_number,
+        end: { entity: member, name, instance: owner?.id ?? '' }
+      })
+      if (!before.has(e.entity_number)) newlyKept.push({ title: owner?.title ?? '' })
+    })
+    for (const [replaced, i] of plan.successors) {
+      const e = fresh[i]!
+      this.removed.add(replaced)
+      this.replacedBy.set(replaced, { entity: numbers.get(e.entity_number)!, name: e.name })
+    }
+    this.warnings.push(...replaceWarnings(newlyKept, 0))
+    return shared
   }
 
   /**
@@ -300,35 +397,90 @@ class ParentWriter {
       const wires = count === 1 ? '1 wire' : `${count} wires`
       warnings.push(`Dropped ${wires} to entities no longer in ${this.jobs[n]!.source.title}.`)
     })
+    warnings.push(...replaceWarnings([], this.droppedByReplace))
     return [...new Set(warnings)]
   }
 
   /**
    * Replaces the wires among each instance's members with the source's. A
    * wire to an outside entity stays when its member was matched and still has
-   * that connector. Returns the outside wires dropped, per job.
+   * that connector. A wire between a member and an entity that stood in for
+   * one of its source entities (`shared`) is the instance's own, so the
+   * source's replaces it. A wire to a parent entity that a new entity
+   * replaced moves to that entity (05 § Replacing). Returns the outside wires
+   * dropped, per job.
    */
   private writeWires(): number[] {
     const dropped = this.jobs.map(() => 0)
     const current = (this.base['wires'] ?? []) as number[][]
     const kept: number[][] = []
     const old = new Set<string>()
+    let moved = false
     for (const w of current) {
       const [a, ca, b, cb] = w as [number, number, number, number]
-      const fa = this.fates.get(a)
-      const fb = this.fates.get(b)
-      const keepA = this.keepsEnd(fa, ca)
-      if (fa !== undefined && fa.job === fb?.job) old.add(wireKey(w))
-      else if (keepA && this.keepsEnd(fb, cb)) kept.push(w)
-      else dropped[(keepA ? fb : fa)!.job]!++
+      if (this.replacedBy.has(a) || this.replacedBy.has(b)) {
+        moved = true
+        const tuple = this.movedWire(a, ca, b, cb)
+        if (tuple) kept.push(tuple)
+      } else this.sortWire(w, kept, old, dropped)
     }
     const same =
+      !moved &&
       !dropped.some(Boolean) &&
       old.size === this.innerWires.length &&
       this.innerWires.every((w) => old.has(wireKey(w)))
-    if (!same)
-      setList(this.parent, 'wires', [...kept, ...this.innerWires] as unknown as JsonValue[])
+    if (!same) setList(this.parent, 'wires', uniqueWires([...kept, ...this.innerWires]))
     return dropped
+  }
+
+  /**
+   * Sorts a wire with no replaced end: among a job's own (`old`, replaced by
+   * the source's), kept, or dropped and counted for the job whose member goes.
+   */
+  private sortWire(w: number[], kept: number[][], old: Set<string>, dropped: number[]): void {
+    const [a, ca, b, cb] = w as [number, number, number, number]
+    const fa = this.fates.get(a)
+    const fb = this.fates.get(b)
+    const keepA = this.keepsEnd(fa, ca)
+    if (this.isInner(a, fa, b, fb)) old.add(wireKey(w))
+    else if (keepA && this.keepsEnd(fb, cb)) kept.push(w)
+    else dropped[(keepA ? fb : fa)!.job]!++
+  }
+
+  /** Whether a wire is among one job's members, or between one and an entity standing in for it. */
+  private isInner(
+    a: number,
+    fa: MemberFate | undefined,
+    b: number,
+    fb: MemberFate | undefined
+  ): boolean {
+    if (fa !== undefined && fa.job === fb?.job) return true
+    return (
+      (fa !== undefined && (this.oldShared.get(b)?.has(fa.job) ?? false)) ||
+      (fb !== undefined && (this.oldShared.get(a)?.has(fb.job) ?? false))
+    )
+  }
+
+  /**
+   * A wire with an end on a replaced parent entity, moved to the entity that
+   * replaced it; null when both ends were replaced, when the new entity has
+   * no such connector, or when the other end is a member that goes.
+   */
+  private movedWire(a: number, ca: number, b: number, cb: number): number[] | null {
+    const end = (n: number, c: number): { entity: number; connector: number } | null => {
+      const next = this.replacedBy.get(n)
+      if (!next) return this.keepsEnd(this.fates.get(n), c) ? { entity: n, connector: c } : null
+      const oldName = this.baseEntities[this.indexOf.get(n)!]?.name
+      if (next.name !== oldName && !this.has(next.name, c)) {
+        this.droppedByReplace++
+        return null
+      }
+      return { entity: next.entity, connector: c }
+    }
+    if (this.replacedBy.has(a) && this.replacedBy.has(b)) return null
+    const x = end(a, ca)
+    const y = end(b, cb)
+    return x && y ? wireTuple(x, y) : null
   }
 
   private keepsEnd(fate: MemberFate | undefined, connector: number): boolean {
@@ -399,6 +551,17 @@ function shifted(e: BlueprintEntity, offset: Position): BlueprintEntity {
     ...e,
     position: { ...e.position, x: e.position.x + offset.x, y: e.position.y + offset.y }
   }
+}
+
+/** The wires once each, whichever way round they were stored; the first copy is kept. */
+function uniqueWires(wires: readonly number[][]): JsonValue[] {
+  const seen = new Set<string>()
+  return wires.filter((w) => {
+    const key = wireKey(w)
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
 }
 
 /** Sets a list of the blueprint, or removes the key when it is empty (as the game writes it). */

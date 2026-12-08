@@ -155,6 +155,7 @@ export function place(draft: BlueprintEnvelope, args: PlaceArgs): PlaceResult {
           }
         ]
   )
+  const shared = [...outcome.kept].map((src) => ({ src, entity: outcome.numbers.get(src)! }))
   const tiles = (oriented.tiles ?? []).map((t) => ({
     x: t.position.x + placement.offset.x,
     y: t.position.y + placement.offset.y
@@ -175,6 +176,7 @@ export function place(draft: BlueprintEnvelope, args: PlaceArgs): PlaceResult {
       title: args.title,
       placement: copy(placement as unknown as JsonObject) as unknown as Placement,
       members,
+      ...(shared.length ? { shared } : {}),
       tiles,
       parameters: [],
       entries: entryKeys(materialised.parameters).filter((k) => !merged.parents.has(k)),

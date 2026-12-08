@@ -155,7 +155,8 @@ export const syncInstances = defineStateCommand<SyncInstancesArgs>({
     const others = list.filter((i) => !ids.has(i.id))
     const takenCells = new Set(lockedCells(others).keys())
     const otherEntries = new Set(others.flatMap((i) => instanceEntryKeys(i)))
-    const outcome = syncInstancesIn(parent, jobs, { ...args, takenCells, otherEntries })
+    const locked = lockedMembers(list)
+    const outcome = syncInstancesIn(parent, jobs, { ...args, takenCells, otherEntries, locked })
     outcome.instances.forEach((instance, n) => replaceRecord(list, at[n]!, instance))
     const warnings = [...outcome.warnings]
     const overlaps = syncOverlaps(
