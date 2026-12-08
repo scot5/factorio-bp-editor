@@ -106,6 +106,7 @@ The renderer must stay smooth (≥ 50 fps pan/zoom) for blueprints with **20,000
 - Hover shows a tooltip: entity name, quality, recipe, position, direction. Names are the game's display names (English, from the locale files) when game data is loaded, the internal names otherwise. The Inspector does the same: the entity's display name with its internal name beside it in muted mono when they differ, display names in the selection counts (internal name as the tooltip) and for a read-only recipe.
 - Click selects. The inspector shows every property, including raw JSON (read-only in view mode).
 - Shift-click or drag-box selects several entities. The inspector shows a summary.
+- A click or box on a sub-blueprint member selects its whole instance, and `Alt`+click selects the one member, read-only ([11 § Canvas and UI](11-sub-blueprints.md#canvas-and-ui)). The Contents tool window lists the shown blueprint's sub-blueprints below the book tree.
 - Dragging a selected entity moves the whole selection. The selection outline follows the pointer in whole tiles (2-tile steps when the selection holds rail-grid entities), and releasing commits one `moveEntities` step. Escape cancels the drag. Clicking a selected entity without dragging selects only that entity.
 - Clicking a row in the analysis panel (for example "12× electric-mining-drill") highlights those entities on the canvas. A circuit network row also highlights the network's wires.
 

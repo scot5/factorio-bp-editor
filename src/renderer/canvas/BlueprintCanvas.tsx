@@ -80,7 +80,8 @@ interface Props {
   selection: readonly number[]
   /** Changes when a different blueprint is shown; the view is re-fitted. */
   viewKey: string
-  onSelect(indexes: number[], mode: SelectMode): void
+  /** `single`: Alt+click, just the entity hit (a sub-blueprint member, not its whole instance). */
+  onSelect(indexes: number[], mode: SelectMode, single?: boolean): void
   /** Dragging the selection: whole-tile offset, a multiple of `moveStep`. */
   onMove(dx: number, dy: number): void
   /** Tiles per move step (2 with rail-grid entities selected). */
@@ -528,7 +529,7 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     if (d.kind === 'pending-move') {
       // A click on a selected entity selects just that one.
       const hit = scene.hitTest(world)
-      propsRef.current.onSelect(hit ? [hit.index] : [], 'replace')
+      propsRef.current.onSelect(hit ? [hit.index] : [], 'replace', event.altKey)
       return
     }
     if (d.kind === 'box') {
@@ -537,7 +538,7 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
       propsRef.current.onSelect(hits, d.mode)
     } else {
       const hit = scene.hitTest(world)
-      propsRef.current.onSelect(hit ? [hit.index] : [], hit ? d.mode : 'replace')
+      propsRef.current.onSelect(hit ? [hit.index] : [], hit ? d.mode : 'replace', event.altKey)
     }
   }
 

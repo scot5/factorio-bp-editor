@@ -14,7 +14,7 @@ import {
 import { getNode, type Blueprint } from '@core/model'
 import { useAssets } from './assets'
 import { useDocuments, type CommandResult } from './documents'
-import { selectionHasMembers } from './subbp'
+import { selectedIds, selectionHasMembers } from './subbp'
 
 /**
  * Entity commands on the canvas selection (docs/spec/05-editing.md § Tools).
@@ -24,7 +24,8 @@ import { selectionHasMembers } from './subbp'
 function selectionArgs(): EntitiesArgs | null {
   const { documents, activeId, selection } = useDocuments.getState()
   const doc = documents.find((d) => d.id === activeId)
-  if (!doc || selection.length === 0) return null
+  // Instances of tiles only are selected by id, with no entity index.
+  if (!doc || (selection.length === 0 && selectedIds().length === 0)) return null
   if (getNode(doc.envelope, doc.activePath)?.kind !== 'blueprint') return null
   return { path: doc.activePath, indexes: selection, lookup: useAssets.getState().lookup }
 }
@@ -43,8 +44,13 @@ function run<A extends EntitiesArgs>(
   if (!args) return { ok: true, warnings: [] }
   const { documents, activeId } = useDocuments.getState()
   const doc = documents.find((d) => d.id === activeId)
-  if (doc && selectionHasMembers(doc, args.path, args.indexes))
-    return useDocuments.getState().runCommand(transformInstances, { ...args, transform })
+  const ids = selectedIds()
+  if (doc && (ids.length > 0 || selectionHasMembers(doc, args.path, args.indexes)))
+    return useDocuments.getState().runCommand(transformInstances, {
+      ...args,
+      ...(ids.length ? { ids } : {}),
+      transform
+    })
   return useDocuments.getState().runCommand(command, { ...args, ...extra } as A)
 }
 

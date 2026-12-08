@@ -144,3 +144,57 @@ test('places variants as sub-blueprints, saves the links, and finds them after a
     await expect(canvasEl).toHaveAttribute('data-instances', '2 stale 0 missing 2')
   })
 })
+
+test('selects an instance from Contents, swaps its variant, detaches it, and undoes both', async () => {
+  const userData = mkdtempSync(join(tmpdir(), 'fbe-e2e-'))
+  await withApp(userData, async (page) => {
+    await importCorpus(page, 'provider_station.txt', /entities/)
+    await save(page, 'Provider')
+    await openPanel(page, 'library')
+    await newVariant(page, 'Iron provider')
+    await newVariant(page, 'Copper provider')
+
+    await page.getByTestId('import-button').click()
+    await page.getByTestId('import-text').fill(GRID)
+    await page.getByTestId('import-submit').click()
+    await expect(page.getByTestId('entity-count')).toHaveText('2 entities')
+    await save(page, 'Grid')
+    const canvas = page.getByTestId('blueprint-canvas')
+    const box = (await canvas.boundingBox())!
+    await page
+      .getByTestId('library-variant')
+      .filter({ hasText: 'Iron provider' })
+      .dragTo(canvas, { targetPosition: { x: box.width / 2, y: box.height / 2 } })
+    await page.keyboard.press('Escape')
+    const canvasEl = page.locator('[data-testid="blueprint-canvas"] canvas')
+    await expect(canvasEl).toHaveAttribute('data-instances', '1 stale 0 missing 0')
+    const placed = await count(page)
+
+    // Contents › Sub-blueprints selects the whole instance; the inspector shows it.
+    await openPanel(page, 'blueprint')
+    await openPanel(page, 'inspector')
+    await expect(page.getByTestId('subbp-contents-source')).toContainText('Iron provider')
+    await page.getByTestId('subbp-contents-row').click()
+    const inspector = page.getByTestId('subbp-inspector')
+    await expect(inspector.getByTestId('subbp-source')).toHaveText('Iron provider')
+    await expect(canvasEl).toHaveAttribute('data-selected', String(placed - 2))
+
+    // The variant picker swaps it, as one undo step.
+    await inspector.getByTestId('subbp-variant-picker').selectOption({ label: 'Copper provider' })
+    await expect(page.getByTestId('subbp-contents-source')).toContainText('Copper provider')
+    await expect(page.getByTestId('entity-count')).toHaveText(`${placed} entities`)
+    // Shortcuts are ignored while the picker has focus.
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+    await page.keyboard.press('Control+z')
+    await expect(page.getByTestId('subbp-contents-source')).toContainText('Iron provider')
+
+    // Detach keeps the entities without the link; undo brings the link back.
+    await page.getByTestId('subbp-contents-row').click()
+    await inspector.getByTestId('subbp-detach').click()
+    await expect(canvasEl).toHaveAttribute('data-instances', '0 stale 0 missing 0')
+    await expect(page.getByTestId('subbp-contents')).toHaveCount(0)
+    await expect(page.getByTestId('entity-count')).toHaveText(`${placed} entities`)
+    await page.keyboard.press('Control+z')
+    await expect(canvasEl).toHaveAttribute('data-instances', '1 stale 0 missing 0')
+  })
+})

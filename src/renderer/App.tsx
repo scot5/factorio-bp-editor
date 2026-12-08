@@ -53,8 +53,9 @@ import {
   VARIANT_SAVE_AS_NEW,
   type OrphanCheck
 } from './store/library'
-import { dropSubBlueprint, instanceOutlines, useSubbpView } from './store/subbp'
+import { dropSubBlueprint, instanceOutlines, selectOnCanvas, useSubbpView } from './store/subbp'
 import { OutlinesToggle, PasteStatus } from './components/SubbpStatus'
+import { SubbpContents } from './panels/SubbpContents'
 import { canReplace } from './store/replace-actions'
 import { LibraryPanel } from './panels/LibraryPanel'
 import type { LeftTool, RightTool } from '@core/panels'
@@ -352,7 +353,7 @@ export function App(): React.JSX.Element {
         onDropEntry: (id: string, world: Position) => {
           void dropSubBlueprint(id, world).then(report)
         },
-        onSelect: select
+        onSelect: selectOnCanvas
       }
 
   const doImport = (text: string, fileName?: string): void => {
@@ -648,7 +649,10 @@ export function App(): React.JSX.Element {
                 >
                   <div className="panel-title">Contents</div>
                   {doc ? (
-                    <BookTree doc={doc} onResult={report} />
+                    <>
+                      <BookTree doc={doc} onResult={report} />
+                      <SubbpContents doc={doc} />
+                    </>
                   ) : (
                     <p className="px-3 text-ink-muted">No document open.</p>
                   )}
