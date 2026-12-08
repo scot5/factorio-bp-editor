@@ -1,6 +1,7 @@
 export {
   isPlaceholder,
   keyOf,
+  MAX_PARAMETER_NAME,
   MAX_VARIANT_DESCRIPTION,
   MAX_VARIANT_LABEL,
   parametersOf,
@@ -12,8 +13,10 @@ export {
   type ParameterKey,
   type ParameterValue,
   type VariantDef,
+  type VariantName,
   type VariantSignal
 } from './types'
+export { variantTargets } from './targets'
 export { matchValues, type Match, type MatchResult } from './match'
 export {
   idsInSettings,
@@ -22,6 +25,7 @@ export {
   replaceIds,
   replaceNumbers,
   replaceRichText,
+  settingSignals,
   type IdUse
 } from './fields'
 export {
@@ -32,6 +36,7 @@ export {
   type IdChange,
   type NumberChange,
   type NumberConflict,
+  type PlaceholderChange,
   type ResolveResult,
   type VariantChanges
 } from './resolve'
@@ -41,6 +46,7 @@ export {
   parameterTitle,
   signalText,
   variantRows,
+  type NameOrphanRow,
   type OrphanRow,
   type ParameterRow
 } from './rows'

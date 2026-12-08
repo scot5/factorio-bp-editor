@@ -1,9 +1,11 @@
 import {
+  MAX_PARAMETER_NAME,
   MAX_VARIANT_DESCRIPTION,
   MAX_VARIANT_LABEL,
   type ParameterKey,
   type ParameterValue,
   type VariantDef,
+  type VariantName,
   type VariantSignal
 } from '../variants/types'
 import { CommandRejected } from './command'
@@ -107,6 +109,62 @@ export const assignOrphan = defineStateCommand<AssignOrphanArgs>({
   }
 })
 
+export interface SetVariantNameArgs {
+  /** The name with the key of the parameter entry it renames. */
+  name: VariantName
+  /** Index in `names` of the name it replaces; absent adds a new one. */
+  at?: number
+  /** The parameter's title before the rename, for the undo label. */
+  title: string
+}
+
+/** Renames a parameter in the variant (10 § Renaming). */
+export const setVariantName = defineStateCommand<SetVariantNameArgs>({
+  name: 'setVariantName',
+  label: (args) => `Rename ${args.title}`,
+  run(draft, args) {
+    const variant = variantOf(draft)
+    const name = args.name.name.trim()
+    if (!name) throw new CommandRejected('A name cannot be empty.')
+    if (name.length > MAX_PARAMETER_NAME)
+      throw new CommandRejected(`The name is too long: at most ${MAX_PARAMETER_NAME} characters.`)
+    const value = { ...args.name, name }
+    if (args.at === undefined) {
+      if (variant.names) variant.names.push(value)
+      else variant.names = [value]
+      return
+    }
+    nameAt(variant, args.at)
+    variant.names![args.at] = value
+  }
+})
+
+export interface ClearVariantNameArgs {
+  /** Index in `names`. */
+  at: number
+  title: string
+  /** Removing an orphan, not going back to the base's name. */
+  orphan?: boolean
+}
+
+/** Drops a name, so the parameter has the base's name again. Also removes an orphan. */
+export const clearVariantName = defineStateCommand<ClearVariantNameArgs>({
+  name: 'clearVariantName',
+  label: (args) => (args.orphan ? `Remove ${args.title}` : `Inherit the name of ${args.title}`),
+  run(draft, args) {
+    const variant = variantOf(draft)
+    nameAt(variant, args.at)
+    variant.names!.splice(args.at, 1)
+    if (variant.names!.length === 0) delete variant.names
+  }
+})
+
+function nameAt(variant: VariantDef, at: number): VariantName {
+  const name = variant.names?.[at]
+  if (!name) throw new CommandRejected('That parameter name no longer exists.')
+  return name
+}
+
 export type VariantIcons = { index: number; signal: VariantSignal }[] | null
 
 export type SetVariantMetaArgs =
@@ -114,7 +172,7 @@ export type SetVariantMetaArgs =
   | { field: 'icons'; value: VariantIcons | undefined }
 
 /** Key order of a definition, as the schema lists it. */
-const META_ORDER = ['version', 'base', 'label', 'description', 'icons', 'values'] as const
+const META_ORDER = ['version', 'base', 'label', 'description', 'icons', 'values', 'names'] as const
 
 /**
  * Label, description or icons: a value of the variant's own (Set), or

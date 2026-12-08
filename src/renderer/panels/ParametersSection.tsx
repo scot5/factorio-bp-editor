@@ -2,12 +2,14 @@ import { useMemo, useState } from 'react'
 import { rootPayload, type JsonObject } from '@core/codec'
 import {
   assignOrphan,
+  clearVariantName,
   clearVariantValue,
   iconsOf,
   parameterValueChoices,
   parameterValueKey,
   parameterValueOfKey,
   setVariantMeta,
+  setVariantName,
   setVariantValue,
   type Choice,
   type SignalValue,
@@ -16,6 +18,7 @@ import {
 import { variantsOf } from '@core/library'
 import type { EnvelopeNode } from '@core/model'
 import type { PrototypeDb } from '@core/prototypes'
+import { computeDependents } from '@core/subbp'
 import {
   inheritBlocker,
   isPlaceholder,
@@ -23,8 +26,11 @@ import {
   parametersOf,
   parameterTitle,
   resolveEnvelope,
+  resolveVariant,
   variantRows,
+  wholeNumber,
   type BaseParameter,
+  type NameOrphanRow,
   type OrphanRow,
   type ParameterRow,
   type VariantDef,
@@ -160,7 +166,15 @@ function VariantParameters({
   onResult: Run
 }>): React.JSX.Element {
   const db = useAssets((s) => s.db)
-  const { rows, orphans } = useMemo(() => variantRows(base, variant), [base, variant])
+  const { rows, orphans, nameOrphans } = useMemo(() => variantRows(base, variant), [base, variant])
+  const computed = useMemo(
+    () => computedDependents(base, variant, rows, db),
+    [base, variant, rows, db]
+  )
+  // Formulas as resolved: a renamed placeholder renames their variables (10 § Resolving step 2).
+  const formulas = useMemo(() => resolvedFormulas(base, variant), [base, variant])
+  const shown = rows.filter((r) => !r.hidden)
+  const hidden = rows.filter((r) => r.hidden)
   const warnings = useMemo(
     () =>
       doc.base
@@ -169,6 +183,8 @@ function VariantParameters({
     [doc.base, variant, db]
   )
   const choices = useMemo(() => (db ? parameterValueChoices(db) : []), [db])
+  // A settings value cannot take a placeholder (10 § Resolving step 2).
+  const settingChoices = useMemo(() => choices.filter((c) => !isPlaceholder(c.name)), [choices])
 
   return (
     <>
@@ -180,26 +196,48 @@ function VariantParameters({
             icons.
           </p>
         )}
-        {rows.map((row) => (
+        {shown.map((row) => (
           <ValueRow
             // A rebase that puts another parameter at this place remounts the row, so a
             // number still being typed is never stored for the other parameter.
             key={JSON.stringify(row.key)}
             base={base}
-            values={variant.values}
+            variant={variant}
             row={row}
             db={db}
-            choices={choices}
+            choices={row.parameter.setting ? settingChoices : choices}
+            computed={computed.get(row.parameter.index)}
+            formula={formulas.get(row.parameter.index)}
             onResult={onResult}
           />
         ))}
+        {hidden.length > 0 && (
+          <OtherValues rows={hidden}>
+            {hidden.map((row) => (
+              <ValueRow
+                key={JSON.stringify(row.key)}
+                base={base}
+                variant={variant}
+                row={row}
+                db={db}
+                choices={row.parameter.setting ? settingChoices : choices}
+                computed={computed.get(row.parameter.index)}
+                formula={formulas.get(row.parameter.index)}
+                onResult={onResult}
+              />
+            ))}
+          </OtherValues>
+        )}
       </div>
-      {orphans.length > 0 && (
+      {(orphans.length > 0 || nameOrphans.length > 0) && (
         <>
           <div className="panel-title mt-2 text-danger">No longer in the base</div>
           <div className="space-y-1 px-3 text-[12px]" data-testid="variant-orphans">
             {orphans.map((orphan) => (
               <OrphanView key={orphan.at} orphan={orphan} rows={rows} onResult={onResult} />
+            ))}
+            {nameOrphans.map((orphan) => (
+              <NameOrphanView key={`name-${orphan.at}`} orphan={orphan} onResult={onResult} />
             ))}
           </div>
         </>
@@ -221,23 +259,98 @@ function VariantParameters({
   )
 }
 
+/**
+ * What the game would compute for each dependent parameter (10 § Resolving
+ * step 4), by row index: the variant resolved without its values for
+ * dependents, then the formulas worked out with game data. Empty without it.
+ */
+function computedDependents(
+  base: JsonObject,
+  variant: VariantDef,
+  rows: readonly ParameterRow[],
+  db: PrototypeDb | null
+): Map<number, number> {
+  const out = new Map<number, number>()
+  const dependents = rows.filter((r) => r.parameter.dependent)
+  if (!db || dependents.length === 0) return out
+  const skip = new Set(dependents.flatMap((r) => (r.at === undefined ? [] : [r.at])))
+  const values = variant.values.filter((_, i) => !skip.has(i))
+  const { blueprint } = resolveVariant(base, { values })
+  // By index: other values may have changed a dependent's literal in the resolved blueprint.
+  const resolved = new Map(parametersOf(blueprint).map((p) => [p.index, p]))
+  const { values: solved, kept } = computeDependents(blueprint, db)
+  const failed = new Set(kept.map((k) => k.parameter.index))
+  for (const row of dependents) {
+    const index = row.parameter.index
+    const literal = wholeNumber(resolved.get(index)?.number)
+    if (literal === undefined || failed.has(index)) continue
+    // Absent from the replacements: the formula gives the literal itself.
+    out.set(index, solved.get(literal) ?? literal)
+  }
+  return out
+}
+
+/** The formula of each dependent entry once the variant is resolved, by index. */
+function resolvedFormulas(base: JsonObject, variant: VariantDef): Map<number, string> {
+  const { blueprint } = resolveVariant(base, { values: variant.values })
+  return new Map(
+    parametersOf(blueprint).flatMap((p): [number, string][] =>
+      p.formula === undefined ? [] : [[p.index, p.formula]]
+    )
+  )
+}
+
+/** Rows without a name (and settings values), collapsed until opened. */
+function OtherValues({
+  rows,
+  children
+}: Readonly<{ rows: readonly ParameterRow[]; children: React.ReactNode }>): React.JSX.Element {
+  const set = rows.filter((r) => r.at !== undefined).length
+  const [open, setOpen] = useState(set > 0)
+  return (
+    <div className="pt-1">
+      <button
+        type="button"
+        className="flex w-full items-center gap-1 text-left text-[11px] text-ink-muted hover:text-ink"
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        title="Parameters without a name, and signals and amounts in the settings that are no parameter"
+        data-testid="variant-other-values"
+      >
+        <span aria-hidden>{open ? '▾' : '▸'}</span>
+        <span>
+          Other values ({rows.length}){set > 0 ? `, ${set} set` : ''}
+        </span>
+      </button>
+      {open && <div className="mt-1 space-y-1.5">{children}</div>}
+    </div>
+  )
+}
+
 function ValueRow({
   row,
   base,
-  values,
+  variant,
   db,
   choices,
+  computed,
+  formula,
   onResult
 }: Readonly<{
   row: ParameterRow
   base: JsonObject
-  values: VariantDef['values']
+  variant: VariantDef
   db: PrototypeDb | null
   choices: readonly Choice[]
+  /** A dependent parameter's computed value, with game data. */
+  computed: number | undefined
+  /** Its formula once resolved; absent: the base's. */
+  formula: string | undefined
   onResult: Run
 }>): React.JSX.Element {
   const runCommand = useDocuments((s) => s.runCommand)
   const { parameter: p, title, key, at, value } = row
+  const values = variant.values
   const inherit = (): void => {
     if (at === undefined) return
     // An orphan that would match this parameter once it is cleared would replace the base value.
@@ -271,13 +384,7 @@ function ValueRow({
   const testId = `parameter-value-${p.index}`
 
   let field: React.JSX.Element
-  if (p.dependent) {
-    field = (
-      <span className="font-mono text-[11px] text-ink-muted" data-testid={testId}>
-        = {p.formula ?? '?'} (computed in game)
-      </span>
-    )
-  } else if (p.type === 'number') {
+  if (p.type === 'number') {
     field = (
       <NumberField
         value={value?.type === 'number' ? value.value : undefined}
@@ -306,7 +413,7 @@ function ValueRow({
           placeholder={inheritText(p)}
           testId={testId}
         />
-        {signal && db && (
+        {signal && db && !isPlaceholder(signal.name) && (
           <QualitySelect
             db={db}
             value={signal.quality}
@@ -321,10 +428,16 @@ function ValueRow({
   return (
     <div data-testid="parameter-row" data-index={p.index} data-set={at !== undefined}>
       <div className="flex items-baseline justify-between gap-2">
-        <span className="truncate font-medium" title={title}>
-          {title}
+        {p.setting ? (
+          <span className="truncate font-medium" title={title}>
+            {title}
+          </span>
+        ) : (
+          <ParameterName row={row} onResult={onResult} />
+        )}
+        <span className="shrink-0 text-[10px] text-ink-muted">
+          {at === undefined ? 'inherits' : 'set'}
         </span>
-        <span className="text-[10px] text-ink-muted">{at === undefined ? 'inherits' : 'set'}</span>
       </div>
       <div className="mt-0.5 flex items-center gap-1">
         {field}
@@ -336,6 +449,98 @@ function ValueRow({
           />
         )}
       </div>
+      {p.dependent && (
+        <Formula
+          parameter={p}
+          formula={formula ?? p.formula}
+          computed={computed}
+          set={value?.type === 'number' ? value.value : undefined}
+          onUse={setNumber}
+        />
+      )}
+    </div>
+  )
+}
+
+/**
+ * A parameter's name, which the variant can change (10 § Renaming). Clearing
+ * it, or typing the base's name, goes back to the base's.
+ */
+function ParameterName({
+  row,
+  onResult
+}: Readonly<{ row: ParameterRow; onResult: Run }>): React.JSX.Element {
+  const runCommand = useDocuments((s) => s.runCommand)
+  const { parameter: p, key, nameAt, title } = row
+  const baseName = p.name ?? ''
+  const commit = (text: string): void => {
+    const name = text.trim()
+    if (!name || name === baseName) {
+      if (nameAt !== undefined) onResult(runCommand(clearVariantName, { at: nameAt, title }))
+      return
+    }
+    if (name === row.name) return
+    onResult(
+      runCommand(setVariantName, {
+        name: { key, type: p.type, name },
+        ...(nameAt === undefined ? {} : { at: nameAt }),
+        title
+      })
+    )
+  }
+  return (
+    <div
+      className="min-w-0 flex-1 font-medium"
+      title={baseName ? `In the base: ${baseName}` : undefined}
+    >
+      <EditableText
+        value={row.name ?? baseName}
+        onCommit={commit}
+        placeholder={parameterTitle(p)}
+        testId={`parameter-name-${p.index}`}
+      />
+      {nameAt !== undefined && (
+        <span className="block truncate text-[10px] font-normal text-ink-muted">
+          {baseName ? `renamed from ${baseName}` : 'named in this variant'}
+        </span>
+      )}
+    </div>
+  )
+}
+
+/** A dependent parameter's formula, and what the game would compute, which the variant can take. */
+function Formula({
+  parameter: p,
+  formula,
+  computed,
+  set,
+  onUse
+}: Readonly<{
+  parameter: BaseParameter
+  formula: string | undefined
+  computed: number | undefined
+  set: number | undefined
+  onUse: (value: number) => void
+}>): React.JSX.Element {
+  return (
+    <div
+      className="mt-0.5 flex items-center gap-1 font-mono text-[11px] text-ink-muted"
+      data-testid={`parameter-formula-${p.index}`}
+    >
+      <span className="truncate">
+        = {formula ?? '?'} {set === undefined ? '(computed in game)' : '(set, computed in game)'}
+      </span>
+      {computed !== undefined && computed !== set && (
+        <button
+          type="button"
+          className={SMALL_BUTTON}
+          onClick={() => onUse(computed)}
+          title="Set the value the formula gives for this variant's values"
+          data-testid={`parameter-use-computed-${p.index}`}
+        >
+          Use {computed}
+        </button>
+      )}
     </div>
   )
 }
@@ -364,8 +569,10 @@ function OrphanView({
   onResult: Run
 }>): React.JSX.Element {
   const runCommand = useDocuments((s) => s.runCommand)
+  // A placeholder value cannot go to a settings value: resolving ignores it there (10 § Resolving step 2).
+  const placeholder = orphan.value.type === 'id' && isPlaceholder(orphan.value.value.name)
   const targets = rows.filter(
-    (r) => r.parameter.type === orphan.value.type && !r.parameter.dependent
+    (r) => r.parameter.type === orphan.value.type && !(placeholder && r.parameter.setting)
   )
   const assign = (index: number): void => {
     const row = targets.find((r) => r.parameter.index === index)
@@ -411,6 +618,33 @@ function OrphanView({
           )
         }
         data-testid="orphan-remove"
+      >
+        Remove
+      </button>
+    </div>
+  )
+}
+
+/** A name whose parameter is no longer in the base: it can only be removed. */
+function NameOrphanView({
+  orphan,
+  onResult
+}: Readonly<{ orphan: NameOrphanRow; onResult: Run }>): React.JSX.Element {
+  const runCommand = useDocuments((s) => s.runCommand)
+  return (
+    <div className="flex items-center gap-1" data-testid="variant-name-orphan">
+      <span className="min-w-0 flex-1 truncate" title={`${orphan.title} (${orphan.detail})`}>
+        {orphan.title} <span className="text-ink-muted">({orphan.detail})</span>
+      </span>
+      <button
+        type="button"
+        className={SMALL_BUTTON}
+        onClick={() =>
+          onResult(
+            runCommand(clearVariantName, { at: orphan.at, title: orphan.title, orphan: true })
+          )
+        }
+        data-testid="variant-name-orphan-remove"
       >
         Remove
       </button>

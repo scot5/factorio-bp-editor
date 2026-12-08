@@ -12,8 +12,10 @@ import {
   resolveVariant,
   variantBook,
   variantRows,
+  variantTargets,
   type ParameterValue,
   type VariantDef,
+  type VariantName,
   type VariantChanges
 } from '.'
 
@@ -213,12 +215,19 @@ describe('resolveVariant', () => {
     expect(stop['priority']).toBe(3)
   })
 
-  it('cannot set a dependent parameter: the value is an orphan', () => {
+  it('sets a dependent parameter: its slots take the value and it keeps its formula', () => {
     const base = unloader()
-    const result = resolveVariant(base, changes([value(base, 2, 99)]))
-    expect(result.orphans).toHaveLength(1)
-    expect(result.warnings.map((w) => w.kind)).toEqual(['orphan'])
-    expect(JSON.stringify(result.blueprint)).toBe(JSON.stringify(base))
+    entities(base)[0]!['override_stack_size'] = 24
+    const result = resolveVariant(base, changes([value(base, 2, 100)]))
+    expect(result.orphans).toEqual([])
+    expect(entities(result.blueprint)[0]!['override_stack_size']).toBe(100)
+    expect(entries(result.blueprint)[2]).toEqual({
+      type: 'number',
+      number: '100',
+      name: 'Stack',
+      formula: '24*p0_s',
+      dependent: true
+    })
   })
 
   it('sets its own label and description, and its own icons or none', () => {
@@ -669,5 +678,283 @@ describe('variantBook', () => {
       'Unloader entry'
     )
     expect(variantBook({ blueprint_book: { blueprints: [] } }, 'Book', [])).toBeNull()
+  })
+})
+
+/** The unloader with a second id parameter (Fuel, parameter-1) and a station name with rich text. */
+function twoIds(): JsonObject {
+  const base = unloader()
+  const stop = entities(base)[2]!
+  stop['station'] = '[item=parameter-0] Unload [item=parameter-1]'
+  entities(base)[1]!['recipe'] = 'parameter-1'
+  entries(base).push({ type: 'id', name: 'Fuel', id: 'parameter-1' })
+  return base
+}
+
+describe('placeholder values (10 § Resolving step 2)', () => {
+  it('renames the references, keeping their kind and quality, and keeps the entry asked', () => {
+    const base = unloader()
+    entities(base)[2]!['station'] = '[item=parameter-0] Unload'
+    const result = resolveVariant(base, changes([value(base, 0, { name: 'parameter-1' })]))
+    const [inserter, , stop] = entities(result.blueprint)
+    expect(inserter!['filters']).toEqual([
+      { index: 3, name: 'parameter-1', quality: 'normal', comparator: '=' }
+    ])
+    expect(entities(result.blueprint)[1]!['recipe']).toBe('parameter-1')
+    expect(stop!['station']).toBe('[item=parameter-1] Unload')
+    expect(result.blueprint['icons']).toEqual([{ signal: { name: 'parameter-1' }, index: 1 }])
+    expect(entries(result.blueprint)[0]).toEqual({
+      type: 'id',
+      name: 'Provide',
+      id: 'parameter-1',
+      'quality-condition': { quality: 'normal', comparator: '=' }
+    })
+    expect(result.warnings).toEqual([])
+  })
+
+  it('swaps placeholders in one pass, and does not chain a rename into a fill', () => {
+    const base = twoIds()
+    const swapped = resolveVariant(
+      base,
+      changes([value(base, 0, { name: 'parameter-1' }), value(base, 4, { name: 'parameter-0' })])
+    )
+    expect(entities(swapped.blueprint)[2]!['station']).toBe(
+      '[item=parameter-1] Unload [item=parameter-0]'
+    )
+    expect(entities(swapped.blueprint)[1]!['recipe']).toBe('parameter-0')
+
+    const filled = resolveVariant(
+      base,
+      changes([value(base, 0, { name: 'parameter-1' }), value(base, 4, { name: 'iron-plate' })])
+    )
+    expect(entities(filled.blueprint)[2]!['station']).toBe(
+      '[item=parameter-1] Unload [item=iron-plate]'
+    )
+    expect(entries(filled.blueprint)[4]).toMatchObject({ id: 'iron-plate', parameter: false })
+    expect(filled.warnings.map((w) => w.kind)).not.toContain('same-placeholder')
+  })
+
+  it('warns when a rename puts two asked parameters on one placeholder', () => {
+    const base = twoIds()
+    const result = resolveVariant(base, changes([value(base, 0, { name: 'parameter-1' })]))
+    expect(result.warnings).toContainEqual({
+      kind: 'same-placeholder',
+      message: 'Provide and Fuel both use parameter-1; the game will ask for it once.'
+    })
+  })
+
+  it('renames the formula variables of a renamed placeholder, in one pass', () => {
+    const base = twoIds()
+    entries(base)[2]!['formula'] = '24*p0_s+p1_i2-ts+xp0_s'
+    const swapped = resolveVariant(
+      base,
+      changes([value(base, 0, { name: 'parameter-1' }), value(base, 4, { name: 'parameter-0' })])
+    )
+    expect(entries(swapped.blueprint)[2]!['formula']).toBe('24*p1_s+p0_i2-ts+xp0_s')
+    // A fill leaves the formula as it is.
+    const filled = resolveVariant(base, changes([value(base, 4, { name: 'iron-plate' })]))
+    expect(entries(filled.blueprint)[2]!['formula']).toBe('24*p0_s+p1_i2-ts+xp0_s')
+  })
+
+  it('makes ingredient-of follow a renamed parameter', () => {
+    const base = twoIds()
+    entries(base)[4]!['ingredient-of'] = 'parameter-0'
+    const result = resolveVariant(base, changes([value(base, 0, { name: 'parameter-2' })]))
+    expect(entries(result.blueprint)[4]!['ingredient-of']).toBe('parameter-2')
+  })
+})
+
+/** The unloader with a constant combinator holding iron ore = 50, neither a parameter. */
+function withConstant(): JsonObject {
+  const base = unloader()
+  entities(base).push({
+    entity_number: 4,
+    name: 'constant-combinator',
+    position: { x: 6.5, y: 0.5 },
+    control_behavior: {
+      sections: {
+        sections: [
+          {
+            index: 1,
+            filters: [{ index: 1, name: 'iron-ore', quality: 'normal', comparator: '=', count: 50 }]
+          }
+        ]
+      }
+    }
+  })
+  return base
+}
+
+/** A value set on the target (entry or settings value) at `index`. */
+function targetValue(base: JsonObject, index: number, v: ParameterValue['value']): ParameterValue {
+  const all = variantTargets(base)
+  const target = all.find((p) => p.index === index)!
+  return { key: keyOf(target, all), type: target.type, value: v } as ParameterValue
+}
+
+describe('settings values (10 § Settings values)', () => {
+  it('lists the ids and amounts no entry covers, after the entries', () => {
+    const base = withConstant()
+    entities(base)[2]!['control_behavior'] = {
+      set_trains_limit: true,
+      // A schedule interrupt's name is no signal, nor are tags in it; neither is a placeholder.
+      circuit_condition: { first_signal: { type: 'virtual', name: 'signal-A' }, constant: 50 }
+    }
+    base['schedules'] = [
+      { schedule: { interrupts: [{ name: 'Refuel [item=copper-plate]', conditions: [] }] } }
+    ]
+    const settings = variantTargets(base).filter((p) => p.setting)
+    expect(settings.map((p) => [p.index, p.type, p.id ?? p.number])).toEqual([
+      [4, 'id', 'signal-A'],
+      [5, 'id', 'iron-ore'],
+      [6, 'number', '50']
+    ])
+  })
+
+  it('sets them in the settings and leaves the parameter list alone', () => {
+    const base = withConstant()
+    const result = resolveVariant(
+      base,
+      changes([targetValue(base, 4, { name: 'copper-ore' }), targetValue(base, 5, 20)])
+    )
+    const filter = (
+      (entities(result.blueprint)[3]!['control_behavior'] as JsonObject)['sections'] as JsonObject
+    )['sections'] as JsonObject[]
+    expect(filter[0]!['filters']).toEqual([
+      { index: 1, name: 'copper-ore', quality: 'normal', comparator: '=', count: 20 }
+    ])
+    expect(result.blueprint['parameters']).toEqual(base['parameters'])
+    expect(result.orphans).toEqual([])
+  })
+
+  it('keeps a settings key off the entries, and an entry key off the settings', () => {
+    const base = withConstant()
+    const ore = targetValue(base, 4, { name: 'copper-ore' })
+    const gone = withConstant()
+    entities(gone).pop()
+    expect(resolveVariant(gone, changes([ore])).orphans).toEqual([ore])
+    // Train Limit unticked in the base: 3 is now a settings value, but the value is an orphan.
+    const limit = value(base, 1, 2)
+    const unticked = withConstant()
+    entries(unticked).splice(1, 1)
+    expect(resolveVariant(unticked, changes([limit])).orphans).toEqual([limit])
+  })
+
+  it('hides rows without a name, the settings values among them', () => {
+    const base = withConstant()
+    entries(base).push({ type: 'id', id: 'parameter-1' })
+    const { rows } = variantRows(base, { values: [] })
+    expect(rows.filter((r) => r.hidden).map((r) => r.title)).toEqual([
+      'parameter-1',
+      'iron-ore',
+      'Amount 50'
+    ])
+  })
+})
+
+describe('names (10 § Renaming)', () => {
+  const nameOf = (base: JsonObject, index: number, name: string): VariantName => {
+    const all = variantTargets(base)
+    const target = all.find((p) => p.index === index)!
+    return { key: keyOf(target, all), type: target.type, name }
+  }
+
+  it('renames entries, adding a name where the entry had none', () => {
+    const base = unloader()
+    entries(base).push({ type: 'id', id: 'parameter-1' })
+    const names = [nameOf(base, 1, 'Wagons'), nameOf(base, 4, 'Fuel')]
+    const result = resolveVariant(base, changes([], { names }))
+    expect(entries(result.blueprint)[1]).toEqual({ type: 'number', number: '3', name: 'Wagons' })
+    expect(entries(result.blueprint)[4]).toEqual({ type: 'id', name: 'Fuel', id: 'parameter-1' })
+    expect(result.names).toEqual(names)
+
+    const { rows } = variantRows(base, { values: [], names })
+    expect(rows[1]).toMatchObject({ title: 'Wagons', nameAt: 0, name: 'Wagons', hidden: false })
+    expect(rows[4]).toMatchObject({ title: 'Fuel', hidden: false })
+  })
+
+  it('keeps names that match nothing as orphans, with a warning', () => {
+    const base = unloader()
+    const names = [nameOf(base, 1, 'Wagons')]
+    const gone = unloader()
+    entries(gone).splice(1, 1)
+    const result = resolveVariant(gone, changes([], { names }))
+    expect(result.nameOrphans).toEqual(names)
+    expect(result.warnings).toContainEqual({
+      kind: 'orphan',
+      message: 'No longer in the base: Train Limit (renamed to Wagons).'
+    })
+    expect(variantRows(gone, { values: [], names }).nameOrphans).toEqual([
+      { at: 0, title: 'Train Limit', detail: 'renamed to Wagons' }
+    ])
+  })
+})
+
+describe('review fixes (build step 6)', () => {
+  it('fills and renames by the original id, so a rename never takes a fill', () => {
+    const base = withConstant()
+    const result = resolveVariant(
+      base,
+      changes([value(base, 0, { name: 'iron-ore' }), targetValue(base, 4, { name: 'parameter-1' })])
+    )
+    const inserter = entities(result.blueprint)[0]!
+    expect(inserter['filters']).toEqual([
+      { index: 3, name: 'iron-ore', quality: 'normal', comparator: '=' }
+    ])
+    // A settings value cannot take a placeholder: no entry would declare it.
+    const sections = (entities(result.blueprint)[3]!['control_behavior'] as JsonObject)[
+      'sections'
+    ] as JsonObject
+    expect(JSON.stringify(sections)).toContain('"name":"iron-ore"')
+    expect(JSON.stringify(sections)).not.toContain('parameter-1')
+  })
+
+  it('does not move a removed parameter name onto an entry with the same number', () => {
+    const base = unloader()
+    entries(base).push({ type: 'number', number: '3', name: 'Wagons' })
+    const all = variantTargets(base)
+    const named = all.find((p) => p.index === 1)!
+    const names = [{ key: keyOf(named, all), type: 'number' as const, name: 'Cars' }]
+    const gone = unloader()
+    entries(gone).splice(1, 1)
+    entries(gone).push({ type: 'number', number: '3' })
+    const result = resolveVariant(gone, changes([], { names }))
+    expect(result.nameOrphans).toEqual(names)
+  })
+
+  it('leaves interrupt titles alone when a signal of that name is set', () => {
+    const base = withConstant()
+    base['schedules'] = [{ schedule: { interrupts: [{ name: 'iron-ore', conditions: [] }] } }]
+    const result = resolveVariant(base, changes([targetValue(base, 4, { name: 'copper-ore' })]))
+    expect(JSON.stringify(result.blueprint['schedules'])).toContain('"name":"iron-ore"')
+  })
+
+  it('compares with the settings amounts as resolved: one the variant moves no longer collides', () => {
+    const base = withConstant()
+    const shared =
+      'Train Limit is now 50, the same as another setting; the game will change them together.'
+    const alone = resolveVariant(base, changes([targetValue(base, 1, 50)]))
+    expect(alone.warnings.map((w) => w.message)).toContain(shared)
+    const moved = resolveVariant(base, changes([targetValue(base, 1, 50), targetValue(base, 5, 3)]))
+    expect(moved.warnings.map((w) => w.kind)).not.toContain('shared-value')
+  })
+
+  it('a conflicting dependent keeps its formula, and an amount taking a parameter value warns', () => {
+    const base = unloader()
+    entries(base)[2]!['number'] = '3'
+    const conflict = resolveVariant(base, changes([value(base, 1, 4), value(base, 2, 9)]))
+    expect(entries(conflict.blueprint)[2]).toEqual({
+      type: 'number',
+      number: '4',
+      name: 'Stack',
+      formula: '24*p0_s',
+      dependent: true
+    })
+
+    const plain = withConstant()
+    const result = resolveVariant(plain, changes([targetValue(plain, 5, 3)]))
+    expect(result.warnings.map((w) => w.message)).toContain(
+      'Amount 50 is now 3, the same as Train Limit; the game will change them together.'
+    )
   })
 })

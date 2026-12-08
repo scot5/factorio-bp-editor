@@ -1,5 +1,5 @@
 import { isJsonObject, type JsonObject, type JsonValue } from '../codec'
-import type { VariantSignal } from './types'
+import { isPlaceholder, type VariantSignal } from './types'
 
 /**
  * Where a blueprint refers to an id parameter, and which numbers a number
@@ -130,7 +130,7 @@ export type IdUse = 'signal' | 'recipe' | 'item' | 'other'
  * filters (and a splitter's `filter`) hold items; constant combinator sections
  * (under `control_behavior`) and conditions hold signals of any kind.
  */
-function useAt(path: Path): IdUse {
+function referenceKind(path: Path): IdUse {
   const keys = path.filter((k): k is string => typeof k === 'string')
   const owner = keys.at(-1)
   if (owner === 'filter') return 'item'
@@ -140,8 +140,9 @@ function useAt(path: Path): IdUse {
 
 /**
  * Replaces references to the names in `map` with their new signals, in one
- * pass. An object whose `name` is replaced is a signal or a filter: its `type`
- * follows the new signal (left out for items, as the game writes it), and it
+ * pass. A placeholder (`parameter-N`) only renames: the reference keeps its
+ * type, quality and tag kind. Otherwise an object whose `name` is replaced is
+ * a signal or a filter: its `type` follows the new signal (left out for items, as the game writes it), and it
  * takes the signal's quality when it had none. A plain string equal to a name
  * (`recipe`, `ingredient-of`) becomes the new name. `onUse` hears of every
  * replaced reference.
@@ -154,27 +155,49 @@ export function replaceIds(
   walkSettings(
     blueprint,
     (parent, key, value, path) => {
-      if (typeof value === 'string') {
-        if (typeof key !== 'string' || key === 'name' || key === 'type') return
-        const signal = map.get(value)
-        const target = parent as JsonObject
-        if (signal) {
-          target[key] = signal.name
-          onUse(value, key === 'recipe' ? 'recipe' : 'other')
-        } else if (value.includes('[')) {
-          const text = replaceRichText(value, map, (name) => onUse(name, 'other'))
-          if (text !== value) target[key] = text
-        }
-        return
-      }
-      if (!isJsonObject(value) || typeof value['name'] !== 'string') return
-      const signal = map.get(value['name'])
-      if (!signal) return
-      onUse(value['name'], useAt(path))
-      renameSignal(value, signal)
+      if (typeof value === 'string') replaceString(parent, key, value, map, onUse)
+      else if (isJsonObject(value)) replaceSignal(value, path, map, onUse)
     },
     () => false
   )
+}
+
+/** A plain string equal to a replaced id (`recipe`), or rich text holding one. */
+function replaceString(
+  parent: Container,
+  key: Key,
+  value: string,
+  map: ReadonlyMap<string, VariantSignal>,
+  onUse: (name: string, use: IdUse) => void
+): void {
+  if (typeof key !== 'string' || key === 'name' || key === 'type') return
+  const signal = map.get(value)
+  const target = parent as JsonObject
+  if (signal) {
+    target[key] = signal.name
+    onUse(value, key === 'recipe' ? 'recipe' : 'other')
+  } else if (value.includes('[')) {
+    const text = replaceRichText(value, map, (name) => onUse(name, 'other'))
+    if (text !== value) target[key] = text
+  }
+}
+
+/** A signal or filter object whose `name` is replaced. */
+function replaceSignal(
+  value: JsonObject,
+  path: Path,
+  map: ReadonlyMap<string, VariantSignal>,
+  onUse: (name: string, use: IdUse) => void
+): void {
+  const name = value['name']
+  // A schedule interrupt's `name` is its title, not a signal.
+  if (typeof name !== 'string' || path.at(-2) === 'interrupts') return
+  const signal = map.get(name)
+  if (!signal) return
+  onUse(name, referenceKind(path))
+  // A placeholder renames the reference: its type and quality stay.
+  if (isPlaceholder(signal.name)) value['name'] = signal.name
+  else renameSignal(value, signal)
 }
 
 /** Rich text tag kinds by signal type (`[item=iron-plate]`, `[virtual-signal=signal-P]`). */
@@ -197,15 +220,55 @@ export function replaceRichText(
   map: ReadonlyMap<string, VariantSignal>,
   onUse: (name: string) => void = () => {}
 ): string {
-  return text.replaceAll(TAG, (tag, _kind: string, name: string, rest: string) => {
+  return text.replaceAll(TAG, (tag, tagKind: string, name: string, rest: string) => {
     const signal = map.get(name)
     if (!signal) return tag
     onUse(name)
+    if (isPlaceholder(signal.name)) return `[${tagKind}=${signal.name}${rest}]`
     const kind = TAG_OF_TYPE[signal.type ?? 'item'] ?? 'item'
     const quality =
       signal.quality !== undefined && !rest.includes('quality=') ? `,quality=${signal.quality}` : ''
     return `[${kind}=${signal.name}${rest}${quality}]`
   })
+}
+
+/** Signal types by rich text tag kind (the reverse of `TAG_OF_TYPE`). */
+const TYPE_OF_TAG: Record<string, string> = {
+  item: 'item',
+  fluid: 'fluid',
+  'virtual-signal': 'virtual',
+  recipe: 'recipe',
+  entity: 'entity'
+}
+
+/**
+ * The signals, items, fluids and recipes the settings refer to, by name, with
+ * the type they are first seen as (docs/spec/10-variants.md § Settings
+ * values): objects with a `name` (signals, filters), `recipe` strings and
+ * rich text tags. A schedule interrupt's `name` is its title, not a signal.
+ */
+export function settingSignals(blueprint: JsonObject): Map<string, string> {
+  const found = new Map<string, string>()
+  const add = (name: string, type: string): void => {
+    if (name && !found.has(name)) found.set(name, type)
+  }
+  walkSettings(
+    blueprint,
+    (_, key, value, path) => {
+      if (typeof value === 'string') {
+        if (key === 'recipe') add(value, 'recipe')
+        // Rich text in a `name` (an interrupt's title) is never replaced (`replaceString`).
+        if (key !== 'name' && key !== 'type' && value.includes('['))
+          for (const m of value.matchAll(TAG)) add(m[2]!, TYPE_OF_TAG[m[1]!] ?? 'item')
+        return
+      }
+      if (!isJsonObject(value) || typeof value['name'] !== 'string') return
+      if (path.at(-2) === 'interrupts') return
+      add(value['name'], typeof value['type'] === 'string' ? value['type'] : 'item')
+    },
+    () => false
+  )
+  return found
 }
 
 /** Every name in the settings (signals, filters, plain strings, rich text tags) that `test` accepts. */
@@ -249,6 +312,25 @@ export function renameIds(blueprint: JsonObject, map: ReadonlyMap<string, string
     },
     () => false
   )
+}
+
+/** A formula's game variables (`p0_s`, `p1_i2`): the `pN` part, N being the placeholder's number. */
+const FORMULA_PLACEHOLDER = /\bp(\d+)(?=_(?:s|t|r|i[1-6])\b)/g
+
+/**
+ * Points a formula's game variables at renamed placeholders, in one pass
+ * (`parameter-0` → `parameter-1` makes `8*p0_s` read `8*p1_s`), so two
+ * placeholders can swap (docs/spec/10-variants.md § Resolving step 2).
+ */
+export function renameFormulaPlaceholders(
+  formula: string,
+  map: ReadonlyMap<string, string>
+): string {
+  if (!map.size) return formula
+  return formula.replaceAll(FORMULA_PLACEHOLDER, (variable, n: string) => {
+    const to = map.get(`parameter-${n}`)
+    return to === undefined ? variable : `p${to.slice('parameter-'.length)}`
+  })
 }
 
 type Entry = [string, JsonValue]

@@ -28,7 +28,9 @@ const KeySchema = z.object({
   index: z.int().nonnegative(),
   count: z.int().nonnegative().optional(),
   number: z.string().max(100).optional(),
-  formula: z.string().max(1000).optional()
+  formula: z.string().max(1000).optional(),
+  /** A value in the settings that is no parameter (§ Settings values). */
+  setting: z.literal(true).optional()
 })
 
 const ValueSchema = z.discriminatedUnion('type', [
@@ -39,6 +41,16 @@ const ValueSchema = z.discriminatedUnion('type', [
     value: z.int().min(INT32_MIN).max(INT32_MAX)
   })
 ])
+
+/** The longest parameter name a variant sets. */
+export const MAX_PARAMETER_NAME = 500
+
+/** A parameter's own name in the variant (§ Renaming). */
+const NameSchema = z.object({
+  key: KeySchema,
+  type: z.enum(['id', 'number']),
+  name: z.string().min(1).max(MAX_PARAMETER_NAME)
+})
 
 /** The longest label and description a definition keeps. */
 export const MAX_VARIANT_LABEL = 10_000
@@ -54,7 +66,8 @@ export const VariantDefSchema = z.object({
     .max(4)
     .nullable()
     .optional(),
-  values: z.array(ValueSchema).max(1_000)
+  values: z.array(ValueSchema).max(1_000),
+  names: z.array(NameSchema).max(1_000).optional()
 })
 
 /**
@@ -63,6 +76,7 @@ export const VariantDefSchema = z.object({
  */
 export type ParameterKey = z.infer<typeof KeySchema>
 export type ParameterValue = z.infer<typeof ValueSchema>
+export type VariantName = z.infer<typeof NameSchema>
 export type VariantDef = z.infer<typeof VariantDefSchema>
 /** A signal, item, fluid or recipe value: `type` absent means item, as the game writes it. */
 export type VariantSignal = z.infer<typeof SignalSchema>
@@ -82,6 +96,11 @@ export interface BaseParameter {
   dependent: boolean
   /** `false` when the game lists the entry but does not ask for it. */
   asked: boolean
+  /**
+   * Not an entry of `parameters`: a signal, recipe or amount in the settings
+   * that no entry covers (§ Settings values). Its `index` is past the list.
+   */
+  setting?: true
 }
 
 const text = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined)
@@ -115,11 +134,18 @@ export function parametersOf(blueprint: JsonObject): BaseParameter[] {
 
 /** The key a value set on `parameter` gets (§ Matching). */
 export function keyOf(parameter: BaseParameter, all: readonly BaseParameter[]): ParameterKey {
+  if (parameter.setting)
+    return {
+      ...(parameter.id === undefined ? {} : { id: parameter.id }),
+      index: parameter.index,
+      ...(parameter.number === undefined ? {} : { number: parameter.number }),
+      setting: true
+    }
   return {
     ...(parameter.id === undefined ? {} : { id: parameter.id }),
     ...(parameter.name === undefined ? {} : { name: parameter.name }),
     index: parameter.index,
-    count: all.filter((p) => p.type === parameter.type).length,
+    count: all.filter((p) => p.type === parameter.type && !p.setting).length,
     ...(parameter.number === undefined ? {} : { number: parameter.number }),
     ...(parameter.formula === undefined ? {} : { formula: parameter.formula })
   }

@@ -2,7 +2,14 @@ import { describe, expect, it } from 'vitest'
 import type { BlueprintEnvelope } from '../codec'
 import type { ParameterValue, VariantDef } from '../variants'
 import { emptyHistory, execute, redo, undo, type ExecuteResult } from './history'
-import { assignOrphan, clearVariantValue, setVariantMeta, setVariantValue } from './variant'
+import {
+  assignOrphan,
+  clearVariantName,
+  clearVariantValue,
+  setVariantMeta,
+  setVariantName,
+  setVariantValue
+} from './variant'
 
 const BASE = '0b6c3c2e-1a7b-4c1e-9a55-0d3d5c1b2a10'
 const ENVELOPE: BlueprintEnvelope = { blueprint: { item: 'blueprint', version: 1 } }
@@ -149,5 +156,58 @@ describe('variant commands', () => {
     const inherit = run(setVariantMeta, { field: 'label', value: undefined }, label.links.variant)
     expect('label' in inherit.links.variant!).toBe(false)
     expect(inherit.history.undo[0]!.label).toBe('Inherit label')
+  })
+})
+
+describe('variant name commands', () => {
+  const wagons = {
+    key: { name: 'Train Limit', index: 1, count: 2, number: '3' },
+    type: 'number' as const,
+    name: 'Wagons'
+  }
+
+  it('set a name after the values, replace it, and inherit again', () => {
+    const first = run(setVariantName, {
+      name: { ...wagons, name: '  Wagons ' },
+      title: 'Train Limit'
+    })
+    expect(first.links.variant?.names).toEqual([wagons])
+    expect(Object.keys(first.links.variant!)).toEqual(['version', 'base', 'values', 'names'])
+    expect(first.history.undo[0]!.label).toBe('Rename Train Limit')
+
+    const cars = { ...wagons, name: 'Cars' }
+    const second = run(
+      setVariantName,
+      { name: cars, at: 0, title: 'Wagons' },
+      first.links.variant,
+      first.history
+    )
+    expect(second.links.variant?.names).toEqual([cars])
+
+    const cleared = run(clearVariantName, { at: 0, title: 'Cars' }, second.links.variant)
+    expect(cleared.links.variant).not.toHaveProperty('names')
+    expect(cleared.history.undo[0]!.label).toBe('Inherit the name of Cars')
+    expect(
+      run(clearVariantName, { at: 0, title: 'x', orphan: true }, second.links.variant).history
+        .undo[0]!.label
+    ).toBe('Remove x')
+  })
+
+  it('refuse an empty or too long name, and a missing one', () => {
+    const attempt = (args: Parameters<typeof setVariantName.run>[1]): ExecuteResult =>
+      execute(ENVELOPE, emptyHistory(), setVariantName, args, { links: { variant: variant() } })
+    expect(attempt({ name: { ...wagons, name: ' ' }, title: 'x' }).ok).toBe(false)
+    expect(attempt({ name: { ...wagons, name: 'x'.repeat(501) }, title: 'x' }).ok).toBe(false)
+    expect(attempt({ name: wagons, at: 0, title: 'x' }).ok).toBe(false)
+    const missing = execute(
+      ENVELOPE,
+      emptyHistory(),
+      clearVariantName,
+      { at: 0, title: 'x' },
+      {
+        links: { variant: variant() }
+      }
+    )
+    expect(missing.ok).toBe(false)
   })
 })
