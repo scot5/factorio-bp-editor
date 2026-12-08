@@ -207,7 +207,7 @@ export function incomingWires(
     if (x === undefined || y === undefined) continue
     const ka = kept.get(a)
     const kb = kept.get(b)
-    if (ka && kb && ka.instance === kb.instance) continue
+    if (ka && ka.instance === kb?.instance) continue
     const fits = (k: EndEntity | undefined, n: number, c: number): boolean =>
       !k || k.name === names.get(n) || has(k.name, c)
     if (!fits(ka, a, ca) || !fits(kb, b, cb)) {
@@ -234,13 +234,12 @@ export function replaceWarnings(
     byTitle.set(title, (byTitle.get(title) ?? 0) + 1)
   }
   const entities = (n: number): string => (n === 1 ? '1 entity' : `${n} entities`)
+  const rest = (n: number): string =>
+    n === 1 ? 'the new one there was left out' : 'the new ones there were left out'
   const warnings = [...byTitle].map(
-    ([title, n]) =>
-      `Kept ${entities(n)} of sub-blueprint ${title}; the new ${n === 1 ? 'one' : 'ones'} there ${n === 1 ? 'was' : 'were'} left out.`
+    ([title, n]) => `Kept ${entities(n)} of sub-blueprint ${title}; ${rest(n)}.`
   )
-  if (droppedWires)
-    warnings.push(
-      `Dropped ${droppedWires === 1 ? '1 wire' : `${droppedWires} wires`} the new entities have no connector for.`
-    )
+  const wires = droppedWires === 1 ? '1 wire' : `${droppedWires} wires`
+  if (droppedWires) warnings.push(`Dropped ${wires} the new entities have no connector for.`)
   return warnings
 }
