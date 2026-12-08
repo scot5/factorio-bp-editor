@@ -874,26 +874,34 @@ export class Scene {
     g.position.set(offset.x, offset.y)
     this.ghostSprites.position.set(offset.x, offset.y)
     const shown = this.ghost ? parts : this.visibleParts(parts, offset)
-    const withSprites = shown.length <= MAX_SPRITE_ENTITIES
-    let used = 0
-    const arrows: EntityLayout[] = []
-    for (const ghost of shown) {
-      const [count, sprites] = this.drawGhostPart(g, ghost, used, withSprites)
-      used += count
-      if (sprites === 0) arrows.push(ghost.layout)
-    }
-    if (arrows.length && this.camera.scale >= ARROW_MIN_SCALE) strokeArrows(g, arrows)
+    this.drawGhostParts(g, shown)
     const wires = this.ghost ? 0 : this.drawPasteWires(g)
-    const sprites = this.ghostSprites.children as Sprite[]
-    for (let i = used; i < sprites.length; i++) {
-      sprites[i]!.visible = false
-      sprites[i]!.texture = Texture.EMPTY
-    }
     if (this.ready) {
       this.app.canvas.dataset['ghost'] = this.ghost ? ghostState(this.ghost) : ''
       this.app.canvas.dataset['paste'] = this.paste?.state ?? ''
       this.app.canvas.dataset['pasteWires'] = this.paste ? String(wires) : ''
       this.app.canvas.dataset['pasteDrawn'] = this.paste ? String(shown.length) : ''
+    }
+  }
+
+  /**
+   * The ghost's parts with their arrows; sprites past the ones used are
+   * hidden. More than MAX_SPRITE_ENTITIES parts are drawn as footprints only.
+   */
+  private drawGhostParts(g: Graphics, parts: readonly Ghost[]): void {
+    const withSprites = parts.length <= MAX_SPRITE_ENTITIES
+    let used = 0
+    const arrows: EntityLayout[] = []
+    for (const ghost of parts) {
+      const [count, sprites] = this.drawGhostPart(g, ghost, used, withSprites)
+      used += count
+      if (sprites === 0) arrows.push(ghost.layout)
+    }
+    if (arrows.length && this.camera.scale >= ARROW_MIN_SCALE) strokeArrows(g, arrows)
+    const sprites = this.ghostSprites.children as Sprite[]
+    for (let i = used; i < sprites.length; i++) {
+      sprites[i]!.visible = false
+      sprites[i]!.texture = Texture.EMPTY
     }
   }
 
