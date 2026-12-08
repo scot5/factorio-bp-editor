@@ -10,8 +10,32 @@ import type { IconCategory } from '../prototypes/db'
  */
 export const ASSET_SCHEME = 'factorio-asset'
 
-export function iconUrl(category: IconCategory, name: string): string {
-  return `${ASSET_SCHEME}://icons/${category}/${encodeURIComponent(name)}.png`
+/**
+ * Icon URL. `version` (`assetVersion`) goes into the query, so icons of other
+ * game data get other URLs: responses are cached as immutable, and so are the
+ * renderer's textures, both by URL.
+ */
+export function iconUrl(category: IconCategory, name: string, version?: string): string {
+  const query = version ? `?v=${encodeURIComponent(version)}` : ''
+  return `${ASSET_SCHEME}://icons/${category}/${encodeURIComponent(name)}.png${query}`
+}
+
+/**
+ * A short key for one set of game data (format, game version and mods), for
+ * `iconUrl`: FNV-1a over the fields, in base 36.
+ */
+export function assetVersion(db: {
+  formatVersion: number
+  gameVersion: string
+  mods: readonly { name: string; version: string }[]
+}): string {
+  const text = [db.formatVersion, db.gameVersion, ...db.mods.map((m) => `${m.name}@${m.version}`)]
+  let hash = 0x811c9dc5
+  for (const ch of text.join('|')) {
+    hash ^= ch.codePointAt(0)!
+    hash = Math.imul(hash, 0x01000193) >>> 0
+  }
+  return hash.toString(36)
 }
 
 /** `__base__/graphics/entity/x.png` → `factorio-asset://data/base/graphics/entity/x.png`. */
@@ -32,7 +56,8 @@ export type AssetRequest =
  */
 export function parseAssetUrl(url: string): AssetRequest | null {
   // Parsed by hand: `URL` is a DOM/Node global, not available in src/core.
-  const match = /^factorio-asset:\/\/([a-z]+)(\/[^?#]*)$/i.exec(url)
+  // The only query allowed is the version key (`iconUrl`), which the path ignores.
+  const match = /^factorio-asset:\/\/([a-z]+)(\/[^?#]*)(?:\?v=[a-z0-9]{1,16})?$/i.exec(url)
   if (!match) return null
   const parsed = { hostname: match[1]!.toLowerCase(), pathname: match[2]! }
   let segments: string[]
