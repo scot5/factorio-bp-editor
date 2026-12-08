@@ -797,10 +797,12 @@ describe('settings values (10 § Settings values)', () => {
     const base = withConstant()
     entities(base)[2]!['control_behavior'] = {
       set_trains_limit: true,
-      // A schedule interrupt's name is no signal; neither is a placeholder.
+      // A schedule interrupt's name is no signal, nor are tags in it; neither is a placeholder.
       circuit_condition: { first_signal: { type: 'virtual', name: 'signal-A' }, constant: 50 }
     }
-    base['schedules'] = [{ schedule: { interrupts: [{ name: 'Refuel', conditions: [] }] } }]
+    base['schedules'] = [
+      { schedule: { interrupts: [{ name: 'Refuel [item=copper-plate]', conditions: [] }] } }
+    ]
     const settings = variantTargets(base).filter((p) => p.setting)
     expect(settings.map((p) => [p.index, p.type, p.id ?? p.number])).toEqual([
       [4, 'id', 'signal-A'],
@@ -925,6 +927,16 @@ describe('review fixes (build step 6)', () => {
     base['schedules'] = [{ schedule: { interrupts: [{ name: 'iron-ore', conditions: [] }] } }]
     const result = resolveVariant(base, changes([targetValue(base, 4, { name: 'copper-ore' })]))
     expect(JSON.stringify(result.blueprint['schedules'])).toContain('"name":"iron-ore"')
+  })
+
+  it('compares with the settings amounts as resolved: one the variant moves no longer collides', () => {
+    const base = withConstant()
+    const shared =
+      'Train Limit is now 50, the same as another setting; the game will change them together.'
+    const alone = resolveVariant(base, changes([targetValue(base, 1, 50)]))
+    expect(alone.warnings.map((w) => w.message)).toContain(shared)
+    const moved = resolveVariant(base, changes([targetValue(base, 1, 50), targetValue(base, 5, 3)]))
+    expect(moved.warnings.map((w) => w.kind)).not.toContain('shared-value')
   })
 
   it('a conflicting dependent keeps its formula, and an amount taking a parameter value warns', () => {

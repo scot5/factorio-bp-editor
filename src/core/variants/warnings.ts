@@ -190,9 +190,13 @@ function sameAsPlainSettings(input: WarningInput): VariantWarning[] {
       .map((p) => wholeNumber(p.number))
       .filter((v) => v !== undefined)
   )
-  const plain = new Set(numberSlotValues(input.base).filter((v) => !askedValues.has(v)))
+  const plain = [...new Set(numberSlotValues(input.base).filter((v) => !askedValues.has(v)))]
+  // What those settings hold once resolved: a settings amount the variant sets has moved.
+  const replaced = new Map(input.numbers.map((n) => [n.from, n.to]))
   return input.numbers
-    .filter((change) => plain.has(change.to))
+    .filter((change) =>
+      plain.some((v) => v !== change.from && (replaced.get(v) ?? v) === change.to)
+    )
     .map((change) => ({
       kind: SHARED,
       message: `${parameterTitle(change.parameter)} is now ${change.to}, the same as another setting; the game will change them together.`

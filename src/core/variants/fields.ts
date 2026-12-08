@@ -257,7 +257,8 @@ export function settingSignals(blueprint: JsonObject): Map<string, string> {
     (_, key, value, path) => {
       if (typeof value === 'string') {
         if (key === 'recipe') add(value, 'recipe')
-        if (value.includes('['))
+        // Rich text in a `name` (an interrupt's title) is never replaced (`replaceString`).
+        if (key !== 'name' && key !== 'type' && value.includes('['))
           for (const m of value.matchAll(TAG)) add(m[2]!, TYPE_OF_TAG[m[1]!] ?? 'item')
         return
       }

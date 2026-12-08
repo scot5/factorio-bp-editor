@@ -345,7 +345,7 @@ function ValueRow({
   /** A dependent parameter's computed value, with game data. */
   computed: number | undefined
   /** Its formula once resolved; absent: the base's. */
-  formula?: string | undefined
+  formula: string | undefined
   onResult: Run
 }>): React.JSX.Element {
   const runCommand = useDocuments((s) => s.runCommand)
@@ -569,7 +569,11 @@ function OrphanView({
   onResult: Run
 }>): React.JSX.Element {
   const runCommand = useDocuments((s) => s.runCommand)
-  const targets = rows.filter((r) => r.parameter.type === orphan.value.type)
+  // A placeholder value cannot go to a settings value: resolving ignores it there (10 § Resolving step 2).
+  const placeholder = orphan.value.type === 'id' && isPlaceholder(orphan.value.value.name)
+  const targets = rows.filter(
+    (r) => r.parameter.type === orphan.value.type && !(placeholder && r.parameter.setting)
+  )
   const assign = (index: number): void => {
     const row = targets.find((r) => r.parameter.index === index)
     if (!row) return
