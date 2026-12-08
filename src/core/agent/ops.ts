@@ -399,9 +399,9 @@ export function describeOp(op: AgentOp): string {
 
 function tilesText(op: SetTilesOp): string {
   const a = op.area
-  const where = a
-    ? `${a.right - a.left}×${a.bottom - a.top} at ${a.left}, ${a.top}`
-    : `${op.cells?.length ?? 0} cell${op.cells?.length === 1 ? '' : 's'}`
+  const cells = op.cells?.length ?? 0
+  const cellText = cells === 1 ? '1 cell' : `${cells} cells`
+  const where = a ? `${a.right - a.left}×${a.bottom - a.top} at ${a.left}, ${a.top}` : cellText
   return op.name === null ? `Remove tiles on ${where}` : `Lay ${op.name} on ${where}`
 }
 
