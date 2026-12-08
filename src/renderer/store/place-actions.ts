@@ -54,6 +54,7 @@ export function placeGhost(ghost: Ghost, stroke: number | undefined): CommandRes
     lookup: useAssets.getState().lookup,
     db: useAssets.getState().db,
     locked: lockedIn(doc, doc.activePath),
+    connect: true,
     ...(stroke === undefined ? {} : { stroke })
   })
 }
