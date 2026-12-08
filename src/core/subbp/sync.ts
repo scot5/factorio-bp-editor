@@ -422,14 +422,7 @@ class ParentWriter {
         moved = true
         const tuple = this.movedWire(a, ca, b, cb)
         if (tuple) kept.push(tuple)
-        continue
-      }
-      const fa = this.fates.get(a)
-      const fb = this.fates.get(b)
-      const keepA = this.keepsEnd(fa, ca)
-      if (this.isInner(a, fa, b, fb)) old.add(wireKey(w))
-      else if (keepA && this.keepsEnd(fb, cb)) kept.push(w)
-      else dropped[(keepA ? fb : fa)!.job]!++
+      } else this.sortWire(w, kept, old, dropped)
     }
     const same =
       !moved &&
@@ -438,6 +431,20 @@ class ParentWriter {
       this.innerWires.every((w) => old.has(wireKey(w)))
     if (!same) setList(this.parent, 'wires', uniqueWires([...kept, ...this.innerWires]))
     return dropped
+  }
+
+  /**
+   * Sorts a wire with no replaced end: among a job's own (`old`, replaced by
+   * the source's), kept, or dropped and counted for the job whose member goes.
+   */
+  private sortWire(w: number[], kept: number[][], old: Set<string>, dropped: number[]): void {
+    const [a, ca, b, cb] = w as [number, number, number, number]
+    const fa = this.fates.get(a)
+    const fb = this.fates.get(b)
+    const keepA = this.keepsEnd(fa, ca)
+    if (this.isInner(a, fa, b, fb)) old.add(wireKey(w))
+    else if (keepA && this.keepsEnd(fb, cb)) kept.push(w)
+    else dropped[(keepA ? fb : fa)!.job]!++
   }
 
   /** Whether a wire is among one job's members, or between one and an entity standing in for it. */
