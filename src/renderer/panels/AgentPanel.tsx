@@ -12,6 +12,7 @@ import { historyOf, transcriptOf, useAgent, type ArchivedChat } from '../store/a
 import { AgentSettings } from './AgentSettings'
 import { SMALL_BUTTON } from './form-styles'
 import { ProposalCard } from './ProposalCard'
+import { ConfigProposalCard } from './ConfigProposalCard'
 
 /** Quick prompts under the input (07 § UI). */
 const QUICK_ACTIONS = [
@@ -131,6 +132,7 @@ export function AgentPanel({ docId }: Readonly<{ docId: string }>): React.JSX.El
         )}
       </div>
       <ProposalCard docId={docId} />
+      <ConfigProposalCard docId={docId} />
       <div
         className={clsx(
           'shrink-0 space-y-1.5 border-t border-edge p-2',

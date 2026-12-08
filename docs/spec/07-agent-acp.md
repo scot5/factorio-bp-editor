@@ -89,7 +89,7 @@ Write tools **never change the document directly**. They append to a **proposal*
 | `propose_edits(commands[], summary)` | Validate and apply the commands to the draft. Returns the resulting diff summary and any new warnings. |
 | `propose_import(string, summary)` | Replace the draft with a new blueprint string (for whole redesigns) |
 | `discard_proposal` | |
-| `propose_scenario`, `propose_breakpoints` | Circuit debugger config proposals ([09](09-circuit-debugger.md#agent-access)); not built yet |
+| `propose_scenario`, `propose_breakpoints` | Circuit debugger config proposals ([09](09-circuit-debugger.md#agent-access)): a card of their own below the proposal card; Accept changes the debug config, not the document |
 
 The command schema is the same JSON used internally (`{ op: 'place', name, position, direction, … }`), described in the tool's input schema so the model can produce it directly.
 
