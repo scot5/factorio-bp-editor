@@ -1,10 +1,21 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { encode, type BlueprintEnvelope } from '@core/codec'
 import type { LibraryEntry } from '@core/library'
+import type { Instance } from '@core/subbp'
 import { useDocuments } from './documents'
 import { useLibrary } from './library'
 import { deleteSelection, moveSelection } from './selection-actions'
-import { dropSubBlueprint, takeSubBlueprint } from './subbp'
+import {
+  detachShownInstances,
+  dropSubBlueprint,
+  relinkChoices,
+  selectInstances,
+  selectionParts,
+  selectOnCanvas,
+  takeSubBlueprint,
+  updateInstances,
+  variantChoices
+} from './subbp'
 import { paintTiles } from './tile-actions'
 import { useTool } from './tool'
 import { flipPaste, pasteAt, turnPaste } from './clipboard-actions'
@@ -198,5 +209,90 @@ describe('placing sub-blueprints', () => {
     finish({ ok: true, value: { string: encode(source), history: null, links: null } })
     await first
     expect(useTool.getState().paste?.instance?.title).toBe('Other')
+  })
+})
+
+describe('instances in the parent', () => {
+  const VARIANT = '00000000-0000-4000-8000-000000000005'
+  const listed = (): Instance[] => doc().links.instances?.[''] ?? []
+
+  /** Two Unloader instances at x 0 and x 4, and one loose chest (index 4). */
+  async function setup(): Promise<string[]> {
+    useLibrary.setState((s) => ({
+      index: {
+        ...s.index,
+        entries: [
+          ...s.index.entries.map((e) => ({ ...e, uses: undefined })),
+          entry(VARIANT, 'Iron unloader', { kind: 'variant', base: SOURCE })
+        ]
+      }
+    }))
+    await takeSubBlueprint(SOURCE)
+    pasteAt({ parts: [], offset: { x: 0, y: 0 }, state: '' })
+    pasteAt({ parts: [], offset: { x: 4, y: 0 }, state: '' })
+    useTool.getState().setPaste(null)
+    return listed().map((i) => i.id)
+  }
+
+  it('selects whole instances from one member, and one member with Alt', async () => {
+    const [first] = await setup()
+    selectOnCanvas([1], 'replace')
+    expect(store().selection).toEqual([0, 1])
+    expect(selectionParts(doc(), store().selection)).toMatchObject({ partial: [], loose: 0 })
+    expect(selectionParts(doc(), store().selection).whole.map((i) => i.id)).toEqual([first])
+    // Ctrl toggles the whole instance off again.
+    selectOnCanvas([0], 'toggle')
+    expect(store().selection).toEqual([])
+    selectOnCanvas([3], 'replace', true)
+    expect(store().selection).toEqual([3])
+    expect(selectionParts(doc(), [3]).partial).toHaveLength(1)
+    selectInstances(listed().map((i) => i.id))
+    expect(store().selection).toEqual([0, 1, 2, 3])
+  })
+
+  it('offers the base and its variants, and swaps to a variant as one step', async () => {
+    const ids = await setup()
+    const list = listed()
+    expect(variantChoices(useLibrary.getState().index, list).map((e) => e.title)).toEqual([
+      'Unloader',
+      'Iron unloader'
+    ])
+    readVariant.mockResolvedValue({
+      ok: true,
+      value: {
+        variant: { version: 1, base: SOURCE, values: [] },
+        base: { string: encode(source) },
+        history: null
+      }
+    })
+    const swapped = await updateInstances([ids[0]!], VARIANT)
+    expect(swapped).toEqual({ ok: true, warnings: [] })
+    expect(listed().map((i) => i.source)).toEqual([VARIANT, SOURCE])
+    expect(doc().history.undo.at(-1)?.label).toBe('Swap to Iron unloader')
+    expect(entities()).toHaveLength(4)
+    // Updating an unchanged source adds no step.
+    const steps = doc().history.undo.length
+    expect((await updateInstances(ids)).ok).toBe(true)
+    expect(doc().history.undo.length).toBe(steps)
+  })
+
+  it('refuses to update a missing source, and detaches with undo', async () => {
+    const ids = await setup()
+    useLibrary.setState((s) => ({
+      index: { ...s.index, entries: s.index.entries.filter((e) => e.id !== SOURCE) }
+    }))
+    expect(await updateInstances(ids)).toEqual({
+      ok: false,
+      message: 'Unloader is no longer in the library: relink or detach it.'
+    })
+    // Not Grid itself: that would put it inside itself.
+    expect(relinkChoices(doc(), useLibrary.getState().index).map((e) => e.title)).toEqual([
+      'Iron unloader'
+    ])
+    expect(detachShownInstances([ids[0]!]).ok).toBe(true)
+    expect(listed().map((i) => i.id)).toEqual([ids[1]])
+    expect(entities()).toHaveLength(4)
+    store().undo()
+    expect(listed().map((i) => i.id)).toEqual(ids)
   })
 })

@@ -22,6 +22,8 @@ import { IconsEditor, SnappingEditor } from './ItemForms'
 import { ParametersSection } from './ParametersSection'
 import { PlannerSettings } from './PlannerForms'
 import { RawJsonEditor } from './RawJsonEditor'
+import { InstanceInspector } from './InstanceInspector'
+import { selectionParts } from '../store/subbp'
 
 const DIRECTION_NAMES = [
   'N',
@@ -65,9 +67,15 @@ export function Inspector({
     [selection, layout]
   )
 
+  const parts = useMemo(() => selectionParts(doc, selection), [doc, selection])
+
   const path = doc.activePath
-  // A variant's entities come from its base (10 § Editing a variant): its forms are read-only.
-  const readOnly = doc.base !== undefined
+  // Whole sub-blueprint instances get their own inspector (11 § Canvas and UI).
+  if (parts.whole.length > 0 && parts.partial.length === 0 && parts.loose === 0)
+    return <InstanceInspector doc={doc} instances={parts.whole} onResult={onResult} />
+  // A variant's entities come from its base (10 § Editing a variant), and a
+  // sub-blueprint's from its source (11 § Locking): their forms are read-only.
+  const readOnly = readOnlyReason(doc, parts.whole.length + parts.partial.length > 0)
   if (selected.length === 1)
     return (
       <EntityDetails
@@ -93,22 +101,31 @@ export function Inspector({
 function Editable({
   readOnly,
   children
-}: Readonly<{ readOnly: boolean; children: React.ReactNode }>): React.JSX.Element {
+}: Readonly<{ readOnly: ReadOnly; children: React.ReactNode }>): React.JSX.Element {
   return (
     <fieldset
-      disabled={readOnly}
+      disabled={readOnly !== false}
       className="m-0 min-w-0 border-0 p-0"
-      title={readOnly ? 'This is a variant: edit the base to change this.' : undefined}
-      data-testid={readOnly ? 'inspector-read-only' : undefined}
+      title={readOnly === false ? undefined : readOnly}
+      data-testid={readOnly === false ? undefined : 'inspector-read-only'}
     >
       {children}
     </fieldset>
   )
 }
 
+/** Why the forms are read-only, or false when they can be edited. */
+type ReadOnly = string | false
+
+function readOnlyReason(doc: OpenDocument, members: boolean): ReadOnly {
+  if (doc.base !== undefined) return 'This is a variant: edit the base to change this.'
+  if (members) return 'Part of a sub-blueprint: edit the source, or detach it.'
+  return false
+}
+
 interface EditProps {
   path: BookPath
-  readOnly: boolean
+  readOnly: ReadOnly
   onResult(result: CommandResult): void
 }
 
@@ -246,7 +263,7 @@ function NodeDetails({
   const bounds = layout?.bounds
   const runCommand = useDocuments((s) => s.runCommand)
   const path = node.path
-  const readOnly = doc.base !== undefined
+  const readOnly = readOnlyReason(doc, false)
 
   return (
     <div data-testid="inspector-node">
