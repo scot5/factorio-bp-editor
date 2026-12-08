@@ -21,6 +21,8 @@ import {
 } from './subbp'
 import { paintTiles } from './tile-actions'
 import { useTool } from './tool'
+import { checkSources, freshSource, staleIds, useSourceChecks } from './subbp-sources'
+import { previewOf, showUpdateChanges, updateAll, useUpdatePreview } from './subbp-changes'
 import { flipPaste, pasteAt, turnPaste } from './clipboard-actions'
 
 /** Placing sub-blueprints from the library (docs/spec/11-sub-blueprints.md § Canvas and UI). */
@@ -66,6 +68,8 @@ const entities = (): { entity_number: number; position: { x: number; y: number }
 beforeEach(() => {
   for (const d of store().documents) store().closeDocument(d.id)
   useTool.getState().setPaste(null)
+  useSourceChecks.setState({ checked: {} })
+  useUpdatePreview.setState({ preview: null })
   read.mockReset().mockResolvedValue({
     ok: true,
     value: { string: encode(source), history: null, links: null }
@@ -351,5 +355,96 @@ describe('instances in the parent', () => {
     expect((await updateInstances([ids[1]!], VARIANT)).ok).toBe(true)
     expect(selectedIds()).toEqual([ids[1]])
     expect(store().selection).toEqual([2, 3])
+  })
+
+  it('marks instances out of date when the source is saved with changes, and updates them', async () => {
+    const ids = await setup()
+    const stale = (): Set<string> =>
+      staleIds(doc(), useSourceChecks.getState().checked, useLibrary.getState().index, null)
+    const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 0))
+    checkSources(doc())
+    await settle()
+    expect(stale().size).toBe(0)
+
+    // Unloader is saved with a third chest: the check reads it again, once.
+    const grown = structuredClone(source) as { blueprint: { entities: unknown[] } }
+    grown.blueprint.entities.push({
+      entity_number: 3,
+      name: 'iron-chest',
+      position: { x: 2.5, y: 0.5 }
+    })
+    read.mockResolvedValue({
+      ok: true,
+      value: { string: encode(grown as BlueprintEnvelope), history: null, links: null }
+    })
+    useLibrary.setState((s) => ({
+      index: {
+        ...s.index,
+        entries: s.index.entries.map((e) => (e.id === SOURCE ? { ...e, updatedAt: 'later' } : e))
+      }
+    }))
+    expect(stale().size).toBe(0) // not read yet
+    const reads = read.mock.calls.length
+    checkSources(doc())
+    checkSources(doc())
+    await settle()
+    expect(read.mock.calls).toHaveLength(reads + 1)
+    expect([...stale()]).toEqual(ids)
+
+    // Show changes works on a copy: the document is unchanged.
+    const before = doc().envelope
+    const shown = await showUpdateChanges(ids)
+    expect(shown.ok).toBe(true)
+    const preview = previewOf(useUpdatePreview.getState().preview, doc())
+    expect(doc().envelope).toBe(before)
+    expect(preview?.diff.added).toHaveLength(2)
+    expect(read.mock.calls).toHaveLength(reads + 1) // the checked source is reused
+
+    // Update all ends the preview and updates both as one step.
+    expect((await updateAll(ids)).ok).toBe(true)
+    expect(useUpdatePreview.getState().preview).toBeNull()
+    expect(entities()).toHaveLength(6)
+    expect(stale().size).toBe(0)
+    store().undo()
+    expect(entities()).toHaveLength(4)
+    expect([...stale()]).toEqual(ids)
+  })
+
+  it('drops the preview once the document changes', async () => {
+    const ids = await setup()
+    expect((await showUpdateChanges(ids)).ok).toBe(true)
+    expect(previewOf(useUpdatePreview.getState().preview, doc())).not.toBeNull()
+    selectOnCanvas([0], 'replace')
+    expect(moveSelection(0, 2).ok).toBe(true)
+    expect(previewOf(useUpdatePreview.getState().preview, doc())).toBeNull()
+
+    // A links-only edit (Detach) ends it too.
+    expect((await showUpdateChanges(ids)).ok).toBe(true)
+    expect(detachShownInstances([ids[0]!]).ok).toBe(true)
+    expect(previewOf(useUpdatePreview.getState().preview, doc())).toBeNull()
+  })
+
+  it('reads a failed source again, and does not keep a read made obsolete by a save', async () => {
+    await setup()
+    const unloader = (): LibraryEntry =>
+      useLibrary.getState().index.entries.find((e) => e.id === SOURCE)!
+    read.mockResolvedValueOnce({ ok: false, message: 'busy' })
+    expect(await freshSource(unloader())).toEqual({ ok: false, message: 'busy' })
+    expect((await freshSource(unloader())).ok).toBe(true)
+    const reads = read.mock.calls.length
+    expect((await freshSource(unloader())).ok).toBe(true)
+    expect(read.mock.calls).toHaveLength(reads) // a good read is kept
+
+    // The entry is saved while a read runs: that read is not kept.
+    useSourceChecks.setState({ checked: {} })
+    const running = freshSource(unloader())
+    useLibrary.setState((s) => ({
+      index: {
+        ...s.index,
+        entries: s.index.entries.map((e) => (e.id === SOURCE ? { ...e, updatedAt: 'later' } : e))
+      }
+    }))
+    expect((await running).ok).toBe(true)
+    expect(useSourceChecks.getState().checked[SOURCE]).toBeUndefined()
   })
 })

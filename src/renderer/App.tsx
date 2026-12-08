@@ -13,7 +13,6 @@ import {
   type TileTool,
   type WireTool
 } from './canvas/BlueprintCanvas'
-import { useProposalPreview } from './agent/proposal-preview'
 import { installToolHost } from './agent/tool-host'
 import { startSimPersistence } from './store/sim-persist'
 import type { DiffOverlay, IconSource } from './canvas/scene'
@@ -35,6 +34,7 @@ import { UpdateNotice } from './components/UpdateNotice'
 import { OrphanSaveDialog } from './components/OrphanSaveDialog'
 import { ReplaceDialog } from './components/ReplaceDialog'
 import { SaveDialog } from './components/SaveDialog'
+import { SubbpStaleBar } from './components/SubbpStaleBar'
 import { VariantBar } from './components/VariantBar'
 import {
   AgentIcon,
@@ -54,6 +54,8 @@ import {
   type OrphanCheck
 } from './store/library'
 import { dropSubBlueprint, instanceOutlines, selectOnCanvas, useSubbpView } from './store/subbp'
+import { useCanvasPreview } from './store/subbp-changes'
+import { useSourceCheck, useStaleIds } from './store/subbp-sources'
 import { OutlinesToggle, PasteStatus } from './components/SubbpStatus'
 import { SubbpContents } from './panels/SubbpContents'
 import { canReplace } from './store/replace-actions'
@@ -177,9 +179,19 @@ export function App(): React.JSX.Element {
   // Sub-blueprint outlines (11 § Canvas and UI).
   const libraryIndex = useLibrary((s) => s.index)
   const showOutlines = useSubbpView((s) => s.outlines)
+  // Out of date (11 § Out of date): the shown blueprint's sources are read and their hashes checked.
+  useSourceCheck(doc)
+  const stale = useStaleIds(doc)
   const outlines = useMemo(
-    () => instanceOutlines(doc, (payload as Blueprint | undefined) ?? null, libraryIndex, lookup),
-    [doc, payload, libraryIndex, lookup]
+    () =>
+      instanceOutlines(
+        doc,
+        (payload as Blueprint | undefined) ?? null,
+        libraryIndex,
+        lookup,
+        stale
+      ),
+    [doc, payload, libraryIndex, lookup, stale]
   )
 
   // A rejected edit or one with warnings shows a toast.
@@ -320,8 +332,9 @@ export function App(): React.JSX.Element {
   const readOnly = doc?.base !== undefined
   useDropToolsWhen(readOnly)
 
-  // An agent proposal for the blueprint on screen is previewed on the canvas, read-only (07 § Proposal review).
-  const preview = useProposalPreview(doc, db, lookup, spriteResolver)
+  // An agent proposal for the blueprint on screen (07 § Proposal review), or
+  // Show changes of the out-of-date bar (11 § Out of date), is previewed on the canvas, read-only.
+  const { preview, proposal: proposalShown } = useCanvasPreview(doc, db, lookup, spriteResolver)
   const canvasView = preview
     ? {
         layout: preview.layout,
@@ -700,7 +713,8 @@ export function App(): React.JSX.Element {
               hidden={Boolean(preview)}
               onResult={(message) => setToast(message ? { kind: 'error', text: message } : null)}
             />
-            {preview && (
+            <SubbpStaleBar doc={doc} hidden={proposalShown} onResult={report} />
+            {proposalShown && (
               <div
                 className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 rounded border border-accent/60 bg-panel/90 px-2 py-1 text-[11px]"
                 data-testid="proposal-banner"

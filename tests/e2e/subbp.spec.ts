@@ -198,3 +198,91 @@ test('selects an instance from Contents, swaps its variant, detaches it, and und
     await expect(canvasEl).toHaveAttribute('data-instances', '1 stale 0 missing 0')
   })
 })
+
+const unloader = (chests: number): string =>
+  encode({
+    blueprint: {
+      item: 'blueprint',
+      label: 'Unloader',
+      entities: Array.from({ length: chests }, (_, i) => ({
+        entity_number: i + 1,
+        name: 'iron-chest',
+        position: { x: i + 0.5, y: 0.5 }
+      })),
+      version: 562954250027018
+    }
+  })
+
+async function importString(page: Page, text: string, entities: number): Promise<void> {
+  await page.getByTestId('import-button').click()
+  await page.getByTestId('import-text').fill(text)
+  await page.getByTestId('import-submit').click()
+  await expect(page.getByTestId('entity-count')).toHaveText(`${entities} entities`)
+}
+
+test('finds out-of-date instances on open, shows the changes, and updates them with undo', async () => {
+  const userData = mkdtempSync(join(tmpdir(), 'fbe-e2e-'))
+  await withApp(userData, async (page) => {
+    await importString(page, unloader(2), 2)
+    await save(page, 'Unloader')
+    await importString(page, GRID, 2)
+    await save(page, 'Grid')
+    await openPanel(page, 'library')
+    const canvas = page.getByTestId('blueprint-canvas')
+    const box = (await canvas.boundingBox())!
+    const source = page.getByTestId('library-entry').filter({ hasText: 'Unloader' })
+    await source.dragTo(canvas, { targetPosition: { x: box.width * 0.25, y: box.height / 2 } })
+    await page.keyboard.press('Escape')
+    await source.dragTo(canvas, { targetPosition: { x: box.width * 0.75, y: box.height / 2 } })
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('entity-count')).toHaveText('6 entities')
+    await page.keyboard.press('Control+s')
+    await expect(page.getByTestId('dirty')).toHaveCount(0)
+    await expect(page.getByTestId('subbp-stale-bar')).toHaveCount(0)
+
+    // The source gets a third chest and is saved (S6 will ask to update Grid then).
+    await source.dblclick()
+    await expect(page.getByTestId('entity-count')).toHaveText('2 entities')
+    await page.getByTestId('replace-button').click()
+    await page.getByTestId('replace-text').fill(unloader(3))
+    await page.getByTestId('replace-submit').click()
+    await expect(page.getByTestId('entity-count')).toHaveText('3 entities')
+    await page.keyboard.press('Control+s')
+    await expect(page.getByTestId('dirty')).toHaveCount(0)
+  })
+
+  await withApp(userData, async (page) => {
+    await openPanel(page, 'library')
+    await page.getByTestId('library-entry').filter({ hasText: 'Grid' }).dblclick()
+    await expect(page.getByTestId('entity-count')).toHaveText('6 entities')
+    const canvasEl = page.locator('[data-testid="blueprint-canvas"] canvas')
+    await expect(canvasEl).toHaveAttribute('data-instances', '2 stale 2 missing 0')
+    const bar = page.getByTestId('subbp-stale-bar')
+    await expect(bar).toContainText('2 sub-blueprints are out of date.')
+    await openPanel(page, 'blueprint')
+    await expect(page.getByTestId('subbp-contents-source')).toContainText('2 of 2 out of date')
+
+    // Show changes previews the update; the document is unchanged until Update all.
+    await bar.getByTestId('subbp-show-changes').click()
+    await expect(bar).toContainText('green added')
+    // Another tab ends the preview: coming back shows the document again.
+    await openPanel(page, 'library')
+    await page.getByTestId('library-entry').filter({ hasText: 'Unloader' }).dblclick()
+    await expect(page.getByTestId('entity-count')).toHaveText('3 entities')
+    await page.getByTestId('library-entry').filter({ hasText: 'Grid' }).dblclick()
+    await expect(bar).toContainText('are out of date.')
+    await bar.getByTestId('subbp-show-changes').click()
+    await expect(bar).toContainText('green added')
+    await bar.getByTestId('subbp-changes-close').click()
+    await expect(bar).toContainText('are out of date.')
+    await expect(page.getByTestId('dirty')).toHaveCount(0)
+
+    await bar.getByTestId('subbp-update-all').click()
+    await expect(page.getByTestId('entity-count')).toHaveText('8 entities')
+    await expect(canvasEl).toHaveAttribute('data-instances', '2 stale 0 missing 0')
+    await expect(bar).toHaveCount(0)
+    await page.keyboard.press('Control+z')
+    await expect(page.getByTestId('entity-count')).toHaveText('6 entities')
+    await expect(canvasEl).toHaveAttribute('data-instances', '2 stale 2 missing 0')
+  })
+})
