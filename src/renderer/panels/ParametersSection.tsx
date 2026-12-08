@@ -374,11 +374,7 @@ function ValueRow({
     // An orphan that would match this parameter once it is cleared would replace the base value.
     const blocker = inheritBlocker(base, values, at)
     if (blocker) {
-      const other = orphanText(blocker).title
-      onResult({
-        ok: false,
-        message: `“${other}” is no longer in the base but would take ${title}'s place. Assign or remove it first.`
-      })
+      onResult(blockedResult(orphanText(blocker).title, title))
       return
     }
     onResult(runCommand(clearVariantValue, { at, title }))
@@ -451,7 +447,7 @@ function ValueRow({
             {title}
           </span>
         ) : (
-          <ParameterName row={row} onResult={onResult} />
+          <ParameterName row={row} base={base} variant={variant} onResult={onResult} />
         )}
         <span className="shrink-0 text-[10px] text-ink-muted">
           {at === undefined ? 'inherits' : 'set'}
@@ -470,7 +466,7 @@ function ValueRow({
       {p.type === 'number' &&
         !p.setting &&
         (p.variable !== undefined || row.variableAt !== undefined) && (
-          <VariableName row={row} onResult={onResult} />
+          <VariableName row={row} base={base} variant={variant} onResult={onResult} />
         )}
       {p.dependent && (
         <Formula
@@ -491,15 +487,25 @@ function ValueRow({
  */
 function ParameterName({
   row,
+  base,
+  variant,
   onResult
-}: Readonly<{ row: ParameterRow; onResult: Run }>): React.JSX.Element {
+}: Readonly<{
+  row: ParameterRow
+  base: JsonObject
+  variant: VariantDef
+  onResult: Run
+}>): React.JSX.Element {
   const runCommand = useDocuments((s) => s.runCommand)
   const { parameter: p, key, nameAt, title } = row
   const baseName = p.name ?? ''
   const commit = (text: string): void => {
     const name = text.trim()
     if (!name || name === baseName) {
-      if (nameAt !== undefined) onResult(runCommand(clearVariantName, { at: nameAt, title }))
+      if (nameAt === undefined) return
+      const blocker = inheritBlocker(base, variant.names ?? [], nameAt, { entries: true })
+      if (blocker) onResult(blockedResult(parameterTitle(blocker.key), title))
+      else onResult(runCommand(clearVariantName, { at: nameAt, title }))
       return
     }
     if (name === row.name) return
@@ -538,16 +544,25 @@ function ParameterName({
  */
 function VariableName({
   row,
+  base,
+  variant,
   onResult
-}: Readonly<{ row: ParameterRow; onResult: Run }>): React.JSX.Element {
+}: Readonly<{
+  row: ParameterRow
+  base: JsonObject
+  variant: VariantDef
+  onResult: Run
+}>): React.JSX.Element {
   const runCommand = useDocuments((s) => s.runCommand)
   const { parameter: p, key, variableAt, title } = row
   const baseVariable = p.variable ?? ''
   const commit = (text: string): void => {
     const variable = text.trim()
     if (!variable || variable === baseVariable) {
-      if (variableAt !== undefined)
-        onResult(runCommand(clearVariantVariable, { at: variableAt, title }))
+      if (variableAt === undefined) return
+      const blocker = inheritBlocker(base, variant.variables ?? [], variableAt, { entries: true })
+      if (blocker) onResult(blockedResult(parameterTitle(blocker.key), title))
+      else onResult(runCommand(clearVariantVariable, { at: variableAt, title }))
       return
     }
     if (variable === row.variable) return
@@ -615,6 +630,17 @@ function Formula({
       )}
     </div>
   )
+}
+
+/**
+ * Inherit refused: an orphan would then match the parameter by a looser
+ * rule and take its place (10 § Editing a variant).
+ */
+function blockedResult(other: string, title: string): CommandResult {
+  return {
+    ok: false,
+    message: `“${other}” is no longer in the base but would take ${title}'s place. Assign or remove it first.`
+  }
 }
 
 /** What an inherited id value shows. */

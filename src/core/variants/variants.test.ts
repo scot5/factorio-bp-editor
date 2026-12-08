@@ -13,6 +13,7 @@ import {
   variantBook,
   variantRows,
   variantTargets,
+  type ParameterKey,
   type ParameterValue,
   type VariantDef,
   type VariantName,
@@ -1047,5 +1048,35 @@ describe('not-parametrised number entries', () => {
       parameters: [{ type: 'number', 'not-parametrised': true, number: '100', name: 'Base' }]
     })
     expect(params[0]).toMatchObject({ name: 'Base', asked: false })
+  })
+})
+
+describe('inheritBlocker for names and variables', () => {
+  it('finds an orphan that would take a parameter whose name or variable is cleared', () => {
+    // Two entries named Limit: overrides keyed by index; the base then drops the first.
+    const base = unloader()
+    entries(base).push({ type: 'number', number: '9', name: 'Train Limit', variable: 'b' })
+    entries(base)[1]!['variable'] = 'a'
+    const all = parametersOf(base)
+    const keyAt = (index: number): ParameterKey =>
+      keyOf(
+        all.find((p) => p.index === index)!,
+        all
+      )
+    const variables = [
+      { key: keyAt(1), type: 'number' as const, variable: 'x' },
+      { key: keyAt(4), type: 'number' as const, variable: 'y' }
+    ]
+    const gone = unloader()
+    entries(gone).splice(1, 1)
+    entries(gone).push({ type: 'number', number: '9', name: 'Train Limit', variable: 'b' })
+    // The first override took the remaining Limit by name; the second is an orphan.
+    expect(variantRows(gone, { values: [], variables }).variableOrphans.map((o) => o.at)).toEqual([
+      1
+    ])
+    // Clearing the first would let the orphan take its place.
+    expect(inheritBlocker(gone, variables, 0, { entries: true })).toEqual(variables[1])
+    // Without a competing orphan, clearing is fine.
+    expect(inheritBlocker(base, variables, 0, { entries: true })).toBeUndefined()
   })
 })

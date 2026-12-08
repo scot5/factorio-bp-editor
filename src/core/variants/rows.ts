@@ -142,15 +142,20 @@ function nameOrphanText(name: VariantName, at: number): NameOrphanRow {
  * (§ Matching; two parameters that shared a base number, one since removed).
  * Inherit must not silently turn into that value.
  */
-export function inheritBlocker(
+export function inheritBlocker<T extends Pick<ParameterValue, 'key' | 'type'>>(
   base: JsonObject,
-  values: readonly ParameterValue[],
-  at: number
-): ParameterValue | undefined {
-  const parameters = variantTargets(base)
-  const before = matchValues(parameters, values).matches.find((m) => m.value === at)
+  values: readonly T[],
+  at: number,
+  { entries = false }: { entries?: boolean } = {}
+): T | undefined {
+  // Names and variables match entries only, without the number rule (§ Matching).
+  const parameters = entries ? parametersOf(base) : variantTargets(base)
+  const options = { byNumber: !entries }
+  const before = matchValues(parameters, values, options).matches.find((m) => m.value === at)
   if (!before) return undefined
   const rest = values.filter((_, i) => i !== at)
-  const after = matchValues(parameters, rest).matches.find((m) => m.parameter === before.parameter)
+  const after = matchValues(parameters, rest, options).matches.find(
+    (m) => m.parameter.index === before.parameter.index
+  )
   return after ? rest[after.value] : undefined
 }
