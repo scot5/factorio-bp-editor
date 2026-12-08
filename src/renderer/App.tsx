@@ -18,6 +18,7 @@ import { startSimPersistence } from './store/sim-persist'
 import type { DiffOverlay, IconSource } from './canvas/scene'
 import { spriteResolverFor, spriteSourceFor } from './canvas/sprite-source'
 import { GameDataStatus } from './components/GameDataStatus'
+import { SettingsButton } from './components/SettingsDialog'
 import { Icon } from './components/Icon'
 import { PX_PER_TILE } from './canvas/camera'
 import { ExportDialog } from './components/ExportDialog'
@@ -852,6 +853,7 @@ export function App(): React.JSX.Element {
         </span>
         <span>{Math.round((scale / PX_PER_TILE) * 100)}%</span>
         <GameDataStatus />
+        <SettingsButton />
       </footer>
 
       <ImportDialog open={importOpen} onOpenChange={setImportOpen} />

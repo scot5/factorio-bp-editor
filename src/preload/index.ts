@@ -37,6 +37,7 @@ const api: BridgeApi = {
     getStatus: () => ipcRenderer.invoke(IpcChannel.AssetsGetStatus),
     load: () => ipcRenderer.invoke(IpcChannel.AssetsLoad),
     chooseGamePath: () => ipcRenderer.invoke(IpcChannel.AssetsChooseGamePath),
+    clearGamePath: () => ipcRenderer.invoke(IpcChannel.AssetsClearGamePath),
     getDb: () => ipcRenderer.invoke(IpcChannel.AssetsGetDb),
     onStatus: (listener) => {
       const handler = (_event: unknown, status: AssetStatus): void => listener(status)

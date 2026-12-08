@@ -20,6 +20,14 @@ The agent panel docks on the right as a tab next to Analysis, or opens as a sepa
 
 The toolbar's button groups (file, undo/redo, view, selection, clipboard, wires) each stay on one row; on a narrow window (down to the 900 px minimum) whole groups wrap to a second row, and the open-document tabs move there first. The tabs scroll sideways when there are more than fit.
 
+## Settings
+
+The ⚙ button at the right end of the status bar, or `Ctrl+,`, opens the **Settings** dialog (`SettingsDialog.tsx`). There is no theme choice (user decision, 2026-11-29).
+
+- **Game:** the install the app reads, with its version and folder, and whether it was **found automatically** or is a **chosen folder** (`AssetStatus.install.chosen`). **Choose folder…** opens the folder picker; a folder that is not a Factorio install is refused with a note, and Cancel changes nothing. **Find automatically** (only for a chosen folder) forgets it (`settings.json` → `gamePath`) and runs detection again (03 § Prototype data). **Load game data** (or **Reload game data** once loaded) is the same action as in the status bar: it starts the game, so only on this click. The buttons are disabled while detecting or loading.
+- **Agent:** the same settings as the Agent tab's ⚙ (07 § Permissions, § Model and reasoning), saved the same way. The model and reasoning lists are those of the last session the agent reported, else the fallback aliases.
+- Test ids: `settings-button`, `settings-dialog`, `settings-game` (`data-state` = the asset state), `settings-game-install`, `settings-game-path` (`data-chosen`), `settings-choose-game`, `settings-detect-game`, `settings-load-game`, `settings-close`.
+
 ## Side panel
 
 The right side shows the **Inspector**, **Analysis** or **Agent** tool window, chosen in its stripe (§ Side panels).
