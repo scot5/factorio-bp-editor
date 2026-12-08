@@ -130,7 +130,7 @@ export type IdUse = 'signal' | 'recipe' | 'item' | 'other'
  * filters (and a splitter's `filter`) hold items; constant combinator sections
  * (under `control_behavior`) and conditions hold signals of any kind.
  */
-function useAt(path: Path): IdUse {
+function referenceKind(path: Path): IdUse {
   const keys = path.filter((k): k is string => typeof k === 'string')
   const owner = keys.at(-1)
   if (owner === 'filter') return 'item'
@@ -155,31 +155,49 @@ export function replaceIds(
   walkSettings(
     blueprint,
     (parent, key, value, path) => {
-      if (typeof value === 'string') {
-        if (typeof key !== 'string' || key === 'name' || key === 'type') return
-        const signal = map.get(value)
-        const target = parent as JsonObject
-        if (signal) {
-          target[key] = signal.name
-          onUse(value, key === 'recipe' ? 'recipe' : 'other')
-        } else if (value.includes('[')) {
-          const text = replaceRichText(value, map, (name) => onUse(name, 'other'))
-          if (text !== value) target[key] = text
-        }
-        return
-      }
-      if (!isJsonObject(value) || typeof value['name'] !== 'string') return
-      // A schedule interrupt's `name` is its title, not a signal.
-      if (path.at(-2) === 'interrupts') return
-      const signal = map.get(value['name'])
-      if (!signal) return
-      onUse(value['name'], useAt(path))
-      // A placeholder renames the reference: its type and quality stay.
-      if (isPlaceholder(signal.name)) value['name'] = signal.name
-      else renameSignal(value, signal)
+      if (typeof value === 'string') replaceString(parent, key, value, map, onUse)
+      else if (isJsonObject(value)) replaceSignal(value, path, map, onUse)
     },
     () => false
   )
+}
+
+/** A plain string equal to a replaced id (`recipe`), or rich text holding one. */
+function replaceString(
+  parent: Container,
+  key: Key,
+  value: string,
+  map: ReadonlyMap<string, VariantSignal>,
+  onUse: (name: string, use: IdUse) => void
+): void {
+  if (typeof key !== 'string' || key === 'name' || key === 'type') return
+  const signal = map.get(value)
+  const target = parent as JsonObject
+  if (signal) {
+    target[key] = signal.name
+    onUse(value, key === 'recipe' ? 'recipe' : 'other')
+  } else if (value.includes('[')) {
+    const text = replaceRichText(value, map, (name) => onUse(name, 'other'))
+    if (text !== value) target[key] = text
+  }
+}
+
+/** A signal or filter object whose `name` is replaced. */
+function replaceSignal(
+  value: JsonObject,
+  path: Path,
+  map: ReadonlyMap<string, VariantSignal>,
+  onUse: (name: string, use: IdUse) => void
+): void {
+  const name = value['name']
+  // A schedule interrupt's `name` is its title, not a signal.
+  if (typeof name !== 'string' || path.at(-2) === 'interrupts') return
+  const signal = map.get(name)
+  if (!signal) return
+  onUse(name, referenceKind(path))
+  // A placeholder renames the reference: its type and quality stay.
+  if (isPlaceholder(signal.name)) value['name'] = signal.name
+  else renameSignal(value, signal)
 }
 
 /** Rich text tag kinds by signal type (`[item=iron-plate]`, `[virtual-signal=signal-P]`). */
