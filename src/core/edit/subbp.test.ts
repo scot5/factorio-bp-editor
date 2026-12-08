@@ -14,6 +14,7 @@ import {
   detachInstances,
   placeInstance,
   syncInstances,
+  type SyncInstancesArgs,
   transformInstances,
   type InstanceTransform
 } from './subbp'
@@ -128,6 +129,41 @@ function sync(doc: Doc, materialised: Materialised, sourceId = 'src-a', title = 
     swap: sourceId !== 'src-a'
   })
 }
+
+/** A pole with a combinator under it, wired: placed so its pole lands on Unloader's. */
+function edge(extra: (string | number)[][] = [], wired = true): JsonObject {
+  return {
+    entities: [
+      { entity_number: 1, name: 'small-electric-pole', position: { x: 0.5, y: 0.5 } },
+      { entity_number: 2, name: 'constant-combinator', position: { x: 0.5, y: 1.5 } },
+      ...extra.map(([n, name, y]) => ({ entity_number: n, name, position: { x: 0.5, y } }))
+    ],
+    ...(wired ? { wires: [[1, 1, 2, 1]] } : {}),
+    item: 'blueprint',
+    label: 'Edge',
+    version: 562954250027018
+  } as unknown as JsonObject
+}
+
+/** Unloader (i1) at x 10, and Edge (i2) at x 11 with its pole on Unloader's pole (9). */
+function edged(): Doc {
+  return run(placed(), placeInstance, {
+    path,
+    id: 'i2',
+    source: 'src-b',
+    title: 'Edge',
+    materialised: made(edge(), 'Edge'),
+    placement: { turns: 0, mirror: false, offset: { x: 11, y: 0 } },
+    lookup
+  })
+}
+
+const syncArgs = (materialised: Materialised, id = 'i2'): SyncInstancesArgs => ({
+  path,
+  updates: [{ id, source: 'src-b' }],
+  sources: { 'src-b': { title: 'Edge', materialised } },
+  lookup
+})
 
 /** Every member sits where the placement puts its source position. */
 function expectPlaced(doc: Doc, id = 'i1'): void {
@@ -291,25 +327,7 @@ describe('locking', () => {
   })
 
   it('places an instance over a member of another: keeps the member and wires to it', () => {
-    const edge = {
-      entities: [
-        { entity_number: 1, name: 'small-electric-pole', position: { x: 0.5, y: 0.5 } },
-        { entity_number: 2, name: 'constant-combinator', position: { x: 0.5, y: 1.5 } }
-      ],
-      wires: [[1, 1, 2, 1]],
-      item: 'blueprint',
-      label: 'Edge',
-      version: 562954250027018
-    }
-    const doc = run(placed(), placeInstance, {
-      path,
-      id: 'i2',
-      source: 'src-b',
-      title: 'Edge',
-      materialised: made(edge, 'Edge'),
-      placement: { turns: 0, mirror: false, offset: { x: 11, y: 0 } },
-      lookup
-    })
+    const doc = edged()
     expect(entities(doc).map((e) => [e.entity_number, e.name])).toEqual([
       [7, 'small-electric-pole'],
       [8, 'constant-combinator'],
@@ -322,7 +340,9 @@ describe('locking', () => {
       [9, 1, 11, 1]
     ])
     expect(instance(doc, 'i2').members.map((m) => m.entity)).toEqual([11])
+    expect(instance(doc, 'i2').shared).toEqual([{ src: 1, entity: 9 }])
     expect(instance(doc, 'i1').members.map((m) => m.entity)).toEqual([8, 9, 10])
+    expect(instance(doc, 'i1').shared).toBeUndefined()
     expect(doc.warnings).toContain(
       'Kept 1 entity of sub-blueprint Unloader; the new one there was left out.'
     )
@@ -421,9 +441,10 @@ describe('syncInstances', () => {
     })
     const after = sync(doc, made(grown))
     for (const n of [8, 9, 10]) expect(entity(after, n)).toEqual(entity(doc, n))
-    // It lands on the parent's pole: placed anyway, with the paste warning.
+    // It lands on the parent's own pole and replaces it, as placing does.
     expect(entity(after, 11)).toMatchObject({ name: 'iron-chest', position: { x: 8.5, y: 0.5 } })
-    expect(after.warnings).toContain('1 entity overlaps what is already there.')
+    expect(entity(after, 7)).toBeUndefined()
+    expect(after.warnings).toEqual([])
     expectPlaced(after)
   })
 
@@ -804,5 +825,92 @@ describe('review fixes', () => {
     const next = source()
     ;(next['tiles'] as JsonObject[])[0]!['extra'] = 1
     expect(tiles(sync(doc, made(next)))[0]).toMatchObject({ extra: 1 })
+  })
+})
+
+describe('updating over other instances', () => {
+  it('changes nothing for an unchanged source that shares a member', () => {
+    const doc = edged()
+    const result = execute(
+      doc.envelope,
+      doc.history,
+      syncInstances,
+      syncArgs(made(edge(), 'Edge')),
+      {
+        links: doc.links
+      }
+    )
+    expect(result).toMatchObject({ ok: true, changed: false, warnings: [] })
+  })
+
+  it('wires new source entities to the shared member, without adding it again', () => {
+    const grown = edge([[3, 'constant-combinator', 2.5]])
+    ;(grown['wires'] as unknown as number[][]).push([1, 2, 3, 2])
+    const doc = run(edged(), syncInstances, syncArgs(made(grown, 'Edge')))
+    expect(entities(doc).map((e) => e.entity_number)).toEqual([7, 8, 9, 10, 11, 12])
+    expect(wires(doc)).toEqual([
+      [8, 1, 9, 1],
+      [9, 1, 11, 1],
+      [9, 2, 12, 2]
+    ])
+    expect(instance(doc, 'i2').members.map((m) => m.entity)).toEqual([11, 12])
+    expect(instance(doc, 'i2').shared).toEqual([{ src: 1, entity: 9 }])
+    expect(doc.warnings).toEqual([])
+  })
+
+  it('removes a wire to the shared member that the source no longer has', () => {
+    const doc = run(edged(), syncInstances, syncArgs(made(edge([], false), 'Edge')))
+    expect(wires(doc)).toEqual([[8, 1, 9, 1]])
+    expect(entities(doc)).toHaveLength(5)
+  })
+
+  it('replaces an entity of the parent that a new entity lands on, moving its wires', () => {
+    // Detached, Unloader's entities are the parent's own: Edge's pole now replaces pole 9.
+    const doc = run(run(edged(), detachInstances, { path, ids: ['i1'] }), syncInstances, {
+      ...syncArgs(made(edge(), 'Edge')),
+      updates: [{ id: 'i2', source: 'src-b' }]
+    })
+    expect(entities(doc).map((e) => [e.entity_number, e.name])).toEqual([
+      [7, 'small-electric-pole'],
+      [8, 'constant-combinator'],
+      [10, 'inserter'],
+      [11, 'constant-combinator'],
+      [12, 'small-electric-pole']
+    ])
+    expect(wires(doc)).toEqual([
+      [8, 1, 12, 1],
+      [11, 1, 12, 1]
+    ])
+    expect(instance(doc, 'i2').members.map((m) => m.entity)).toEqual([12, 11])
+    expect(instance(doc, 'i2').shared).toBeUndefined()
+  })
+
+  it('no longer shares a member once the source does not land on it', () => {
+    const doc = edged()
+    const turned = run(doc, syncInstances, {
+      ...syncArgs(made(edge(), 'Edge')),
+      // The combinator now sits above the pole, and the pole beside Unloader's.
+      sources: {
+        'src-b': {
+          title: 'Edge',
+          materialised: made(
+            {
+              ...edge(),
+              entities: [
+                { entity_number: 1, name: 'small-electric-pole', position: { x: 0.5, y: -1.5 } },
+                { entity_number: 2, name: 'constant-combinator', position: { x: 0.5, y: 1.5 } }
+              ]
+            } as unknown as JsonObject,
+            'Edge'
+          )
+        }
+      }
+    })
+    expect(instance(turned, 'i2').shared).toBeUndefined()
+    expect(entity(turned, 12)).toMatchObject({ name: 'small-electric-pole' })
+    expect(wires(turned)).toEqual([
+      [8, 1, 9, 1],
+      [11, 1, 12, 1]
+    ])
   })
 })

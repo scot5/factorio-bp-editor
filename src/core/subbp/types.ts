@@ -40,6 +40,12 @@ export const InstanceSchema = z.object({
   title: z.string().max(500),
   placement: PlacementSchema,
   members: z.array(MemberSchema),
+  /**
+   * Source entities left out because a member of another instance stands
+   * where they go, with that member's `entity_number` (05 § Replacing). Their
+   * wires go to that member, and an update treats those wires as its own.
+   */
+  shared: z.array(z.object({ src: z.int().positive(), entity: z.int().positive() })).optional(),
   /** The parent tile cells it placed (their top-left corners). */
   tiles: z.array(PositionSchema),
   /**

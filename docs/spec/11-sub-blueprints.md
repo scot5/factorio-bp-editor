@@ -35,6 +35,7 @@ interface Instance {
   title: string                   // the source's title when last synced, shown when the source is missing
   placement: Placement            // source coordinates → parent coordinates
   members: Member[]               // the parent entities that belong to it
+  shared?: { src: number; entity: number }[]   // source entities left out for another instance's member at their spot (05 § Replacing)
   tiles: { x: number; y: number }[]   // the parent tile cells it placed
   parameters: { from: string; to: string }[]   // placeholder renumbering from before build step 7; empty in new records (§ Parameters)
   entries?: string[]              // the parent entries it holds, by entryKey (§ Parameters)
@@ -96,13 +97,14 @@ For each instance:
 4. **Write:**
    - A matched entity is replaced in place: it keeps the parent `entity_number` and its place in `entities`.
    - Unmatched old members are removed, with their wires (05 § Entity commands, Delete).
-   - New entities are appended with fresh numbers.
+   - New entities (matched to no member) are added with the rules of placing (05 § Replacing): they are appended with fresh numbers and replace the parent's own entities they land on, whose wires to entities that stay move to them. One that lands on a member of another instance (in the update or not) is left out and recorded in `shared` with that member; the source's wires to it go to the member. "Kept 1 entity of sub-blueprint Unloader; …" is shown only for an entity that was not shared before, so propagating an update does not repeat it.
+   - A wire between a member and an entity in its old `shared` list is the instance's own: it is replaced by the source's, like the wires among members, so a wire the source drops goes and none is added twice. Wires are written once each, whichever way round they were stored.
    - All wires between members are replaced by the source's, remapped. So are train schedules whose locomotives are all members and stock connections of members.
    - **External wires** (one end a member, the other an entity outside the instance) are kept when their member was matched and still has that connector (the same entity name always has it; otherwise its wire connectors decide, 05). Otherwise they are dropped and listed in the command's warnings ("Dropped 2 wires to entities no longer in Unloader.").
    - The instance's tiles are replaced by the new ones (a tile that differs in any field is replaced whole): cells it no longer covers are cleared. A new tile on a cell of another instance is left to that instance, with a warning ("Unloader: 2 tiles left to other sub-blueprints.").
    - The entries are merged into the parent's `parameters` once for the whole update (§ Parameters): the entries the updated instances hold take the new contents or go, new ones are added. `SyncContext.otherEntries` holds the keys of the parent's other instances.
-5. Update `source`, `title`, `placement`, `members`, `tiles`, `parameters` (empty), `entries` and `hash`.
-6. Overlaps of new or changed entities with the parent's own entities or other instances are warnings, as for paste (checked once per update).
+5. Update `source`, `title`, `placement`, `members`, `shared`, `tiles`, `parameters` (empty), `entries` and `hash`.
+6. Overlaps of changed matched entities with the parent's own entities or other instances are warnings (checked once per update); matched entities stay in place and replace nothing.
 
 Only what differs is written: an update from an unchanged source changes nothing and adds no undo step, whatever the order of the instances. An instance listed twice in one update is refused. Each instance is planned on the parent as it was before the update, and the wires, removals, train references and tiles are written in one pass at the end, so 100 instances of a 200-entity source update in well under a second.
 
