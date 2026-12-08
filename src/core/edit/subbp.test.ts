@@ -3,7 +3,7 @@ import { runOps } from '../agent/ops'
 import type { BlueprintEnvelope, JsonObject } from '../codec'
 import type { Blueprint, BlueprintEntity, BlueprintTile } from '../model'
 import { fallbackPrototypeLookup } from '../prototypes'
-import { materialise, orientPoint, type Instance, type Materialised } from '../subbp'
+import { lockedMembers, materialise, orientPoint, type Instance, type Materialised } from '../subbp'
 import { pasteEntities } from './clipboard'
 import type { Command } from './command'
 import { deleteEntities, moveEntities } from './entities'
@@ -233,15 +233,99 @@ describe('locking', () => {
     expect(message).toBe(lock)
   })
 
-  it('allows pasting over an instance, with the overlap warning', () => {
+  it('keeps a member a paste lands on, and refuses replacing it without the locked list', () => {
     const doc = placed()
     const clip = {
       entities: [{ entity_number: 1, name: 'iron-chest', position: { x: 0.5, y: 0.5 } }],
       item: 'blueprint'
     } as unknown as Blueprint
-    const after = run(doc, pasteEntities, { path, clip, offset: { x: 10, y: 0 }, lookup })
-    expect(entities(after)).toHaveLength(5)
-    expect(after.warnings).toContain('1 entity overlap what is already there.')
+    const args = { path, clip, offset: { x: 10, y: 0 }, lookup }
+    expect(refused(doc, pasteEntities, args)).toBe(lock)
+    const locked = lockedMembers(doc.links.instances![''] ?? [])
+    const result = execute(
+      doc.envelope,
+      doc.history,
+      pasteEntities,
+      { ...args, locked },
+      {
+        links: doc.links
+      }
+    )
+    expect(result).toMatchObject({
+      ok: true,
+      changed: false,
+      warnings: ['Kept 1 entity of sub-blueprint Unloader; the new one there was left out.']
+    })
+  })
+
+  it('places an instance over entities of the parent, replacing them', () => {
+    const own = start()
+    own.envelope = {
+      blueprint: {
+        entities: [
+          { entity_number: 1, name: 'iron-chest', position: { x: 10.5, y: 0.5 } },
+          { entity_number: 2, name: 'iron-chest', position: { x: 11.5, y: 0.5 } },
+          { entity_number: 7, name: 'small-electric-pole', position: { x: 8.5, y: 0.5 } }
+        ],
+        wires: [
+          [1, 1, 2, 1],
+          [1, 2, 7, 2]
+        ],
+        item: 'blueprint',
+        version: 562954250027018
+      }
+    }
+    const doc = placed(own)
+    expect(entities(doc).map((e) => [e.entity_number, e.name])).toEqual([
+      [7, 'small-electric-pole'],
+      [8, 'constant-combinator'],
+      [9, 'small-electric-pole'],
+      [10, 'inserter']
+    ])
+    // The wire between the two replaced chests goes; the one to the pole moves to the combinator.
+    expect(wires(doc)).toEqual([
+      [7, 2, 8, 2],
+      [8, 1, 9, 1]
+    ])
+    expect(instance(doc).members.map((m) => m.entity)).toEqual([8, 9, 10])
+  })
+
+  it('places an instance over a member of another: keeps the member and wires to it', () => {
+    const edge = {
+      entities: [
+        { entity_number: 1, name: 'small-electric-pole', position: { x: 0.5, y: 0.5 } },
+        { entity_number: 2, name: 'constant-combinator', position: { x: 0.5, y: 1.5 } }
+      ],
+      wires: [[1, 1, 2, 1]],
+      item: 'blueprint',
+      label: 'Edge',
+      version: 562954250027018
+    }
+    const doc = run(placed(), placeInstance, {
+      path,
+      id: 'i2',
+      source: 'src-b',
+      title: 'Edge',
+      materialised: made(edge, 'Edge'),
+      placement: { turns: 0, mirror: false, offset: { x: 11, y: 0 } },
+      lookup
+    })
+    expect(entities(doc).map((e) => [e.entity_number, e.name])).toEqual([
+      [7, 'small-electric-pole'],
+      [8, 'constant-combinator'],
+      [9, 'small-electric-pole'],
+      [10, 'inserter'],
+      [11, 'constant-combinator']
+    ])
+    expect(wires(doc)).toEqual([
+      [8, 1, 9, 1],
+      [9, 1, 11, 1]
+    ])
+    expect(instance(doc, 'i2').members.map((m) => m.entity)).toEqual([11])
+    expect(instance(doc, 'i1').members.map((m) => m.entity)).toEqual([8, 9, 10])
+    expect(doc.warnings).toContain(
+      'Kept 1 entity of sub-blueprint Unloader; the new one there was left out.'
+    )
   })
 
   it('refuses agent ops on members, op by op', () => {

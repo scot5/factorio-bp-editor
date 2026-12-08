@@ -6,6 +6,7 @@ import { ROLLING_STOCK_TYPES, type PrototypeDb, type PrototypeLookup } from '@co
 import type { Ghost, SpriteSource } from '../canvas/scene'
 import { useAssets } from './assets'
 import { useDocuments, type CommandResult } from './documents'
+import { lockedIn } from './subbp'
 import { useTool } from './tool'
 
 /**
@@ -51,6 +52,8 @@ export function placeGhost(ghost: Ghost, stroke: number | undefined): CommandRes
     point: entity.position,
     direction: useTool.getState().direction,
     lookup: useAssets.getState().lookup,
+    db: useAssets.getState().db,
+    locked: lockedIn(doc, doc.activePath),
     ...(stroke === undefined ? {} : { stroke })
   })
 }

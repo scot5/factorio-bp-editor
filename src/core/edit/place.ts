@@ -1,10 +1,8 @@
-import { collisionsWith } from '../analysis/collision'
 import type { BlueprintEnvelope, JsonObject } from '../codec'
 import { snapCenter, type Position } from '../geometry'
 import {
   entityFootprint,
   getNode,
-  layoutBlueprint,
   layoutEntity,
   type Blueprint,
   type BlueprintEntity,
@@ -17,9 +15,15 @@ import {
   railGridOffset,
   ROLLING_STOCK_TYPES,
   type EntityPrototypeInfo,
+  type PrototypeDb,
   type PrototypeLookup
 } from '../prototypes'
+import { pasteInto } from './clipboard'
 import { CommandRejected, defineCommand } from './command'
+import { railGridOrigin } from './grid'
+import { sameSpot, type LockedMembers } from './replace'
+
+export { nextEntityNumber, railGridOrigin } from './grid'
 
 /**
  * Placing entities (docs/spec/05-editing.md § Entity commands, § Place).
@@ -45,6 +49,10 @@ export interface PlaceArgs extends PlacementQuery {
    * step (05 § Undo history). Omitted for a single click.
    */
   stroke?: number
+  /** For the wire connectors of the entity, when it replaces others; without it, the fallback by type. */
+  db?: PrototypeDb | null
+  /** Members of the blueprint's sub-blueprint instances: kept, never replaced (`lockedMembers`). */
+  locked?: LockedMembers
 }
 
 /** The fields of a new entity, without its `entity_number`. */
@@ -91,31 +99,6 @@ export function placement(blueprint: Blueprint, query: PlacementQuery): Placemen
   return { name: query.name, position: { x: snapped.x + 0, y: snapped.y + 0 }, ...direction }
 }
 
-/**
- * The rail grid origin of a blueprint, each coordinate 0 or 1: taken from the
- * first rail-grid piece with a known offset, else from `position-relative-to-grid`
- * (absolute snapping), with rails on odd world coordinates.
- */
-export function railGridOrigin(blueprint: Blueprint, lookup: PrototypeLookup): Position {
-  const mod2 = (v: number): number => ((v % 2) + 2) % 2
-  for (const e of blueprint.entities ?? []) {
-    const info = lookup(e.name)
-    const offset = info ? railGridOffset(info.type, e.direction ?? 0) : undefined
-    if (offset && Number.isInteger(e.position.x) && Number.isInteger(e.position.y))
-      return { x: mod2(e.position.x - offset[0]), y: mod2(e.position.y - offset[1]) }
-  }
-  const relative = blueprint['position-relative-to-grid']
-  return { x: mod2(1 + (relative?.x ?? 0)), y: mod2(1 + (relative?.y ?? 0)) }
-}
-
-/** The next free `entity_number`: one more than the largest in use. */
-export function nextEntityNumber(entities: readonly BlueprintEntity[]): number {
-  let max = 0
-  for (const e of entities)
-    if (typeof e.entity_number === 'number') max = Math.max(max, e.entity_number)
-  return max + 1
-}
-
 /** A placement as an `EntityLayout`, for the ghost and collision checks (index −1). */
 export function placementLayout(
   place: Placement,
@@ -130,22 +113,21 @@ export const placeEntity = defineCommand<PlaceArgs>({
   mergeKey: (args) => (args.stroke === undefined ? undefined : `place:${args.stroke}`),
   run(draft, args) {
     const blueprint = blueprintOf(draft, args.path)
-    const place = placement(blueprint as Blueprint, args)
-    const info = args.lookup(args.name)
-    const others = layoutBlueprint(blueprint as Blueprint, args.lookup).entities
-    const hits = collisionsWith(placementLayout(place, info), others, args.lookup)
-    const entities = (blueprint['entities'] ?? []) as BlueprintEntity[]
-    const entity = { entity_number: nextEntityNumber(entities), ...place } as BlueprintEntity
-    if (Array.isArray(blueprint['entities'])) entities.push(entity)
-    else blueprint['entities'] = [entity] as unknown as JsonObject[keyof JsonObject]
-    const warnings: string[] = []
-    if (!info) warnings.push(`${args.name} is not a known prototype.`)
-    if (hits.length) {
-      const names = [...new Set(hits.map((h) => h.entity.name))]
-      warnings.push(
-        `${args.name} overlaps ${names.slice(0, 3).join(', ')}${names.length > 3 ? ', …' : ''}.`
-      )
-    }
+    const entity = {
+      entity_number: 1,
+      ...placement(blueprint as Blueprint, args)
+    } as BlueprintEntity
+    // The same entity already there: nothing to build, as in the game.
+    if (((blueprint['entities'] ?? []) as BlueprintEntity[]).some((e) => sameSpot(e, entity)))
+      return { warnings: [] }
+    const { warnings } = pasteInto(blueprint, {
+      clip: { entities: [entity] } as Blueprint,
+      offset: { x: 0, y: 0 },
+      lookup: args.lookup,
+      ...(args.db === undefined ? {} : { db: args.db }),
+      ...(args.locked ? { locked: args.locked } : {})
+    })
+    if (!args.lookup(args.name)) warnings.unshift(`${args.name} is not a known prototype.`)
     return { warnings }
   }
 })

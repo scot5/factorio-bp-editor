@@ -14,6 +14,7 @@ import {
   entityFootprint,
   getNode,
   layoutBlueprint,
+  layoutEntity,
   type Blueprint,
   type BlueprintEntity,
   type BlueprintLayout,
@@ -21,20 +22,30 @@ import {
   type BookPath,
   type EntityLayout
 } from '../model'
-import type { PrototypeLookup } from '../prototypes'
+import type { PrototypeDb, PrototypeLookup } from '../prototypes'
 import { CommandRejected, defineCommand } from './command'
 import {
   deleteEntities,
   mirrorEntities,
   mirrorPivot,
   rotateEntities,
+  removeReferences,
   rotationPivot,
   selectionOnRailGrid,
   type EntitiesArgs,
   type MirrorAxis,
   type Turn
 } from './entities'
-import { nextEntityNumber, railGridOrigin } from './place'
+import { nextEntityNumber, railGridOrigin } from './grid'
+import {
+  connectorTest,
+  incomingWires,
+  planReplacement,
+  replaceWarnings,
+  rewireReplaced,
+  type EndEntity,
+  type LockedMembers
+} from './replace'
 import { BLUEPRINT_ORDER, insertKey, wireTuple } from './wires'
 
 /**
@@ -283,15 +294,19 @@ export interface PasteArgs {
   /** Whole tiles added to every clipboard position (`pasteOffset`). */
   offset: Position
   lookup: PrototypeLookup
+  /** For the wire connectors of entities that replace others; without it, the fallback by type. */
+  db?: PrototypeDb | null
+  /** Members of the blueprint's sub-blueprint instances: kept, never replaced (`lockedMembers`). */
+  locked?: LockedMembers
 }
 
 const count = (n: number): string => (n === 1 ? '1 entity' : `${n} entities`)
 
 /**
- * Adds the clipboard's entities after the blueprint's, numbered on from its
+ * Pastes the clipboard's entities after the blueprint's, numbered on from its
  * largest `entity_number`, with the wires, schedules and stock connections
- * among them. Tiles replace the tile at their position. Overlaps still paste,
- * with a warning.
+ * among them. They replace the entities they land on (§ Replacing). Tiles
+ * replace the tile at their position.
  */
 export const pasteEntities = defineCommand<PasteArgs>({
   name: 'pasteEntities',
@@ -300,46 +315,94 @@ export const pasteEntities = defineCommand<PasteArgs>({
     return n ? `Paste ${count(n)}` : 'Paste tiles'
   },
   run(draft, args) {
-    const { offset, clip, lookup } = args
+    const { offset, clip } = args
     if (!Number.isInteger(offset.x) || !Number.isInteger(offset.y))
       throw new CommandRejected('Pasting moves by whole tiles.')
-    const clipEntities = clip.entities ?? []
-    if (!clipEntities.length && !clip.tiles?.length) throw new CommandRejected('Nothing to paste.')
+    if (!clip.entities?.length && !clip.tiles?.length)
+      throw new CommandRejected('Nothing to paste.')
     const node = getNode(draft, args.path)
     if (node?.kind !== 'blueprint') throw new CommandRejected('That blueprint no longer exists.')
-    const blueprint = node.payload
-    const warnings = pasteWarnings(blueprint as Blueprint, clip, offset, lookup)
-
-    const entities = (blueprint['entities'] ?? []) as BlueprintEntity[]
-    const first = nextEntityNumber(entities)
-    const numbers = new Map<number, number>()
-    clipEntities.forEach((e, i) => numbers.set(e.entity_number, first + i))
-    const added = clipEntities.map((e, i) => copyEntity(e, first + i, offset))
-    if (added.length) appendList(blueprint, 'entities', added)
-    for (const [key, value] of Object.entries(remapReferences(clip, numbers)))
-      appendList(blueprint, key, value as JsonValue[])
-    if (clip.tiles?.length) pasteTiles(blueprint, clip.tiles, offset)
-    return { warnings }
+    const { warnings } = pasteInto(node.payload, args)
+    return { warnings: [...warnings, ...unknownWarnings(clip, args.lookup)] }
   }
 })
 
-function pasteWarnings(
-  target: Blueprint,
-  clip: Blueprint,
-  offset: Position,
-  lookup: PrototypeLookup
-): string[] {
-  const info = clipInfo(clip, lookup)
-  const index = entityIndex(layoutBlueprint(target, lookup).entities)
-  const overlaps = pasteCollisions(info, offset, index, lookup).length
+export interface PasteOutcome {
+  /** Clipboard `entity_number` → parent `entity_number`: a new one, or that of the member kept in its place. */
+  numbers: Map<number, number>
+  /** Clipboard `entity_number`s left out for a sub-blueprint member already there. */
+  kept: Set<number>
+  warnings: string[]
+}
+
+/** The paste itself, shared with placing a sub-blueprint (11 § Materialising). */
+export function pasteInto(blueprint: JsonObject, args: Omit<PasteArgs, 'path'>): PasteOutcome {
+  const { clip, offset, lookup } = args
+  const locked = args.locked ?? new Map<number, never>()
+  const clipEntities = clip.entities ?? []
+  const entities = (blueprint['entities'] ?? []) as BlueprintEntity[]
+  const incoming = clipEntities.map((e, i) =>
+    layoutEntity(copyEntity(e, e.entity_number, offset) as BlueprintEntity, i, lookup(e.name))
+  )
+  const parent = layoutBlueprint(blueprint as Blueprint, lookup).entities
+  const plan = planReplacement(parent, incoming, lookup, locked)
+
+  const names = new Map(entities.map((e) => [e.entity_number, e.name]))
+  let next = nextEntityNumber(entities)
+  const numbers = new Map<number, number>()
+  const keptEnds = new Map<number, EndEntity & { instance: string }>()
+  clipEntities.forEach((e, i) => {
+    const member = plan.kept.get(i)
+    if (member === undefined) {
+      numbers.set(e.entity_number, next++)
+      return
+    }
+    numbers.set(e.entity_number, member)
+    keptEnds.set(e.entity_number, {
+      entity: member,
+      name: names.get(member) ?? '',
+      instance: locked.get(member)?.id ?? ''
+    })
+  })
+
+  const has = connectorTest(args)
+  const successor = (n: number): EndEntity => {
+    const e = clipEntities[plan.successors.get(n)!]!
+    return { entity: numbers.get(e.entity_number)!, name: e.name }
+  }
+  const dropped = rewireReplaced(blueprint, plan, successor, has)
+  const added = clipEntities
+    .filter((e) => !keptEnds.has(e.entity_number))
+    .map((e) => copyEntity(e, numbers.get(e.entity_number)!, offset))
+  if (plan.removed.size) {
+    const left = entities.filter((e) => !plan.removed.has(e.entity_number))
+    if (left.length || added.length) blueprint['entities'] = left as unknown as JsonValue
+    else delete blueprint['entities']
+    removeReferences(blueprint, plan.removed)
+  }
+  if (added.length) appendList(blueprint, 'entities', added)
+
+  const placed = new Map([...numbers].filter(([n]) => !keptEnds.has(n)))
+  for (const [key, value] of Object.entries(remapReferences(clip, placed)))
+    if (key !== 'wires') appendList(blueprint, key, value as JsonValue[])
+  const existing = blueprint['wires']
+  const wires = incomingWires(clip, numbers, keptEnds, Array.isArray(existing) ? existing : [], has)
+  if (wires.wires.length) appendList(blueprint, 'wires', wires.wires)
+  if (clip.tiles?.length) pasteTiles(blueprint, clip.tiles, offset)
+
+  const warnings = replaceWarnings(
+    [...plan.kept.values()].map((n) => locked.get(n) ?? { title: '' }),
+    dropped + wires.dropped
+  )
+  return { numbers, kept: new Set(keptEnds.keys()), warnings }
+}
+
+/** The warning for clipboard entities of prototypes the game data does not have. */
+export function unknownWarnings(clip: Blueprint, lookup: PrototypeLookup): string[] {
   const unknown = new Set((clip.entities ?? []).filter((e) => !lookup(e.name)).map((e) => e.name))
-  const warnings: string[] = []
-  if (overlaps) warnings.push(`${count(overlaps)} overlap what is already there.`)
-  if (unknown.size)
-    warnings.push(
-      `Unknown prototypes: ${[...unknown].slice(0, 3).join(', ')}${unknown.size > 3 ? ', …' : ''}.`
-    )
-  return warnings
+  if (!unknown.size) return []
+  const names = [...unknown].slice(0, 3).join(', ')
+  return [`Unknown prototypes: ${names}${unknown.size > 3 ? ', …' : ''}.`]
 }
 
 /** Appends to a list of the blueprint, creating it where the game puts it. */

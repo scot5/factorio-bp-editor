@@ -1,13 +1,14 @@
 import { type BlueprintEnvelope, type JsonObject, type JsonValue } from '../codec'
-import { mirrorClip, pasteEntities, rotateClip } from '../edit/clipboard'
+import { mirrorClip, pasteInto, rotateClip, unknownWarnings } from '../edit/clipboard'
 import { CommandRejected } from '../edit/command'
 import { selectionOnRailGrid } from '../edit/entities'
-import { nextEntityNumber, railGridOrigin } from '../edit/place'
+import { railGridOrigin } from '../edit/grid'
 import { copy } from '../edit/properties'
+import type { LockedMembers } from '../edit/replace'
 import { BLUEPRINT_ORDER, insertKey } from '../edit/wires'
 import { mirrorPosition, rotatePosition, type Position } from '../geometry'
-import { getNode, type Blueprint, type BlueprintEntity, type BookPath } from '../model'
-import type { PrototypeLookup } from '../prototypes'
+import { getNode, type Blueprint, type BookPath } from '../model'
+import type { PrototypeDb, PrototypeLookup } from '../prototypes'
 import type { Materialised } from './materialise'
 import { entryKey, mergeEntries, type MergedEntries } from './parameters'
 import type { Instance, Member, Placement } from './types'
@@ -99,6 +100,10 @@ export interface PlaceArgs {
   materialised: Materialised
   placement: Placement
   lookup: PrototypeLookup
+  /** For the wire connectors of entities that replace others; without it, the fallback by type. */
+  db?: PrototypeDb | null
+  /** Members of the parent's other instances: kept, never replaced (`lockedMembers`). */
+  locked?: LockedMembers
   /** The new instance's id, unique in the parent. */
   id: string
   /** Parent entries (`entryKey`) the parent's other instances hold (§ Parameters). */
@@ -115,7 +120,8 @@ export interface PlaceResult {
 
 /**
  * Adds a materialised source to the blueprint at `path` of an envelope draft,
- * and returns the instance record. Overlaps still place, with a warning.
+ * and returns the instance record. It replaces the entities it lands on,
+ * except members of other instances, which are kept (05 § Replacing).
  */
 export function place(draft: BlueprintEnvelope, args: PlaceArgs): PlaceResult {
   const { materialised, placement, lookup } = args
@@ -123,23 +129,32 @@ export function place(draft: BlueprintEnvelope, args: PlaceArgs): PlaceResult {
   if (node?.kind !== 'blueprint') throw new CommandRejected('That blueprint no longer exists.')
   const parent = node.payload
 
-  const clip = copy(materialised.blueprint as unknown as JsonObject)
+  const source = materialised.blueprint
+  if (!source.entities?.length && !source.tiles?.length)
+    throw new CommandRejected('Nothing to paste.')
+  const clip = copy(source as unknown as JsonObject)
   const oriented = orient(clip as unknown as Blueprint, placement, lookup)
   checkRailGrid(parent as Blueprint, oriented, placement, lookup)
 
-  const first = nextEntityNumber((parent['entities'] ?? []) as BlueprintEntity[])
-  const outcome = pasteEntities.run(draft, {
-    path: args.path,
+  const outcome = pasteInto(parent, {
     clip: oriented,
     offset: placement.offset,
-    lookup
+    lookup,
+    ...(args.db === undefined ? {} : { db: args.db }),
+    ...(args.locked ? { locked: args.locked } : {})
   })
-  const members: Member[] = (materialised.blueprint.entities ?? []).map((e, i) => ({
-    entity: first + i,
-    src: e.entity_number,
-    name: e.name,
-    at: { x: e.position.x, y: e.position.y }
-  }))
+  const members: Member[] = (materialised.blueprint.entities ?? []).flatMap((e) =>
+    outcome.kept.has(e.entity_number)
+      ? []
+      : [
+          {
+            entity: outcome.numbers.get(e.entity_number)!,
+            src: e.entity_number,
+            name: e.name,
+            at: { x: e.position.x, y: e.position.y }
+          }
+        ]
+  )
   const tiles = (oriented.tiles ?? []).map((t) => ({
     x: t.position.x + placement.offset.x,
     y: t.position.y + placement.offset.y
@@ -147,7 +162,12 @@ export function place(draft: BlueprintEnvelope, args: PlaceArgs): PlaceResult {
   const others = args.otherEntries ?? new Set<string>()
   const merged = addParameters(parent, args.title, materialised.parameters, others)
 
-  const warnings = [...materialised.warnings, ...(outcome?.warnings ?? []), ...merged.warnings]
+  const warnings = [
+    ...materialised.warnings,
+    ...outcome.warnings,
+    ...unknownWarnings(oriented, lookup),
+    ...merged.warnings
+  ]
   return {
     instance: {
       id: args.id,

@@ -82,6 +82,8 @@ export interface PlaceInstanceArgs {
   materialised: Materialised
   placement: Placement
   lookup: PrototypeLookup
+  /** For the wire connectors of entities that replace others; without it, the fallback by type. */
+  db?: PrototypeDb | null
 }
 
 export const placeInstance = defineStateCommand<PlaceInstanceArgs>({
@@ -96,7 +98,8 @@ export const placeInstance = defineStateCommand<PlaceInstanceArgs>({
     const otherEntries = new Set((all[key] ?? []).flatMap((i) => instanceEntryKeys(i)))
     const { instance, warnings } = place(draft.envelope as BlueprintEnvelope, {
       ...args,
-      otherEntries
+      otherEntries,
+      locked: lockedMembers(all[key] ?? [])
     })
     all[key] ??= []
     all[key].push(instance)

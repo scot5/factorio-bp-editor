@@ -12,6 +12,7 @@ import {
   mirrorEntities,
   moveEntities,
   placeEntity,
+  placement,
   rotateEntities,
   setEntityProperty,
   setModules,
@@ -22,7 +23,9 @@ import {
 } from '../edit'
 import { dropInstancesWithin } from '../edit/links'
 import { copy } from '../edit/properties'
-import { getNode, type BlueprintEntity, type BookPath } from '../model'
+import { sameSpot, type LockedMembers } from '../edit/replace'
+import { getNode, pathKey, type Blueprint, type BlueprintEntity, type BookPath } from '../model'
+import { lockedMembers } from '../subbp/lock'
 import type { PrototypeDb, PrototypeLookup } from '../prototypes'
 
 /**
@@ -101,7 +104,57 @@ export interface OpContext {
   path: BookPath
   db: PrototypeDb | null
   lookup: PrototypeLookup
+  /** Members of the blueprint's sub-blueprint instances, which a place keeps (05 § Replacing). */
+  locked?: LockedMembers
 }
+
+type PlaceOp = Extract<AgentOp, { op: 'place' }>
+
+/** Where a place op puts its entity in the blueprint as it is now. */
+function placed(envelope: BlueprintEnvelope, op: PlaceOp, ctx: OpContext): BlueprintEntity {
+  const node = getNode(envelope, ctx.path)
+  const blueprint = (node?.kind === 'blueprint' ? node.payload : {}) as Blueprint
+  const query = { name: op.name, point: op.position, direction: op.direction ?? 0 }
+  const spot = placement(blueprint, { ...query, lookup: ctx.lookup })
+  return { entity_number: 0, ...spot } as BlueprintEntity
+}
+
+/** The index of the entity a place op put (or found) at its spot, or −1. */
+function placedIndex(envelope: BlueprintEnvelope, spot: BlueprintEntity, path: BookPath): number {
+  return blueprintEntities(envelope, path).findIndex((e) => sameSpot(e, spot))
+}
+
+/**
+ * A place op: the entity (it replaces what it lands on), then its quality and
+ * recipe on the entity at that spot afterwards, wherever it now is in the list.
+ */
+const placeOp = defineCommand<{ ctx: OpContext; op: PlaceOp }>({
+  name: 'placeOp',
+  label: ({ op }) => `Place ${op.name}`,
+  run(draft, { ctx, op }) {
+    const { path, db, lookup } = ctx
+    const spot = placed(draft, op, ctx)
+    const warnings = [
+      ...(placeEntity.run(draft, {
+        path,
+        lookup,
+        db,
+        name: op.name,
+        point: op.position,
+        direction: op.direction ?? 0,
+        ...(ctx.locked ? { locked: ctx.locked } : {})
+      })?.warnings ?? [])
+    ]
+    const index = placedIndex(draft, spot, path)
+    if (index < 0) return { warnings }
+    const target = { path, lookup, indexes: [index], db }
+    if (op.quality)
+      warnings.push(...(setQuality.run(draft, { ...target, quality: op.quality })?.warnings ?? []))
+    if (op.recipe)
+      warnings.push(...(setRecipe.run(draft, { ...target, recipe: op.recipe })?.warnings ?? []))
+    return { warnings }
+  }
+})
 
 /** One op as command calls; `place` with a recipe or quality is a place plus setters. */
 type Step = [Command<never>, unknown]
@@ -138,21 +191,8 @@ function stepsOf(envelope: BlueprintEnvelope, op: AgentOp, ctx: OpContext): Step
     indexes: indexesOf(list, numbers)
   })
   switch (op.op) {
-    case 'place': {
-      const steps = [
-        step(placeEntity, {
-          path,
-          lookup,
-          name: op.name,
-          point: op.position,
-          direction: op.direction ?? 0
-        })
-      ]
-      const placed = { path, lookup, indexes: [list.length] }
-      if (op.quality) steps.push(step(setQuality, { ...placed, quality: op.quality, db }))
-      if (op.recipe) steps.push(step(setRecipe, { ...placed, recipe: op.recipe, db }))
-      return steps
-    }
+    case 'place':
+      return [step(placeOp, { ctx, op })]
     case 'delete':
       return [step(deleteEntities, targets(op.entities))]
     case 'move':
@@ -243,16 +283,18 @@ export function runOps(
   links?: DocumentLinks
 ): { envelope: BlueprintEnvelope; results: OpResult[] } {
   let current = envelope
+  const locked = ctx.locked ?? lockedMembers(links?.instances?.[pathKey(ctx.path)] ?? [])
   const results = ops.map((op): OpResult => {
-    const args = { ...ctx, ops: [op], label: '' }
+    const spot = op.op === 'place' ? placed(current, op, ctx) : undefined
+    const args = { ...ctx, locked, ops: [op], label: '' }
     const result = execute(current, emptyHistory(), applyAgentOps, args, { links })
     if (!result.ok) return { ok: false, error: result.message }
     current = result.envelope
     const out: OpResult = { ok: true }
     if (result.warnings.length > 0) out.warnings = result.warnings
-    if (op.op === 'place') {
-      const last = blueprintEntities(current, ctx.path).at(-1)
-      if (last) out.created = last.entity_number
+    if (spot) {
+      const created = blueprintEntities(current, ctx.path)[placedIndex(current, spot, ctx.path)]
+      if (created) out.created = created.entity_number
     }
     return out
   })
