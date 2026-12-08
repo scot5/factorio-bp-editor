@@ -272,6 +272,10 @@ export function App(): React.JSX.Element {
     const sprites = spriteResolver ? spriteSourceFor(spriteResolver, pasteInfo.layout) : null
     return pasteParts(pasteInfo, sprites, (name) => (hasGameData ? icon('entity', name) : null))
   }, [pasteInfo, spriteResolver, hasGameData, icon])
+  const pasteWires = useMemo(
+    () => (pasteInfo ? wireSegments(db, pasteInfo.layout) : []),
+    [pasteInfo, db]
+  )
   const pasteTool = useMemo<PasteTool | null>(() => {
     if (!pasteInfo || !parts || !payload || !layout) return null
     const at = pasteGhostFactory({
@@ -279,10 +283,11 @@ export function App(): React.JSX.Element {
       layout,
       lookup,
       info: pasteInfo,
-      parts
+      parts,
+      wires: pasteWires
     })
     return { at, paste: (ghost) => reportRef.current(pasteAt(ghost)) }
-  }, [pasteInfo, parts, payload, layout, lookup])
+  }, [pasteInfo, parts, pasteWires, payload, layout, lookup])
 
   // Tile brush (05 § Tiles): the square follows the cursor; a press lays or (Shift) removes tiles.
   const tile = useTool((s) => s.tile)
