@@ -14,8 +14,12 @@ import type { BaseParameter, ParameterKey, ParameterValue } from './types'
  *
  * Settings values (§ Settings values) have no name and no stable place:
  * their keys match settings values only, by rules 1 and 3, and entry keys
- * match entries only. So a parameter unticked in the base makes its value an
- * orphan, which the user can assign to the settings value. Dependent number
+ * match entries only. So a parameter removed from the base's list makes its
+ * value an orphan, which the user can assign to the settings value. (An entry
+ * the game keeps unticked, `parameter: false`, is still an entry.)
+ *
+ * Names (§ Renaming) skip rule 3: entries that share a number would let a
+ * removed parameter's name move to another one. Dependent number
  * parameters can be matched too: a variant may set them (§ Resolving step 4).
  */
 
@@ -47,6 +51,9 @@ type Rule = (
 const only = (list: BaseParameter[]): BaseParameter | undefined =>
   list.length === 1 ? list[0] : undefined
 
+/** Rule 3, by `number` and `formula`. */
+const NUMBER_RULE = 2
+
 const RULES: Rule[] = [
   (key, candidates) =>
     key.id === undefined ? undefined : candidates.find((p) => p.type === 'id' && p.id === key.id),
@@ -69,11 +76,13 @@ const RULES: Rule[] = [
 
 export function matchValues(
   parameters: readonly BaseParameter[],
-  values: readonly Pick<ParameterValue, 'key' | 'type'>[]
+  values: readonly Pick<ParameterValue, 'key' | 'type'>[],
+  { byNumber = true }: { byNumber?: boolean } = {}
 ): MatchResult {
   const used = new Set<BaseParameter>()
   const matched = new Map<number, Match>()
   RULES.forEach((rule, ruleIndex) => {
+    if (!byNumber && ruleIndex === NUMBER_RULE) return
     values.forEach((value, i) => {
       if (matched.has(i)) return
       const entries = parameters.filter((p) => p.type === value.type && !p.setting)

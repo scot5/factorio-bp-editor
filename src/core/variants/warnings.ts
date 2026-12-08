@@ -76,10 +76,14 @@ function samePlaceholder(input: WarningInput): VariantWarning[] {
   const titles = new Map(input.parameters.map((p) => [p.index, parameterTitle(p)]))
   return [...byId]
     .filter(([, indexes]) => indexes.length > 1 && indexes.some((i) => renamed.has(i)))
-    .map(([id, indexes]) => ({
-      kind: 'same-placeholder' as const,
-      message: `${indexes.map((i) => titles.get(i) ?? `Parameter ${i + 1}`).join(' and ')} ${indexes.length === 2 ? 'both' : 'all'} use ${id}; the game will ask for it once.`
-    }))
+    .map(([id, indexes]) => {
+      const names = indexes.map((i) => titles.get(i) ?? 'Parameter ' + String(i + 1)).join(' and ')
+      const all = indexes.length === 2 ? 'both' : 'all'
+      return {
+        kind: 'same-placeholder' as const,
+        message: `${names} ${all} use ${id}; the game will ask for it once.`
+      }
+    })
 }
 
 function orphanWarning(value: ParameterValue): VariantWarning {
@@ -151,8 +155,35 @@ function sameAsParameters(input: WarningInput): VariantWarning[] {
   return out
 }
 
-/** A set number whose new value a setting that is no asked parameter's already holds. */
+/**
+ * A set number whose new value a setting that is no asked parameter's already
+ * holds; or a settings amount (§ Settings values) set to an asked parameter's
+ * value, which the game then changes with that parameter.
+ */
 function sameAsSettings(input: WarningInput): VariantWarning[] {
+  return [...sameAsPlainSettings(input), ...settingsAsParameters(input)]
+}
+
+function settingsAsParameters(input: WarningInput): VariantWarning[] {
+  const asked = new Map<number, BaseParameter>()
+  for (const p of parametersOf(input.blueprint)) {
+    const value = p.type === 'number' && p.asked ? wholeNumber(p.number) : undefined
+    if (value !== undefined && !asked.has(value)) asked.set(value, p)
+  }
+  return input.numbers.flatMap((change) => {
+    const other = change.parameter.setting ? asked.get(change.to) : undefined
+    return other
+      ? [
+          {
+            kind: SHARED,
+            message: `${parameterTitle(change.parameter)} is now ${change.to}, the same as ${parameterTitle(other)}; the game will change them together.`
+          }
+        ]
+      : []
+  })
+}
+
+function sameAsPlainSettings(input: WarningInput): VariantWarning[] {
   const askedValues = new Set(
     input.parameters
       .filter((p) => p.type === 'number' && p.asked)

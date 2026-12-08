@@ -871,3 +871,56 @@ describe('names (10 § Renaming)', () => {
     ])
   })
 })
+
+describe('review fixes (build step 6)', () => {
+  it('fills and renames by the original id, so a rename never takes a fill', () => {
+    const base = withConstant()
+    const result = resolveVariant(
+      base,
+      changes([value(base, 0, { name: 'iron-ore' }), targetValue(base, 4, { name: 'parameter-1' })])
+    )
+    const inserter = entities(result.blueprint)[0]!
+    expect(inserter['filters']).toEqual([
+      { index: 3, name: 'iron-ore', quality: 'normal', comparator: '=' }
+    ])
+    // A settings value cannot take a placeholder: no entry would declare it.
+    const sections = (entities(result.blueprint)[3]!['control_behavior'] as JsonObject)[
+      'sections'
+    ] as JsonObject
+    expect(JSON.stringify(sections)).toContain('"name":"iron-ore"')
+    expect(JSON.stringify(sections)).not.toContain('parameter-1')
+  })
+
+  it('does not move a removed parameter name onto an entry with the same number', () => {
+    const base = unloader()
+    entries(base).push({ type: 'number', number: '3', name: 'Wagons' })
+    const all = variantTargets(base)
+    const named = all.find((p) => p.index === 1)!
+    const names = [{ key: keyOf(named, all), type: 'number' as const, name: 'Cars' }]
+    const gone = unloader()
+    entries(gone).splice(1, 1)
+    entries(gone).push({ type: 'number', number: '3' })
+    const result = resolveVariant(gone, changes([], { names }))
+    expect(result.nameOrphans).toEqual(names)
+  })
+
+  it('leaves interrupt titles alone when a signal of that name is set', () => {
+    const base = withConstant()
+    base['schedules'] = [{ schedule: { interrupts: [{ name: 'iron-ore', conditions: [] }] } }]
+    const result = resolveVariant(base, changes([targetValue(base, 4, { name: 'copper-ore' })]))
+    expect(JSON.stringify(result.blueprint['schedules'])).toContain('"name":"iron-ore"')
+  })
+
+  it('makes a conflicting dependent plain too, and warns when an amount takes a parameter value', () => {
+    const base = unloader()
+    entries(base)[2]!['number'] = '3'
+    const conflict = resolveVariant(base, changes([value(base, 1, 4), value(base, 2, 9)]))
+    expect(entries(conflict.blueprint)[2]).toEqual({ type: 'number', number: '4', name: 'Stack' })
+
+    const plain = withConstant()
+    const result = resolveVariant(plain, changes([targetValue(plain, 5, 3)]))
+    expect(result.warnings.map((w) => w.message)).toContain(
+      'Amount 50 is now 3, the same as Train Limit; the game will change them together.'
+    )
+  })
+})

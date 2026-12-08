@@ -1,5 +1,5 @@
 import { isJsonObject, type JsonObject, type JsonValue } from '../codec'
-import type { VariantSignal } from './types'
+import { isPlaceholder, type VariantSignal } from './types'
 
 /**
  * Where a blueprint refers to an id parameter, and which numbers a number
@@ -140,8 +140,9 @@ function useAt(path: Path): IdUse {
 
 /**
  * Replaces references to the names in `map` with their new signals, in one
- * pass. An object whose `name` is replaced is a signal or a filter: its `type`
- * follows the new signal (left out for items, as the game writes it), and it
+ * pass. A placeholder (`parameter-N`) only renames: the reference keeps its
+ * type, quality and tag kind. Otherwise an object whose `name` is replaced is
+ * a signal or a filter: its `type` follows the new signal (left out for items, as the game writes it), and it
  * takes the signal's quality when it had none. A plain string equal to a name
  * (`recipe`, `ingredient-of`) becomes the new name. `onUse` hears of every
  * replaced reference.
@@ -168,10 +169,14 @@ export function replaceIds(
         return
       }
       if (!isJsonObject(value) || typeof value['name'] !== 'string') return
+      // A schedule interrupt's `name` is its title, not a signal.
+      if (path.at(-2) === 'interrupts') return
       const signal = map.get(value['name'])
       if (!signal) return
       onUse(value['name'], useAt(path))
-      renameSignal(value, signal)
+      // A placeholder renames the reference: its type and quality stay.
+      if (isPlaceholder(signal.name)) value['name'] = signal.name
+      else renameSignal(value, signal)
     },
     () => false
   )
@@ -197,10 +202,11 @@ export function replaceRichText(
   map: ReadonlyMap<string, VariantSignal>,
   onUse: (name: string) => void = () => {}
 ): string {
-  return text.replaceAll(TAG, (tag, _kind: string, name: string, rest: string) => {
+  return text.replaceAll(TAG, (tag, tagKind: string, name: string, rest: string) => {
     const signal = map.get(name)
     if (!signal) return tag
     onUse(name)
+    if (isPlaceholder(signal.name)) return `[${tagKind}=${signal.name}${rest}]`
     const kind = TAG_OF_TYPE[signal.type ?? 'item'] ?? 'item'
     const quality =
       signal.quality !== undefined && !rest.includes('quality=') ? `,quality=${signal.quality}` : ''

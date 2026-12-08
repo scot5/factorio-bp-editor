@@ -84,7 +84,7 @@ export function variantRows(
   const { matches, orphans } = matchValues(parameters, variant.values)
   const byParameter = new Map(matches.map((m) => [m.parameter, m.value]))
   const names = variant.names ?? []
-  const named = matchValues(parametersOf(base), names)
+  const named = matchValues(parametersOf(base), names, { byNumber: false })
   // parametersOf gives new objects: match names to rows by index.
   const nameByIndex = new Map(named.matches.map((m) => [m.parameter.index, m.value]))
   const rows = parameters.map((parameter): ParameterRow => {

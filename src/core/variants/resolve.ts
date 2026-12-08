@@ -3,7 +3,7 @@ import { ITEM_ORDER } from '../edit/book'
 import { copy } from '../edit/properties'
 import { insertKey } from '../edit/wires'
 import type { PrototypeDb } from '../prototypes'
-import { renameIds, replaceIds, replaceNumbers, type IdUse } from './fields'
+import { replaceIds, replaceNumbers, type IdUse } from './fields'
 import { matchValues, type Match } from './match'
 import { variantTargets } from './targets'
 import {
@@ -101,13 +101,15 @@ export function resolveVariant(
   const { ids, renames, numbers, conflicts, badNumbers, values } = collected
 
   setMeta(blueprint, variant)
-  // Fills first, then renames: a placeholder renamed onto one that is filled is not filled.
+  // Fills and renames in one pass, each by the reference's original id, so neither chains.
   replaceIds(
     blueprint,
-    new Map([...ids].map(([name, change]) => [name, change.value])),
+    new Map<string, VariantSignal>([
+      ...[...ids].map(([name, change]): [string, VariantSignal] => [name, change.value]),
+      ...[...renames].map(([name, change]): [string, VariantSignal] => [name, { name: change.to }])
+    ]),
     (name, use) => ids.get(name)?.uses.push(use)
   )
-  renameIds(blueprint, new Map([...renames].map(([from, change]) => [from, change.to])))
   replaceNumbers(blueprint, new Map(numbers.map((n) => [n.from, n.to])))
   updateEntries(blueprint, parameters, collected)
   const named = applyNames(blueprint, parametersOf(base), variant.names ?? [])
@@ -156,32 +158,46 @@ function collect(
     const value = variant.values[i]!
     const key = keyOf(parameter, parameters)
     if (JSON.stringify(key) !== JSON.stringify(value.key)) out.values[i] = { ...value, key }
-    if (value.type === 'id') {
-      if (parameter.id === undefined) continue
-      if (isPlaceholder(value.value.name)) {
-        if (value.value.name !== parameter.id)
-          out.renames.set(parameter.id, { parameter, to: value.value.name })
-        continue
-      }
-      // Also when the name is the same: the quality may be new, and the entry is filled in.
-      out.ids.set(parameter.id, { parameter, value: value.value, uses: [] })
-      continue
-    }
-    const from = wholeNumber(parameter.number)
-    if (from === undefined) {
-      out.badNumbers.push(parameter)
-      continue
-    }
-    const kept = byBase.get(from)
-    if (kept === undefined) byBase.set(from, { parameter, from, to: value.value })
-    else if (kept.to !== value.value) {
-      out.conflicts.push({ parameter, wanted: value.value, kept })
-      continue
-    }
-    if (parameter.dependent) out.overridden.add(parameter.index)
+    if (value.type === 'id') collectId(out, parameter, value.value)
+    else collectNumber(out, byBase, parameter, value.value)
   }
   out.numbers = [...byBase.values()].filter((n) => n.from !== n.to)
   return out
+}
+
+/**
+ * A set id value: a fill, or a rename to another placeholder. A settings
+ * value cannot take a placeholder: it has no entry to declare it, so the game
+ * could not place the blueprint.
+ */
+function collectId(out: Collected, parameter: BaseParameter, value: VariantSignal): void {
+  if (parameter.id === undefined) return
+  if (isPlaceholder(value.name)) {
+    if (value.name !== parameter.id && !parameter.setting)
+      out.renames.set(parameter.id, { parameter, to: value.name })
+    return
+  }
+  // Also when the name is the same: the quality may be new, and the entry is filled in.
+  out.ids.set(parameter.id, { parameter, value, uses: [] })
+}
+
+/** A set number value, unless an earlier one with the same base value wants another. */
+function collectNumber(
+  out: Collected,
+  byBase: Map<number, NumberChange>,
+  parameter: BaseParameter,
+  to: number
+): void {
+  const from = wholeNumber(parameter.number)
+  if (from === undefined) {
+    out.badNumbers.push(parameter)
+    return
+  }
+  // A set dependent is no longer computed, also when another value wins its slots.
+  if (parameter.dependent) out.overridden.add(parameter.index)
+  const kept = byBase.get(from)
+  if (kept === undefined) byBase.set(from, { parameter, from, to })
+  else if (kept.to !== to) out.conflicts.push({ parameter, wanted: to, kept })
 }
 
 /** Label, description and icons, where the variant has its own. */
@@ -276,7 +292,7 @@ function applyNames(
   const out = [...names]
   if (!names.length) return { names: out, orphans: [] }
   const list = blueprint['parameters']
-  const { matches, orphans } = matchValues(entries, names)
+  const { matches, orphans } = matchValues(entries, names, { byNumber: false })
   for (const { value: i, parameter } of matches) {
     const name = names[i]!
     const key = keyOf(parameter, entries)

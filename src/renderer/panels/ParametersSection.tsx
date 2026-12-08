@@ -181,6 +181,8 @@ function VariantParameters({
     [doc.base, variant, db]
   )
   const choices = useMemo(() => (db ? parameterValueChoices(db) : []), [db])
+  // A settings value cannot take a placeholder (10 § Resolving step 2).
+  const settingChoices = useMemo(() => choices.filter((c) => !isPlaceholder(c.name)), [choices])
 
   return (
     <>
@@ -201,7 +203,7 @@ function VariantParameters({
             variant={variant}
             row={row}
             db={db}
-            choices={choices}
+            choices={row.parameter.setting ? settingChoices : choices}
             computed={computed.get(row.parameter.index)}
             onResult={onResult}
           />
@@ -215,7 +217,7 @@ function VariantParameters({
                 variant={variant}
                 row={row}
                 db={db}
-                choices={choices}
+                choices={row.parameter.setting ? settingChoices : choices}
                 computed={computed.get(row.parameter.index)}
                 onResult={onResult}
               />
@@ -270,12 +272,16 @@ function computedDependents(
   const skip = new Set(dependents.flatMap((r) => (r.at === undefined ? [] : [r.at])))
   const values = variant.values.filter((_, i) => !skip.has(i))
   const { blueprint } = resolveVariant(base, { values })
-  const solved = computeDependents(blueprint, db).values
+  // By index: other values may have changed a dependent's literal in the resolved blueprint.
+  const resolved = new Map(parametersOf(blueprint).map((p) => [p.index, p]))
+  const { values: solved, kept } = computeDependents(blueprint, db)
+  const failed = new Set(kept.map((k) => k.parameter.index))
   for (const row of dependents) {
-    const literal = wholeNumber(row.parameter.number)
-    if (literal === undefined) continue
-    const value = solved.get(literal)
-    if (value !== undefined) out.set(row.parameter.index, value)
+    const index = row.parameter.index
+    const literal = wholeNumber(resolved.get(index)?.number)
+    if (literal === undefined || failed.has(index)) continue
+    // Absent from the replacements: the formula gives the literal itself.
+    out.set(index, solved.get(literal) ?? literal)
   }
   return out
 }
