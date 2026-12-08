@@ -8,12 +8,15 @@ import { deleteSelection, moveSelection } from './selection-actions'
 import {
   detachShownInstances,
   dropSubBlueprint,
+  noteFor,
+  selectedIds,
   relinkChoices,
   selectInstances,
   selectionParts,
   selectOnCanvas,
   takeSubBlueprint,
   updateInstances,
+  useSelectionNote,
   variantChoices
 } from './subbp'
 import { paintTiles } from './tile-actions'
@@ -294,5 +297,59 @@ describe('instances in the parent', () => {
     expect(entities()).toHaveLength(4)
     store().undo()
     expect(listed().map((i) => i.id)).toEqual(ids)
+  })
+
+  it('keeps an Alt+click member as one entity, and Ctrl toggles its instance as one', async () => {
+    await setup()
+    selectOnCanvas([0], 'replace', true)
+    expect(noteFor(useSelectionNote.getState(), store().selection).member).toBe(true)
+    selectOnCanvas([0], 'toggle')
+    expect(store().selection).toEqual([0, 1])
+    expect(noteFor(useSelectionNote.getState(), store().selection).member).toBe(false)
+    selectOnCanvas([1], 'toggle')
+    expect(store().selection).toEqual([])
+  })
+
+  it('selects an instance of tiles only by id, and moves it', async () => {
+    read.mockResolvedValue({
+      ok: true,
+      value: {
+        string: encode({
+          blueprint: {
+            item: 'blueprint',
+            tiles: [{ name: 'concrete', position: { x: 0, y: 0 } }],
+            version: 1
+          }
+        }),
+        history: null,
+        links: null
+      }
+    })
+    const [id] = await setup()
+    selectInstances([id!])
+    expect(store().selection).toEqual([])
+    expect(selectedIds()).toEqual([id])
+    expect(selectionParts(doc(), store().selection, selectedIds()).whole).toHaveLength(1)
+    expect(moveSelection(3, 0).ok).toBe(true)
+    expect(listed()[0]?.placement.offset).toEqual({ x: 3, y: 0 })
+    // Any other selection change drops the note.
+    store().clearSelection()
+    expect(selectedIds()).toEqual([])
+  })
+
+  it('selects the updated instances again after a swap', async () => {
+    const ids = await setup()
+    readVariant.mockResolvedValue({
+      ok: true,
+      value: {
+        variant: { version: 1, base: SOURCE, values: [] },
+        base: { string: encode(source) },
+        history: null
+      }
+    })
+    selectInstances([ids[1]!])
+    expect((await updateInstances([ids[1]!], VARIANT)).ok).toBe(true)
+    expect(selectedIds()).toEqual([ids[1]])
+    expect(store().selection).toEqual([2, 3])
   })
 })

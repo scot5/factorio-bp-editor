@@ -290,45 +290,98 @@ function memberIndexes(instance: Instance, byNumber: ReadonlyMap<number, number>
 
 /** `indexes` with every instance they touch made whole, in order, once each. */
 export function withWholeInstances(doc: OpenDocument, indexes: readonly number[]): number[] {
-  const list = shownInstances(doc)
-  if (!list.length) return [...indexes]
-  const entities = shownEntities(doc)
-  const members = lockedMembers(list)
-  const byNumber = indexByNumber(doc)
-  const out = new Set<number>()
-  const done = new Set<string>()
-  for (const i of indexes) {
-    const instance = members.get(entities[i]?.entity_number ?? Number.NaN)
-    if (!instance) out.add(i)
-    else if (!done.has(instance.id)) {
-      done.add(instance.id)
-      for (const m of memberIndexes(instance, byNumber)) out.add(m)
-    }
-  }
-  return [...out]
+  return [...new Set(instanceGroups(doc, indexes).flat())]
 }
 
 /**
- * A click or box on the canvas: members select their whole instance. `single`
- * (Alt+click) selects just the entity hit, to inspect a member read-only.
+ * What the selection's entity indexes cannot say (11 § Canvas and UI): that
+ * an Alt+click picked one member to inspect, and which instances Contents
+ * selected (an instance of tiles only has no entity to select). A note holds
+ * only while the selection is the very array it was made for: any other
+ * selection change makes a new array, and the note no longer applies.
+ */
+export interface SelectionNote {
+  selection: readonly number[] | null
+  /** Alt+click: inspect this member, not its instance. */
+  member: boolean
+  /** Instances selected by id, with or without entities. */
+  ids: readonly string[]
+}
+
+export const useSelectionNote = create<SelectionNote>()(() => ({
+  selection: null,
+  member: false,
+  ids: []
+}))
+
+/** The note for `selection`, or an empty one when it was made for another selection. */
+export function noteFor(note: SelectionNote, selection: readonly number[]): SelectionNote {
+  return note.selection === selection ? note : { selection, member: false, ids: [] }
+}
+
+/** The ids selected by id for the current selection (for tiles-only instances). */
+export function selectedIds(): readonly string[] {
+  return noteFor(useSelectionNote.getState(), useDocuments.getState().selection).ids
+}
+
+function selectWithNote(indexes: number[], note: Omit<SelectionNote, 'selection'>): void {
+  useDocuments.getState().select(indexes)
+  useSelectionNote.setState({ ...note, selection: useDocuments.getState().selection })
+}
+
+/**
+ * A click or box on the canvas: members select their whole instance, and
+ * Ctrl toggles each instance as one. `single` (Alt+click) selects just the
+ * entity hit, to inspect a member read-only.
  */
 export function selectOnCanvas(indexes: number[], mode: SelectionMode, single = false): void {
   const doc = activeDocument()
-  const { select } = useDocuments.getState()
-  if (!doc || single) select(indexes, mode)
-  else select(withWholeInstances(doc, indexes), mode)
+  const { select, selection } = useDocuments.getState()
+  if (single && indexes.length === 1) return selectWithNote(indexes, { member: true, ids: [] })
+  if (!doc || single) return select(indexes, mode)
+  if (mode !== 'toggle') return select(withWholeInstances(doc, indexes), mode)
+  // Toggle: an instance fully selected goes; otherwise all of it comes in.
+  const current = new Set(selection)
+  for (const group of instanceGroups(doc, indexes)) {
+    const all = group.every((i) => current.has(i))
+    for (const i of group) {
+      if (all) current.delete(i)
+      else current.add(i)
+    }
+  }
+  select([...current])
 }
 
-/** Selects instances of the shown blueprint by id (the Contents panel). */
+/** `indexes` grouped: one group per instance touched (all its members), one per loose entity. */
+function instanceGroups(doc: OpenDocument, indexes: readonly number[]): number[][] {
+  const list = shownInstances(doc)
+  const entities = shownEntities(doc)
+  const members = lockedMembers(list)
+  const byNumber = indexByNumber(doc)
+  const done = new Set<string>()
+  const groups: number[][] = []
+  for (const i of indexes) {
+    const instance = members.get(entities[i]?.entity_number ?? Number.NaN)
+    if (!instance) groups.push([i])
+    else if (!done.has(instance.id)) {
+      done.add(instance.id)
+      groups.push(memberIndexes(instance, byNumber))
+    }
+  }
+  return groups
+}
+
+/** Selects instances of the shown blueprint by id (Contents), tiles-only ones included. */
 export function selectInstances(ids: readonly string[]): void {
   const doc = activeDocument()
   if (!doc) return
   const byNumber = indexByNumber(doc)
   const wanted = new Set(ids)
-  const indexes = shownInstances(doc)
-    .filter((i) => wanted.has(i.id))
-    .flatMap((i) => memberIndexes(i, byNumber))
-  useDocuments.getState().select(indexes)
+  const list = shownInstances(doc).filter((i) => wanted.has(i.id))
+  selectWithNote(
+    list.flatMap((i) => memberIndexes(i, byNumber)),
+    { member: false, ids: list.map((i) => i.id) }
+  )
 }
 
 /** How a selection splits into whole instances, instances only partly in it, and other entities. */
@@ -339,7 +392,12 @@ export interface SelectionParts {
   loose: number
 }
 
-export function selectionParts(doc: OpenDocument, selection: readonly number[]): SelectionParts {
+/** `ids`: instances selected by id (the selection note), whole whatever their entities. */
+export function selectionParts(
+  doc: OpenDocument,
+  selection: readonly number[],
+  ids: readonly string[] = []
+): SelectionParts {
   const list = shownInstances(doc)
   if (!list.length) return { whole: [], partial: [], loose: selection.length }
   const entities = shownEntities(doc)
@@ -351,14 +409,15 @@ export function selectionParts(doc: OpenDocument, selection: readonly number[]):
     if (instance) hits.set(instance, (hits.get(instance) ?? 0) + 1)
     else loose++
   }
+  const named = new Set(ids)
   const byNumber = indexByNumber(doc)
   const whole: Instance[] = []
   const partial: Instance[] = []
   for (const instance of list) {
-    const hit = hits.get(instance)
-    if (hit === undefined) continue
-    if (hit === memberIndexes(instance, byNumber).length) whole.push(instance)
-    else partial.push(instance)
+    const hit = hits.get(instance) ?? 0
+    if (named.has(instance.id) || (hit > 0 && hit === memberIndexes(instance, byNumber).length))
+      whole.push(instance)
+    else if (hit > 0) partial.push(instance)
   }
   return { whole, partial, loose }
 }
@@ -444,7 +503,8 @@ export async function updateInstances(
   if (now?.id !== doc.id || pathKey(now.activePath) !== pathKey(doc.activePath))
     return fail('The document changed; try again.')
   const { lookup, db } = useAssets.getState()
-  return useDocuments.getState().runCommand(syncInstances, {
+  const selected = selectionParts(now, useDocuments.getState().selection, selectedIds()).whole
+  const result = useDocuments.getState().runCommand(syncInstances, {
     path: doc.activePath,
     updates,
     sources,
@@ -452,6 +512,10 @@ export async function updateInstances(
     db,
     ...(target === undefined ? {} : { swap: true })
   })
+  // An update can remove and append members, so the indexes may now point
+  // elsewhere: select the same instances again by id.
+  if (result.ok && selected.length) selectInstances(selected.map((i) => i.id))
+  return result
 }
 
 /** Detach: the instances' entities become ordinary entities of the parent. */

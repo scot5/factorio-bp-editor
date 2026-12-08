@@ -23,7 +23,7 @@ import { ParametersSection } from './ParametersSection'
 import { PlannerSettings } from './PlannerForms'
 import { RawJsonEditor } from './RawJsonEditor'
 import { InstanceInspector } from './InstanceInspector'
-import { selectionParts } from '../store/subbp'
+import { noteFor, selectionParts, useSelectionNote } from '../store/subbp'
 
 const DIRECTION_NAMES = [
   'N',
@@ -67,11 +67,14 @@ export function Inspector({
     [selection, layout]
   )
 
-  const parts = useMemo(() => selectionParts(doc, selection), [doc, selection])
+  const rawNote = useSelectionNote()
+  const note = noteFor(rawNote, selection)
+  const parts = useMemo(() => selectionParts(doc, selection, note.ids), [doc, selection, note.ids])
 
   const path = doc.activePath
   // Whole sub-blueprint instances get their own inspector (11 § Canvas and UI).
-  if (parts.whole.length > 0 && parts.partial.length === 0 && parts.loose === 0)
+  // An Alt+click member is inspected as an entity (read-only), even when it is the whole instance.
+  if (!note.member && parts.whole.length > 0 && parts.partial.length === 0 && parts.loose === 0)
     return <InstanceInspector doc={doc} instances={parts.whole} onResult={onResult} />
   // A variant's entities come from its base (10 § Editing a variant), and a
   // sub-blueprint's from its source (11 § Locking): their forms are read-only.
