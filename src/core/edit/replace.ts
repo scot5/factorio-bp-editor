@@ -46,7 +46,7 @@ export function sameSpot(a: BlueprintEntity, b: BlueprintEntity): boolean {
     a.position.x === b.position.x &&
     a.position.y === b.position.y &&
     (a.direction ?? 0) === (b.direction ?? 0) &&
-    a.orientation === b.orientation
+    (a.orientation ?? 0) === (b.orientation ?? 0)
   )
 }
 
@@ -129,7 +129,11 @@ export interface EndEntity {
 }
 
 type WireTuple = [number, number, number, number]
-const wireKey = (w: readonly unknown[]): string => w.slice(0, 4).join(',')
+/** A wire's key with its lower end first, so a wire stored either way round matches. */
+const wireKey = (w: readonly unknown[]): string => {
+  const [a, ca, b, cb] = w as number[]
+  return wireTuple({ entity: a!, connector: ca! }, { entity: b!, connector: cb! }).join(',')
+}
 
 /**
  * Rewrites the parent's wires for a replacement: a wire with one removed end

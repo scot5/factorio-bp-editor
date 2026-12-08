@@ -27,6 +27,9 @@ describe('sameSpot', () => {
     expect(sameSpot(belt, entity(9, 'transport-belt', 0.5, 0.5, { direction: 4 }))).toBe(false)
     expect(sameSpot(belt, entity(9, 'fast-transport-belt', 0.5, 0.5))).toBe(false)
     expect(sameSpot(belt, entity(9, 'transport-belt', 1.5, 0.5))).toBe(false)
+    // An omitted orientation is north, as the game reads it.
+    const loco = entity(1, 'locomotive', 0, 3)
+    expect(sameSpot(loco, entity(2, 'locomotive', 0, 3, { orientation: 0 }))).toBe(true)
   })
 })
 
@@ -123,7 +126,8 @@ describe('incomingWires', () => {
       [1, { entity: 20, name: 'small-electric-pole', instance: 'a' }],
       [2, { entity: 21, name: 'iron-chest', instance: 'b' }]
     ])
-    const { wires, dropped } = incomingWires(clip, numbers, kept, [[20, 1, 30, 1]], has)
+    // The parent's wire is stored the other way round; it still counts as there.
+    const { wires, dropped } = incomingWires(clip, numbers, kept, [[30, 1, 20, 1]], has)
     // 1–2: copper onto a kept chest, which has no copper connector; 1–3: already there.
     expect(wires).toEqual([[21, 1, 30, 1]])
     expect(dropped).toBe(1)
