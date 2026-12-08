@@ -197,7 +197,9 @@ function applyPlan(
   for (const job of jobs) {
     const result = execute(envelope, history, syncInstances, job, { links, activePath: job.path })
     if (!result.ok) return result
-    ;({ envelope, links, history } = result)
+    envelope = result.envelope
+    links = result.links
+    history = result.history
     warnings.push(...result.warnings)
   }
   return { ok: true, envelope, links, history, warnings }
@@ -326,17 +328,25 @@ export async function checkPropagation(
   const changed = new Changed(savedId)
   const worked = new Map<string, BlueprintEnvelope>()
   const blocked = new Blocked()
-  for (const row of rows) {
+  await inOrder(rows, async (row) => {
     const why = blocked.check(row)
     if (why) {
       report(row.id, { kind: 'blocked', message: why })
-      continue
+      return
     }
     const check = await checkRow(row, changed, worked)
     if (check.kind === 'error' || (check.kind === 'ready' && check.unsaved))
       blocked.block(row, { title: row.title, unsaved: check.kind === 'ready' })
     report(row.id, check)
-  }
+  })
+}
+
+/**
+ * Runs `step` on each row in turn, each once the one before has finished:
+ * a row must see the rows before it, so they never run at the same time.
+ */
+function inOrder<T>(items: readonly T[], step: (item: T) => Promise<void>): Promise<void> {
+  return items.reduce<Promise<void>>((done, item) => done.then(() => step(item)), Promise.resolve())
 }
 
 // ---------------------------------------------------------------------------
@@ -391,15 +401,15 @@ export async function runPropagation(
 ): Promise<void> {
   const changed = new Changed(savedId)
   const blocked = new Blocked()
-  for (const row of rows) {
+  await inOrder(rows, async (row) => {
     if (!ticked.has(row.id)) {
       report(row.id, { kind: 'unticked' })
-      continue
+      return
     }
     const why = blocked.check(row)
     if (why) {
       report(row.id, { kind: 'skipped', message: why })
-      continue
+      return
     }
     let outcome: RowOutcome
     try {
@@ -411,5 +421,5 @@ export async function runPropagation(
     if (outcome.kind === 'failed' || outcome.kind === 'unsaved')
       blocked.block(row, { title: row.title, unsaved: outcome.kind === 'unsaved' })
     report(row.id, outcome)
-  }
+  })
 }

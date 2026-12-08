@@ -128,7 +128,7 @@ function entryData(
  * Saves an entry that is not open in a tab (a propagation, 11 § Propagation on
  * save): its string, its history with the new steps, and its links.
  */
-export async function saveClosedEntry(
+export function saveClosedEntry(
   id: string,
   state: { envelope: BlueprintEnvelope; links: DocumentLinks; history: History }
 ): Promise<LibraryOutcome> {
