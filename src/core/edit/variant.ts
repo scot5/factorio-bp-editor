@@ -1,4 +1,5 @@
 import {
+  isVariableName,
   MAX_PARAMETER_NAME,
   MAX_VARIANT_DESCRIPTION,
   MAX_VARIANT_LABEL,
@@ -6,7 +7,8 @@ import {
   type ParameterValue,
   type VariantDef,
   type VariantName,
-  type VariantSignal
+  type VariantSignal,
+  type VariantVariable
 } from '../variants/types'
 import { CommandRejected } from './command'
 import { defineStateCommand, type EditState } from './state'
@@ -165,6 +167,59 @@ function nameAt(variant: VariantDef, at: number): VariantName {
   return name
 }
 
+export interface SetVariantVariableArgs {
+  /** The variable with the key of the number entry it renames. */
+  variable: VariantVariable
+  /** Index in `variables` of the variable it replaces; absent adds a new one. */
+  at?: number
+  /** The parameter's title, for the undo label. */
+  title: string
+}
+
+/**
+ * Renames a number parameter's formula variable in the variant (10
+ * § Renaming); formulas that read it follow when the variant is resolved.
+ */
+export const setVariantVariable = defineStateCommand<SetVariantVariableArgs>({
+  name: 'setVariantVariable',
+  label: (args) => `Rename the variable of ${args.title}`,
+  run(draft, args) {
+    const variant = variantOf(draft)
+    const name = args.variable.variable.trim()
+    if (!isVariableName(name))
+      throw new CommandRejected(
+        'A variable is a letter or _ followed by letters, digits or _ (at most 100), and not a game variable such as p0_s.'
+      )
+    const value = { ...args.variable, variable: name }
+    if (args.at === undefined) {
+      if (variant.variables) variant.variables.push(value)
+      else variant.variables = [value]
+      return
+    }
+    variableAt(variant, args.at)
+    variant.variables![args.at] = value
+  }
+})
+
+/** Drops a variable, so the entry has the base's again. Also removes an orphan. */
+export const clearVariantVariable = defineStateCommand<ClearVariantNameArgs>({
+  name: 'clearVariantVariable',
+  label: (args) =>
+    args.orphan ? `Remove the variable of ${args.title}` : `Inherit the variable of ${args.title}`,
+  run(draft, args) {
+    const variant = variantOf(draft)
+    variableAt(variant, args.at)
+    variant.variables!.splice(args.at, 1)
+    if (variant.variables!.length === 0) delete variant.variables
+  }
+})
+
+function variableAt(variant: VariantDef, at: number): VariantVariable {
+  const variable = variant.variables?.[at]
+  if (!variable) throw new CommandRejected('That variable no longer exists.')
+  return variable
+}
+
 export type VariantIcons = { index: number; signal: VariantSignal }[] | null
 
 export type SetVariantMetaArgs =
@@ -172,7 +227,16 @@ export type SetVariantMetaArgs =
   | { field: 'icons'; value: VariantIcons | undefined }
 
 /** Key order of a definition, as the schema lists it. */
-const META_ORDER = ['version', 'base', 'label', 'description', 'icons', 'values', 'names'] as const
+const META_ORDER = [
+  'version',
+  'base',
+  'label',
+  'description',
+  'icons',
+  'values',
+  'names',
+  'variables'
+] as const
 
 /**
  * Label, description or icons: a value of the variant's own (Set), or

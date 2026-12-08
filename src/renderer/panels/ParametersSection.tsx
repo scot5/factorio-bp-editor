@@ -4,6 +4,7 @@ import {
   assignOrphan,
   clearVariantName,
   clearVariantValue,
+  clearVariantVariable,
   iconsOf,
   parameterValueChoices,
   parameterValueKey,
@@ -11,6 +12,7 @@ import {
   setVariantMeta,
   setVariantName,
   setVariantValue,
+  setVariantVariable,
   type Choice,
   type SignalValue,
   type VariantIcons
@@ -144,8 +146,10 @@ function BaseParameters({
 /** The base's value of a parameter, as text. */
 function BaseValue({ parameter: p }: Readonly<{ parameter: BaseParameter }>): React.JSX.Element {
   let text: string
-  if (p.type === 'number') text = p.formula ? `${p.number ?? ''} = ${p.formula}` : (p.number ?? '')
-  else if (p.id === undefined || isPlaceholder(p.id)) text = 'asked in game'
+  if (p.type === 'number') {
+    text = p.formula ? `${p.number ?? ''} = ${p.formula}` : (p.number ?? '')
+    if (p.variable) text = `${p.variable}: ${text}`
+  } else if (p.id === undefined || isPlaceholder(p.id)) text = 'asked in game'
   else text = p.asked ? `${p.id} (asked)` : p.id
   return (
     <span className="truncate font-mono text-[11px] text-ink-muted" title={text}>
@@ -166,7 +170,10 @@ function VariantParameters({
   onResult: Run
 }>): React.JSX.Element {
   const db = useAssets((s) => s.db)
-  const { rows, orphans, nameOrphans } = useMemo(() => variantRows(base, variant), [base, variant])
+  const { rows, orphans, nameOrphans, variableOrphans } = useMemo(
+    () => variantRows(base, variant),
+    [base, variant]
+  )
   const computed = useMemo(
     () => computedDependents(base, variant, rows, db),
     [base, variant, rows, db]
@@ -229,7 +236,7 @@ function VariantParameters({
           </OtherValues>
         )}
       </div>
-      {(orphans.length > 0 || nameOrphans.length > 0) && (
+      {(orphans.length > 0 || nameOrphans.length > 0 || variableOrphans.length > 0) && (
         <>
           <div className="panel-title mt-2 text-danger">No longer in the base</div>
           <div className="space-y-1 px-3 text-[12px]" data-testid="variant-orphans">
@@ -238,6 +245,14 @@ function VariantParameters({
             ))}
             {nameOrphans.map((orphan) => (
               <NameOrphanView key={`name-${orphan.at}`} orphan={orphan} onResult={onResult} />
+            ))}
+            {variableOrphans.map((orphan) => (
+              <NameOrphanView
+                key={`variable-${orphan.at}`}
+                orphan={orphan}
+                variable
+                onResult={onResult}
+              />
             ))}
           </div>
         </>
@@ -275,7 +290,7 @@ function computedDependents(
   if (!db || dependents.length === 0) return out
   const skip = new Set(dependents.flatMap((r) => (r.at === undefined ? [] : [r.at])))
   const values = variant.values.filter((_, i) => !skip.has(i))
-  const { blueprint } = resolveVariant(base, { values })
+  const { blueprint } = resolveVariant(base, { values, variables: variant.variables })
   // By index: other values may have changed a dependent's literal in the resolved blueprint.
   const resolved = new Map(parametersOf(blueprint).map((p) => [p.index, p]))
   const { values: solved, kept } = computeDependents(blueprint, db)
@@ -292,7 +307,10 @@ function computedDependents(
 
 /** The formula of each dependent entry once the variant is resolved, by index. */
 function resolvedFormulas(base: JsonObject, variant: VariantDef): Map<number, string> {
-  const { blueprint } = resolveVariant(base, { values: variant.values })
+  const { blueprint } = resolveVariant(base, {
+    values: variant.values,
+    variables: variant.variables
+  })
   return new Map(
     parametersOf(blueprint).flatMap((p): [number, string][] =>
       p.formula === undefined ? [] : [[p.index, p.formula]]
@@ -356,11 +374,7 @@ function ValueRow({
     // An orphan that would match this parameter once it is cleared would replace the base value.
     const blocker = inheritBlocker(base, values, at)
     if (blocker) {
-      const other = orphanText(blocker).title
-      onResult({
-        ok: false,
-        message: `“${other}” is no longer in the base but would take ${title}'s place. Assign or remove it first.`
-      })
+      onResult(blockedResult(orphanText(blocker).title, title))
       return
     }
     onResult(runCommand(clearVariantValue, { at, title }))
@@ -413,7 +427,7 @@ function ValueRow({
           placeholder={inheritText(p)}
           testId={testId}
         />
-        {signal && db && !isPlaceholder(signal.name) && (
+        {signal && db && (
           <QualitySelect
             db={db}
             value={signal.quality}
@@ -433,7 +447,7 @@ function ValueRow({
             {title}
           </span>
         ) : (
-          <ParameterName row={row} onResult={onResult} />
+          <ParameterName row={row} base={base} variant={variant} onResult={onResult} />
         )}
         <span className="shrink-0 text-[10px] text-ink-muted">
           {at === undefined ? 'inherits' : 'set'}
@@ -449,6 +463,11 @@ function ValueRow({
           />
         )}
       </div>
+      {p.type === 'number' &&
+        !p.setting &&
+        (p.variable !== undefined || row.variableAt !== undefined) && (
+          <VariableName row={row} base={base} variant={variant} onResult={onResult} />
+        )}
       {p.dependent && (
         <Formula
           parameter={p}
@@ -468,15 +487,25 @@ function ValueRow({
  */
 function ParameterName({
   row,
+  base,
+  variant,
   onResult
-}: Readonly<{ row: ParameterRow; onResult: Run }>): React.JSX.Element {
+}: Readonly<{
+  row: ParameterRow
+  base: JsonObject
+  variant: VariantDef
+  onResult: Run
+}>): React.JSX.Element {
   const runCommand = useDocuments((s) => s.runCommand)
   const { parameter: p, key, nameAt, title } = row
   const baseName = p.name ?? ''
   const commit = (text: string): void => {
     const name = text.trim()
     if (!name || name === baseName) {
-      if (nameAt !== undefined) onResult(runCommand(clearVariantName, { at: nameAt, title }))
+      if (nameAt === undefined) return
+      const blocker = inheritBlocker(base, variant.names ?? [], nameAt, { entries: true })
+      if (blocker) onResult(blockedResult(parameterTitle(blocker.key), title))
+      else onResult(runCommand(clearVariantName, { at: nameAt, title }))
       return
     }
     if (name === row.name) return
@@ -503,6 +532,64 @@ function ParameterName({
         <span className="block truncate text-[10px] font-normal text-ink-muted">
           {baseName ? `renamed from ${baseName}` : 'named in this variant'}
         </span>
+      )}
+    </div>
+  )
+}
+
+/**
+ * A number parameter's formula variable, which the variant can change (10
+ * § Renaming): formulas that read it follow. Clearing it, or typing the
+ * base's, goes back to the base's.
+ */
+function VariableName({
+  row,
+  base,
+  variant,
+  onResult
+}: Readonly<{
+  row: ParameterRow
+  base: JsonObject
+  variant: VariantDef
+  onResult: Run
+}>): React.JSX.Element {
+  const runCommand = useDocuments((s) => s.runCommand)
+  const { parameter: p, key, variableAt, title } = row
+  const baseVariable = p.variable ?? ''
+  const commit = (text: string): void => {
+    const variable = text.trim()
+    if (!variable || variable === baseVariable) {
+      if (variableAt === undefined) return
+      const blocker = inheritBlocker(base, variant.variables ?? [], variableAt, { entries: true })
+      if (blocker) onResult(blockedResult(parameterTitle(blocker.key), title))
+      else onResult(runCommand(clearVariantVariable, { at: variableAt, title }))
+      return
+    }
+    if (variable === row.variable) return
+    onResult(
+      runCommand(setVariantVariable, {
+        variable: { key, type: 'number', variable },
+        ...(variableAt === undefined ? {} : { at: variableAt }),
+        title
+      })
+    )
+  }
+  return (
+    <div
+      className="mt-0.5 flex items-baseline gap-1 font-mono text-[11px] text-ink-muted"
+      title={baseVariable ? `Formula variable; in the base: ${baseVariable}` : 'Formula variable'}
+    >
+      <span className="shrink-0">var</span>
+      <div className="min-w-0 flex-1">
+        <EditableText
+          value={row.variable ?? baseVariable}
+          onCommit={commit}
+          placeholder="none"
+          testId={`parameter-variable-${p.index}`}
+        />
+      </div>
+      {variableAt !== undefined && baseVariable && (
+        <span className="shrink-0 text-[10px]">was {baseVariable}</span>
       )}
     </div>
   )
@@ -543,6 +630,17 @@ function Formula({
       )}
     </div>
   )
+}
+
+/**
+ * Inherit refused: an orphan would then match the parameter by a looser
+ * rule and take its place (10 § Editing a variant).
+ */
+function blockedResult(other: string, title: string): CommandResult {
+  return {
+    ok: false,
+    message: `“${other}” is no longer in the base but would take ${title}'s place. Assign or remove it first.`
+  }
 }
 
 /** What an inherited id value shows. */
@@ -625,14 +723,16 @@ function OrphanView({
   )
 }
 
-/** A name whose parameter is no longer in the base: it can only be removed. */
+/** A name or variable whose parameter is no longer in the base: it can only be removed. */
 function NameOrphanView({
   orphan,
+  variable = false,
   onResult
-}: Readonly<{ orphan: NameOrphanRow; onResult: Run }>): React.JSX.Element {
+}: Readonly<{ orphan: NameOrphanRow; variable?: boolean; onResult: Run }>): React.JSX.Element {
   const runCommand = useDocuments((s) => s.runCommand)
+  const kind = variable ? 'variable' : 'name'
   return (
-    <div className="flex items-center gap-1" data-testid="variant-name-orphan">
+    <div className="flex items-center gap-1" data-testid={`variant-${kind}-orphan`}>
       <span className="min-w-0 flex-1 truncate" title={`${orphan.title} (${orphan.detail})`}>
         {orphan.title} <span className="text-ink-muted">({orphan.detail})</span>
       </span>
@@ -641,10 +741,14 @@ function NameOrphanView({
         className={SMALL_BUTTON}
         onClick={() =>
           onResult(
-            runCommand(clearVariantName, { at: orphan.at, title: orphan.title, orphan: true })
+            runCommand(variable ? clearVariantVariable : clearVariantName, {
+              at: orphan.at,
+              title: orphan.title,
+              orphan: true
+            })
           )
         }
-        data-testid="variant-name-orphan-remove"
+        data-testid={`variant-${kind}-orphan-remove`}
       >
         Remove
       </button>

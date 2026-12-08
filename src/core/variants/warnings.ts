@@ -9,7 +9,8 @@ import {
   wholeNumber,
   type BaseParameter,
   type ParameterValue,
-  type VariantName
+  type VariantName,
+  type VariantVariable
 } from './types'
 
 /**
@@ -25,6 +26,7 @@ export type VariantWarningKind =
   | 'ingredient-of'
   | 'bad-number'
   | 'same-placeholder'
+  | 'same-variable'
 
 export interface VariantWarning {
   kind: VariantWarningKind
@@ -42,6 +44,7 @@ export interface WarningInput {
   badNumbers: readonly BaseParameter[]
   orphans: readonly ParameterValue[]
   nameOrphans?: readonly VariantName[]
+  variableOrphans?: readonly VariantVariable[]
   db?: PrototypeDb
 }
 
@@ -52,14 +55,38 @@ export function variantWarnings(input: WarningInput): VariantWarning[] {
       kind: 'orphan' as const,
       message: `No longer in the base: ${parameterTitle(n.key)} (renamed to ${n.name}).`
     })),
+    ...(input.variableOrphans ?? []).map((v) => ({
+      kind: 'orphan' as const,
+      message: `No longer in the base: ${parameterTitle(v.key)} (variable ${v.variable}).`
+    })),
     ...input.badNumbers.map((p) => ({
       kind: 'bad-number' as const,
       message: `${parameterTitle(p)} has no whole number in the base, so it was left as it is.`
     })),
     ...sharedValues(input),
     ...input.ids.flatMap((change) => idWarnings(change, input)),
-    ...samePlaceholder(input)
+    ...samePlaceholder(input),
+    ...sameVariable(input)
   ]
+}
+
+/**
+ * Number entries that share a formula variable once the variant's variables
+ * are written: formulas cannot tell them apart.
+ */
+function sameVariable(input: WarningInput): VariantWarning[] {
+  const byVariable = new Map<string, BaseParameter[]>()
+  for (const p of parametersOf(input.blueprint))
+    if (p.variable !== undefined)
+      byVariable.set(p.variable, [...(byVariable.get(p.variable) ?? []), p])
+  return [...byVariable]
+    .filter(([, list]) => list.length > 1)
+    .map(([variable, list]) => ({
+      kind: 'same-variable' as const,
+      message: `${list.map(parameterTitle).join(' and ')} ${
+        list.length === 2 ? 'both' : 'all'
+      } have the variable ${variable}; formulas cannot tell them apart.`
+    }))
 }
 
 /**

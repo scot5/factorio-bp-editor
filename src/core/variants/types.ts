@@ -52,6 +52,23 @@ const NameSchema = z.object({
   name: z.string().min(1).max(MAX_PARAMETER_NAME)
 })
 
+/** The longest formula variable a variant sets. */
+export const MAX_VARIABLE = 100
+/** A formula variable: a name the formula parser reads, never a game variable (`p0_s`). */
+const VARIABLE = /^[A-Za-z_]\w*$/
+const GAME_VARIABLE = /^p\d+_(?:s|t|r|i[1-6])$/
+
+/** Whether `name` can be a number parameter's formula variable (10 § Renaming). */
+export const isVariableName = (name: string): boolean =>
+  name.length <= MAX_VARIABLE && VARIABLE.test(name) && !GAME_VARIABLE.test(name)
+
+/** A number parameter's formula variable in the variant (§ Renaming). */
+const VariableSchema = z.object({
+  key: KeySchema,
+  type: z.literal('number'),
+  variable: z.string().min(1).max(MAX_VARIABLE).refine(isVariableName)
+})
+
 /** The longest label and description a definition keeps. */
 export const MAX_VARIANT_LABEL = 10_000
 export const MAX_VARIANT_DESCRIPTION = 50_000
@@ -67,7 +84,8 @@ export const VariantDefSchema = z.object({
     .nullable()
     .optional(),
   values: z.array(ValueSchema).max(1_000),
-  names: z.array(NameSchema).max(1_000).optional()
+  names: z.array(NameSchema).max(1_000).optional(),
+  variables: z.array(VariableSchema).max(1_000).optional()
 })
 
 /**
@@ -77,6 +95,7 @@ export const VariantDefSchema = z.object({
 export type ParameterKey = z.infer<typeof KeySchema>
 export type ParameterValue = z.infer<typeof ValueSchema>
 export type VariantName = z.infer<typeof NameSchema>
+export type VariantVariable = z.infer<typeof VariableSchema>
 export type VariantDef = z.infer<typeof VariantDefSchema>
 /** A signal, item, fluid or recipe value: `type` absent means item, as the game writes it. */
 export type VariantSignal = z.infer<typeof SignalSchema>
@@ -92,9 +111,15 @@ export interface BaseParameter {
   /** Number entries: the value, as the game writes it (a string). */
   number?: string
   formula?: string
-  /** A number computed from its formula; it cannot be set. */
+  /** Number entries: the name other formulas read this value by. */
+  variable?: string
+  /** A number computed from its formula. */
   dependent: boolean
-  /** `false` when the game lists the entry but does not ask for it. */
+  /**
+   * `false` when the game lists the entry but does not ask for it:
+   * `parameter: false` (id entries) or `not-parametrised: true` (number
+   * entries, as 2.1 writes them).
+   */
   asked: boolean
   /**
    * Not an entry of `parameters`: a signal, recipe or amount in the settings
@@ -118,6 +143,7 @@ export function parametersOf(blueprint: JsonObject): BaseParameter[] {
     const name = text(entry['name'])
     const number = text(entry['number'])
     const formula = text(entry['formula'])
+    const variable = text(entry['variable'])
     out.push({
       index,
       type,
@@ -125,8 +151,9 @@ export function parametersOf(blueprint: JsonObject): BaseParameter[] {
       ...(name === undefined ? {} : { name }),
       ...(type === 'number' && number !== undefined ? { number } : {}),
       ...(formula === undefined ? {} : { formula }),
+      ...(type === 'number' && variable ? { variable } : {}),
       dependent: entry['dependent'] === true,
-      asked: entry['parameter'] !== false
+      asked: entry['parameter'] !== false && entry['not-parametrised'] !== true
     })
   })
   return out

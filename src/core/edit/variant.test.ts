@@ -6,9 +6,11 @@ import {
   assignOrphan,
   clearVariantName,
   clearVariantValue,
+  clearVariantVariable,
   setVariantMeta,
   setVariantName,
-  setVariantValue
+  setVariantValue,
+  setVariantVariable
 } from './variant'
 
 const BASE = '0b6c3c2e-1a7b-4c1e-9a55-0d3d5c1b2a10'
@@ -209,5 +211,67 @@ describe('variant name commands', () => {
       }
     )
     expect(missing.ok).toBe(false)
+  })
+})
+
+describe('variant variable commands', () => {
+  const stack = {
+    key: { name: 'Stack', index: 2, count: 6, number: '10011', formula: 'p0_s' },
+    type: 'number' as const,
+    variable: 'iron_stack'
+  }
+
+  it('set a variable after the names, replace it, and inherit again', () => {
+    const named = run(setVariantName, {
+      name: { key: stack.key, type: 'number', name: 'Iron stack' },
+      title: 'Stack'
+    })
+    const first = run(
+      setVariantVariable,
+      { variable: { ...stack, variable: ' iron_stack ' }, title: 'Stack' },
+      named.links.variant,
+      named.history
+    )
+    expect(first.links.variant?.variables).toEqual([stack])
+    expect(Object.keys(first.links.variant!)).toEqual([
+      'version',
+      'base',
+      'values',
+      'names',
+      'variables'
+    ])
+    expect(first.history.undo.at(-1)!.label).toBe('Rename the variable of Stack')
+
+    const copper = { ...stack, variable: 'copper_stack' }
+    const second = run(
+      setVariantVariable,
+      { variable: copper, at: 0, title: 'Stack' },
+      first.links.variant
+    )
+    expect(second.links.variant?.variables).toEqual([copper])
+    const undone = undo(first.envelope, first.history, first.links)!
+    expect(undone.links.variant).not.toHaveProperty('variables')
+
+    const cleared = run(clearVariantVariable, { at: 0, title: 'Stack' }, second.links.variant)
+    expect(cleared.links.variant).not.toHaveProperty('variables')
+    expect(cleared.history.undo[0]!.label).toBe('Inherit the variable of Stack')
+  })
+
+  it('refuse a name formulas cannot read, a game variable, and a missing one', () => {
+    const attempt = (args: Parameters<typeof setVariantVariable.run>[1]): ExecuteResult =>
+      execute(ENVELOPE, emptyHistory(), setVariantVariable, args, {
+        links: { variant: variant() }
+      })
+    for (const bad of ['', 'two words', '1st', 'p0_s', 'p3_i2', 'x'.repeat(101)])
+      expect(attempt({ variable: { ...stack, variable: bad }, title: 'x' }).ok).toBe(false)
+    expect(attempt({ variable: stack, at: 0, title: 'x' }).ok).toBe(false)
+    const missing = execute(
+      ENVELOPE,
+      emptyHistory(),
+      clearVariantVariable,
+      { at: 0, title: 'x' },
+      { links: { variant: variant() } }
+    )
+    expect(missing).toMatchObject({ ok: false, message: 'That variable no longer exists.' })
   })
 })

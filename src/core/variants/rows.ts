@@ -9,7 +9,8 @@ import {
   type ParameterKey,
   type ParameterValue,
   type VariantName,
-  type VariantSignal
+  type VariantSignal,
+  type VariantVariable
 } from './types'
 
 /**
@@ -32,6 +33,10 @@ export interface ParameterRow {
   nameAt?: number
   /** The variant's name for it. */
   name?: string
+  /** Index in the definition's `variables` of the variant's variable for it; absent: the base's. */
+  variableAt?: number
+  /** The variant's formula variable for it. */
+  variable?: string
   /** Shown under Other values: neither the base nor the variant names it. */
   hidden: boolean
 }
@@ -40,7 +45,7 @@ export interface NameOrphanRow {
   /** Index in the definition's `names`. */
   at: number
   title: string
-  /** "renamed to Ore" */
+  /** "renamed to Ore", "variable iron_stack" */
   detail: string
 }
 
@@ -78,8 +83,13 @@ export function orphanText(value: ParameterValue): { title: string; detail: stri
 
 export function variantRows(
   base: JsonObject,
-  variant: Pick<VariantChanges, 'values' | 'names'>
-): { rows: ParameterRow[]; orphans: OrphanRow[]; nameOrphans: NameOrphanRow[] } {
+  variant: Pick<VariantChanges, 'values' | 'names' | 'variables'>
+): {
+  rows: ParameterRow[]
+  orphans: OrphanRow[]
+  nameOrphans: NameOrphanRow[]
+  variableOrphans: NameOrphanRow[]
+} {
   const parameters = variantTargets(base)
   const { matches, orphans } = matchValues(parameters, variant.values)
   const byParameter = new Map(matches.map((m) => [m.parameter, m.value]))
@@ -87,16 +97,23 @@ export function variantRows(
   const named = matchValues(parametersOf(base), names, { byNumber: false })
   // parametersOf gives new objects: match names to rows by index.
   const nameByIndex = new Map(named.matches.map((m) => [m.parameter.index, m.value]))
+  const variables = variant.variables ?? []
+  const varied = matchValues(parametersOf(base), variables, { byNumber: false })
+  const variableByIndex = new Map(varied.matches.map((m) => [m.parameter.index, m.value]))
   const rows = parameters.map((parameter): ParameterRow => {
     const at = byParameter.get(parameter)
     const nameAt = parameter.setting ? undefined : nameByIndex.get(parameter.index)
     const name = nameAt === undefined ? undefined : names[nameAt]!.name
+    const variableAt = parameter.setting ? undefined : variableByIndex.get(parameter.index)
     return {
       parameter,
       title: name ?? parameterTitle(parameter),
       key: keyOf(parameter, parameters),
       ...(at === undefined ? {} : { at, value: variant.values[at]! }),
       ...(nameAt === undefined ? {} : { nameAt, name }),
+      ...(variableAt === undefined
+        ? {}
+        : { variableAt, variable: variables[variableAt]!.variable }),
       hidden: !parameter.name && name === undefined
     }
   })
@@ -106,8 +123,13 @@ export function variantRows(
       const value = variant.values[at]!
       return { at, value, ...orphanText(value) }
     }),
-    nameOrphans: named.orphans.map((at) => nameOrphanText(names[at]!, at))
+    nameOrphans: named.orphans.map((at) => nameOrphanText(names[at]!, at)),
+    variableOrphans: varied.orphans.map((at) => variableOrphanText(variables[at]!, at))
   }
+}
+
+function variableOrphanText(variable: VariantVariable, at: number): NameOrphanRow {
+  return { at, title: parameterTitle(variable.key), detail: `variable ${variable.variable}` }
 }
 
 function nameOrphanText(name: VariantName, at: number): NameOrphanRow {
@@ -120,15 +142,20 @@ function nameOrphanText(name: VariantName, at: number): NameOrphanRow {
  * (§ Matching; two parameters that shared a base number, one since removed).
  * Inherit must not silently turn into that value.
  */
-export function inheritBlocker(
+export function inheritBlocker<T extends Pick<ParameterValue, 'key' | 'type'>>(
   base: JsonObject,
-  values: readonly ParameterValue[],
-  at: number
-): ParameterValue | undefined {
-  const parameters = variantTargets(base)
-  const before = matchValues(parameters, values).matches.find((m) => m.value === at)
+  values: readonly T[],
+  at: number,
+  { entries = false }: { entries?: boolean } = {}
+): T | undefined {
+  // Names and variables match entries only, without the number rule (§ Matching).
+  const parameters = entries ? parametersOf(base) : variantTargets(base)
+  const options = { byNumber: !entries }
+  const before = matchValues(parameters, values, options).matches.find((m) => m.value === at)
   if (!before) return undefined
   const rest = values.filter((_, i) => i !== at)
-  const after = matchValues(parameters, rest).matches.find((m) => m.parameter === before.parameter)
+  const after = matchValues(parameters, rest, options).matches.find(
+    (m) => m.parameter.index === before.parameter.index
+  )
   return after ? rest[after.value] : undefined
 }
