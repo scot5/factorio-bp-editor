@@ -388,7 +388,7 @@ describe('instances in the parent', () => {
     checkSources(doc())
     checkSources(doc())
     await settle()
-    expect(read.mock.calls.length).toBe(reads + 1)
+    expect(read.mock.calls).toHaveLength(reads + 1)
     expect([...stale()]).toEqual(ids)
 
     // Show changes works on a copy: the document is unchanged.
@@ -398,7 +398,7 @@ describe('instances in the parent', () => {
     const preview = previewOf(useUpdatePreview.getState().preview, doc())
     expect(doc().envelope).toBe(before)
     expect(preview?.diff.added).toHaveLength(2)
-    expect(read.mock.calls.length).toBe(reads + 1) // the checked source is reused
+    expect(read.mock.calls).toHaveLength(reads + 1) // the checked source is reused
 
     // Update all ends the preview and updates both as one step.
     expect((await updateAll(ids)).ok).toBe(true)

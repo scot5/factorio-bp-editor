@@ -9,7 +9,11 @@ import {
 } from '../store/subbp-changes'
 import { useStaleIds } from '../store/subbp-sources'
 
-const subBlueprints = (n: number): string => (n === 1 ? '1 sub-blueprint' : `${n} sub-blueprints`)
+const staleText = (n: number): string =>
+  n === 1 ? '1 sub-blueprint is out of date.' : `${n} sub-blueprints are out of date.`
+
+const previewText = (n: number): string =>
+  `Updating ${n === 1 ? '1 sub-blueprint' : `${n} sub-blueprints`}: green added, yellow changed, red removed.`
 
 /**
  * The out-of-date bar above the canvas (docs/spec/11-sub-blueprints.md § Out
@@ -52,11 +56,7 @@ export function SubbpStaleBar({
       className="absolute top-2 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded border border-accent/60 bg-panel/90 px-2 py-1 text-[11px]"
       data-testid="subbp-stale-bar"
     >
-      <span>
-        {preview
-          ? `Updating ${subBlueprints(ids.length)}: green added, yellow changed, red removed.`
-          : `${subBlueprints(ids.length)} ${ids.length === 1 ? 'is' : 'are'} out of date.`}
-      </span>
+      <span>{preview ? previewText(ids.length) : staleText(ids.length)}</span>
       <button
         className="btn px-1.5 py-0"
         disabled={busy}
