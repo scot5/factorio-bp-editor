@@ -383,6 +383,13 @@ describe('book commands keep sub-blueprint links with their blueprint (11 § Ins
     })
   })
 
+  it('lets moved links win over stale links of the slot they land on', () => {
+    const stale = { instances: { '0': [instance('a')], '2': [instance('stale')] } }
+    expect(keys(run(book(), moveItem, { from: [0], to: [], index: 2 }, stale))).toEqual({
+      '2': 'a'
+    })
+  })
+
   it('drops the links of a removed item and of everything inside it', () => {
     expect(keys(run(book(), removeItem, { path: [1] }, links()))).toEqual({ '0': 'a', '3': 'b' })
     const all = ok(run(book(), removeItem, { path: [0] }, { instances: { '0': [instance('a')] } }))

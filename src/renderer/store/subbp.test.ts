@@ -160,4 +160,43 @@ describe('placing sub-blueprints', () => {
     expect(entities()).toEqual([])
     expect(doc().links).toEqual({})
   })
+
+  it('checks cycles again when placing in another document, and drops an obsolete take', async () => {
+    useLibrary.setState((s) => ({
+      index: { ...s.index, entries: s.index.entries.map((e) => ({ ...e, uses: undefined })) }
+    }))
+    // Grid taken in hand while another document is shown, then placed into Grid.
+    const gridDoc = doc().id
+    store().openEnvelope({ blueprint: { item: 'blueprint', version: 1 } })
+    read.mockResolvedValueOnce({
+      ok: true,
+      value: { string: encode(source), history: null, links: null }
+    })
+    expect((await takeSubBlueprint(PARENT)).ok).toBe(true)
+    store().setActiveDocument(gridDoc)
+    expect(pasteAt({ parts: [], offset: { x: 0, y: 0 }, state: '' })).toEqual({
+      ok: false,
+      message: 'Grid cannot go inside itself.'
+    })
+
+    // A slow read of the first request does not replace the second.
+    let finish: (value: unknown) => void = () => undefined
+    read.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)))
+    const first = takeSubBlueprint(SOURCE)
+    read.mockResolvedValueOnce({
+      ok: true,
+      value: {
+        string: encode({ blueprint: { ...source.blueprint, label: 'B' } }),
+        history: null,
+        links: null
+      }
+    })
+    useLibrary.setState((s) => ({
+      index: { ...s.index, entries: [...s.index.entries, entry(BOOK.replace('3', '4'), 'Other')] }
+    }))
+    await takeSubBlueprint(BOOK.replace('3', '4'))
+    finish({ ok: true, value: { string: encode(source), history: null, links: null } })
+    await first
+    expect(useTool.getState().paste?.instance?.title).toBe('Other')
+  })
 })

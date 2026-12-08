@@ -58,6 +58,8 @@ export class LibraryStore {
   async read(id: string): Promise<LibraryEntryData> {
     const entry = this.entry(await this.load(), id)
     if (entry.kind === 'variant') throw new LibraryError('A variant has no blueprint string.')
+    // After any change in progress, so a read never mixes an old string with new links.
+    await this.queue
     return {
       string: await this.readString(entry),
       history: await this.readHistory(id),
@@ -171,7 +173,8 @@ export class LibraryStore {
       checkString(input.string)
       const links = linksText(input.links)
       const uses = usesOf(index, id, input.links)
-      for (const source of uses) {
+      // Its own id is kept for this check, so a self-link is refused.
+      for (const source of sourcesOf(input.links).includes(id) ? [id, ...uses] : uses) {
         const cycle = cycleMessage(index, id, source)
         if (cycle) throw new LibraryError(cycle)
       }
@@ -380,15 +383,16 @@ export class LibraryStore {
   private async readLinks(
     entry: LibraryEntry
   ): Promise<Pick<LibraryEntryData, 'links' | 'linksBroken'>> {
-    let text: string
-    try {
-      text = await readFile(this.file(entry.id, 'links.json'), 'utf8')
-    } catch {
-      return { links: null }
-    }
     const broken = {
       links: null,
       linksBroken: `The sub-blueprint links of "${entry.title}" could not be read, so it opens without them.`
+    }
+    let text: string
+    try {
+      text = await readFile(this.file(entry.id, 'links.json'), 'utf8')
+    } catch (error) {
+      // No file: no instances. Any other failure is reported.
+      return (error as { code?: unknown }).code === 'ENOENT' ? { links: null } : broken
     }
     if (text.length > MAX_LINKS_BYTES) return broken
     let json: unknown

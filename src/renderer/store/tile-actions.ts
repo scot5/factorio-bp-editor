@@ -20,9 +20,8 @@ export function paintTiles(
   const tile = useTool.getState().tile
   if (!doc || !tile || cells.length === 0) return { ok: true, warnings: [] }
   const free = unlockedCells(doc, cells)
-  const note = free.skipped
-    ? [`Skipped ${free.skipped === 1 ? '1 tile' : `${free.skipped} tiles`} of sub-blueprints.`]
-    : []
+  const tiles = free.skipped === 1 ? '1 tile' : String(free.skipped) + ' tiles'
+  const note = free.skipped ? [`Skipped ${tiles} of sub-blueprints.`] : []
   if (!free.cells.length) return { ok: true, warnings: note }
   const result = useDocuments.getState().runCommand(setTiles, {
     path: doc.activePath,

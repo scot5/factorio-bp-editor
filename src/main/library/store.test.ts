@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
@@ -333,7 +333,7 @@ describe('sub-blueprint links (11 § Library)', () => {
     expect((await store.read(parent.id)).links).toBeNull()
   })
 
-  it('keeps only existing blueprints and variants in uses, never the entry itself', async () => {
+  it('keeps only existing blueprints and variants in uses', async () => {
     const book = await store.create({
       ...blueprint,
       kind: 'blueprint_book',
@@ -344,11 +344,11 @@ describe('sub-blueprint links (11 § Library)', () => {
     const missing = '00000000-0000-0000-0000-000000000009'
     const saved = await store.update(parent.id, {
       ...blueprint,
-      links: { '': [instance('a', book.id), instance('b', missing), instance('c', parent.id)] }
+      links: { '': [instance('a', book.id), instance('b', missing)] }
     })
     expect(saved).not.toHaveProperty('uses')
     // The links themselves are kept: such instances show as missing.
-    expect((await store.read(parent.id)).links?.['']).toHaveLength(3)
+    expect((await store.read(parent.id)).links?.['']).toHaveLength(2)
   })
 
   it('refuses a save that would close a cycle, through a variant too', async () => {
@@ -367,6 +367,10 @@ describe('sub-blueprint links (11 § Library)', () => {
       store.update(unloader.id, { ...blueprint, links: { '': [instance('x', iron.id)] } })
     ).rejects.toThrow('Iron unloader is a variant of Unloader, so it cannot go inside Unloader.')
     expect((await store.read(unloader.id)).links).toBeNull()
+    // A blueprint inside itself, e.g. placed from another tab.
+    await expect(
+      store.update(unloader.id, { ...blueprint, links: { '': [instance('x', unloader.id)] } })
+    ).rejects.toThrow('Unloader cannot go inside itself.')
   })
 
   it('refuses malformed links, and reports a broken file without failing the read', async () => {
@@ -382,6 +386,10 @@ describe('sub-blueprint links (11 § Library)', () => {
     expect(read.string).toBe(blueprint.string)
     expect(read.links).toBeNull()
     expect(read.linksBroken).toMatch(/could not be read/)
+    // A file that exists but cannot be read is reported too (a folder in its place).
+    rmSync(join(dir, 'entries', `${entry.id}.links.json`))
+    mkdirSync(join(dir, 'entries', `${entry.id}.links.json`))
+    expect((await store.read(entry.id)).linksBroken).toMatch(/could not be read/)
   })
 
   it('deletes the links file with its entry', async () => {

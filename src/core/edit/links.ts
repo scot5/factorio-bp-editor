@@ -16,9 +16,20 @@ export function isWithin(path: BookPath, ancestor: BookPath): boolean {
   return ancestor.length <= path.length && ancestor.every((p, i) => path[i] === p)
 }
 
+/** Where a key's list goes: the same key, another one, or nowhere (null). */
+function targetOf(key: string, map: (path: BookPath) => BookPath | undefined): string | null {
+  const path = pathOfKey(key)
+  if (!path) return key // not a path: left as it is
+  const to = map(path)
+  return to ? pathKey(to) : null
+}
+
 /**
  * Gives each instance list the path `map` returns for its key, or drops it
  * when `map` returns undefined. Returns how many instances were dropped.
+ * When a moved list lands on a key that a list kept in place holds (stale
+ * links of an empty slot), the moved one wins: it belongs to the blueprint
+ * now there.
  */
 export function rekeyInstances(
   draft: EditState,
@@ -27,23 +38,18 @@ export function rekeyInstances(
   const links = draft.links as Mutable<DocumentLinks>
   const all = links.instances
   if (!all) return 0
-  const next: Record<string, Instance[]> = {}
-  let changed = false
+  const kept: [string, Instance[]][] = []
+  const moved: [string, Instance[]][] = []
   let dropped = 0
   for (const [key, list] of Object.entries(all)) {
-    const path = pathOfKey(key)
-    const to = path ? map(path) : path
-    if (path && !to) {
-      changed = true
-      dropped += list.length
-      continue
-    }
-    const target = to ? pathKey(to) : key
-    if (target !== key) changed = true
+    const target = targetOf(key, map)
     // The lists themselves are unchanged: keep their originals, not drafts.
-    next[target] = isDraft(list) ? (original(list) as Instance[]) : list
+    const value = isDraft(list) ? (original(list) as Instance[]) : list
+    if (target === null) dropped += list.length
+    else (target === key ? kept : moved).push([target, value])
   }
-  if (!changed) return 0
+  if (!moved.length && !dropped) return 0
+  const next = Object.fromEntries([...kept, ...moved])
   if (Object.keys(next).length) links.instances = next
   else delete links.instances
   return dropped

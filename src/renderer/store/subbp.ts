@@ -49,11 +49,14 @@ function activeDocument(): OpenDocument | undefined {
 
 /** The instances of the blueprint a document shows. */
 export function shownInstances(doc: OpenDocument | undefined): readonly Instance[] {
-  return (doc && doc.links.instances?.[pathKey(doc.activePath)]) ?? []
+  return doc?.links.instances?.[pathKey(doc.activePath)] ?? []
 }
 
 const decodeError = (error: unknown): string =>
-  error instanceof DecodeError ? error.userMessage : String(error)
+  error instanceof DecodeError ? error.userMessage : 'The blueprint could not be read.'
+
+/** The latest Place request: an older one that finishes later is dropped. */
+let takeRequest = 0
 
 /** A library entry's blueprint (or a variant's base and definition), read from main. */
 async function readSource(
@@ -93,8 +96,9 @@ export async function takeSubBlueprint(entryId: string): Promise<CommandResult> 
   if (!entry) return fail('That library entry no longer exists.')
   if (entry.kind !== 'blueprint' && entry.kind !== 'variant')
     return fail('Only a blueprint or a variant can be a sub-blueprint.')
-  const cycle = doc.libraryId ? cycleMessage(index, doc.libraryId, entry.id) : undefined
+  const cycle = cycleFor(doc, entry.id)
   if (cycle) return fail(cycle)
+  const request = ++takeRequest
 
   const read = await readSource(entry.id, entry.kind)
   if (!read.ok) return read
@@ -111,7 +115,8 @@ export async function takeSubBlueprint(entryId: string): Promise<CommandResult> 
   const { entities, tiles } = materialised.blueprint
   if (!entities?.length && !tiles?.length)
     return fail(`${entry.title} is empty, so it cannot be placed.`)
-  // The document may have changed while the source was read.
+  // Another Place may have started, or the document changed, while the source was read.
+  if (request !== takeRequest) return { ok: true, warnings: [] }
   if (activeDocument()?.id !== doc.id) return fail('The document changed; try again.')
   hold({
     source: entry.id,
@@ -120,6 +125,13 @@ export async function takeSubBlueprint(entryId: string): Promise<CommandResult> 
     orientation: { turns: 0, mirror: false }
   })
   return { ok: true, warnings: materialised.warnings }
+}
+
+/** Why `source` cannot go into a document, or undefined (only library documents can close a cycle). */
+function cycleFor(doc: OpenDocument, source: string): string | undefined {
+  return doc.libraryId
+    ? cycleMessage(useLibrary.getState().index, doc.libraryId, source)
+    : undefined
 }
 
 /** Puts an instance in hand with its source oriented as the ghost. */
@@ -151,6 +163,9 @@ export function placeHeldInstance(offset: Position): CommandResult {
   const doc = activeDocument()
   const instance = useTool.getState().paste?.instance
   if (!doc || !instance) return { ok: true, warnings: [] }
+  // The hand survives a tab switch: check again for the document now shown.
+  const cycle = cycleFor(doc, instance.source)
+  if (cycle) return fail(cycle)
   return useDocuments.getState().runCommand(placeInstance, {
     path: doc.activePath,
     id: crypto.randomUUID(),
