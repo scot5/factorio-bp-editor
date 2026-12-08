@@ -220,6 +220,100 @@ async function importString(page: Page, text: string, entities: number): Promise
   await expect(page.getByTestId('entity-count')).toHaveText(`${entities} entities`)
 }
 
+/** Replace from string on the shown library blueprint. */
+async function replaceWith(page: Page, text: string, entities: number): Promise<void> {
+  await page.getByTestId('replace-button').click()
+  await page.getByTestId('replace-text').fill(text)
+  await page.getByTestId('replace-submit').click()
+  await expect(page.getByTestId('entity-count')).toHaveText(`${entities} entities`)
+}
+
+/** Drops a library entry onto the middle of the canvas as one instance. */
+async function dropEntry(page: Page, title: string): Promise<void> {
+  const canvas = page.getByTestId('blueprint-canvas')
+  const box = (await canvas.boundingBox())!
+  await page
+    .getByTestId('library-entry')
+    .filter({ hasText: title })
+    .dragTo(canvas, { targetPosition: { x: box.width / 2, y: box.height / 2 } })
+  await page.keyboard.press('Escape')
+}
+
+const poles = (label: string): string =>
+  encode({
+    blueprint: {
+      item: 'blueprint',
+      label,
+      entities: [
+        { entity_number: 1, name: 'small-electric-pole', position: { x: 0.5, y: 0.5 } },
+        { entity_number: 2, name: 'small-electric-pole', position: { x: 80.5, y: 40.5 } }
+      ],
+      version: 562954250027018
+    }
+  })
+
+test('saving a source updates and saves the chain that uses it, with undo steps', async () => {
+  const userData = mkdtempSync(join(tmpdir(), 'fbe-e2e-'))
+  await withApp(userData, async (page) => {
+    // Unloader (2 chests) → Station (2 poles + Unloader) → Train grid (2 poles + Station).
+    await importString(page, unloader(2), 2)
+    await save(page, 'Unloader')
+    await openPanel(page, 'library')
+    await importString(page, poles('Station'), 2)
+    await save(page, 'Station')
+    await dropEntry(page, 'Unloader')
+    await expect(page.getByTestId('entity-count')).toHaveText('4 entities')
+    await page.keyboard.press('Control+s')
+    await expect(page.getByTestId('dirty')).toHaveCount(0)
+    await importString(page, poles('Train grid'), 2)
+    await save(page, 'Train grid')
+    await dropEntry(page, 'Station')
+    await expect(page.getByTestId('entity-count')).toHaveText('6 entities')
+    await page.keyboard.press('Control+s')
+    await expect(page.getByTestId('dirty')).toHaveCount(0)
+    // Station stays open (clean); Train grid is updated without a tab.
+    await page.getByRole('button', { name: 'Close Train grid' }).click()
+
+    await page.getByTestId('library-entry').filter({ hasText: 'Unloader' }).dblclick()
+    await replaceWith(page, unloader(3), 3)
+    await page.keyboard.press('Control+s')
+    const dialog = page.getByTestId('propagate-dialog')
+    await expect(dialog).toContainText('Update blueprints that use Unloader')
+    const rows = dialog.getByTestId('propagate-row')
+    await expect(rows).toHaveCount(2)
+    await expect(rows.nth(0)).toContainText('Station')
+    await expect(rows.nth(1)).toContainText('Train grid')
+    await expect(rows.getByTestId('propagate-state')).toHaveText([
+      '1 sub-blueprint to update',
+      '1 sub-blueprint to update'
+    ])
+    await rows.nth(1).getByTestId('propagate-show-changes').click()
+    await expect(rows.nth(1).getByTestId('propagate-changes')).toHaveText('Entities: 1 added.')
+
+    await dialog.getByTestId('propagate-submit').click()
+    await expect(rows.getByTestId('propagate-state')).toHaveText([
+      'Updated 1 sub-blueprint and saved',
+      'Updated 1 sub-blueprint and saved'
+    ])
+    await dialog.getByTestId('propagate-close').click()
+    await expect(dialog).toBeHidden()
+
+    // The grid has the third chest, no out-of-date bar, and the update as its undo step.
+    await page.getByTestId('library-entry').filter({ hasText: 'Train grid' }).dblclick()
+    await expect(page.getByTestId('entity-count')).toHaveText('7 entities')
+    const canvasEl = page.locator('[data-testid="blueprint-canvas"] canvas')
+    await expect(canvasEl).toHaveAttribute('data-instances', '1 stale 0 missing 0')
+    await expect(page.getByTestId('subbp-stale-bar')).toHaveCount(0)
+    await page.keyboard.press('Control+z')
+    await expect(page.getByTestId('entity-count')).toHaveText('6 entities')
+
+    // Station, open in its tab, was updated and saved there.
+    await page.getByTestId('library-entry').filter({ hasText: 'Station' }).dblclick()
+    await expect(page.getByTestId('entity-count')).toHaveText('5 entities')
+    await expect(page.getByTestId('dirty')).toHaveCount(1) // only the grid's undo
+  })
+})
+
 test('finds out-of-date instances on open, shows the changes, and updates them with undo', async () => {
   const userData = mkdtempSync(join(tmpdir(), 'fbe-e2e-'))
   await withApp(userData, async (page) => {
@@ -240,15 +334,14 @@ test('finds out-of-date instances on open, shows the changes, and updates them w
     await expect(page.getByTestId('dirty')).toHaveCount(0)
     await expect(page.getByTestId('subbp-stale-bar')).toHaveCount(0)
 
-    // The source gets a third chest and is saved (S6 will ask to update Grid then).
+    // The source gets a third chest and is saved; Skip leaves Grid out of date.
     await source.dblclick()
     await expect(page.getByTestId('entity-count')).toHaveText('2 entities')
-    await page.getByTestId('replace-button').click()
-    await page.getByTestId('replace-text').fill(unloader(3))
-    await page.getByTestId('replace-submit').click()
-    await expect(page.getByTestId('entity-count')).toHaveText('3 entities')
+    await replaceWith(page, unloader(3), 3)
     await page.keyboard.press('Control+s')
     await expect(page.getByTestId('dirty')).toHaveCount(0)
+    await page.getByTestId('propagate-skip').click()
+    await expect(page.getByTestId('propagate-dialog')).toBeHidden()
   })
 
   await withApp(userData, async (page) => {

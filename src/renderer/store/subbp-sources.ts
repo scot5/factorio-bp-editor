@@ -62,14 +62,23 @@ export async function loadSource(entry: LibraryEntry): Promise<Loaded> {
     return fail('Only a blueprint or a variant can be a sub-blueprint.')
   const read = await readSource(entry.id, entry.kind)
   if (!read.ok) return read
-  if (!('blueprint' in read.blueprint))
+  return asSource(entry, read.blueprint, read.variant)
+}
+
+/**
+ * An entry's blueprint (a variant's: its base's, with its definition)
+ * materialised as a source, or why it cannot be one. A propagation passes
+ * the content an earlier row is about to save (11 § Propagation on save).
+ */
+export function asSource(
+  entry: LibraryEntry,
+  envelope: BlueprintEnvelope,
+  variant?: VariantDef
+): Loaded {
+  if (!('blueprint' in envelope))
     return fail(`“${entry.title}” is not a blueprint, so it cannot be placed.`)
   const materialised = materialise(
-    {
-      title: entry.title,
-      blueprint: read.blueprint.blueprint,
-      ...(read.variant ? { variant: read.variant } : {})
-    },
+    { title: entry.title, blueprint: envelope.blueprint, ...(variant ? { variant } : {}) },
     useAssets.getState().db ?? undefined
   )
   const { entities, tiles } = materialised.blueprint

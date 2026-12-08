@@ -1,10 +1,18 @@
 import { create } from 'zustand'
-import { decode, DecodeError, encode, rootPayload, type BlueprintEnvelope } from '@core/codec'
-import { historyFile } from '@core/edit'
+import {
+  decode,
+  DecodeError,
+  encode,
+  rootKind,
+  rootPayload,
+  type BlueprintEnvelope
+} from '@core/codec'
+import { historyFile, type DocumentLinks, type History } from '@core/edit'
 import {
   emptyLibrary,
   variantsOf,
   type LibraryEntry,
+  type LibraryEntryUpdate,
   type LibraryIndex,
   type LibraryResult
 } from '@core/library'
@@ -87,17 +95,45 @@ const find = (docId: string): OpenDocument | undefined =>
   useDocuments.getState().documents.find((d) => d.id === docId)
 
 /** What the library stores for a document: the whole envelope as a string, plus search text. */
-function snapshot(doc: OpenDocument): {
+function snapshot(envelope: BlueprintEnvelope): {
   kind: OpenDocument['kind']
   string: string
   description?: string
 } {
-  const description = rootPayload(doc.envelope)['description']
+  const description = rootPayload(envelope)['description']
   return {
-    kind: doc.kind,
-    string: encode(doc.envelope),
+    kind: rootKind(envelope),
+    string: encode(envelope),
     ...(typeof description === 'string' ? { description: richTextToPlain(description) } : {})
   }
+}
+
+/** What Save writes for a blueprint or book: the string, the history up to now, and the links. */
+function entryData(
+  envelope: BlueprintEnvelope,
+  history: History,
+  links: DocumentLinks
+): { data: LibraryEntryUpdate; savedStep: number } {
+  const savedStep = history.undo.at(-1)?.id ?? 0
+  const data = {
+    ...snapshot(envelope),
+    history: historyFile(history, savedStep),
+    // Sub-blueprint links are saved next to the string (11 § Library).
+    ...(links.instances ? { links: links.instances } : {})
+  }
+  return { data, savedStep }
+}
+
+/**
+ * Saves an entry that is not open in a tab (a propagation, 11 § Propagation on
+ * save): its string, its history with the new steps, and its links.
+ */
+export async function saveClosedEntry(
+  id: string,
+  state: { envelope: BlueprintEnvelope; links: DocumentLinks; history: History }
+): Promise<LibraryOutcome> {
+  const { data } = entryData(state.envelope, state.history, state.links)
+  return useLibrary.getState().run(() => window.api.library.update(id, data))
 }
 
 /** Why a variant cannot be saved as a new entry (10 § Library). */
@@ -116,13 +152,7 @@ export async function saveDocument(
   const doc = find(docId)
   if (!doc) return { ok: false, message: 'The document was closed.' }
   if (doc.base) return asNew ? { ok: false, message: VARIANT_SAVE_AS_NEW } : saveVariant(doc)
-  const savedStep = doc.history.undo.at(-1)?.id ?? 0
-  const data = {
-    ...snapshot(doc),
-    history: historyFile(doc.history, savedStep),
-    // Sub-blueprint links are saved next to the string (11 § Library).
-    ...(doc.links.instances ? { links: doc.links.instances } : {})
-  }
+  const { data, savedStep } = entryData(doc.envelope, doc.history, doc.links)
   let result: LibraryResult<LibraryEntry>
   if (asNew) {
     result = await window.api.library.create({ ...data, ...asNew })

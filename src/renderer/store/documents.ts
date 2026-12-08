@@ -131,6 +131,8 @@ interface DocumentState {
   clearSelection(): void
   /** Runs an edit command on the active document. */
   runCommand<A>(command: Command<A> | StateCommand<A>, args: A): CommandResult
+  /** Runs an edit command on an open document, shown or not (a propagation, 11 § Propagation on save). */
+  runCommandIn<A>(docId: string, command: Command<A> | StateCommand<A>, args: A): CommandResult
   /** Undoes the last step; fails only when a step restored from the library no longer applies. */
   undo(): CommandResult
   redo(): CommandResult
@@ -322,7 +324,11 @@ export const useDocuments = create<DocumentState>()(
     },
 
     runCommand(command, args) {
-      const doc = activeDocument(get())
+      return get().runCommandIn(get().activeId ?? '', command, args)
+    },
+
+    runCommandIn(docId, command, args) {
+      const doc = get().documents.find((d) => d.id === docId)
       if (!doc) return { ok: false, message: 'No document is open.' }
       if (doc.base && !isStateCommand(command)) return { ok: false, message: VARIANT_READ_ONLY }
       const result = execute(doc.envelope, doc.history, command, args, {
@@ -339,7 +345,9 @@ export const useDocuments = create<DocumentState>()(
           if (!target) return
           const before = entityCount(target.envelope, target.activePath)
           applyEnvelope(target, result.envelope, result.links, result.history)
-          keepSelection(state, before, entityCount(result.envelope, target.activePath))
+          // The selection belongs to the shown document.
+          if (target.id === state.activeId)
+            keepSelection(state, before, entityCount(result.envelope, target.activePath))
         })
       }
       return { ok: true, warnings: result.warnings }
