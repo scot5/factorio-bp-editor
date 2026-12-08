@@ -265,6 +265,14 @@ test('finds out-of-date instances on open, shows the changes, and updates them w
     // Show changes previews the update; the document is unchanged until Update all.
     await bar.getByTestId('subbp-show-changes').click()
     await expect(bar).toContainText('green added')
+    // Another tab ends the preview: coming back shows the document again.
+    await openPanel(page, 'library')
+    await page.getByTestId('library-entry').filter({ hasText: 'Unloader' }).dblclick()
+    await expect(page.getByTestId('entity-count')).toHaveText('3 entities')
+    await page.getByTestId('library-entry').filter({ hasText: 'Grid' }).dblclick()
+    await expect(bar).toContainText('are out of date.')
+    await bar.getByTestId('subbp-show-changes').click()
+    await expect(bar).toContainText('green added')
     await bar.getByTestId('subbp-changes-close').click()
     await expect(bar).toContainText('are out of date.')
     await expect(page.getByTestId('dirty')).toHaveCount(0)

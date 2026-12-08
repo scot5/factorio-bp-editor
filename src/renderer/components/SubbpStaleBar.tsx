@@ -9,11 +9,13 @@ import {
 } from '../store/subbp-changes'
 import { useStaleIds } from '../store/subbp-sources'
 
+const subBlueprints = (n: number): string => (n === 1 ? '1 sub-blueprint' : `${n} sub-blueprints`)
+
 const staleText = (n: number): string =>
-  n === 1 ? '1 sub-blueprint is out of date.' : `${n} sub-blueprints are out of date.`
+  `${subBlueprints(n)} ${n === 1 ? 'is' : 'are'} out of date.`
 
 const previewText = (n: number): string =>
-  `Updating ${n === 1 ? '1 sub-blueprint' : `${n} sub-blueprints`}: green added, yellow changed, red removed.`
+  `Updating ${subBlueprints(n)}: green added, yellow changed, red removed.`
 
 /**
  * The out-of-date bar above the canvas (docs/spec/11-sub-blueprints.md § Out

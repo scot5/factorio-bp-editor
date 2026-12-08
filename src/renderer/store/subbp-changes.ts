@@ -1,7 +1,8 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
 import { create } from 'zustand'
 import { proposalDiff, type ProposalDiff } from '@core/agent'
 import type { BlueprintEnvelope } from '@core/codec'
+import type { DocumentLinks } from '@core/edit'
 import { getNode, pathKey, type Blueprint } from '@core/model'
 import type { PrototypeDb, PrototypeLookup } from '@core/prototypes'
 import {
@@ -18,12 +19,14 @@ import { previewUpdate, updateInstances } from './subbp'
  * Show changes of the out-of-date bar (docs/spec/11-sub-blueprints.md § Out of
  * date): the shown blueprint as it would be after Update all, previewed on
  * the canvas with the diff colours, read-only. The preview belongs to the
- * document state it was worked out from: any edit, tab or page change ends it.
+ * document state it was worked out from: any edit (links included), tab or
+ * page change ends it, so coming back does not show it again.
  */
 export interface UpdatePreview {
   docId: string
-  /** The document's envelope the preview was worked out from. */
+  /** The document's envelope and links the preview was worked out from. */
   envelope: BlueprintEnvelope
+  links: DocumentLinks
   /** The shown blueprint's path, as a key. */
   path: string
   /** The instances it updates. */
@@ -45,6 +48,7 @@ export function previewOf(
   const same =
     preview.docId === doc.id &&
     preview.envelope === doc.envelope &&
+    preview.links === doc.links &&
     preview.path === pathKey(doc.activePath)
   return same ? preview : null
 }
@@ -64,6 +68,7 @@ export async function showUpdateChanges(ids: readonly string[]): Promise<Command
     preview: {
       docId: doc.id,
       envelope: doc.envelope,
+      links: doc.links,
       path: pathKey(doc.activePath),
       ids,
       after: afterBlueprint,
@@ -90,10 +95,11 @@ export function useUpdatePreviewView(
   lookup: PrototypeLookup,
   spriteResolver: SpriteResolver | null
 ): ProposalPreview | null {
-  const preview = previewOf(
-    useUpdatePreview((s) => s.preview),
-    doc
-  )
+  const stored = useUpdatePreview((s) => s.preview)
+  const preview = previewOf(stored, doc)
+  useEffect(() => {
+    if (stored && !preview) closeUpdateChanges()
+  }, [stored, preview])
   const view = usePreviewLayout(preview?.after ?? null, db, lookup, spriteResolver)
   return useMemo(() => {
     if (!preview || !view) return null

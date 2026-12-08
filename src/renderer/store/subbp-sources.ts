@@ -114,13 +114,15 @@ const pending = new Map<string, { key: string; db: PrototypeDb | null }>()
 /**
  * An entry as a source: the one read before when it is still fresh, or read
  * now and kept. Update, swap and Show changes use it, so they see the same
- * source the check did.
+ * source the check did. A failed read is tried again (the file may be
+ * readable now). A read that a newer save or other game data made obsolete
+ * while it ran is returned but not kept, so it cannot replace a newer one.
  */
 export async function freshSource(entry: LibraryEntry): Promise<Loaded> {
   const index = useLibrary.getState().index
   const { db } = useAssets.getState()
   const cached = useSourceChecks.getState().checked[entry.id]
-  if (isFresh(cached, index, entry, db)) return cached.result
+  if (isFresh(cached, index, entry, db) && cached.result.ok) return cached.result
   const key = checkKey(index, entry)
   let result: Loaded
   try {
@@ -128,7 +130,12 @@ export async function freshSource(entry: LibraryEntry): Promise<Loaded> {
   } catch (error) {
     result = fail(error instanceof Error ? error.message : String(error))
   }
-  useSourceChecks.setState((s) => ({ checked: { ...s.checked, [entry.id]: { key, db, result } } }))
+  const now = useLibrary.getState().index.entries.find((e) => e.id === entry.id)
+  const current = now && checkKey(useLibrary.getState().index, now) === key
+  if (current && useAssets.getState().db === db)
+    useSourceChecks.setState((s) => ({
+      checked: { ...s.checked, [entry.id]: { key, db, result } }
+    }))
   return result
 }
 

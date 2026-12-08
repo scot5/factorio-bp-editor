@@ -21,7 +21,7 @@ import {
 } from './subbp'
 import { paintTiles } from './tile-actions'
 import { useTool } from './tool'
-import { checkSources, staleIds, useSourceChecks } from './subbp-sources'
+import { checkSources, freshSource, staleIds, useSourceChecks } from './subbp-sources'
 import { previewOf, showUpdateChanges, updateAll, useUpdatePreview } from './subbp-changes'
 import { flipPaste, pasteAt, turnPaste } from './clipboard-actions'
 
@@ -417,5 +417,34 @@ describe('instances in the parent', () => {
     selectOnCanvas([0], 'replace')
     expect(moveSelection(0, 2).ok).toBe(true)
     expect(previewOf(useUpdatePreview.getState().preview, doc())).toBeNull()
+
+    // A links-only edit (Detach) ends it too.
+    expect((await showUpdateChanges(ids)).ok).toBe(true)
+    expect(detachShownInstances([ids[0]!]).ok).toBe(true)
+    expect(previewOf(useUpdatePreview.getState().preview, doc())).toBeNull()
+  })
+
+  it('reads a failed source again, and does not keep a read made obsolete by a save', async () => {
+    await setup()
+    const unloader = (): LibraryEntry =>
+      useLibrary.getState().index.entries.find((e) => e.id === SOURCE)!
+    read.mockResolvedValueOnce({ ok: false, message: 'busy' })
+    expect(await freshSource(unloader())).toEqual({ ok: false, message: 'busy' })
+    expect((await freshSource(unloader())).ok).toBe(true)
+    const reads = read.mock.calls.length
+    expect((await freshSource(unloader())).ok).toBe(true)
+    expect(read.mock.calls).toHaveLength(reads) // a good read is kept
+
+    // The entry is saved while a read runs: that read is not kept.
+    useSourceChecks.setState({ checked: {} })
+    const running = freshSource(unloader())
+    useLibrary.setState((s) => ({
+      index: {
+        ...s.index,
+        entries: s.index.entries.map((e) => (e.id === SOURCE ? { ...e, updatedAt: 'later' } : e))
+      }
+    }))
+    expect((await running).ok).toBe(true)
+    expect(useSourceChecks.getState().checked[SOURCE]).toBeUndefined()
   })
 })
