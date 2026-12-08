@@ -20,8 +20,11 @@ import {
   snappingOf,
   undo,
   type Command,
-  type ExecuteResult
+  type DocumentLinks,
+  type ExecuteResult,
+  type StateCommand
 } from '.'
+import type { Instance } from '../subbp'
 
 const V = 562954250027018
 
@@ -61,8 +64,13 @@ function ok(result: ExecuteResult): Extract<ExecuteResult, { ok: true }> {
   return result
 }
 
-function run<A>(envelope: BlueprintEnvelope, command: Command<A>, args: A): ExecuteResult {
-  return execute(envelope, emptyHistory(), command, args, { activePath: [] })
+function run<A>(
+  envelope: BlueprintEnvelope,
+  command: Command<A> | StateCommand<A>,
+  args: A,
+  links?: DocumentLinks
+): ExecuteResult {
+  return execute(envelope, emptyHistory(), command, args, { activePath: [], links })
 }
 
 function labels(envelope: BlueprintEnvelope, path: BookPath = []): string[] {
@@ -331,5 +339,66 @@ describe('book slots', () => {
       'active_index',
       'version'
     ])
+  })
+})
+
+describe('book commands keep sub-blueprint links with their blueprint (11 § Instance)', () => {
+  const instance = (id: string): Instance => ({
+    id,
+    source: '00000000-0000-0000-0000-000000000001',
+    title: id,
+    placement: { turns: 0, mirror: false, offset: { x: 0, y: 0 } },
+    members: [{ entity: 1, src: 1, name: 'iron-chest', at: { x: 0.5, y: 0.5 } }],
+    tiles: [],
+    parameters: [],
+    hash: 'h'
+  })
+  // A at 0, C at 1/0, B at 3.
+  const links = (): DocumentLinks => ({
+    instances: { '0': [instance('a')], '1/0': [instance('c')], '3': [instance('b')] }
+  })
+  const keys = (result: ExecuteResult): Record<string, string> =>
+    Object.fromEntries(
+      Object.entries(ok(result).links.instances ?? {}).map(([k, list]) => [k, list[0]!.id])
+    )
+
+  it('moves the links of a reordered item, and of the item it swapped with', () => {
+    expect(keys(run(book(), moveItem, { from: [0], to: [], index: 3 }, links()))).toEqual({
+      '3': 'a',
+      '1/0': 'c',
+      '0': 'b'
+    })
+  })
+
+  it('moves the links inside a book that moves into another slot', () => {
+    expect(keys(run(book(), moveItem, { from: [1], to: [], index: 5 }, links()))).toEqual({
+      '0': 'a',
+      '5/0': 'c',
+      '3': 'b'
+    })
+    expect(keys(run(book(), moveItem, { from: [3], to: [1], index: 2 }, links()))).toEqual({
+      '0': 'a',
+      '1/0': 'c',
+      '1/2': 'b'
+    })
+  })
+
+  it('drops the links of a removed item and of everything inside it', () => {
+    expect(keys(run(book(), removeItem, { path: [1] }, links()))).toEqual({ '0': 'a', '3': 'b' })
+    const all = ok(run(book(), removeItem, { path: [0] }, { instances: { '0': [instance('a')] } }))
+    expect(all.links).toEqual({})
+  })
+
+  it('adds an item without links, and undo brings moved links back', () => {
+    const added = run(
+      book(),
+      addItem,
+      { path: [], index: 2, kind: 'blueprint', item: bp('X') },
+      links()
+    )
+    expect(keys(added)).toEqual({ '0': 'a', '1/0': 'c', '3': 'b' })
+    const moved = ok(run(book(), moveItem, { from: [0], to: [], index: 3 }, links()))
+    const back = undo(moved.envelope, moved.history, moved.links)!
+    expect(back.links).toEqual(links())
   })
 })

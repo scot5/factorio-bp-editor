@@ -67,6 +67,19 @@ describe('variant documents', () => {
     expect(variantDoc().envelope).toMatchObject({ blueprint: { label: 'Unloader' } })
   })
 
+  it('refuse a state command that changes the envelope (Replace from string, book commands)', () => {
+    open()
+    const relabel = defineStateCommand<string>({
+      name: 'test',
+      label: () => 'Relabel',
+      run(draft, label) {
+        ;(draft.envelope as { blueprint: { label?: string } }).blueprint.label = label
+      }
+    })
+    expect(store().runCommand(relabel, 'X')).toEqual({ ok: false, message: VARIANT_READ_ONLY })
+    expect(variantDoc().history.undo).toHaveLength(0)
+  })
+
   it('follow their base when it is saved', () => {
     open()
     store().rebaseVariants(BASE, 'Station', base('Station'))

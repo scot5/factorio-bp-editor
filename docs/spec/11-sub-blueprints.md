@@ -10,7 +10,7 @@ Decided by the user on 2026-12-07 ([00](00-overview.md#decisions-formerly-open-q
 - **Saving a source asks before updating its users.** It lists every blueprint that uses the source, directly or through other sub-blueprints, all ticked, with a diff preview. One click updates and saves them in order. A user that is skipped shows an "out of date" bar when opened.
 - **A source can be a blueprint entry or a variant entry.** One parent can hold instances of several variants of the same base, and of the base itself.
 
-**Status:** the core of build steps 1 and 2 is built (`src/core/subbp/`: the instance types and links file schema, materialising, placing, parameters and formulas, the hash, updating and locking; `src/core/edit/subbp.ts`: the commands). Nothing in the app places instances yet (step 3). The rest is specified, not built.
+**Status:** build steps 1–3 are built: the core (`src/core/subbp/`: the instance types and links file schema, materialising, placing, parameters and formulas, the hash, updating, locking, the use graph and outline boxes; `src/core/edit/subbp.ts`: the commands), the links file with `uses` and cycle refusal in the library, and placing from the Library panel with outlines (`src/renderer/store/subbp.ts`). Steps 4–6 (instance selection and inspector, out-of-date checks, propagation) are specified, not built.
 
 ## Principles
 
@@ -49,7 +49,7 @@ interface Member {
 }
 ```
 
-- A parent's instances are stored per blueprint, by book path (`''` for a lone blueprint, `'0/2'` in a book, as 09 § Persistence). Book commands (`addItem`, `removeItem`, `moveItem`) move or drop the matching key in the same draft, so links follow their blueprint.
+- A parent's instances are stored per blueprint, by book path (`''` for a lone blueprint, `'0/2'` in a book, as 09 § Persistence). Book commands (`addItem`, `removeItem`, `moveItem`) are state commands that move or drop the matching keys in the same draft (`rekeyInstances` in `src/core/edit/links.ts`), so links follow their blueprint; a duplicated item has plain entities, without links. `replaceItem` (Replace from string, an accepted `propose_import`) drops the links of the replaced item and says so ("Removed 2 sub-blueprint links; the new blueprint has no link to them.").
 - The mirror and the turns are around the source's origin, so a placement means the same for every version of a source (an update re-places with it, § Updating an instance). The paste transforms (`mirrorClip`, `rotateClip`) turn around the clip's centre; `orient` moves their result back by the whole tiles between the two pivots (`orientPoint` gives where a source point goes).
 - Members are found by `entity_number`, which the document never renumbers (05 § Export renumbers only the exported string).
 - An entity belongs to at most one instance. Nested sub-blueprints are already materialised in their source, so to the parent they are just entities of the outer instance.
@@ -138,22 +138,22 @@ userData/library/
   entries/<id>.links.json      { version: 1, instances: { [path]: Instance[] } }
 ```
 
-- Written with the string at every Save, validated with Zod on read and write (08 § Principles). An entry without instances has no file. A broken file is reported, and the entry opens without links: the entities stay, as plain entities.
-- `EntryMeta.uses?: string[]`: the source entry ids of its instances, written at Save. Main uses it to list users and to refuse cycles without reading every links file. A variant counts as using its base.
+- Written with the string at every Save (`links` on `create` and `update`; none, or no instances, removes the file), validated with Zod on read and write (08 § Principles). An entry without instances has no file. `read` returns the instances with the string (`links`), and a broken file as `linksBroken`: the entry opens without links, the entities stay as plain entities, and the panel shows the message.
+- `EntryMeta.uses?: string[]`: the source entry ids of its instances, written at Save. Main computes it from the instances it is asked to save (the renderer's list is not trusted), keeping only blueprint and variant entries that exist, and never the entry itself. It refuses a save that would close a cycle ("Station already uses Unloader, so it cannot go inside Unloader."; "Iron unloader is a variant of Unloader, so …"). A variant counts as using its base. The graph is `src/core/subbp/graph.ts` (`reaches`, `cycleMessage`, `directUsers`); the renderer checks the same before placing, and lists users from the index it already holds, so there is no `users` call.
 - A document that is not in the library can have instances. They are saved with it when it is saved to the library for the first time.
-- **Deleting** an entry that others use asks first and names them ("Used by 3 blueprints. Their copies stay, without a link."). Their instances become missing.
-- **Panel:** entries that use sub-blueprints show a small "uses N" marker. The entry menu gets **Used by…**, which lists the users and opens one.
+- **Deleting** an entry that others use says so in the confirmation ("Used by 3 blueprints. Their copies stay, without a link."); a base counts the users of its variants. Their instances become missing.
+- **Panel:** entries that use sub-blueprints show a small "uses N" marker (`library-uses`). Entries that are used get a **Used by…** hover button (`library-used-by`), which lists the users (`library-users`, `library-user`) and opens one on a click.
 - Limits: 10,000 instances per blueprint, 64 MB per links file.
 
 ## Canvas and UI
 
-- **Placing:** drag a blueprint or variant entry from the Library panel onto the canvas, or choose **Place as sub-blueprint** from the entry's menu. The materialised source is then in hand like the paste ghost (05 § Copy and paste): `R` / `Shift+R` turn, `F` / `G` mirror, a click places an instance, and the source stays in hand, so a grid is laid by clicking along it. `Escape` drops it. A book, a planner, or a source that would form a cycle is refused with a message ("Train grid already uses Station, so it cannot go inside Station").
-- **Outlines:** each instance has a dashed outline around its members' footprint, labelled with the source title (and a "variant" badge). It is orange when out of date and red when the source is missing. **View › Sub-blueprint outlines** turns them off.
+- **Placing:** drag a blueprint or variant entry from the Library panel onto the canvas, which places an instance where it is dropped, or use the entry's **Place as sub-blueprint** hover button (`library-place`). The materialised source is then in hand like the paste ghost (05 § Copy and paste; the paste tool holds the source and its orientation, `PasteState.instance`): `R` / `Shift+R` turn, `F` / `G` mirror (composed into the placement's turns and mirror), a click places an instance, and the source stays in hand, so a grid is laid by clicking along it. `Escape` drops it. The status bar says "Placing Unloader as a sub-blueprint". A book, a planner, a variant document as parent, an empty source, or a source that would form a cycle is refused with a message ("Train grid already uses Station, so it cannot go inside Station."; "Grid cannot go inside itself."). Variants can be dragged onto the canvas, not onto folders.
+- **Outlines:** each instance has a dashed outline around its members' footprint and tile cells (`instanceBoxes`), labelled with the source title (and "· variant"). It is orange when out of date and red when the source is missing. The app has no View menu: a **Sub-blueprints** checkbox in the status bar (`subbp-outlines-toggle`, shown while the blueprint has instances) turns them off.
 - **Selection:** clicking a member selects the whole instance, and a box select takes whole instances. `Alt`+click selects one member to inspect (read-only).
 - **Inspector** for one instance: the source (with **Open source**), a **Variant** picker listing the base and all its variants (choosing one swaps the instance), the state (up to date, out of date, missing), its warnings, and the buttons **Update**, **Detach** and **Relink…**. For several instances: the counts, and Update, Detach and Swap when they share a base.
 - **Contents panel** (04): a Sub-blueprints group lists the instances of the shown blueprint by source, with their state. Clicking one selects it.
 - **Detach** (`detachInstances`) removes the instance records and leaves the entities as ordinary entities of the parent. Undo brings the link back.
-- Test ids: `subbp-outline` (with `data-id` and `data-state`), `subbp-inspector`, `subbp-variant-picker`, `subbp-update`, `subbp-detach`, `subbp-stale-bar`, `propagate-dialog`, `propagate-row`, `propagate-submit`. The canvas exposes `data-instances` (`12 stale 3 missing 0`) for tests.
+- Test ids: `subbp-inspector`, `subbp-variant-picker`, `subbp-update`, `subbp-detach`, `subbp-stale-bar`, `propagate-dialog`, `propagate-row`, `propagate-submit`. Outlines are drawn on the canvas, so they have no element of their own: the canvas exposes `data-instances` (`12 stale 3 missing 0`) and `data-outlines` (how many are drawn in view) for tests.
 
 ## Commands
 
@@ -175,12 +175,13 @@ In `src/core/edit/subbp.ts`. They take `{ path, … , lookup }` like the entity 
 
 ## Implementation layout
 
-- `src/core/subbp/`: `types.ts` (Instance, Placement and the links file schema, `readLinksFile`), `materialise.ts`, `parameters.ts` (`computeDependents`, `usedPlaceholders`, `renumberPlaceholders`), `formula.ts` (dependent formulas), `place.ts` (`orient`, `orientPoint`, `place`, `checkRailGrid`), `hash.ts` (`fnv1a64`, `sourceHash`, `isOutOfDate`), `sync.ts` (`syncInstancesIn`: align, match, write; `syncOverlaps`), `lock.ts` (`lockProblem`, `lockedMembers`, `lockedCells`, `lockMessage`); to come: `graph.ts` (users, update order and cycles, from `uses`)
+- `src/core/subbp/`: `types.ts` (Instance, Placement and the links file schema, `readLinksFile`), `materialise.ts`, `parameters.ts` (`computeDependents`, `usedPlaceholders`, `renumberPlaceholders`), `formula.ts` (dependent formulas), `place.ts` (`orient`, `orientPoint`, `place`, `checkRailGrid`), `hash.ts` (`fnv1a64`, `sourceHash`, `isOutOfDate`), `sync.ts` (`syncInstancesIn`: align, match, write; `syncOverlaps`), `lock.ts` (`lockProblem`, `lockedMembers`, `lockedCells`, `lockMessage`), `graph.ts` (`sourcesOf`, `reaches`, `cycleMessage`, `directUsers`; update order comes with step 6), `outline.ts` (`instanceBoxes`)
+- `src/core/edit/links.ts`: links keys follow book commands (`rekeyInstances`, `dropInstancesWithin`)
 - `src/core/analysis/match.ts`: the diff's alignment and matching passes, shared with `sync.ts`
 - `DocumentLinks.instances` in `src/core/edit/state.ts`
 - `src/core/edit/subbp.ts` (the commands), and the lock check in `execute` (`history.ts`)
-- `src/main/library/`: the links file, `uses`, and new `LibraryCall` names (`readLinks`, `users`)
-- `src/renderer/store/subbp.ts` (placing, out-of-date checks, propagation), `components/PropagateDialog.tsx`, the instance inspector, outlines in `src/renderer/canvas/`
+- `src/main/library/store.ts`: the links file with `create`, `update` and `read`, `uses`, and the cycle check (no new `LibraryCall` names)
+- `src/renderer/store/subbp.ts` (placing, whole-instance selection commands, the tile brush's locked cells, outlines; to come: out-of-date checks, propagation), `canvas/outlines.ts`, `components/SubbpStatus.tsx`; to come: `components/PropagateDialog.tsx`, the instance inspector
 
 ## Testing
 
@@ -200,7 +201,7 @@ Each step is one PR. 10's step 1 (the edit state) comes first.
 
 1. Core: materialise, place, parameters and formulas, hash, with unit tests.
 2. Core: sync (align, match, write), the lock check in `execute`, and the instance commands (built).
-3. Library: the links file, `uses`, cycles. Placing from the Library panel, with outlines.
+3. Library: the links file, `uses`, cycles. Placing from the Library panel, with outlines (built). The selection commands (move, turn, mirror, delete) already go through `transformInstances` when the selection holds a member, so a box over whole instances moves and deletes them; selecting a whole instance from one member is step 4.
 4. Selection, the instance inspector, swap, detach, relink, the Contents group.
 5. Out-of-date checks on open, the bar, and Show changes.
 6. Propagation on save.

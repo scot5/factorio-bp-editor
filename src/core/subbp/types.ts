@@ -8,6 +8,8 @@ import { z } from 'zod'
 export const LINKS_VERSION = 1
 /** The most instances one blueprint holds (11 § Library). */
 export const MAX_INSTANCES = 10_000
+/** The largest links file (11 § Library). */
+export const MAX_LINKS_BYTES = 64 * 1024 * 1024
 
 const PositionSchema = z.object({ x: z.number(), y: z.number() })
 

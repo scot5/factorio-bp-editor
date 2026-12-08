@@ -33,6 +33,7 @@ import {
   TILE_COLOR,
   WIRE_COLORS
 } from './colors'
+import { OutlineLayer, type InstanceOutline } from './outlines'
 import { SimOverlay, type SimView } from './sim-overlay'
 import { TextureCache } from './textures'
 
@@ -201,6 +202,9 @@ export class Scene {
   private wireDraft: WireDraft | null = null
   private readonly simOverlay = new SimOverlay()
   private sim: SimView | null = null
+  private readonly outlineLayer = new OutlineLayer()
+  private outlines: readonly InstanceOutline[] = []
+  private showOutlines = true
   private readonly labels = new Container()
   private readonly labelPool: Text[] = []
   private readonly labelStyle = new TextStyle({
@@ -236,7 +240,13 @@ export class Scene {
       this.app.destroy(true)
       return
     }
-    this.app.stage.addChild(this.grid, this.world, this.labels, this.simOverlay.screen)
+    this.app.stage.addChild(
+      this.grid,
+      this.world,
+      this.labels,
+      this.outlineLayer.screen,
+      this.simOverlay.screen
+    )
     this.world.addChild(
       this.tiles,
       this.tilePool.container,
@@ -248,6 +258,7 @@ export class Scene {
       this.arrows,
       this.detailArrows,
       this.diffLayer,
+      this.outlineLayer.world,
       this.simOverlay.world,
       this.selectionLayer,
       this.wireHighlightLayer,
@@ -356,6 +367,30 @@ export class Scene {
     this.sim = view
     if (this.ready) this.app.canvas.dataset['simTick'] = view ? String(view.tick) : ''
     this.invalidate()
+  }
+
+  /**
+   * Sub-blueprint outlines (11 § Canvas and UI); `visible` false hides them.
+   * On the canvas for tests: `data-instances` ("3 stale 1 missing 0") and
+   * `data-outlines` (how many are drawn in view).
+   */
+  setOutlines(outlines: readonly InstanceOutline[], visible: boolean): void {
+    this.outlines = outlines
+    this.showOutlines = visible
+    if (this.ready) {
+      const count = (state: InstanceOutline['state']): number =>
+        outlines.filter((o) => o.state === state).length
+      this.app.canvas.dataset['instances'] =
+        `${outlines.length} stale ${count('stale')} missing ${count('missing')}`
+    }
+    this.invalidate()
+  }
+
+  private drawOutlines(): void {
+    const shown = this.showOutlines ? this.outlines : []
+    const view = visibleBox(this.camera, this.width, this.height)
+    const drawn = this.outlineLayer.draw(shown, this.camera, view, this.width)
+    this.app.canvas.dataset['outlines'] = String(drawn)
   }
 
   setDiff(diff: DiffOverlay | null): void {
@@ -488,6 +523,7 @@ export class Scene {
       }
       this.drawLabels(withIcons, withSprites)
       this.drawSim()
+      this.drawOutlines()
       this.drawGhost()
       this.drawWireDraft()
       this.app.render()

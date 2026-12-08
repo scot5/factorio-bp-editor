@@ -29,7 +29,8 @@ import { persistSim, restoreSim } from './sim-persist'
  * main and the index is read back, so main stays the only owner of the files.
  */
 
-export type LibraryOutcome = { ok: true } | { ok: false; message: string }
+/** A library action's outcome; `warning` is something to tell the user although it worked. */
+export type LibraryOutcome = { ok: true; warning?: string } | { ok: false; message: string }
 
 interface LibraryState {
   index: LibraryIndex
@@ -116,7 +117,12 @@ export async function saveDocument(
   if (!doc) return { ok: false, message: 'The document was closed.' }
   if (doc.base) return asNew ? { ok: false, message: VARIANT_SAVE_AS_NEW } : saveVariant(doc)
   const savedStep = doc.history.undo.at(-1)?.id ?? 0
-  const data = { ...snapshot(doc), history: historyFile(doc.history, savedStep) }
+  const data = {
+    ...snapshot(doc),
+    history: historyFile(doc.history, savedStep),
+    // Sub-blueprint links are saved next to the string (11 § Library).
+    ...(doc.links.instances ? { links: doc.links.instances } : {})
+  }
   let result: LibraryResult<LibraryEntry>
   if (asNew) {
     result = await window.api.library.create({ ...data, ...asNew })
@@ -330,7 +336,9 @@ export async function openEntry(id: string): Promise<LibraryOutcome> {
 async function openString(id: string): Promise<LibraryOutcome> {
   const result = await window.api.library.read(id)
   if (!result.ok) return result
-  return useDocuments.getState().openLibraryEntry(id, result.value.string, result.value.history)
+  const { string, history, links, linksBroken } = result.value
+  const opened = useDocuments.getState().openLibraryEntry(id, string, history, links)
+  return opened.ok && linksBroken ? { ok: true, warning: linksBroken } : opened
 }
 
 /** Opens a variant entry, resolved from its saved base, read-only (10 § Editing a variant). */

@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { RootKind } from '../codec'
 import type { History, HistoryFile } from '../edit'
+import type { Instance } from '../subbp'
 import type { VariantDef } from '../variants'
 
 /**
@@ -16,6 +17,8 @@ export const MAX_NAME_LENGTH = 100
 export const MAX_DESCRIPTION_LENGTH = 500
 /** Variants one base may have (docs/spec/10-variants.md § Library). */
 export const MAX_VARIANTS_PER_BASE = 1_000
+/** Sources one entry's sub-blueprints may come from (11 § Library). */
+export const MAX_USES = 10_000
 
 const ID = /^[0-9a-f-]{36}$/
 
@@ -42,7 +45,9 @@ const EntrySchema = z.object({
   folder: id.nullable(),
   createdAt: z.string().max(40),
   updatedAt: z.string().max(40),
-  description: z.string().max(MAX_DESCRIPTION_LENGTH).optional()
+  description: z.string().max(MAX_DESCRIPTION_LENGTH).optional(),
+  /** The entries its sub-blueprints come from, written at Save (11 § Library). */
+  uses: z.array(id).max(MAX_USES).optional()
 })
 
 /** What an entry holds: a root kind's string, or a variant's definition. */
@@ -248,7 +253,12 @@ export interface NewLibraryEntry {
   description?: string
   /** The undo history to keep with it (08 § Undo history). */
   history?: HistoryFile
+  /** Sub-blueprint instances by book path (11 § Library); none removes the links file. */
+  links?: LibraryLinks
 }
+
+/** Sub-blueprint instances by book path, as `DocumentLinks.instances` holds them. */
+export type LibraryLinks = Record<string, Instance[]>
 
 /** What Save writes over an entry. */
 export interface LibraryEntryUpdate {
@@ -256,12 +266,17 @@ export interface LibraryEntryUpdate {
   string: string
   description?: string
   history?: HistoryFile
+  links?: LibraryLinks
 }
 
 /** An entry as read back: its string, and its undo history when one was saved and parses. */
 export interface LibraryEntryData {
   string: string
   history: History | null
+  /** Its sub-blueprint instances; null when it has none or the file is broken. */
+  links: LibraryLinks | null
+  /** Why the links file could not be read: the entry opens without links (11 § Library). */
+  linksBroken?: string
 }
 
 /** A new variant of a blueprint entry (10 § Library): an empty definition. */

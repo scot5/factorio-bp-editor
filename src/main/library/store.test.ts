@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { HISTORY_FILE_VERSION, emptyHistory, type HistoryFile } from '@core/edit'
 import { EMPTY_TRANSCRIPT, chatFile } from '@core/agent'
 import { SIM_FILE_VERSION, parseScenario, type SimFile } from '@core/sim'
+import type { Instance } from '@core/subbp'
 import { LibraryStore } from './store'
 
 let dir: string
@@ -296,5 +297,102 @@ describe('variants (10 § Library)', () => {
     await store.removeFolder(folder.id)
     expect((await store.list()).entries).toEqual([])
     expect(files()).toEqual([])
+  })
+})
+
+describe('sub-blueprint links (11 § Library)', () => {
+  const instance = (id: string, source: string): Instance => ({
+    id,
+    source,
+    title: 'Unloader',
+    placement: { turns: 0, mirror: false, offset: { x: 2, y: 0 } },
+    members: [{ entity: 1, src: 1, name: 'iron-chest', at: { x: 0.5, y: 0.5 } }],
+    tiles: [],
+    parameters: [],
+    hash: '0123456789abcdef'
+  })
+
+  it('writes the links file and uses with the string, and reads them back', async () => {
+    const source = await store.create({ ...blueprint, title: 'Unloader', folder: null })
+    const variant = await store.createVariant({ base: source.id, title: 'Iron' })
+    const links = {
+      '': [instance('a', source.id), instance('b', variant.id), instance('c', source.id)],
+      '0/1': []
+    }
+    const parent = await store.create({ ...blueprint, title: 'Grid', folder: null, links })
+    expect(parent.uses).toEqual([source.id, variant.id])
+    const read = await store.read(parent.id)
+    expect(read.links).toEqual({ '': links[''] })
+    expect(read.linksBroken).toBeUndefined()
+    expect(files()).toContain(`${parent.id}.links.json`)
+
+    // Saving without instances removes the file and the uses.
+    const plain = await store.update(parent.id, { ...blueprint, links: {} })
+    expect(plain).not.toHaveProperty('uses')
+    expect(files()).not.toContain(`${parent.id}.links.json`)
+    expect((await store.read(parent.id)).links).toBeNull()
+  })
+
+  it('keeps only existing blueprints and variants in uses, never the entry itself', async () => {
+    const book = await store.create({
+      ...blueprint,
+      kind: 'blueprint_book',
+      title: 'B',
+      folder: null
+    })
+    const parent = await store.create({ ...blueprint, title: 'Grid', folder: null })
+    const missing = '00000000-0000-0000-0000-000000000009'
+    const saved = await store.update(parent.id, {
+      ...blueprint,
+      links: { '': [instance('a', book.id), instance('b', missing), instance('c', parent.id)] }
+    })
+    expect(saved).not.toHaveProperty('uses')
+    // The links themselves are kept: such instances show as missing.
+    expect((await store.read(parent.id)).links?.['']).toHaveLength(3)
+  })
+
+  it('refuses a save that would close a cycle, through a variant too', async () => {
+    const unloader = await store.create({ ...blueprint, title: 'Unloader', folder: null })
+    const iron = await store.createVariant({ base: unloader.id, title: 'Iron unloader' })
+    const station = await store.create({
+      ...blueprint,
+      title: 'Station',
+      folder: null,
+      links: { '': [instance('a', iron.id)] }
+    })
+    await expect(
+      store.update(unloader.id, { ...blueprint, links: { '': [instance('x', station.id)] } })
+    ).rejects.toThrow('Station already uses Unloader, so it cannot go inside Unloader.')
+    await expect(
+      store.update(unloader.id, { ...blueprint, links: { '': [instance('x', iron.id)] } })
+    ).rejects.toThrow('Iron unloader is a variant of Unloader, so it cannot go inside Unloader.')
+    expect((await store.read(unloader.id)).links).toBeNull()
+  })
+
+  it('refuses malformed links, and reports a broken file without failing the read', async () => {
+    const entry = await store.create({ ...blueprint, title: 'Grid', folder: null })
+    await expect(
+      store.update(entry.id, {
+        ...blueprint,
+        links: { '': [{ id: 'a' }] } as unknown as Record<string, Instance[]>
+      })
+    ).rejects.toThrow('The sub-blueprint links could not be saved.')
+    writeFileSync(join(dir, 'entries', `${entry.id}.links.json`), '{"version":1,"instances":5}')
+    const read = await store.read(entry.id)
+    expect(read.string).toBe(blueprint.string)
+    expect(read.links).toBeNull()
+    expect(read.linksBroken).toMatch(/could not be read/)
+  })
+
+  it('deletes the links file with its entry', async () => {
+    const source = await store.create({ ...blueprint, title: 'Unloader', folder: null })
+    const parent = await store.create({
+      ...blueprint,
+      title: 'Grid',
+      folder: null,
+      links: { '': [instance('a', source.id)] }
+    })
+    await store.removeEntry(parent.id)
+    expect(files()).toEqual([`${source.id}.txt`])
   })
 })

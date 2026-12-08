@@ -4,7 +4,9 @@ import {
   moveEntities,
   rotateEntities,
   selectionOnRailGrid,
+  transformInstances,
   type Command,
+  type InstanceTransform,
   type EntitiesArgs,
   type MirrorAxis,
   type Turn
@@ -12,6 +14,7 @@ import {
 import { getNode, type Blueprint } from '@core/model'
 import { useAssets } from './assets'
 import { useDocuments, type CommandResult } from './documents'
+import { selectionHasMembers } from './subbp'
 
 /**
  * Entity commands on the canvas selection (docs/spec/05-editing.md § Tools).
@@ -26,29 +29,39 @@ function selectionArgs(): EntitiesArgs | null {
   return { path: doc.activePath, indexes: selection, lookup: useAssets.getState().lookup }
 }
 
+/**
+ * Runs an entity command on the selection. A selection that holds members of
+ * sub-blueprints goes through `transformInstances`, which moves whole
+ * instances with their records (11 § Locking).
+ */
 function run<A extends EntitiesArgs>(
   command: Command<A>,
-  extra: Omit<A, keyof EntitiesArgs>
+  extra: Omit<A, keyof EntitiesArgs>,
+  transform: InstanceTransform
 ): CommandResult {
   const args = selectionArgs()
   if (!args) return { ok: true, warnings: [] }
+  const { documents, activeId } = useDocuments.getState()
+  const doc = documents.find((d) => d.id === activeId)
+  if (doc && selectionHasMembers(doc, args.path, args.indexes))
+    return useDocuments.getState().runCommand(transformInstances, { ...args, transform })
   return useDocuments.getState().runCommand(command, { ...args, ...extra } as A)
 }
 
 export function moveSelection(dx: number, dy: number): CommandResult {
-  return run(moveEntities, { dx, dy })
+  return run(moveEntities, { dx, dy }, { kind: 'move', dx, dy })
 }
 
 export function rotateSelection(turn: Turn): CommandResult {
-  return run(rotateEntities, { turn })
+  return run(rotateEntities, { turn }, { kind: 'rotate', turn })
 }
 
 export function mirrorSelection(axis: MirrorAxis): CommandResult {
-  return run(mirrorEntities, { axis })
+  return run(mirrorEntities, { axis }, { kind: 'mirror', axis })
 }
 
 export function deleteSelection(): CommandResult {
-  return run(deleteEntities, {})
+  return run(deleteEntities, {}, { kind: 'delete' })
 }
 
 /** Tiles per move step: 2 when the selection holds rails, train stops or other rail-grid entities. */
