@@ -18,8 +18,8 @@ import { getNode, type Blueprint, type BlueprintLayout, type EntityLayout } from
 import type { PrototypeLookup } from '@core/prototypes'
 import type { Ghost, PasteGhost, SpriteSource } from '../canvas/scene'
 import { migrateOptions, useAssets } from './assets'
-import { useDocuments, type CommandResult } from './documents'
-import { placeHeldInstance, reorientInstance } from './subbp'
+import { useDocuments, type CommandResult, type OpenDocument } from './documents'
+import { lockedIn, placeHeldInstance, reorientInstance } from './subbp'
 import { useTool } from './tool'
 
 /**
@@ -32,12 +32,17 @@ import { useTool } from './tool'
 const plural = (n: number): string => (n === 1 ? '1 entity' : `${n} entities`)
 
 /** The active blueprint, its book path and the selection, or null when none is shown. */
-function activeSelection(): { blueprint: Blueprint; path: number[]; selection: number[] } | null {
+function activeSelection(): {
+  doc: OpenDocument
+  blueprint: Blueprint
+  path: number[]
+  selection: number[]
+} | null {
   const { documents, activeId, selection } = useDocuments.getState()
   const doc = documents.find((d) => d.id === activeId)
   const node = doc && getNode(doc.envelope, doc.activePath)
   if (node?.kind !== 'blueprint') return null
-  return { blueprint: node.payload as Blueprint, path: doc!.activePath, selection }
+  return { doc: doc!, blueprint: node.payload as Blueprint, path: doc!.activePath, selection }
 }
 
 /** The selection as a clipboard blueprint, or null when nothing is selected. */
@@ -192,10 +197,13 @@ export function pasteAt(ghost: PasteGhost): CommandResult {
   const paste = useTool.getState().paste
   if (!active || !paste) return { ok: true, warnings: [] }
   if (paste.instance) return placeHeldInstance(ghost.offset)
+  const { lookup, db } = useAssets.getState()
   return useDocuments.getState().runCommand(pasteEntities, {
     path: active.path,
     clip: paste.clip,
     offset: ghost.offset,
-    lookup: useAssets.getState().lookup
+    lookup,
+    db,
+    locked: lockedIn(active.doc, active.path)
   })
 }

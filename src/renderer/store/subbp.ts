@@ -140,7 +140,8 @@ export function placeHeldInstance(offset: Position): CommandResult {
     title: instance.title,
     materialised: instance.materialised,
     placement: { ...instance.orientation, offset },
-    lookup: useAssets.getState().lookup
+    lookup: useAssets.getState().lookup,
+    db: useAssets.getState().db
   })
 }
 
@@ -156,6 +157,11 @@ export async function dropSubBlueprint(entryId: string, world: Position): Promis
   const offset = pasteOffset(node.payload as Blueprint, clipInfo(paste.clip, lookup), world, lookup)
   const placed = placeHeldInstance(offset)
   return placed.ok ? { ok: true, warnings: [...taken.warnings, ...placed.warnings] } : placed
+}
+
+/** The members of a blueprint's instances, which placing and pasting keep (05 § Replacing). */
+export function lockedIn(doc: OpenDocument, path: BookPath): ReturnType<typeof lockedMembers> {
+  return lockedMembers(doc.links.instances?.[pathKey(path)] ?? [])
 }
 
 /** Whether the selection holds a member of an instance, so it must move as whole instances. */

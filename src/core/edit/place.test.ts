@@ -153,11 +153,46 @@ describe('placeEntity', () => {
     expect(encode(undo(result.envelope, result.history)!.envelope)).toBe(encode(start))
   })
 
-  it('still places an overlapping entity, with a warning', () => {
+  it('replaces the entity it lands on', () => {
     const start = blueprint([{ name: 'assembling-machine-2', position: { x: 1.5, y: 1.5 } }])
     const result = ok(execute(start, emptyHistory(), placeEntity, args('steel-chest', 0.5, 0.5)))
-    expect(payload(result.envelope).entities).toHaveLength(2)
-    expect(result.warnings).toEqual(['steel-chest overlaps assembling-machine-2.'])
+    expect(payload(result.envelope).entities).toEqual([
+      { entity_number: 2, name: 'steel-chest', position: { x: 0.5, y: 0.5 } }
+    ])
+    expect(result.warnings).toEqual([])
+  })
+
+  it('changes nothing over the same entity in the same direction, as the game', () => {
+    const start = blueprint([
+      { name: 'assembling-machine-2', position: { x: 1.5, y: 1.5 }, recipe: 'iron-gear-wheel' }
+    ])
+    const same = execute(start, emptyHistory(), placeEntity, args('assembling-machine-2', 1.5, 1.5))
+    expect(same).toMatchObject({ ok: true, changed: false })
+    const turned = ok(
+      execute(
+        start,
+        emptyHistory(),
+        placeEntity,
+        args('assembling-machine-2', 1.5, 1.5, { direction: 4 })
+      )
+    )
+    expect(payload(turned.envelope).entities).toEqual([
+      { entity_number: 2, name: 'assembling-machine-2', position: { x: 1.5, y: 1.5 }, direction: 4 }
+    ])
+  })
+
+  it('keeps a locked sub-blueprint member, with a warning', () => {
+    const start = blueprint([{ name: 'iron-chest', position: { x: 0.5, y: 0.5 } }])
+    const locked = new Map([[1, { id: 'a', title: 'Unloader' }]])
+    const result = execute(start, emptyHistory(), placeEntity, {
+      ...args('steel-chest', 0.5, 0.5),
+      locked
+    })
+    expect(result).toMatchObject({
+      ok: true,
+      changed: false,
+      warnings: ['Kept 1 entity of sub-blueprint Unloader; the new one there was left out.']
+    })
   })
 
   it('does not report rails crossing each other', () => {
@@ -228,7 +263,7 @@ describe('lookup with game data', () => {
         lookup: (n) => (n === 'pipe' ? { ...db('pipe')!, collisionLayers: ['water-tile'] } : db(n))
       })
     )
-    expect(pipe.warnings).toEqual([])
+    expect(payload(pipe.envelope).entities!.map((e) => e.name)).toEqual(['transport-belt', 'pipe'])
     const chest = ok(
       execute(start, emptyHistory(), placeEntity, {
         ...args('wooden-chest', 0.5, 0.5),
@@ -238,6 +273,6 @@ describe('lookup with game data', () => {
             : db(n)
       })
     )
-    expect(chest.warnings).toHaveLength(1)
+    expect(payload(chest.envelope).entities!.map((e) => e.name)).toEqual(['wooden-chest'])
   })
 })

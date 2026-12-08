@@ -239,14 +239,15 @@ async function dropEntry(page: Page, title: string): Promise<void> {
   await page.keyboard.press('Escape')
 }
 
-const poles = (label: string): string =>
+/** Two poles at opposite corners; `far` sets the second, so a dropped Station lands clear of them. */
+const poles = (label: string, far = { x: 80.5, y: 40.5 }): string =>
   encode({
     blueprint: {
       item: 'blueprint',
       label,
       entities: [
         { entity_number: 1, name: 'small-electric-pole', position: { x: 0.5, y: 0.5 } },
-        { entity_number: 2, name: 'small-electric-pole', position: { x: 80.5, y: 40.5 } }
+        { entity_number: 2, name: 'small-electric-pole', position: far }
       ],
       version: 562954250027018
     }
@@ -265,7 +266,7 @@ test('saving a source updates and saves the chain that uses it, with undo steps'
     await expect(page.getByTestId('entity-count')).toHaveText('4 entities')
     await page.keyboard.press('Control+s')
     await expect(page.getByTestId('dirty')).toHaveCount(0)
-    await importString(page, poles('Train grid'), 2)
+    await importString(page, poles('Train grid', { x: 100.5, y: 60.5 }), 2)
     await save(page, 'Train grid')
     await dropEntry(page, 'Station')
     await expect(page.getByTestId('entity-count')).toHaveText('6 entities')

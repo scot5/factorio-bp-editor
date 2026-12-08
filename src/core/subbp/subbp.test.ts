@@ -582,10 +582,16 @@ describe('place', () => {
     )
   })
 
-  it('warns about overlaps, and refuses half tiles and rails off the rail grid', () => {
+  it('replaces what it lands on, and refuses half tiles and rails off the rail grid', () => {
     const m = materialise({ title: 'U', blueprint: unloader() })
-    const { result } = placeIn(parent(), m, at({ x: 20, y: 20 }))
-    expect(result.warnings).toContain('1 entity overlap what is already there.')
+    const { envelope, result } = placeIn(parent(), m, at({ x: 20, y: 20 }))
+    const names = list(bp(envelope), 'entities').map((e) => [e['entity_number'], e['name']])
+    expect(names).toEqual([
+      [8, 'inserter'],
+      [9, 'iron-chest'],
+      [10, 'train-stop']
+    ])
+    expect(result.instance.members.map((m) => m.entity)).toEqual([8, 9, 10])
     expect(() => placeIn(parent(), m, at({ x: 0.5, y: 0 }))).toThrow(CommandRejected)
     // The train stop is on the rail grid.
     expect(() => placeIn(parent(), m, at({ x: 1, y: 0 }))).toThrow(

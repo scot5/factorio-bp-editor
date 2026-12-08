@@ -95,14 +95,14 @@ describe('runOps', () => {
     expect(entitiesOf(before)[1]?.position).toEqual({ x: 3.5, y: 0.5 }) // immutable
   })
 
-  it('places with a recipe and quality, and reports warnings', () => {
+  it('places with a recipe and quality, replacing what it lands on', () => {
     const { envelope: after, results } = runOps(
       envelope(),
       [
         {
           op: 'place',
           name: 'assembling-machine-3',
-          position: { x: 1.5, y: 1.5 },
+          position: { x: 2.5, y: 1.5 },
           recipe: 'iron-gear-wheel',
           quality: 'rare'
         }
@@ -110,8 +110,26 @@ describe('runOps', () => {
       ctx
     )
     expect(results[0]).toMatchObject({ ok: true, created: 4 })
-    expect(results[0]?.warnings?.join(' ')).toMatch(/overlaps/)
+    expect(entitiesOf(after).map((e) => e.entity_number)).toEqual([3, 4])
     expect(entitiesOf(after).at(-1)).toMatchObject({ recipe: 'iron-gear-wheel', quality: 'rare' })
+  })
+
+  it('sets the recipe on the same entity already at the spot, as the game builds nothing', () => {
+    const { envelope: after, results } = runOps(
+      envelope(),
+      [
+        {
+          op: 'place',
+          name: 'assembling-machine-3',
+          position: { x: 1.5, y: 1.5 },
+          recipe: 'iron-gear-wheel'
+        }
+      ],
+      ctx
+    )
+    expect(results[0]).toMatchObject({ ok: true, created: 1 })
+    expect(entitiesOf(after)).toHaveLength(3)
+    expect(entitiesOf(after)[0]).toMatchObject({ entity_number: 1, recipe: 'iron-gear-wheel' })
   })
 
   it('removes a property with null, deletes, rotates and wires', () => {

@@ -235,12 +235,12 @@ test('places entities from the palette, drags a line, pipettes, and undoes it al
   await page.keyboard.press('Control+z')
   await expect(page.getByTestId('entity-count')).toHaveText('2 entities')
 
-  // Over a chest the ghost is blocked; a click still places, with a warning.
+  // Over a chest the ghost is marked; a click replaces the chest with the belt.
   await page.mouse.move(...screen(0.5, 0.5))
   await expect.poll(ghost).toBe('transport-belt@0.5,0.5:4 blocked')
   await page.mouse.click(...screen(0.5, 0.5))
-  await expect(page.getByTestId('toast')).toContainText('transport-belt overlaps iron-chest')
-  await expect(page.getByTestId('entity-count')).toHaveText('3 entities')
+  await expect(page.getByTestId('undo-button')).toBeEnabled()
+  await expect(page.getByTestId('entity-count')).toHaveText('2 entities')
   await page.keyboard.press('Control+z')
 
   // Escape drops the tool; Q picks the hovered chest, and Q over nothing drops it again.

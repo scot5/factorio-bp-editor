@@ -194,11 +194,68 @@ describe('pasteEntities', () => {
     ])
   })
 
-  it('pastes over entities with a warning', () => {
-    expect(ok(paste(chests, clip, 0, 0)).warnings).toEqual([])
-    const moved = ok(paste(chests, clip, 12, 21))
-    expect(payload(moved.envelope).entities).toHaveLength(7)
-    expect(moved.warnings).toEqual(['3 entities overlap what is already there.'])
+  it('replaces the entities it lands on, moving their wires to the entities that stay', () => {
+    const changed = {
+      ...clip,
+      entities: clip.entities!.map((e) => (e.bar === 3 ? { ...e, bar: 5 } : e))
+    } as Blueprint
+    const result = ok(paste(chests, changed, 12, 21))
+    const bp = payload(result.envelope)
+    expect(bp.entities!.map((e) => [e.entity_number, e.name, e.position.x])).toEqual([
+      [4, 'small-electric-pole', 30.5],
+      [5, 'iron-chest', 10.5],
+      [6, 'inserter', 11.5],
+      [7, 'iron-chest', 12.5]
+    ])
+    expect(bp.entities![3]).toMatchObject({ bar: 5 })
+    // The chest-to-chest wire of the old entities goes; the pasted one comes instead.
+    expect(bp.wires).toEqual([
+      [4, 2, 5, 2],
+      [4, 1, 7, 1],
+      [5, 1, 7, 1]
+    ])
+    expect(result.warnings).toEqual([])
+  })
+
+  it('replaces part of an entity too, and drops a wire the new entity has no connector for', () => {
+    const poles = blueprint(
+      [
+        { name: 'small-electric-pole', position: { x: 0.5, y: 0.5 } },
+        { name: 'small-electric-pole', position: { x: 5.5, y: 0.5 } }
+      ],
+      { wires: [[1, 5, 2, 5]] }
+    )
+    const furnace = blueprint([{ name: 'stone-furnace', position: { x: 1, y: 1 } }])
+    const result = ok(paste(poles, furnace, 0, 0))
+    const bp = payload(result.envelope)
+    expect(bp.entities!.map((e) => [e.entity_number, e.name])).toEqual([
+      [2, 'small-electric-pole'],
+      [3, 'stone-furnace']
+    ])
+    expect(bp.wires).toBeUndefined()
+    expect(result.warnings).toEqual(['Dropped 1 wire the new entities have no connector for.'])
+  })
+
+  it('keeps locked sub-blueprint members and wires the pasted entities to them', () => {
+    const locked = new Map([[1, { id: 'a', title: 'Unloader' }]])
+    const args: PasteArgs = { path: [], clip, offset: { x: 12, y: 21 }, lookup, locked }
+    const result = ok(execute(envelope(chests), emptyHistory(), pasteEntities, args))
+    const bp = payload(result.envelope)
+    expect(bp.entities!.map((e) => [e.entity_number, e.name])).toEqual([
+      [1, 'iron-chest'],
+      [4, 'small-electric-pole'],
+      [5, 'inserter'],
+      [6, 'iron-chest']
+    ])
+    // The pasted chest-to-chest wire lands on the kept chest, where the moved one already is.
+    expect(bp.wires).toEqual([
+      [1, 1, 6, 1],
+      [1, 2, 4, 2],
+      [4, 1, 6, 1]
+    ])
+    expect(result.warnings).toEqual([
+      'Kept 1 entity of sub-blueprint Unloader; the new one there was left out.'
+    ])
   })
 
   it('renumbers schedules and stock connections', () => {

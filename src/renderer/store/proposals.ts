@@ -17,6 +17,7 @@ import type { PrototypeDb, PrototypeLookup } from '@core/prototypes'
 import { analyseBlueprint } from '../analysis/analyse'
 import { useAssets } from './assets'
 import { useDocuments, type CommandResult, type OpenDocument } from './documents'
+import { lockedIn } from './subbp'
 
 /**
  * Agent proposals (docs/spec/07-agent-acp.md § Write tools, § Proposal review).
@@ -110,6 +111,7 @@ export const useProposals = create<ProposalState>()((set, get) => ({
       path: p.path,
       db,
       lookup,
+      locked: lockedIn(doc, p.path),
       ops,
       label: `Agent: ${ops.length} edit${ops.length === 1 ? '' : 's'}`
     })
