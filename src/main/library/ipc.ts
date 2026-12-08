@@ -74,7 +74,8 @@ export function callLibrary(
         folder: folderId(input['folder']),
         string: text(input['string']),
         description: optionalText(input['description']),
-        history: input['history'] as NewLibraryEntry['history'] // checked by the store
+        history: input['history'] as NewLibraryEntry['history'], // checked by the store
+        links: input['links'] as NewLibraryEntry['links'] // checked by the store
       })
     }
     case 'update': {
@@ -83,7 +84,8 @@ export function callLibrary(
         kind: rootKind(input['kind']),
         string: text(input['string']),
         description: optionalText(input['description']),
-        history: input['history'] as NewLibraryEntry['history'] // checked by the store
+        history: input['history'] as NewLibraryEntry['history'], // checked by the store
+        links: input['links'] as NewLibraryEntry['links'] // checked by the store
       })
     }
     case 'readVariant':

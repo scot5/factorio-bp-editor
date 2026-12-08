@@ -1,0 +1,146 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
+import { encode } from '../../src/core/codec'
+import { importCorpus } from './fake-agent'
+import { launchApp, openPanel } from './launch'
+
+/**
+ * Sub-blueprints from the library (docs/spec/11-sub-blueprints.md § Library,
+ * § Canvas and UI): drag two variants into a blueprint, save it, and find the
+ * links and outlines again after a relaunch.
+ */
+
+async function withApp(userData: string, run: (page: Page) => Promise<void>): Promise<void> {
+  const app: ElectronApplication = await launchApp(userData)
+  try {
+    const page = await app.firstWindow()
+    await page.waitForSelector('[data-testid="blueprint-canvas"] canvas')
+    await run(page)
+  } finally {
+    await app.close()
+  }
+}
+
+const GRID = encode({
+  blueprint: {
+    item: 'blueprint',
+    label: 'Grid',
+    entities: [
+      { entity_number: 1, name: 'small-electric-pole', position: { x: 0.5, y: 0.5 } },
+      { entity_number: 2, name: 'small-electric-pole', position: { x: 80.5, y: 40.5 } }
+    ],
+    version: 562954250027018
+  }
+})
+
+const count = async (page: Page): Promise<number> =>
+  Number.parseInt((await page.getByTestId('entity-count').textContent()) ?? '', 10)
+
+async function save(page: Page, title: string): Promise<void> {
+  await page.keyboard.press('Control+s')
+  await page.getByTestId('save-title').fill(title)
+  await page.getByTestId('save-submit').click()
+  await expect(page.getByTestId('save-dialog')).toBeHidden()
+}
+
+async function newVariant(page: Page, name: string): Promise<void> {
+  const base = page.getByTestId('library-entry').filter({ hasText: 'Provider' })
+  await base.hover()
+  await base.getByTestId('library-new-variant').click()
+  await page.getByTestId('new-variant-name').fill(name)
+  await page.getByTestId('new-variant-submit').click()
+  await expect(page.getByTestId('new-variant-dialog')).toBeHidden()
+}
+
+test('places variants as sub-blueprints, saves the links, and finds them after a relaunch', async () => {
+  const userData = mkdtempSync(join(tmpdir(), 'fbe-e2e-'))
+  let station = 0
+  let placed = 0
+
+  await withApp(userData, async (page) => {
+    await importCorpus(page, 'provider_station.txt', /entities/)
+    station = await count(page)
+    await save(page, 'Provider')
+    await openPanel(page, 'library')
+    await newVariant(page, 'Iron provider')
+    await newVariant(page, 'Copper provider')
+
+    await page.getByTestId('import-button').click()
+    await page.getByTestId('import-text').fill(GRID)
+    await page.getByTestId('import-submit').click()
+    await expect(page.getByTestId('entity-count')).toHaveText('2 entities')
+    await save(page, 'Grid')
+
+    // Drag each variant onto the canvas: one instance where it is dropped,
+    // and the source stays in hand until Escape.
+    const canvas = page.getByTestId('blueprint-canvas')
+    const box = (await canvas.boundingBox())!
+    const variants = page.getByTestId('library-variant')
+    await expect(variants).toHaveCount(2)
+    await variants
+      .filter({ hasText: 'Iron provider' })
+      .dragTo(canvas, { targetPosition: { x: box.width * 0.25, y: box.height / 2 } })
+    await expect(page.getByTestId('tool-status')).toContainText('Placing Iron provider')
+    await page.keyboard.press('Escape')
+    await variants
+      .filter({ hasText: 'Copper provider' })
+      .dragTo(canvas, { targetPosition: { x: box.width * 0.75, y: box.height / 2 } })
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('entity-count')).toHaveText(`${2 + 2 * station} entities`)
+    const canvasEl = page.locator('[data-testid="blueprint-canvas"] canvas')
+    await expect(canvasEl).toHaveAttribute('data-instances', '2 stale 0 missing 0')
+    placed = await count(page)
+
+    // A placement that would put Grid inside itself is refused.
+    const grid = page.getByTestId('library-entry').filter({ hasText: 'Grid' })
+    await grid.hover()
+    await grid.getByTestId('library-place').click()
+    await expect(page.getByText('Grid cannot go inside itself.')).toBeVisible()
+
+    await page.keyboard.press('Control+s')
+    await expect(page.getByTestId('dirty')).toHaveCount(0)
+    await expect(grid.getByTestId('library-uses')).toHaveText('uses 2')
+
+    // Used by… lists Grid on the base.
+    const base = page.getByTestId('library-entry').filter({ hasText: 'Provider' })
+    await base.hover()
+    await base.getByTestId('library-used-by').click()
+    await expect(page.getByTestId('library-user')).toHaveText(['Grid'])
+  })
+
+  await withApp(userData, async (page) => {
+    await openPanel(page, 'library')
+    await page.getByTestId('library-entry').filter({ hasText: 'Grid' }).dblclick()
+    await expect(page.getByTestId('entity-count')).toHaveText(`${placed} entities`)
+    const canvasEl = page.locator('[data-testid="blueprint-canvas"] canvas')
+    await expect(canvasEl).toHaveAttribute('data-instances', '2 stale 0 missing 0')
+    await expect(canvasEl).not.toHaveAttribute('data-outlines', '0')
+    await page.getByTestId('subbp-outlines-toggle').click()
+    await expect(canvasEl).toHaveAttribute('data-outlines', '0')
+    await page.getByTestId('subbp-outlines-toggle').click()
+
+    // A box over everything selects whole instances: Delete removes them with their links.
+    const box = (await page.getByTestId('blueprint-canvas').boundingBox())!
+    await page.mouse.move(box.x + 2, box.y + 2)
+    await page.mouse.down()
+    await page.mouse.move(box.x + box.width - 2, box.y + box.height - 2, { steps: 4 })
+    await page.mouse.up()
+    await page.keyboard.press('Delete')
+    await expect(page.getByTestId('entity-count')).toHaveText('0 entities')
+    await expect(canvasEl).toHaveAttribute('data-instances', '0 stale 0 missing 0')
+    await page.keyboard.press('Control+z')
+    await expect(page.getByTestId('entity-count')).toHaveText(`${placed} entities`)
+    await expect(canvasEl).toHaveAttribute('data-instances', '2 stale 0 missing 0')
+
+    // Deleting the base warns that Grid uses it.
+    await page.getByTestId('library-entry').filter({ hasText: 'Provider' }).focus()
+    await page.keyboard.press('Delete')
+    await expect(page.getByTestId('library-confirm')).toContainText(
+      'Used by 1 blueprint. Their copies stay, without a link.'
+    )
+    await page.getByTestId('library-confirm-delete').click()
+    await expect(canvasEl).toHaveAttribute('data-instances', '2 stale 0 missing 2')
+  })
+})

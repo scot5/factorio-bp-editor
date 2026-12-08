@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import type { Turn } from '@core/edit'
 import type { Blueprint, WireColor, WireEnd } from '@core/model'
+import type { Materialised, Placement } from '@core/subbp'
 
 /**
  * The active editor tool (docs/spec/05-editing.md § Tools): select, place
@@ -25,6 +26,18 @@ export interface WireToolState {
 export interface PasteState {
   /** The clipboard: a blueprint, turned and flipped while in hand. */
   clip: Blueprint
+  /** A sub-blueprint in hand instead (11 § Canvas and UI): `clip` is its source, oriented. */
+  instance?: InstanceInHand
+}
+
+/** A library entry held to place as sub-blueprint instances. */
+export interface InstanceInHand {
+  /** The source's library entry id. */
+  source: string
+  title: string
+  materialised: Materialised
+  /** How the source is turned and mirrored; the click adds the offset. */
+  orientation: Pick<Placement, 'turns' | 'mirror'>
 }
 
 const WIRE_COLORS: readonly WireColor[] = ['red', 'green', 'copper']
@@ -49,8 +62,8 @@ interface ToolState {
   cycleWire(): void
   setWireFrom(from: WireEnd | null): void
   paste: PasteState | null
-  /** Takes the clipboard in hand (dropping the other tools); null goes back to select. */
-  setPaste(clip: Blueprint | null): void
+  /** Takes the clipboard (or a sub-blueprint) in hand, dropping the other tools; null goes back to select. */
+  setPaste(clip: Blueprint | null, instance?: InstanceInHand): void
   /** The tile brush: the tile it lays, or null when it is not held. */
   tile: string | null
   /** The tile T picks up again. */
@@ -105,8 +118,17 @@ export const useTool = create<ToolState>()((set) => ({
     set((s) => (s.wire ? { wire: { ...s.wire, from } } : {}))
   },
   paste: null,
-  setPaste(clip) {
-    set(clip ? { paste: { clip }, place: null, wire: null, tile: null } : { paste: null })
+  setPaste(clip, instance) {
+    set(
+      clip
+        ? {
+            paste: instance ? { clip, instance } : { clip },
+            place: null,
+            wire: null,
+            tile: null
+          }
+        : { paste: null }
+    )
   },
   tile: null,
   lastTile: null,

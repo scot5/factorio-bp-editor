@@ -92,11 +92,15 @@ interface DocumentState {
   importString(text: string, fileName?: string): { ok: true } | { ok: false; message: string }
   /** Opens an envelope made in the app (a selection extracted to a new blueprint) as a new document. */
   openEnvelope(envelope: BlueprintEnvelope): void
-  /** Opens a library entry's string as a clean document that saves back to the entry (08). */
+  /**
+   * Opens a library entry's string as a clean document that saves back to the
+   * entry (08), with its sub-blueprint instances (11 § Library).
+   */
   openLibraryEntry(
     libraryId: string,
     text: string,
-    history?: History | null
+    history?: History | null,
+    instances?: DocumentLinks['instances'] | null
   ): { ok: true } | { ok: false; message: string }
   /**
    * Opens a variant entry as a read-only document resolved from its base
@@ -173,7 +177,7 @@ export const useDocuments = create<DocumentState>()(
       openDocument(newDocument(envelope, encode(envelope), undefined, null))
     },
 
-    openLibraryEntry(libraryId, text, history) {
+    openLibraryEntry(libraryId, text, history, instances) {
       let envelope: BlueprintEnvelope
       try {
         envelope = decode(text)
@@ -184,7 +188,8 @@ export const useDocuments = create<DocumentState>()(
         }
       }
       const doc = newDocument(envelope, text.trim(), undefined, null)
-      openDocument({ ...doc, libraryId, history: history ?? doc.history })
+      const links = instances && Object.keys(instances).length ? { instances } : NO_LINKS
+      openDocument({ ...doc, libraryId, links, history: history ?? doc.history })
       return { ok: true }
     },
 
@@ -325,6 +330,9 @@ export const useDocuments = create<DocumentState>()(
         links: doc.links
       })
       if (!result.ok) return result
+      // A variant's envelope is derived: only its links may change (10 § Editing a variant).
+      if (doc.base && result.envelope !== doc.envelope)
+        return { ok: false, message: VARIANT_READ_ONLY }
       if (result.changed) {
         set((state) => {
           const target = state.documents.find((d) => d.id === doc.id)

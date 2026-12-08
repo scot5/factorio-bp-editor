@@ -19,6 +19,7 @@ import type { PrototypeLookup } from '@core/prototypes'
 import type { Ghost, PasteGhost, SpriteSource } from '../canvas/scene'
 import { migrateOptions, useAssets } from './assets'
 import { useDocuments, type CommandResult } from './documents'
+import { placeHeldInstance, reorientInstance } from './subbp'
 import { useTool } from './tool'
 
 /**
@@ -118,12 +119,14 @@ export async function pasteFromClipboard(): Promise<CommandResult> {
 /** R / Shift+R and F / G while pasting: turns or flips the clipboard in hand. */
 export function turnPaste(turn: Turn): void {
   const { paste, setPaste } = useTool.getState()
-  if (paste) setPaste(rotateClip(paste.clip, turn, useAssets.getState().lookup))
+  if (paste?.instance) reorientInstance(paste.instance, turn)
+  else if (paste) setPaste(rotateClip(paste.clip, turn, useAssets.getState().lookup))
 }
 
 export function flipPaste(axis: MirrorAxis): void {
   const { paste, setPaste } = useTool.getState()
-  if (paste) setPaste(mirrorClip(paste.clip, axis, useAssets.getState().lookup))
+  if (paste?.instance) reorientInstance(paste.instance, axis)
+  else if (paste) setPaste(mirrorClip(paste.clip, axis, useAssets.getState().lookup))
 }
 
 // ---------------------------------------------------------------------------
@@ -180,11 +183,15 @@ export function pasteGhostFactory(context: PasteContext): (world: Position) => P
   }
 }
 
-/** A click with the clipboard in hand: pastes it at the ghost (it stays in hand). */
+/**
+ * A click with the clipboard in hand: pastes it at the ghost (it stays in
+ * hand). With a sub-blueprint in hand, places an instance (11).
+ */
 export function pasteAt(ghost: PasteGhost): CommandResult {
   const active = activeSelection()
   const paste = useTool.getState().paste
   if (!active || !paste) return { ok: true, warnings: [] }
+  if (paste.instance) return placeHeldInstance(ghost.offset)
   return useDocuments.getState().runCommand(pasteEntities, {
     path: active.path,
     clip: paste.clip,

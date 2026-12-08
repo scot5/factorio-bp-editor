@@ -4,6 +4,7 @@ import {
   CommandRejected,
   connectWire,
   defineCommand,
+  defineStateCommand,
   deleteEntities,
   disconnectWire,
   emptyHistory,
@@ -19,6 +20,7 @@ import {
   type Command,
   type DocumentLinks
 } from '../edit'
+import { dropInstancesWithin } from '../edit/links'
 import { copy } from '../edit/properties'
 import { getNode, type BlueprintEntity, type BookPath } from '../model'
 import type { PrototypeDb, PrototypeLookup } from '../prototypes'
@@ -312,14 +314,23 @@ export function describeOp(op: AgentOp): string {
   }
 }
 
-/** Replaces the item at `path` with another of the same kind (`propose_import`). */
-export const replaceItem = defineCommand<{ path: BookPath; item: JsonObject; label: string }>({
+/**
+ * Replaces the item at `path` with another of the same kind (`propose_import`,
+ * Replace from string). Its sub-blueprint links go: the new item has no link
+ * to them (11 § Instance).
+ */
+export const replaceItem = defineStateCommand<{ path: BookPath; item: JsonObject; label: string }>({
   name: 'replaceItem',
   label: (args) => args.label,
+  ownsInstances: true,
   run(draft, args) {
-    const node = getNode(draft, args.path)
+    const node = getNode(draft.envelope as BlueprintEnvelope, args.path)
     if (!node) throw new CommandRejected('That book slot no longer exists.')
     for (const key of Object.keys(node.payload)) delete node.payload[key]
     Object.assign(node.payload, copy(args.item))
+    const dropped = dropInstancesWithin(draft, args.path)
+    if (!dropped) return
+    const what = dropped === 1 ? '1 sub-blueprint link' : `${dropped} sub-blueprint links`
+    return { warnings: [`Removed ${what}; the new blueprint has no link to them.`] }
   }
 })

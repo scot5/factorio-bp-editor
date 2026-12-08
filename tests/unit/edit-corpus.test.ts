@@ -35,6 +35,7 @@ import {
   setSnapping,
   undo,
   type Command,
+  type StateCommand,
   type History
 } from '@core/edit'
 import { bookSlots, defaultPath, findAll, getNode, type Blueprint } from '@core/model'
@@ -162,7 +163,7 @@ describe.each(loadCorpus())('$name', ({ text }) => {
       }
     }
     // Item and book edits: icons, snapping, adding, moving and removing slots, the active slot.
-    const items: [Command<never>, object][] = []
+    const items: [Command<never> | StateCommand<never>, object][] = []
     for (const path of paths) {
       items.push(
         [setIcons as Command<never>, { path, icons: [undefined, { name: 'rail' }] }],
@@ -180,15 +181,18 @@ describe.each(loadCorpus())('$name', ({ text }) => {
       const free = freeIndex(root.payload)
       items.push(
         [
-          addItem as Command<never>,
+          addItem as StateCommand<never>,
           { path: [], index: free, kind: 'blueprint', item: newItem('blueprint', 1) }
         ],
         [setActiveIndex as Command<never>, { path: [], index: free }]
       )
       if (slots.length > 1) {
         items.push(
-          [moveItem as Command<never>, { from: [slots[0]!.index], to: [], index: slots[1]!.index }],
-          [removeItem as Command<never>, { path: [slots.at(-1)!.index] }]
+          [
+            moveItem as StateCommand<never>,
+            { from: [slots[0]!.index], to: [], index: slots[1]!.index }
+          ],
+          [removeItem as StateCommand<never>, { path: [slots.at(-1)!.index] }]
         )
       }
     }

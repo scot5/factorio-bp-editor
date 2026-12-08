@@ -14,18 +14,22 @@ import {
 import { KindBadge } from '../components/KindBadge'
 import { NewVariantDialog } from '../components/NewVariantDialog'
 import { VariantBookDialog } from '../components/VariantBookDialog'
+import { directUsers } from '@core/subbp'
+import { LIBRARY_DRAG_TYPE } from '../library-drag'
+import type { CommandResult } from '../store/documents'
 import { useDocuments } from '../store/documents'
 import { detachVariant, openEntry, useLibrary, type LibraryOutcome } from '../store/library'
+import { takeSubBlueprint } from '../store/subbp'
 
 /**
  * The Library tool window (docs/spec/08-library.md § Library panel): folders
  * and entries, search, open, rename, delete, and moving by drag and drop.
  * A blueprint's variants are listed under it (docs/spec/10-variants.md § Library).
+ * Blueprints and variants are placed as sub-blueprints with a button or by
+ * dragging them onto the canvas (11 § Canvas and UI).
  */
 
 type Item = { kind: 'entry' | 'folder'; id: string }
-
-const DRAG_TYPE = 'application/x-fbe-library'
 
 interface PanelActions {
   renaming: Item | null
@@ -37,6 +41,8 @@ interface PanelActions {
   newVariant(base: LibraryEntry): void
   exportVariants(base: string): void
   detach(id: string): void
+  place(id: string): void
+  showUsers(entry: LibraryEntry): void
 }
 
 export function LibraryPanel(): React.JSX.Element {
@@ -47,13 +53,15 @@ export function LibraryPanel(): React.JSX.Element {
   const [confirm, setConfirm] = useState<{ item: Item; text: string } | null>(null)
   const [variantOf, setVariantOf] = useState<LibraryEntry | null>(null)
   const [bookOf, setBookOf] = useState<string | null>(null)
+  const [usersOf, setUsersOf] = useState<LibraryEntry | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     void useLibrary.getState().refresh()
   }, [])
 
-  const report = (result: LibraryOutcome): void => setError(result.ok ? null : result.message)
+  const report = (result: LibraryOutcome | CommandResult): void =>
+    setError(result.ok ? ('warning' in result && result.warning) || null : result.message)
   const run = async (change: () => Promise<LibraryResult<unknown>>): Promise<void> =>
     report(await useLibrary.getState().run(change))
 
@@ -76,12 +84,14 @@ export function LibraryPanel(): React.JSX.Element {
       void openEntry(id).then(report)
     },
     drop(target, event) {
-      const raw = event.dataTransfer.getData(DRAG_TYPE)
+      const raw = event.dataTransfer.getData(LIBRARY_DRAG_TYPE)
       if (!raw) return
       event.preventDefault()
       event.stopPropagation()
       const item = JSON.parse(raw) as Item
       if (item.kind === 'folder' && item.id === target) return
+      // Variants are dragged only onto the canvas: they move with their base.
+      if (index.entries.find((e) => e.id === item.id)?.kind === 'variant') return
       void run(() =>
         item.kind === 'entry'
           ? window.api.library.moveEntry(item.id, target)
@@ -92,16 +102,23 @@ export function LibraryPanel(): React.JSX.Element {
     exportVariants: setBookOf,
     detach(id) {
       void detachVariant(id).then(report)
-    }
+    },
+    place(id) {
+      void takeSubBlueprint(id).then(report)
+    },
+    showUsers: setUsersOf
   }
 
   function deleteQuestion(item: Item): string {
     if (item.kind === 'entry') {
       const title = index.entries.find((e) => e.id === item.id)?.title ?? 'this entry'
       const n = variantsOf(index, item.id).length
-      if (n === 0) return `Delete “${title}” from the library?`
       const what = n === 1 ? 'its variant' : `its ${n} variants`
-      return `Delete “${title}” and ${what} from the library?`
+      const question =
+        n === 0
+          ? `Delete “${title}” from the library?`
+          : `Delete “${title}” and ${what} from the library?`
+      return question + usedByNote(directUsers(index, item.id).length)
     }
     const name = index.folders.find((f) => f.id === item.id)?.name ?? 'this folder'
     const n = folderEntryCount(index, item.id)
@@ -215,6 +232,13 @@ export function LibraryPanel(): React.JSX.Element {
         />
       )}
       {bookOf && <VariantBookDialog base={bookOf} onClose={() => setBookOf(null)} />}
+      {usersOf && (
+        <UsedByBox
+          entry={usersOf}
+          onOpen={(id) => actions.open(id)}
+          onClose={() => setUsersOf(null)}
+        />
+      )}
     </div>
   )
 }
@@ -298,7 +322,6 @@ function EntryRow({
         depth={depth}
         selected={isOpen}
         expanded={variants.length ? open : undefined}
-        movable={!isVariant}
         actions={actions}
         name={entry.title}
         testId={isVariant ? 'library-variant' : 'library-entry'}
@@ -324,6 +347,15 @@ function EntryRow({
           </button>
         )}
         <KindBadge kind={entry.kind} />
+        {entry.uses?.length ? (
+          <span
+            className="order-last shrink-0 text-[10px] text-ink-muted"
+            title="Sub-blueprints come from this many library entries"
+            data-testid="library-uses"
+          >
+            uses {entry.uses.length}
+          </span>
+        ) : null}
       </Row>
       {open &&
         variants.map((variant) => (
@@ -342,9 +374,41 @@ function EntryButtons({
   actions
 }: Readonly<{ entry: LibraryEntry; actions: PanelActions }>): React.JSX.Element | null {
   const hasVariants = useLibrary((s) => variantsOf(s.index, entry.id).length > 0)
+  const used = useLibrary((s) => directUsers(s.index, entry.id).length > 0)
+  const common = (
+    <>
+      {used && (
+        <button
+          className="px-0.5 text-ink-muted hover:text-ink"
+          title="Used by…: the blueprints that hold it as a sub-blueprint"
+          aria-label={`Blueprints that use ${entry.title}`}
+          onClick={(e) => {
+            e.stopPropagation()
+            actions.showUsers(entry)
+          }}
+          data-testid="library-used-by"
+        >
+          <span aria-hidden>⇠</span>
+        </button>
+      )}
+      <button
+        className="px-0.5 text-ink-muted hover:text-ink"
+        title="Place as sub-blueprint (or drag it onto the canvas)"
+        aria-label={`Place ${entry.title} as a sub-blueprint`}
+        onClick={(e) => {
+          e.stopPropagation()
+          actions.place(entry.id)
+        }}
+        data-testid="library-place"
+      >
+        <span aria-hidden>⊕</span>
+      </button>
+    </>
+  )
   if (entry.kind === 'blueprint')
     return (
       <>
+        {common}
         {hasVariants && (
           <button
             className="px-0.5 text-ink-muted hover:text-ink"
@@ -375,18 +439,21 @@ function EntryButtons({
     )
   if (entry.kind === 'variant')
     return (
-      <button
-        className="px-0.5 text-ink-muted hover:text-ink"
-        title="Detach variant: save it as a blueprint of its own"
-        aria-label={`Detach ${entry.title}`}
-        onClick={(e) => {
-          e.stopPropagation()
-          actions.detach(entry.id)
-        }}
-        data-testid="library-detach-variant"
-      >
-        <span aria-hidden>⇱</span>
-      </button>
+      <>
+        {common}
+        <button
+          className="px-0.5 text-ink-muted hover:text-ink"
+          title="Detach variant: save it as a blueprint of its own"
+          aria-label={`Detach ${entry.title}`}
+          onClick={(e) => {
+            e.stopPropagation()
+            actions.detach(entry.id)
+          }}
+          data-testid="library-detach-variant"
+        >
+          <span aria-hidden>⇱</span>
+        </button>
+      </>
     )
   return null
 }
@@ -412,7 +479,7 @@ function Row({
   selected: boolean
   /** Folders, and blueprints with variants: whether they are open. */
   expanded?: boolean
-  /** Whether it can be dragged to another folder (variants move with their base). */
+  /** Whether it can be dragged (to another folder, or an entry onto the canvas). */
   movable?: boolean
   actions: PanelActions
   name: string
@@ -446,7 +513,7 @@ function Row({
       aria-expanded={expanded}
       tabIndex={0}
       draggable={movable && !renaming}
-      onDragStart={(e) => e.dataTransfer.setData(DRAG_TYPE, JSON.stringify(item))}
+      onDragStart={(e) => e.dataTransfer.setData(LIBRARY_DRAG_TYPE, JSON.stringify(item))}
       onDragOver={onDrop ? (e) => e.preventDefault() : undefined}
       onDrop={onDrop}
       onDoubleClick={item.kind === 'entry' ? onActivate : undefined}
@@ -545,4 +612,50 @@ function savedAgo(iso: string): string {
   return today
     ? date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
     : date.toLocaleDateString()
+}
+
+/** The delete confirmation's note on users (11 § Library). */
+function usedByNote(users: number): string {
+  if (users === 0) return ''
+  const what = users === 1 ? '1 blueprint' : `${users} blueprints`
+  return ` Used by ${what}. Their copies stay, without a link.`
+}
+
+/** Used by…: the entries that hold an entry as a sub-blueprint; one opens on a click. */
+function UsedByBox({
+  entry,
+  onOpen,
+  onClose
+}: Readonly<{
+  entry: LibraryEntry
+  onOpen(id: string): void
+  onClose(): void
+}>): React.JSX.Element {
+  const index = useLibrary((s) => s.index)
+  const users = directUsers(index, entry.id)
+  return (
+    <div className="mx-2 mb-1.5 rounded border border-edge p-2" data-testid="library-users">
+      <p className="m-0 pb-1">
+        {users.length ? `“${entry.title}” is used by:` : `Nothing uses “${entry.title}” now.`}
+      </p>
+      <ul className="m-0 list-none p-0">
+        {users.map((user) => (
+          <li key={user.id}>
+            <button
+              className="text-left text-accent hover:underline"
+              onClick={() => onOpen(user.id)}
+              data-testid="library-user"
+            >
+              {user.title}
+            </button>
+          </li>
+        ))}
+      </ul>
+      <div className="flex justify-end">
+        <button className="btn" onClick={onClose}>
+          Close
+        </button>
+      </div>
+    </div>
+  )
 }

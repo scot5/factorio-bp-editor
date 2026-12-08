@@ -17,11 +17,13 @@ import {
   type LibraryEntryUpdate,
   type LibraryFolder,
   type LibraryIndex,
+  type LibraryLinks,
   type LibraryVariantData,
   type LibraryVariantUpdate,
   type NewLibraryEntry,
   type NewLibraryVariant
 } from '@core/library'
+import { cycleMessage, LINKS_VERSION, MAX_LINKS_BYTES, readLinksFile, sourcesOf } from '@core/subbp'
 import { emptyVariant, readVariantDef, readVariantFile, variantFile } from '@core/variants'
 import { readChatFile, type ChatFile } from '@core/agent'
 import { HISTORY_FILE_VERSION, readHistoryFile } from '@core/edit'
@@ -56,7 +58,13 @@ export class LibraryStore {
   async read(id: string): Promise<LibraryEntryData> {
     const entry = this.entry(await this.load(), id)
     if (entry.kind === 'variant') throw new LibraryError('A variant has no blueprint string.')
-    return { string: await this.readString(entry), history: await this.readHistory(id) }
+    // After any change in progress, so a read never mixes an old string with new links.
+    await this.queue
+    return {
+      string: await this.readString(entry),
+      history: await this.readHistory(id),
+      ...(await this.readLinks(entry))
+    }
   }
 
   /**
@@ -90,6 +98,7 @@ export class LibraryStore {
       const title = this.name(input.title)
       const folder = this.folderOf(index, input.folder)
       checkString(input.string)
+      const links = linksText(input.links)
       const now = new Date().toISOString()
       const entry: LibraryEntry = {
         id: randomUUID(),
@@ -100,8 +109,11 @@ export class LibraryStore {
         updatedAt: now,
         ...describe(input.description)
       }
+      // A new entry has no users yet, so it cannot close a cycle.
+      setUses(entry, usesOf(index, entry.id, input.links))
       await this.write(this.file(entry.id, 'txt'), input.string)
       await this.writeHistory(entry.id, input.history)
+      await this.writeLinks(entry.id, links)
       index.entries.push(entry)
       return entry
     })
@@ -159,8 +171,17 @@ export class LibraryStore {
       if (input.kind !== 'blueprint' && index.entries.some((e) => e.base === id))
         throw new LibraryError('This blueprint has variants, so it must stay a blueprint.')
       checkString(input.string)
+      const links = linksText(input.links)
+      const uses = usesOf(index, id, input.links)
+      // Its own id is kept for this check, so a self-link is refused.
+      for (const source of sourcesOf(input.links).includes(id) ? [id, ...uses] : uses) {
+        const cycle = cycleMessage(index, id, source)
+        if (cycle) throw new LibraryError(cycle)
+      }
       await this.write(this.file(id, 'txt'), input.string)
       await this.writeHistory(id, input.history)
+      await this.writeLinks(id, links)
+      setUses(entry, uses)
       entry.kind = input.kind
       entry.updatedAt = new Date().toISOString()
       delete entry.description
@@ -352,9 +373,41 @@ export class LibraryStore {
     }
   }
 
+  /** Writes the links file; none removes the old one (an entry without instances has no file). */
+  private async writeLinks(id: string, text: string | null): Promise<void> {
+    if (text === null) await rm(this.file(id, 'links.json'), { force: true })
+    else await this.write(this.file(id, 'links.json'), text)
+  }
+
+  /** An entry's instances; a broken file is reported, and the entry opens without links. */
+  private async readLinks(
+    entry: LibraryEntry
+  ): Promise<Pick<LibraryEntryData, 'links' | 'linksBroken'>> {
+    const broken = {
+      links: null,
+      linksBroken: `The sub-blueprint links of "${entry.title}" could not be read, so it opens without them.`
+    }
+    let text: string
+    try {
+      text = await readFile(this.file(entry.id, 'links.json'), 'utf8')
+    } catch (error) {
+      // No file: no instances. Any other failure is reported.
+      return (error as { code?: unknown }).code === 'ENOENT' ? { links: null } : broken
+    }
+    if (text.length > MAX_LINKS_BYTES) return broken
+    let json: unknown
+    try {
+      json = JSON.parse(text)
+    } catch {
+      return broken
+    }
+    const file = readLinksFile(json)
+    return file ? { links: file.instances } : broken
+  }
+
   private async removeFiles(ids: readonly string[]): Promise<void> {
     const files = ids.flatMap((id) =>
-      ['txt', 'variant.json', 'history.json', 'chat.json', 'sim.json'].map((ext) =>
+      ['txt', 'variant.json', 'history.json', 'chat.json', 'sim.json', 'links.json'].map((ext) =>
         this.file(id, ext)
       )
     )
@@ -406,6 +459,41 @@ export class LibraryStore {
 function checkString(text: string): void {
   if (typeof text !== 'string' || !text.trim()) throw new LibraryError('Nothing to save.')
   if (text.length > MAX_ENTRY_BYTES) throw new LibraryError('The blueprint is too large to save.')
+}
+
+/**
+ * The links file to write for an entry's instances, or null when it has none.
+ * A malformed or oversized one is refused.
+ */
+function linksText(links: LibraryLinks | undefined): string | null {
+  if (links === undefined) return null
+  const file = readLinksFile({ version: LINKS_VERSION, instances: links })
+  if (!file) throw new LibraryError('The sub-blueprint links could not be saved.')
+  for (const [key, list] of Object.entries(file.instances))
+    if (!list.length) delete file.instances[key]
+  if (!Object.keys(file.instances).length) return null
+  const text = JSON.stringify(file)
+  if (text.length > MAX_LINKS_BYTES)
+    throw new LibraryError('The sub-blueprint links are too large to save.')
+  return text
+}
+
+/**
+ * The entries an entry's instances come from, computed here rather than
+ * trusted from the renderer: only blueprints and variants that exist, and
+ * never the entry itself.
+ */
+function usesOf(index: LibraryIndex, id: string, links: LibraryLinks | undefined): string[] {
+  const sources = new Set(sourcesOf(links))
+  sources.delete(id)
+  return index.entries
+    .filter((e) => sources.has(e.id) && (e.kind === 'blueprint' || e.kind === 'variant'))
+    .map((e) => e.id)
+}
+
+function setUses(entry: LibraryEntry, uses: readonly string[]): void {
+  if (uses.length) entry.uses = [...uses]
+  else delete entry.uses
 }
 
 function describe(text: string | undefined): { description?: string } {

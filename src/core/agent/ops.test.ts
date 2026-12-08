@@ -183,6 +183,34 @@ describe('replaceItem', () => {
     expect(undo(result.envelope, result.history)?.envelope).toEqual(before)
   })
 
+  it('drops the sub-blueprint links of the replaced blueprint, with a warning (11 § Instance)', () => {
+    const instance = {
+      id: 'i',
+      source: 's',
+      title: 'Unloader',
+      placement: { turns: 0 as const, mirror: false, offset: { x: 0, y: 0 } },
+      members: [],
+      tiles: [],
+      parameters: [],
+      hash: 'h'
+    }
+    const links = { instances: { '': [instance, { ...instance, id: 'j' }] } }
+    const item = { item: 'blueprint', label: 'New', version: 1 }
+    const result = execute(
+      envelope(),
+      emptyHistory(),
+      replaceItem,
+      { path: [], item, label: 'Replace' },
+      { links }
+    )
+    if (!result.ok) throw new Error(result.message)
+    expect(result.links).toEqual({})
+    expect(result.warnings).toEqual([
+      'Removed 2 sub-blueprint links; the new blueprint has no link to them.'
+    ])
+    expect(undo(result.envelope, result.history, result.links)?.links).toEqual(links)
+  })
+
   it('rejects a missing path', () => {
     const result = execute(envelope(), emptyHistory(), replaceItem, {
       path: [3],

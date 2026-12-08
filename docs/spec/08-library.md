@@ -23,11 +23,11 @@ userData/library/
   entries/<id>.sim.json      circuit debugger scenarios, breakpoints, watches (09 § Persistence)
   scenarios/                 the shared scenario library (09 § Scenario library)
   entries/<id>.variant.json  a variant's definition, instead of a string (10 § Library)
-  entries/<id>.links.json    the entry's sub-blueprint instances (11 § Library; not built yet)
+  entries/<id>.links.json    the entry's sub-blueprint instances (11 § Library)
 ```
 
 - `Folder`: `{ id, name, parent: id | null }`. Names are 1–100 characters, trimmed; siblings may share a name.
-- `EntryMeta`: `{ id, title, kind, folder: id | null, createdAt, updatedAt, description? }`: `kind` is the root kind (`blueprint`, `blueprint_book`, `deconstruction_planner`, `upgrade_planner`); `title` defaults to the document title (root label, else file name, else kind) and can be renamed without changing the item's own label; `description` is the root description as plain text (first 500 characters) for search. Times are ISO strings. A variant has the kind `variant` and `base: id` (10 § Library). Planned: `uses?: id[]`, the sources of the entry's sub-blueprints (11 § Library).
+- `EntryMeta`: `{ id, title, kind, folder: id | null, createdAt, updatedAt, description? }`: `kind` is the root kind (`blueprint`, `blueprint_book`, `deconstruction_planner`, `upgrade_planner`); `title` defaults to the document title (root label, else file name, else kind) and can be renamed without changing the item's own label; `description` is the root description as plain text (first 500 characters) for search. Times are ISO strings. A variant has the kind `variant` and `base: id` (10 § Library). `uses?: id[]` lists the sources of the entry's sub-blueprints, computed by main at Save (11 § Library).
 - The renderer calls main over one channel, `library:call`, naming the call (`list`, `read`, `create`, `update`, `readVariant`, `createVariant`, `updateVariant` (10 § Library), `renameEntry`, `moveEntry`, `removeEntry`, `createFolder`, `renameFolder`, `moveFolder`, `removeFolder`); main checks every argument and answers `{ ok: true, value }` or `{ ok: false, message }` for a library error (missing entry, bad name, full library). Malformed arguments throw.
 - Ids are random (`crypto.randomUUID()` in main), matched by `^[0-9a-f-]{36}$` before any path is built from them.
 - Limits: a blueprint string up to 64 MB (the decode limit of 02), at most 10,000 entries and 1,000 folders.
@@ -48,7 +48,7 @@ The **Library** tool window is the first entry of the left stripe (04 § Side pa
 - Without a query: the folder tree (folders first, by name; then entries, newest first), folders collapsible (their open state remembered per session).
 - Each entry row: kind badge, title, and the time it was last saved. The open document's entry is highlighted.
 - Clicking a folder selects it (new folders and the Save dialog's default go there) and opens or closes it; clicking the empty area below the tree selects the root.
-- Actions: **New folder** (header button; inside the selected folder, named "New folder" and in rename mode at once); **Rename** (F2 or the row's menu; inline field: Enter commits, Escape cancels) for entries and folders; **Delete** (Delete key or the row's menu, with a confirmation naming the entry, or the folder and how many entries it holds, which are deleted with it); **Move** by dragging an entry or folder onto a folder or onto the root area. A folder cannot move into itself or its own subfolder.
+- Actions: **New folder** (header button; inside the selected folder, named "New folder" and in rename mode at once); **Rename** (F2 or the row's menu; inline field: Enter commits, Escape cancels) for entries and folders; **Delete** (Delete key or the row's menu, with a confirmation naming the entry, or the folder and how many entries it holds, which are deleted with it); **Move** by dragging an entry or folder onto a folder or onto the root area. A folder cannot move into itself or its own subfolder. Blueprints and variants also have **Place as sub-blueprint** and, when used, **Used by…**, and can be dragged onto the canvas (11 § Canvas and UI); the delete confirmation names how many blueprints use the entry.
 - Test ids: `tab-library`, `library-panel`, `library-search`, `library-new-folder`, `library-entry` (with `data-id`), `library-folder` (with `data-id`), `library-rename-input`, `save-button`, `save-dialog`, `save-title`, `save-folder`, `save-submit`.
 
 ## Undo history

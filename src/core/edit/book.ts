@@ -1,7 +1,10 @@
 import type { BlueprintEnvelope, RootKind } from '../codec'
 import { isJsonObject, type JsonObject, type JsonValue } from '../codec/json'
 import { bookSlots, getNode, slotKind, type BookPath, type EnvelopeNode } from '../model'
+import { original } from 'immer'
 import { CommandRejected, defineCommand } from './command'
+import { dropInstancesWithin, isWithin, rekeyInstances } from './links'
+import { defineStateCommand } from './state'
 import { signalId, signalValue, type SignalValue } from './circuit'
 import { signalKey } from './choices'
 import { BLUEPRINT_ORDER, insertKey } from './wires'
@@ -272,11 +275,16 @@ const KIND_WORDS: Record<RootKind, string> = {
   upgrade_planner: 'upgrade planner'
 }
 
-/** Adds an item to an empty book slot. New slots are written `{ <kind>: item, index }`. */
-export const addItem = defineCommand<AddItemArgs>({
+/**
+ * Adds an item to an empty book slot. New slots are written `{ <kind>: item, index }`.
+ * A duplicate holds plain entities: links never come along (11 § Instance).
+ */
+export const addItem = defineStateCommand<AddItemArgs>({
   name: 'addItem',
   label: (args) => args.label ?? `Add ${KIND_WORDS[args.kind]}`,
-  run: (draft, args) => {
+  ownsInstances: true,
+  run: (state, args) => {
+    const draft = state.envelope as BlueprintEnvelope
     const book = bookAt(draft, args.path)
     if (!Number.isInteger(args.index) || args.index < 0)
       throw new CommandRejected('Book slots are numbered from 0.')
@@ -285,6 +293,7 @@ export const addItem = defineCommand<AddItemArgs>({
       throw new CommandRejected(`Book slot ${args.index} is not empty.`)
     // Envelopes are immutable, so a duplicate may share its JSON with the original.
     insertSlot(list, { [args.kind]: args.item, index: args.index }, args.index)
+    dropInstancesWithin(state, [...args.path, args.index])
   }
 })
 
@@ -293,16 +302,19 @@ export interface RemoveItemArgs {
   path: BookPath
 }
 
-export const removeItem = defineCommand<RemoveItemArgs>({
+/** Removes a book slot, with the sub-blueprint links of what it held. */
+export const removeItem = defineStateCommand<RemoveItemArgs>({
   name: 'removeItem',
   label: () => 'Delete from book',
-  run: (draft, args) => {
+  ownsInstances: true,
+  run: (state, args) => {
     const parent = parentPath(args.path)
     if (!parent) throw new CommandRejected('The root item cannot be removed.')
-    const list = slotList(bookAt(draft, parent))
+    const list = slotList(bookAt(state.envelope as BlueprintEnvelope, parent))
     const at = findSlot(list, args.path.at(-1)!)
     if (at < 0) throw new CommandRejected('That book slot no longer exists.')
     list.splice(at, 1)
+    dropInstancesWithin(state, args.path)
   }
 })
 
@@ -313,10 +325,6 @@ export interface MoveItemArgs {
   to: BookPath
   /** The target slot index. In its own book an occupied slot swaps; in another book it must be empty. */
   index: number
-}
-
-function isWithin(path: BookPath, ancestor: BookPath): boolean {
-  return ancestor.length <= path.length && ancestor.every((p, i) => path[i] === p)
 }
 
 function samePath(a: BookPath, b: BookPath): boolean {
@@ -349,38 +357,46 @@ function reorder(book: JsonObject, at: number, index: number): void {
 /**
  * Moves a book slot. Within its book it takes the target index, swapping with
  * the item there; into another book it needs an empty slot. A book's
- * `active_index` follows the items it pointed at.
+ * `active_index` follows the items it pointed at, and sub-blueprint links
+ * follow their blueprints.
  */
-export const moveItem = defineCommand<MoveItemArgs>({
+export const moveItem = defineStateCommand<MoveItemArgs>({
   name: 'moveItem',
   label: (args) =>
     samePath(parentPath(args.from) ?? [], args.to) ? 'Reorder book' : 'Move to book',
-  run: (draft, args) => {
-    const parent = parentPath(args.from)
-    if (!parent) throw new CommandRejected('The root item cannot be moved.')
-    if (!Number.isInteger(args.index) || args.index < 0)
-      throw new CommandRejected('Book slots are numbered from 0.')
-    const fromIndex = args.from.at(-1)!
-    const source = bookAt(draft, parent)
-    const list = slotList(source)
-    const at = findSlot(list, fromIndex)
-    if (at < 0) throw new CommandRejected('That book slot no longer exists.')
-    if (isWithin(args.to, args.from)) throw new CommandRejected('A book cannot go inside itself.')
-    const slot = list[at] as JsonObject
-    if (samePath(parent, args.to)) {
-      reorder(source, at, args.index)
-      return
-    }
-
-    const target = bookAt(draft, args.to)
-    const targetList = slotList(target)
-    if (findSlot(targetList, args.index) >= 0)
-      throw new CommandRejected(`Book slot ${args.index} is not empty.`)
-    list.splice(at, 1)
-    slot['index'] = args.index
-    insertSlot(targetList, slot, args.index)
+  ownsInstances: true,
+  run: (state, args) => {
+    const before = (original(state.envelope) ?? state.envelope) as BlueprintEnvelope
+    moveSlot(state.envelope as BlueprintEnvelope, args)
+    rekeyInstances(state, (path) => pathAfterMove(before, args, path))
   }
 })
+
+function moveSlot(draft: BlueprintEnvelope, args: MoveItemArgs): void {
+  const parent = parentPath(args.from)
+  if (!parent) throw new CommandRejected('The root item cannot be moved.')
+  if (!Number.isInteger(args.index) || args.index < 0)
+    throw new CommandRejected('Book slots are numbered from 0.')
+  const fromIndex = args.from.at(-1)!
+  const source = bookAt(draft, parent)
+  const list = slotList(source)
+  const at = findSlot(list, fromIndex)
+  if (at < 0) throw new CommandRejected('That book slot no longer exists.')
+  if (isWithin(args.to, args.from)) throw new CommandRejected('A book cannot go inside itself.')
+  const slot = list[at] as JsonObject
+  if (samePath(parent, args.to)) {
+    reorder(source, at, args.index)
+    return
+  }
+
+  const target = bookAt(draft, args.to)
+  const targetList = slotList(target)
+  if (findSlot(targetList, args.index) >= 0)
+    throw new CommandRejected(`Book slot ${args.index} is not empty.`)
+  list.splice(at, 1)
+  slot['index'] = args.index
+  insertSlot(targetList, slot, args.index)
+}
 
 /**
  * Where an item at `path` ends up after `moveItem(args)` on `envelope` (the

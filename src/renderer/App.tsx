@@ -46,7 +46,15 @@ import {
 } from './components/ToolIcons'
 import { ToolStripe, type StripeTool } from './components/ToolStripe'
 import { loadPanels, useOpenTools, usePanelLayout, usePanels } from './store/panels'
-import { orphansOnSave, saveDocument, VARIANT_SAVE_AS_NEW, type OrphanCheck } from './store/library'
+import {
+  orphansOnSave,
+  saveDocument,
+  useLibrary,
+  VARIANT_SAVE_AS_NEW,
+  type OrphanCheck
+} from './store/library'
+import { dropSubBlueprint, instanceOutlines, useSubbpView } from './store/subbp'
+import { OutlinesToggle, PasteStatus } from './components/SubbpStatus'
 import { canReplace } from './store/replace-actions'
 import { LibraryPanel } from './panels/LibraryPanel'
 import type { LeftTool, RightTool } from '@core/panels'
@@ -165,6 +173,13 @@ export function App(): React.JSX.Element {
     [spriteResolver, layout]
   )
   const wires = useMemo(() => (layout ? wireSegments(db, layout) : []), [db, layout])
+  // Sub-blueprint outlines (11 § Canvas and UI).
+  const libraryIndex = useLibrary((s) => s.index)
+  const showOutlines = useSubbpView((s) => s.outlines)
+  const outlines = useMemo(
+    () => instanceOutlines(doc, (payload as Blueprint | undefined) ?? null, libraryIndex, lookup),
+    [doc, payload, libraryIndex, lookup]
+  )
 
   // A rejected edit or one with warnings shows a toast.
   const report = (result: CommandResult): void => {
@@ -332,6 +347,11 @@ export function App(): React.JSX.Element {
         pasteTool,
         tileTool,
         sim: debug.sim,
+        outlines,
+        showOutlines,
+        onDropEntry: (id: string, world: Position) => {
+          void dropSubBlueprint(id, world).then(report)
+        },
         onSelect: select
       }
 
@@ -791,12 +811,7 @@ export function App(): React.JSX.Element {
             Esc stops
           </span>
         )}
-        {layout && paste && (
-          <span className="text-accent" data-testid="tool-status">
-            Pasting {entities(paste.clip.entities?.length ?? 0)} · click pastes · R rotates · F / G
-            flip · Esc stops
-          </span>
-        )}
+        {layout && paste && <PasteStatus paste={paste} />}
         {layout && wire && (
           <span className="text-accent" data-testid="tool-status">
             {wire.from
@@ -804,6 +819,7 @@ export function App(): React.JSX.Element {
               : `${capitalize(wire.color)} wire · click an entity · Shift+click removes its wires · W changes colour · Esc stops`}
           </span>
         )}
+        {layout && <OutlinesToggle count={outlines.length} />}
         <span className="ml-auto">
           <UpdateNotice />
         </span>
@@ -1114,8 +1130,6 @@ function SelectionTools({
     </>
   )
 }
-
-const entities = (n: number): string => (n === 1 ? '1 entity' : `${n} entities`)
 
 /** Ctrl+C / Ctrl+X act on a selection, but not inside dialogs (they copy text there). */
 function clipboardKey(key: string, target: HTMLElement | null, selected: number): boolean {

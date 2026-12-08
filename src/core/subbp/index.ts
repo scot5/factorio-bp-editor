@@ -3,6 +3,7 @@ export {
   LINKS_VERSION,
   LinksFileSchema,
   MAX_INSTANCES,
+  MAX_LINKS_BYTES,
   MemberSchema,
   PlacementSchema,
   readLinksFile,
@@ -34,3 +35,5 @@ export {
   type SyncSource
 } from './sync'
 export { checkRailGrid } from './place'
+export { cycleMessage, directUsers, reaches, sourcesOf } from './graph'
+export { instanceBoxes } from './outline'

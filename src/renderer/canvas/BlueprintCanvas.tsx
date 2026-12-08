@@ -15,6 +15,8 @@ import {
   type WireDraft
 } from './scene'
 import type { SimView } from './sim-overlay'
+import type { InstanceOutline } from './outlines'
+import { LIBRARY_DRAG_TYPE } from '../library-drag'
 
 /**
  * The circuit debugger's view (09 § Canvas in debug mode). The canvas
@@ -108,6 +110,11 @@ interface Props {
   tileTool: TileTool | null
   /** Debug mode's overlays, or null outside debug mode. */
   sim?: SimSource | null
+  /** Sub-blueprint outlines (11 § Canvas and UI), and whether they are shown. */
+  outlines?: readonly InstanceOutline[]
+  showOutlines?: boolean
+  /** A library entry dropped on the canvas, with where it was dropped. */
+  onDropEntry?(id: string, world: Position): void
   /** The world box in view, after each camera change. */
   onView?(box: Box): void
 }
@@ -137,6 +144,8 @@ interface TileDrag {
 /** Sampling step along a brush drag, in tiles, so a fast drag leaves no gaps. */
 const BRUSH_STEP = 0.5
 
+const NO_OUTLINES: readonly InstanceOutline[] = []
+
 const DRAG_THRESHOLD = 4 // px before a press becomes a drag
 const PAN_STEP = 0.15 // fraction of the view per arrow key press
 
@@ -162,7 +171,9 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     wireTool,
     pasteTool,
     tileTool,
-    sim = null
+    sim = null,
+    outlines = NO_OUTLINES,
+    showOutlines = true
   } = props
   const hostRef = useRef<HTMLDivElement>(null)
   const sceneRef = useRef<Scene | null>(null)
@@ -237,6 +248,10 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
   useEffect(() => {
     if (ready) sceneRef.current?.setDiff(diff)
   }, [ready, diff])
+
+  useEffect(() => {
+    if (ready) sceneRef.current?.setOutlines(outlines, showOutlines)
+  }, [ready, outlines, showOutlines])
 
   useEffect(() => {
     const scene = sceneRef.current
@@ -601,6 +616,26 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     event.preventDefault()
   }
 
+  const onDragOver = (event: React.DragEvent): void => {
+    if (propsRef.current.onDropEntry && event.dataTransfer.types.includes(LIBRARY_DRAG_TYPE))
+      event.preventDefault()
+  }
+  const onDrop = (event: React.DragEvent): void => {
+    const drop = propsRef.current.onDropEntry
+    const raw = event.dataTransfer.getData(LIBRARY_DRAG_TYPE)
+    if (!drop || !raw) return
+    event.preventDefault()
+    const item = JSON.parse(raw) as { kind?: unknown; id?: unknown }
+    if (item.kind !== 'entry' || typeof item.id !== 'string') return
+    const rect = event.currentTarget.getBoundingClientRect()
+    const world = screenToWorld(
+      cameraRef.current,
+      event.clientX - rect.left,
+      event.clientY - rect.top
+    )
+    drop(item.id, world)
+  }
+
   return (
     <div
       ref={hostRef}
@@ -616,6 +651,8 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
         if (e.key === ' ') spaceDown.current = false
       }}
       onContextMenu={(e) => e.preventDefault()}
+      onDragOver={onDragOver}
+      onDrop={onDrop}
     />
   )
 }
