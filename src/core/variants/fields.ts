@@ -301,49 +301,6 @@ export function settingSignals(blueprint: JsonObject): Map<string, string> {
   return found
 }
 
-/** Every name in the settings (signals, filters, plain strings, rich text tags) that `test` accepts. */
-export function idsInSettings(blueprint: JsonObject, test: (name: string) => boolean): Set<string> {
-  const found = new Set<string>()
-  const note = (name: unknown): void => {
-    if (typeof name === 'string' && test(name)) found.add(name)
-  }
-  walkSettings(
-    blueprint,
-    (_, key, value) => {
-      if (typeof value === 'string') {
-        if (typeof key === 'string' && key !== 'type') note(value)
-        if (value.includes('[')) for (const m of value.matchAll(TAG)) note(m[2])
-      }
-    },
-    () => false
-  )
-  return found
-}
-
-/**
- * Renames ids in the settings without changing their kind: a signal or
- * filter keeps its `type` and `quality`, a rich text tag keeps its kind, a
- * plain string becomes the new name. Used to renumber placeholders
- * (`parameter-0` → `parameter-3`, docs/spec/11-sub-blueprints.md § Parameters).
- */
-export function renameIds(blueprint: JsonObject, map: ReadonlyMap<string, string>): void {
-  if (!map.size) return
-  walkSettings(
-    blueprint,
-    (parent, key, value) => {
-      if (typeof value !== 'string' || typeof key !== 'string' || key === 'type') return
-      const target = parent as JsonObject
-      const to = map.get(value)
-      if (to !== undefined) target[key] = to
-      else if (value.includes('['))
-        target[key] = value.replaceAll(TAG, (tag, kind: string, name: string, rest: string) =>
-          map.has(name) ? `[${kind}=${map.get(name)!}${rest}]` : tag
-        )
-    },
-    () => false
-  )
-}
-
 /** A formula's game variables (`p0_s`, `p1_i2`): the `pN` part, N being the placeholder's number. */
 const FORMULA_PLACEHOLDER = /\bp(\d+)(?=_(?:s|t|r|i[1-6])\b)/g
 

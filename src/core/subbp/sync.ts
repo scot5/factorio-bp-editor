@@ -12,8 +12,8 @@ import type { Position } from '../geometry'
 import { layoutBlueprint, type Blueprint, type BlueprintEntity, type BlueprintTile } from '../model'
 import type { PrototypeDb, PrototypeLookup } from '../prototypes'
 import type { Materialised } from './materialise'
-import { applyRenumbering, renumberPlaceholders, usedPlaceholders } from './parameters'
-import { checkRailGrid, orient } from './place'
+import { instanceEntryKeys, mergeEntries, type InstanceEntries } from './parameters'
+import { checkRailGrid, entryKeys, orient } from './place'
 import type { Instance, Member, Placement } from './types'
 
 /**
@@ -41,6 +41,8 @@ export interface SyncContext {
   db?: PrototypeDb | null
   /** Tile cells (`"x,y"`) of instances not in the update: their tiles are left alone. */
   takenCells?: ReadonlySet<string>
+  /** Parent entries (`entryKey`) instances not in the update need: they are left alone. */
+  otherEntries?: ReadonlySet<string>
 }
 
 export interface SyncJob {
@@ -65,8 +67,14 @@ export function syncInstancesIn(
   ctx: SyncContext
 ): SyncOutcome {
   const writer = new ParentWriter(parent, jobs, ctx)
-  const instances = jobs.map((_, n) => writer.update(n))
+  const updated = jobs.map((_, n) => writer.update(n))
   const warnings = writer.finish()
+  // The parent's own entries are not the instances' (§ Parameters).
+  const instances = updated.map((instance) =>
+    instance.entries?.some((k) => writer.parentEntries.has(k))
+      ? { ...instance, entries: instance.entries.filter((k) => !writer.parentEntries.has(k)) }
+      : instance
+  )
   const changed = new Map<number, Instance>()
   instances.forEach((instance, i) => {
     for (const n of writer.changed[i]!) changed.set(n, instance)
@@ -91,9 +99,10 @@ class ParentWriter {
   private readonly baseEntities: readonly BlueprintEntity[]
   private readonly indexOf = new Map<number, number>()
   private next: number
-  private usedByOthers: Set<string> | undefined
-  /** Placeholders each job's instance holds: its old targets until it is updated, then its new ones. */
-  private readonly held: Set<string>[]
+  /** Each job's parameter entries, merged into the parent's list at the end. */
+  private readonly entries: InstanceEntries[] = []
+  /** Entries that were the parent's own; the instances do not record them. */
+  parentEntries: ReadonlySet<string> = new Set()
 
   private readonly fates = new Map<number, MemberFate>()
   private readonly removed = new Set<number>()
@@ -116,7 +125,6 @@ class ParentWriter {
     this.baseEntities = (this.base['entities'] ?? []) as unknown as BlueprintEntity[]
     this.baseEntities.forEach((e, i) => this.indexOf.set(e.entity_number, i))
     this.next = nextEntityNumber(this.baseEntities)
-    this.held = jobs.map((j) => new Set(j.instance.parameters.map((p) => p.to)))
   }
 
   update(n: number): Instance {
@@ -126,12 +134,7 @@ class ParentWriter {
     if (!sourceEntities.length && !materialised.blueprint.tiles?.length)
       throw new CommandRejected(`${title} is empty, so it cannot be placed.`)
 
-    const map = this.renumbering(n)
-    this.held[n] = new Set(map.values())
     const clip = copy(materialised.blueprint as unknown as JsonObject)
-    const entries = copy(materialised.parameters as unknown as JsonValue[])
-    const added = entries.filter((e) => isJsonObject(e) && map.has(e['id'] as string))
-    applyRenumbering(clip, entries, map)
     const oriented = orient(clip as unknown as Blueprint, instance.placement, this.ctx.lookup)
 
     const old = instance.members.flatMap((m) => {
@@ -157,7 +160,7 @@ class ParentWriter {
     this.schedules.push(...((refs['schedules'] ?? []) as JsonValue[]))
     this.stock.push(...((refs['stock_connections'] ?? []) as JsonValue[]))
     const tiles = this.planTiles(instance, title, oriented, placement.offset)
-    this.writeParameters(instance, added as JsonObject[])
+    this.entries.push({ title, entries: materialised.parameters })
 
     const members: Member[] = sourceEntities.map((e) => ({
       entity: numbers.get(e.entity_number)!,
@@ -172,59 +175,10 @@ class ParentWriter {
       placement,
       members,
       tiles,
-      parameters: [...map].map(([from, to]) => ({ from, to })),
+      parameters: [],
+      entries: entryKeys(materialised.parameters),
       hash: materialised.hash
     }
-  }
-
-  /**
-   * Free placeholders of the parent for the source's. Taken are those of the
-   * parent's own settings and entries, and those other instances hold. A
-   * placeholder keeps what it had when that is still free.
-   */
-  private renumbering(n: number): Map<string, string> {
-    const { instance, source } = this.jobs[n]!
-    const map = new Map<string, string>()
-    if (!source.materialised.placeholders.length) return map
-    const taken = new Set(this.othersUsed())
-    this.held.forEach((set, i) => {
-      if (i !== n) for (const p of set) taken.add(p)
-    })
-    const before = new Map(instance.parameters.map((p) => [p.from, p.to]))
-    const rest = new Set<string>()
-    for (const from of source.materialised.placeholders) {
-      const to = before.get(from)
-      if (to !== undefined && !taken.has(to)) {
-        map.set(from, to)
-        taken.add(to)
-      } else rest.add(from)
-    }
-    const { map: renamed, clashing } = renumberPlaceholders(rest, taken)
-    for (const [from, to] of renamed) map.set(from, to)
-    if (clashing.length)
-      this.warnings.push(
-        `${source.title}: no free parameter left for ${clashing.join(', ')}; the game will treat ${
-          clashing.length === 1 ? 'it' : 'them'
-        } as the parent's own.`
-      )
-    return map
-  }
-
-  /**
-   * Placeholders of the parent (settings, icons, schedules, entries) without
-   * what the updated instances bring: their members and their own entries.
-   */
-  private othersUsed(): Set<string> {
-    if (this.usedByOthers) return this.usedByOthers
-    const members = new Set(this.jobs.flatMap((j) => j.instance.members.map((m) => m.entity)))
-    const own = new Set(this.jobs.flatMap((j) => j.instance.parameters.map((p) => p.to)))
-    const list = this.base['parameters']
-    this.usedByOthers = usedPlaceholders({
-      ...this.base,
-      entities: this.baseEntities.filter((e) => !members.has(e.entity_number)),
-      parameters: (Array.isArray(list) ? list : []).filter((e) => !isOwnEntry(e, own))
-    } as unknown as JsonObject)
-    return this.usedByOthers
   }
 
   /**
@@ -310,27 +264,28 @@ class ParentWriter {
     return cells
   }
 
-  /** The instance's entries in the parent's list are replaced by the new ones. */
-  private writeParameters(instance: Instance, added: readonly JsonObject[]): void {
-    const own = new Set(instance.parameters.map((p) => p.to))
+  /**
+   * The instances' entries in the parent's list (§ Parameters): those they
+   * held and nobody else needs take the new contents, or go when no longer
+   * needed; new ones are added; the parent's and other instances' stay.
+   */
+  private writeParameters(): void {
+    const owned = new Set(this.jobs.flatMap((j) => instanceEntryKeys(j.instance)))
     const current = this.parent['parameters']
-    const list = Array.isArray(current) ? current : []
-    if (
-      jsonEqual(
-        list.filter((e) => isOwnEntry(e, own)),
-        added
-      )
-    )
-      return
-    const next = [...list.filter((e) => !isOwnEntry(e, own)), ...added]
-    if (Array.isArray(current)) setList(this.parent, 'parameters', next)
-    else insertKey(this.parent, 'parameters', next, BLUEPRINT_ORDER)
+    const list: JsonValue[] = Array.isArray(current) ? current : []
+    const merged = mergeEntries(list, this.entries, owned, this.ctx.otherEntries ?? new Set())
+    this.parentEntries = merged.parents
+    this.warnings.push(...merged.warnings)
+    if (merged.list === list) return
+    if (Array.isArray(current)) setList(this.parent, 'parameters', merged.list)
+    else insertKey(this.parent, 'parameters', merged.list, BLUEPRINT_ORDER)
   }
 
   /** Writes the wires, train references, removals, new entities and tiles; returns the warnings. */
   finish(): string[] {
     const dropped = this.writeWires()
     this.writeTrains()
+    this.writeParameters()
     if (this.appended.length) appendList(this.parent, 'entities', this.appended)
     if (this.removed.size) {
       const entities = this.parent['entities'] as unknown as BlueprintEntity[]
@@ -437,11 +392,6 @@ class ParentWriter {
     }
     if (added.length) appendList(this.parent, 'tiles', added)
   }
-}
-
-/** A parameter entry an instance added: an id entry naming one of its placeholders. */
-function isOwnEntry(entry: JsonValue, own: ReadonlySet<string>): boolean {
-  return isJsonObject(entry) && entry['type'] === 'id' && own.has(entry['id'] as string)
 }
 
 function shifted(e: BlueprintEntity, offset: Position): BlueprintEntity {

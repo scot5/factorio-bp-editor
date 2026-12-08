@@ -10,7 +10,12 @@ Decided by the user on 2026-12-07 ([00](00-overview.md#decisions-formerly-open-q
 - **Saving a source asks before updating its users.** It lists every blueprint that uses the source, directly or through other sub-blueprints, all ticked, with a diff preview. One click updates and saves them in order. A user that is skipped shows an "out of date" bar when opened.
 - **A source can be a blueprint entry or a variant entry.** One parent can hold instances of several variants of the same base, and of the base itself.
 
-**Status:** built (build steps 1–6): the core (`src/core/subbp/`: the instance types and links file schema, materialising, placing, parameters and formulas, the hash, updating, locking, the use graph with update order, and outline boxes; `src/core/edit/subbp.ts`: the commands), the links file with `uses` and cycle refusal in the library, placing from the Library panel with outlines, instance selection, the instance inspector (swap, update, detach, relink) and the Contents group (`src/renderer/store/subbp.ts`), out-of-date checks with the bar and Show changes, and propagation on save (`store/subbp-propagate.ts`). § Not yet lists what is left.
+Decided by the user on 2026-12-08 (build step 7), changing § Parameters:
+
+- **Placeholders are not renumbered.** An instance's `parameter-1` is the parent's `parameter-1`, so instances that use one placeholder share one parameter, and the game asks for it once. A variant that renames the placeholder (10 § Resolving step 2) is how an instance gets a parameter of its own.
+- **The parent inherits the source's parameters**: its id entries and its number entries, named parameters and formulas alike, with their names and formula variables as the source (or its variant) has them, without the source's title in front. The game works the formulas out when the parent is placed; the editor no longer writes computed values into the slots.
+
+**Status:** built (build steps 1–7): the core (`src/core/subbp/`: the instance types and links file schema, materialising, placing, parameters and formulas, the hash, updating, locking, the use graph with update order, and outline boxes; `src/core/edit/subbp.ts`: the commands), the links file with `uses` and cycle refusal in the library, placing from the Library panel with outlines, instance selection, the instance inspector (swap, update, detach, relink) and the Contents group (`src/renderer/store/subbp.ts`), out-of-date checks with the bar and Show changes, and propagation on save (`store/subbp-propagate.ts`). § Not yet lists what is left.
 
 ## Principles
 
@@ -19,7 +24,7 @@ Decided by the user on 2026-12-07 ([00](00-overview.md#decisions-formerly-open-q
 - **The source decides an instance's contents.** An update replaces them with the source's, so it is always clean. Only the placement, and the wires to outside entities, belong to the parent.
 - **Pure core.** Materialising, placing, updating and the lock checks live in `src/core/subbp/`. They take the source blueprints as input. Reading library files is the renderer's job, through the library bridge (08).
 - **No cycles.** A blueprint cannot contain itself, directly or through other sub-blueprints or variants.
-- **Degrade gracefully.** Everything works without game data, except computing dependent parameter values (§ Parameters) and the overlap check, which falls back to the size table as everywhere else.
+- **Degrade gracefully.** Everything works without game data, except the overlap check, which falls back to the size table as everywhere else.
 
 ## Instance
 
@@ -31,7 +36,8 @@ interface Instance {
   placement: Placement            // source coordinates → parent coordinates
   members: Member[]               // the parent entities that belong to it
   tiles: { x: number; y: number }[]   // the parent tile cells it placed
-  parameters: { from: string; to: string }[]   // placeholder renumbering, e.g. parameter-0 → parameter-3 (§ Parameters)
+  parameters: { from: string; to: string }[]   // placeholder renumbering from before build step 7; empty in new records (§ Parameters)
+  entries?: string[]              // the parent entries it holds, by entryKey (§ Parameters)
   hash: string                    // sourceHash of the source when last synced (§ Out of date)
 }
 
@@ -56,25 +62,27 @@ interface Member {
 
 ## Materialising
 
-`materialise({ title, blueprint, variant? }, db?) → { blueprint, parameters, placeholders, hash, warnings }` turns a source into what the parent gets. It does not depend on the parent:
+`materialise({ title, blueprint, variant? }, db?) → { blueprint, parameters, hash, warnings }` turns a source into what the parent gets. It does not depend on the parent:
 
 1. A variant source is resolved first (`resolveVariant`, 10 § Resolving).
 2. The hash is taken (§ Out of date).
-3. **Dependent parameters** are worked out and written into their slots (§ Parameters).
-4. The source's `entities`, `wires`, `schedules`, `stock_connections` and `tiles` are kept, with `item` and `version`. Its `label`, `description`, `icons`, snapping settings and `parameters` are not copied into the parent.
-5. `parameters` are the entries of the id placeholders left unset, named "<title>: <name>" (the title alone when the entry has no name), and `placeholders` every placeholder the kept parts and those entries use.
+3. The source's `entities`, `wires`, `schedules`, `stock_connections` and `tiles` are kept, with `item` and `version`. Its `label`, `description`, `icons` and snapping settings are not copied into the parent.
+4. `parameters` are the entries the parent's list gets (§ Parameters), exactly as the resolved source has them.
 
-`place(draft, { path, materialised, placement, lookup, id, source, title }) → { instance, warnings }` adds the result to the blueprint at `path` of an envelope draft, like `pasteEntities` (05 § Copy and paste): renumber the placeholders against the parent (§ Parameters), mirror and turn (`orient`), move by `offset`, number new entities on from the parent's largest, remap the wires, schedules and stock connections, and write the tiles. It returns the instance record (members in source order, the parent tile cells, the renumbering and the hash). An instance's own snapping does not apply inside the parent. With rail-grid entities the offset must land the source's rail grid on the parent's (as `pasteOffset` does, 05 § Place), or the placement is refused ("That would put the rails off the rail grid."); an offset that is not whole tiles is refused too. An empty source is refused ("Nothing to paste.").
+`place(draft, { path, materialised, placement, lookup, id, source, title, otherEntries? }) → { instance, warnings }` adds the result to the blueprint at `path` of an envelope draft, like `pasteEntities` (05 § Copy and paste): mirror and turn (`orient`), move by `offset`, number new entities on from the parent's largest, remap the wires, schedules and stock connections, write the tiles, and merge the entries into the parent's list (§ Parameters). It returns the instance record (members in source order, the parent tile cells, the entries it holds and the hash). An instance's own snapping does not apply inside the parent. With rail-grid entities the offset must land the source's rail grid on the parent's (as `pasteOffset` does, 05 § Place), or the placement is refused ("That would put the rails off the rail grid."); an offset that is not whole tiles is refused too. An empty source is refused ("Nothing to paste.").
 
 ## Parameters
 
-A parent is a fixed layout: each instance's values are written into its entities and are not parameters of the parent. So, for a materialised source:
+An instance's placeholders and entries are the parent's (decided by the user on 2026-12-08, build step 7; before, placeholders were renumbered to free ones of the parent, entries were prefixed with the source's title, number entries were not copied, and the editor wrote computed formula values into the slots):
 
-- **Id parameters with a value** (a variant set them, or the entry names a real signal) are already in the entities. The parent does not list them.
-- **Id placeholders left unset** (`parameter-N` still in the entities) must be in the parent's parameter list, or the game cannot place the parent. They are renumbered to free placeholders of the parent (`parameter-0` … `parameter-9`, lowest first; a placeholder is taken when the parent's settings or parameter list use it), in the settings, rich text and the entries' `id` and `ingredient-of`, recorded in `Instance.parameters`, and their entries are added to the parent's `parameters` with the source's name, prefixed with the source's title ("Unloader: Provide"). Two instances of the same source each get their own placeholder. When there are not enough free placeholders, the source's placeholders the parent does not use keep their names (so no placeholder is renamed onto one that keeps its name), the others take what is left, and the placement still happens: those left over keep their names, their entries are not added, and a warning says the game will treat them as the parent's own ("Unloader: no free parameter left for parameter-0; …"). Renumbering keeps a signal's `type` and `quality` and a rich text tag's kind (`renameIds` in `src/core/variants/fields.ts`).
-- **Number parameters** are literal values in the slots. The parent does not list them.
-- **Dependent number parameters** are computed from the formula with game data and written into their slots (`computeDependents` in `parameters.ts`, `formula.ts`): every amount equal to the entry's literal takes the computed value, as for number values (10 § Resolving step 3). The formula reads `+ - * / ( )`, numbers and variables (10 § Background): `pN_s` is the stack size of the item the id parameter with placeholder `parameter-N` names (once a variant fills it in, it has no placeholder left, and the id parameter at position N of the list is read instead; the two agree in every corpus blueprint), `pN_i1` … `pN_i6` the amount of ingredient 1–6 of the recipe it names (0 past the last ingredient), and a name is another number entry's `variable` (worked out first when it is dependent too). The result is rounded toward zero. Without game data, with an unknown variable, with `pN_t` or `pN_r` (the data dump has no rocket capacities, and the unit of crafting time is not known), when a formula depends on an unset placeholder or on itself, or does not parse, the literal stays as it is and the instance gets a warning ("Unloader: Priority Step needs game data, kept at 8."). When two dependent entries share a literal, the first in the list wins and the other is reported. A dependent that a variant source sets keeps its formula (10 § Resolving step 4), so it is worked out again like any other: the variant's value is its literal, and stays only when the formula cannot be worked out.
-- The parent's own parameters are its own business, as before. A parent number parameter matched by value can also match an instance's literal, as in the game. The shared-value warning of 10 § Warnings reports it.
+- **Placeholders keep their names.** `parameter-0` in an instance is the parent's `parameter-0`: instances that use it, and the parent's own settings, share one parameter, and the game asks for it once. To give an instance a parameter of its own, place a variant that renames the placeholder (10 § Resolving step 2).
+- **Entries the parent gets** (`materialise`): every id entry whose `id` is a placeholder, and every number entry (asked, `not-parametrised` and dependent alike), as the resolved source has them: name, `variable`, `formula`, `dependent`, `quality-condition` and `ingredient-of` included, without the source's title. Id entries that name a real signal (filled in by a variant, or `signal-P` in `provider_station.txt`) are not copied: their values are in the entities.
+- **Formulas stay formulas.** The slots keep the source's literals and the game works the formulas out when the parent is placed, so a parent of several stations computes each one's amounts from its own item. A formula reads `pN` (the parameter whose placeholder is `parameter-N`) and other entries by `variable`, and both now read the parent's. So a formula that reads a placeholder the variant filled in gets a warning: in the parent it reads the parent's `parameter-N` ("Iron: Stack reads parameter-0, which it fills in; in the parent the game reads the parent's parameter-0."). And two sources whose formulas use one variable name for different things need a variant that renames it (10 § Renaming); otherwise the parent keeps one of them, with the warning below.
+- **One entry per key** (`mergeEntries`, `entryKey` in `parameters.ts`): an id entry is keyed by its placeholder, a number entry by its `variable`, else its name, else its value. An entry the parent already has is not added again: two instances of one source share their entries. When the parent's entry with that key differs from a number entry the instance brings, the parent's is kept, with a warning ("Requester: the parent already has Stack Size with other values; the parent's is kept."). Id entries share a placeholder without a warning, whatever their names.
+- **Who holds an entry.** `Instance.entries` lists the keys of the entries an instance brought or shares with other instances, but never one that was the parent's own when it was placed or updated (an entry no instance held). On update, an entry the updated instances hold and no other instance holds takes the source's new contents, and goes when no instance needs it any more. The parent's own entries, and those other instances hold, are never changed or removed by an update. A record from before build step 7 (no `entries`) holds the id entries of its renumbering targets (`instanceEntryKeys`), so its first update moves its members back to the source's placeholders and removes the old "Unloader: Provide" entries.
+- Numbers are matched by value in the game (10 § Background). Instances placed from one source share their literals, and so share their number parameters; variants that should differ need their own literals (10 § Resolving step 4).
+- Deleting or detaching an instance leaves its entries in the parent's list (§ Not yet).
+- `computeDependents` (`formula.ts` and `parameters.ts`) still works formulas out with game data, for a variant's **Use N** (10 § Editing a variant). The formula reads `+ - * / ( )`, numbers and variables (10 § Background): `pN_s` is the stack size of the item the id parameter with placeholder `parameter-N` names (once a variant fills it in, it has no placeholder left, and the id parameter at position N of the list is read instead), `pN_i1` … `pN_i6` the amount of ingredient 1–6 of the recipe it names, and a name another number entry's `variable`. The result is rounded toward zero. Without game data, with an unknown variable, with `pN_t` or `pN_r`, or a formula that depends on an unset placeholder or on itself, it gives no value.
 
 ## Updating an instance
 
@@ -82,7 +90,7 @@ A parent is a fixed layout: each instance's values are written into its entities
 
 For each instance:
 
-1. Take the materialised source, renumber its placeholders (§ Parameters; a placeholder keeps the one it had when that is still free), and mirror and turn it with the placement.
+1. Take the materialised source and mirror and turn it with the placement.
 2. **Align** it to the old members as they are in the parent: find the shift that lines up the most of them by name and position, with the alignment of the blueprint diff (06 § 7, `alignmentOffset`). A source re-exported from the game is re-centred, and a source that grew on one side would otherwise move in the parent. The placement's offset absorbs the shift, so unchanged entities stay where they are in the parent. A shift that is not whole tiles, or would put rails off the rail grid, is not taken.
 3. **Match** old members to new entities with the diff's passes (06 § 7, `matchEntities`: identical, same name, same type, at the aligned position).
 4. **Write:**
@@ -92,9 +100,8 @@ For each instance:
    - All wires between members are replaced by the source's, remapped. So are train schedules whose locomotives are all members and stock connections of members.
    - **External wires** (one end a member, the other an entity outside the instance) are kept when their member was matched and still has that connector (the same entity name always has it; otherwise its wire connectors decide, 05). Otherwise they are dropped and listed in the command's warnings ("Dropped 2 wires to entities no longer in Unloader.").
    - The instance's tiles are replaced by the new ones (a tile that differs in any field is replaced whole): cells it no longer covers are cleared. A new tile on a cell of another instance is left to that instance, with a warning ("Unloader: 2 tiles left to other sub-blueprints.").
-   - When the parent has no free placeholder left, the placement's warning is given ("Unloader: no free parameter left for parameter-3; …"). The parent's icons and schedules count as using their placeholders.
-   - Its entries in the parent's `parameters` are replaced by the new ones.
-5. Update `source`, `title`, `placement`, `members`, `tiles`, `parameters` and `hash`.
+   - The entries are merged into the parent's `parameters` once for the whole update (§ Parameters): the entries the updated instances hold take the new contents or go, new ones are added. `SyncContext.otherEntries` holds the keys of the parent's other instances.
+5. Update `source`, `title`, `placement`, `members`, `tiles`, `parameters` (empty), `entries` and `hash`.
 6. Overlaps of new or changed entities with the parent's own entities or other instances are warnings, as for paste (checked once per update).
 
 Only what differs is written: an update from an unchanged source changes nothing and adds no undo step, whatever the order of the instances. An instance listed twice in one update is refused. Each instance is planned on the parent as it was before the update, and the wires, removals, train references and tiles are written in one pass at the end, so 100 instances of a 200-entity source update in well under a second.
@@ -114,7 +121,7 @@ The check is generic: after any command, `execute` compares each blueprint that 
 
 ## Out of date
 
-An instance is **out of date** when the hash of its source differs from `Instance.hash` (`isOutOfDate` in `hash.ts`). `sourceHash` is a 64-bit FNV-1a (UTF-8 bytes, 16 hex digits) over the JSON of the **resolved** source's `entities`, `wires`, `schedules`, `stock_connections`, `tiles` and `parameters` (after the variant, before formulas and renumbering), followed by `:` and a hash of the game data the dependent formulas read (`{ p0_s: 100 }`) when they read any; a value the loaded game data lacks (an unknown item) counts as `null`, so it still adds the second part. So it changes when the source, its base (for a variant) or the game data behind a formula changes, and not when a source is saved without changes or only its label, description, icons or snapping change. Without game data the formulas cannot be worked out and the second part is missing: then only the first part is compared, so opening a parent without game data does not mark every instance with a formula as out of date (decided in build step 1). An instance placed without game data whose source now has the second part is out of date, so its formulas get worked out.
+An instance is **out of date** when the hash of its source differs from `Instance.hash` (`isOutOfDate` in `hash.ts`). `sourceHash` is a 64-bit FNV-1a (UTF-8 bytes, 16 hex digits) over the JSON of the **resolved** source's `entities`, `wires`, `schedules`, `stock_connections`, `tiles` and `parameters` (after the variant). So it changes when the source or its base (for a variant) changes, a renamed variable included, and not when a source is saved without changes or only its label, description, icons or snapping change. Until build step 7 the editor worked formulas out, and the hash had a second part after `:`, a hash of the game data the formulas read (`{ p0_s: 100 }`). The game works them out now, so a new hash has no second part; `isOutOfDate` compares only the first part when the current hash has none, so instances placed before stay up to date until their source changes.
 
 - When a blueprint with instances is shown, the renderer reads every source of its instances (once each), materialises it, and checks the hashes (`useSourceCheck` in `store/subbp-sources.ts`). A source read is kept until its entry is saved again (its `updatedAt`, and its base's for a variant) or other game data is loaded, so saving a source while its user is open marks that user's instances at once, and Update, swap and Show changes reuse the source the check read (`freshSource`). A source that cannot be read marks nothing; Update reports why.
 - Out-of-date instances get an orange outline, "Out of date" in the inspector and in the Contents group ("2 of 3 out of date"), and a bar above the canvas for the shown blueprint: "3 sub-blueprints are out of date. [Update all] [Show changes]". **Update all** updates them as one undo step (`updateInstances`). **Show changes** works the update out on a copy (`previewUpdate`: `syncInstances` through `execute` on the document's state, which is left unchanged) and previews the result on the canvas in the diff colours, read-only, like an agent proposal (07 § Proposal review): green added, yellow changed, red removed. The bar then offers Update all and **Back**. Any edit, or another tab or book page, ends the preview. (The spec first said the diff view of 06 § 7, but that compares two open documents; the canvas preview needs no second document. Changed in build step 5.)
@@ -178,7 +185,7 @@ In `src/core/edit/subbp.ts`. They take `{ path, … , lookup }` like the entity 
 
 ## Implementation layout
 
-- `src/core/subbp/`: `types.ts` (Instance, Placement and the links file schema, `readLinksFile`), `materialise.ts`, `parameters.ts` (`computeDependents`, `usedPlaceholders`, `renumberPlaceholders`), `formula.ts` (dependent formulas), `place.ts` (`orient`, `orientPoint`, `place`, `checkRailGrid`), `hash.ts` (`fnv1a64`, `sourceHash`, `isOutOfDate`, `staleInstances`), `sync.ts` (`syncInstancesIn`: align, match, write; `syncOverlaps`), `lock.ts` (`lockProblem`, `lockedMembers`, `lockedCells`, `lockMessage`), `graph.ts` (`sourcesOf`, `reaches`, `cycleMessage`, `directUsers`, `usersInOrder`), `outline.ts` (`instanceBoxes`)
+- `src/core/subbp/`: `types.ts` (Instance, Placement and the links file schema, `readLinksFile`), `materialise.ts`, `parameters.ts` (`entryKey`, `mergeEntries`, `instanceEntryKeys`, `computeDependents`), `formula.ts` (dependent formulas), `place.ts` (`orient`, `orientPoint`, `place`, `checkRailGrid`), `hash.ts` (`fnv1a64`, `sourceHash`, `isOutOfDate`, `staleInstances`), `sync.ts` (`syncInstancesIn`: align, match, write; `syncOverlaps`), `lock.ts` (`lockProblem`, `lockedMembers`, `lockedCells`, `lockMessage`), `graph.ts` (`sourcesOf`, `reaches`, `cycleMessage`, `directUsers`, `usersInOrder`), `outline.ts` (`instanceBoxes`)
 - `src/core/edit/links.ts`: links keys follow book commands (`rekeyInstances`, `dropInstancesWithin`)
 - `src/core/analysis/match.ts`: the diff's alignment and matching passes, shared with `sync.ts`
 - `DocumentLinks.instances` in `src/core/edit/state.ts`
@@ -191,7 +198,7 @@ In `src/core/edit/subbp.ts`. They take `{ path, … , lookup }` like the entity 
 - **Materialise and place** with every turn and mirror, including rail blueprints (the rail grid kept) and `train_with_schedule.txt` (schedules and stock connections remapped).
 - **Sync:** an unchanged source changes nothing. A source with added, removed and changed entities, a re-centred source (re-exported from the game) and a grown source keep unchanged entities in place, keep external wires to matched members, drop the others with a warning, and keep entity numbers of matched members.
 - **Variants:** one parent with instances of two variants and the base; updating the base updates all of them, each with its own values. A swap keeps the placement and external wires.
-- **Parameters:** placeholder renumbering, running out of placeholders, dependent formulas with and without game data.
+- **Parameters:** placeholders shared with the parent, entries merged once with their names, variables and formulas, a differing number entry kept with a warning, entries updated and removed only when the updated instances hold them, a record from before build step 7, the warning for a formula that reads a filled placeholder, and both updated stations in one parent with a variant on `parameter-1` and renamed variables (`subbp.test.ts`, `edit/subbp.test.ts`, `tests/unit/subbp-corpus.test.ts`). `computeDependents` with and without game data.
 - **Locking:** each refused and allowed edit in § Locking, and agent ops.
 - **Cycles and order:** a chain of three, a diamond (two paths to one source), and a refused cycle through a variant.
 - **Propagation:** clean and dirty open tabs, a failing entry with its users skipped, and the persisted history step of an updated entry that was not open.
@@ -208,11 +215,13 @@ Each step is one PR. 10's step 1 (the edit state) comes first.
 4. Selection, the instance inspector, swap, detach, relink, the Contents group (built).
 5. Out-of-date checks on open, the bar, and Show changes (built).
 6. Propagation on save (built).
+7. Shared placeholders and inherited parameters: no renumbering, number entries and formulas copied with their names and variables (asked 2026-12-08, built).
 
 ## Not yet
 
 - Per-instance changes (overrides of a member's settings that survive updates).
-- Per-instance parameter values without making a variant, and exposing an instance's parameters as parameters of the parent.
+- Per-instance parameter values without making a variant.
+- Removing an instance's entries from the parent when the instance is deleted or detached and no other instance holds them.
 - Sources inside books (needs a stable id for book items).
 - Pasting instances, duplicating an instance with a shortcut, and agent tools for sub-blueprints.
 - An analysis breakdown per sub-blueprint.
@@ -220,5 +229,5 @@ Each step is one PR. 10's step 1 (the edit state) comes first.
 ## Open questions
 
 - Whether formula values can always be computed from the data dump. 10 § Open questions has the in-game checks.
-- **(verify)** That `pN` in a formula is the parameter at position N of the list (in every corpus blueprint it is also `parameter-N`), and that the game rounds a fractional result toward zero.
+- **(verify)** That `pN` in a formula is the parameter whose placeholder is `parameter-N`, and not the one at position N of the list (in every corpus blueprint they agree; a parent of several sources is where they differ), and that the game rounds a fractional result toward zero.
 - Whether a parent should take over a source's `snap-to-grid` when the parent has none (for example, a grid built from fixed-size cells).
