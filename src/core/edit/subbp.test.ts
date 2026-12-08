@@ -691,6 +691,81 @@ describe('transformInstances', () => {
     expect(back.links).toEqual(doc.links)
   })
 
+  /** The source with a placeholder filter on its combinator and the given entries. */
+  const withEntries = (entries: JsonObject[]): JsonObject => {
+    const b = source()
+    ;(b['entities'] as JsonObject[])[0]!['control_behavior'] = {
+      sections: {
+        sections: [{ index: 1, filters: [{ index: 1, name: 'parameter-0', count: 1 }] }]
+      }
+    }
+    b['parameters'] = entries
+    return b
+  }
+  const provide = { type: 'id', name: 'Provide', id: 'parameter-0' }
+  const stack = { type: 'number', number: '50', name: 'Stack', variable: 'ts' }
+
+  it('deletes the entries only the deleted instances held, in the same undo step', () => {
+    const host = start()
+    const own = { type: 'number', number: '9', name: 'Own' }
+    blueprint(host)['parameters'] = [own]
+    const doc = placed(host, made(withEntries([provide, stack])))
+    expect(blueprint(doc)['parameters']).toEqual([own, provide, stack])
+    const after = transform(doc, { kind: 'delete' })
+    expect(blueprint(after)['parameters']).toEqual([own])
+    const back = undo(after.envelope, after.history, after.links)!
+    expect(back.envelope).toEqual(doc.envelope)
+  })
+
+  it('removes the list it made when the parent had none', () => {
+    const doc = placed(start(), made(withEntries([provide])))
+    const after = transform(doc, { kind: 'delete' })
+    expect(blueprint(after)['parameters']).toBeUndefined()
+  })
+
+  it('keeps entries another instance holds', () => {
+    const one = placed(start(), made(withEntries([provide, stack])))
+    const two = run(one, placeInstance, {
+      path,
+      id: 'i2',
+      source: 'src-a',
+      title: 'Unloader',
+      materialised: made(withEntries([provide, stack])),
+      placement: { turns: 0, mirror: false, offset: { x: 20, y: 0 } },
+      lookup
+    })
+    const after = transform(two, { kind: 'delete' }, memberIndexes(two, 'i1'))
+    expect(blueprint(after)['parameters']).toEqual([provide, stack])
+  })
+
+  it('keeps entries the parent still uses', () => {
+    const doc = placed(start(), made(withEntries([provide, stack])))
+    // A plain copy of the combinator still names parameter-0.
+    const member = entity(doc, instance(doc).members[0]!.entity)
+    const clip = {
+      entities: [{ ...copy(member as unknown as JsonObject), entity_number: 1 }],
+      item: 'blueprint'
+    } as unknown as Blueprint
+    const pasted = run(doc, pasteEntities, { path, clip, offset: { x: 0, y: 5 }, lookup })
+    const after = transform(pasted, { kind: 'delete' }, memberIndexes(pasted))
+    expect(blueprint(after)['parameters']).toEqual([provide])
+  })
+
+  it('keeps an entry a formula left in the list reads', () => {
+    const host = start()
+    const own = { type: 'number', number: '200', name: 'Wagon', formula: '4*ts+p0_s' }
+    blueprint(host)['parameters'] = [own]
+    const doc = placed(host, made(withEntries([provide, stack])))
+    const after = transform(doc, { kind: 'delete' })
+    expect(blueprint(after)['parameters']).toEqual([own, provide, stack])
+  })
+
+  it('keeps the entries when the instance is detached', () => {
+    const doc = placed(start(), made(withEntries([provide, stack])))
+    const after = run(doc, detachInstances, { path, ids: ['i1'] })
+    expect(blueprint(after)['parameters']).toEqual([provide, stack])
+  })
+
   it('works like the entity command on a selection without instances', () => {
     const doc = placed()
     const after = transform(doc, { kind: 'move', dx: 0, dy: 1 }, [indexOf(doc, 7)])

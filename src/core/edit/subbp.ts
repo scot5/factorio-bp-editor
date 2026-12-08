@@ -1,4 +1,4 @@
-import { original } from 'immer'
+import { current, original } from 'immer'
 import type { BlueprintEnvelope, JsonObject } from '../codec'
 import { mirrorPosition, rotatePosition, unionBoxes, type Box, type Position } from '../geometry'
 import {
@@ -13,10 +13,11 @@ import type { PrototypeDb, PrototypeLookup } from '../prototypes'
 import { pathKey } from '../model'
 import { lockedCells, lockedMembers, lockMessage } from '../subbp/lock'
 import type { Materialised } from '../subbp/materialise'
-import { instanceEntryKeys } from '../subbp/parameters'
+import { dropEntries, instanceEntryKeys } from '../subbp/parameters'
 import { place } from '../subbp/place'
 import { syncInstancesIn, syncOverlaps, type SyncSource } from '../subbp/sync'
 import type { Instance, Placement } from '../subbp/types'
+import { settingSignals } from '../variants'
 import { CommandRejected, type Command } from './command'
 import {
   deleteEntities,
@@ -271,7 +272,9 @@ export const transformInstances = defineStateCommand<TransformInstancesArgs>({
     if (t.kind === 'delete') {
       const gone = new Set(touched)
       clearTiles(parent, touched)
-      instancesOf(draft)[pathKey(args.path)] = list.filter((i) => !gone.has(i))
+      const kept = list.filter((i) => !gone.has(i))
+      dropInstanceEntries(parent, touched, kept)
+      instancesOf(draft)[pathKey(args.path)] = kept
       tidy(draft, args.path)
       return outcome
     }
@@ -461,6 +464,31 @@ function moveTiles(parent: JsonObject, instances: readonly Instance[], pointMap:
     (t) => !cells.has(cellKey(t.position)) && !target.has(cellKey(t.position))
   )
   parent['tiles'] = [...rest, ...target.values()] as unknown as JsonObject[]
+}
+
+/**
+ * Removes the entries only deleted instances held (11 § Parameters), keeping
+ * those the parent still uses. Detaching keeps them: the entities stay, and
+ * their entries become the parent's own.
+ */
+function dropInstanceEntries(
+  parent: JsonObject,
+  deleted: readonly Instance[],
+  kept: readonly Instance[]
+): void {
+  const list = parent['parameters']
+  if (!Array.isArray(list)) return
+  let used: ReadonlySet<string> | undefined
+  const left = dropEntries(
+    list,
+    new Set(deleted.flatMap((i) => instanceEntryKeys(i))),
+    new Set(kept.flatMap((i) => instanceEntryKeys(i))),
+    // Read from a snapshot: scanning a large draft is slow (one proxy per element).
+    () => (used ??= new Set(settingSignals(current(parent)).keys()))
+  )
+  if (left === list) return
+  if (left.length) parent['parameters'] = left
+  else delete parent['parameters']
 }
 
 /** Removes the tiles of deleted instances. */

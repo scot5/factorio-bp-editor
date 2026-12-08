@@ -288,6 +288,58 @@ class EntryMerger {
 }
 
 /**
+ * The parent's list once instances are deleted (docs/spec/11-sub-blueprints.md
+ * § Parameters): an entry the deleted instances held (`gone`) and no other
+ * instance holds (`others`) is removed, unless the parent still uses it: an
+ * id entry whose placeholder is still in the parent's settings (`used`, asked
+ * only when an id entry would go) or
+ * read by a formula left in the list, or a number entry whose variable a
+ * formula left in the list reads. The same array when nothing goes.
+ */
+export function dropEntries(
+  current: readonly JsonValue[],
+  gone: ReadonlySet<string>,
+  others: ReadonlySet<string>,
+  used: () => ReadonlySet<string>
+): JsonValue[] {
+  const ours = (e: JsonValue): boolean => {
+    const key = entryKey(e)
+    return key !== undefined && gone.has(key) && !others.has(key)
+  }
+  if (!current.some(ours)) return current as JsonValue[]
+  const read = formulaReads(current.filter((e) => !ours(e)))
+  const left = current.filter((e) => !ours(e) || stillUsed(e as JsonObject, used, read))
+  return left.length === current.length ? (current as JsonValue[]) : left
+}
+
+/** The variables the formulas of a list read (`ts`, `p0_s`). */
+function formulaReads(list: readonly JsonValue[]): Set<string> {
+  const read = new Set<string>()
+  for (const e of list) {
+    if (!isJsonObject(e) || typeof e['formula'] !== 'string') continue
+    const formula = parseFormula(e['formula'])
+    if (formula) for (const name of variablesOf(formula)) read.add(name)
+  }
+  return read
+}
+
+/** Whether the parent still uses an entry a deleted instance held. */
+function stillUsed(
+  entry: JsonObject,
+  used: () => ReadonlySet<string>,
+  read: ReadonlySet<string>
+): boolean {
+  if (entry['type'] === 'id') {
+    const id = entry['id'] as string
+    if (used().has(id)) return true
+    const n = /^parameter-(\d+)$/.exec(id)?.[1]
+    return n !== undefined && [...read].some((v) => GAME_VARIABLE.exec(v)?.[1] === n)
+  }
+  const variable = entry['variable']
+  return typeof variable === 'string' && read.has(variable)
+}
+
+/**
  * The parent entries an instance holds: its `entries`, or for a record from
  * before build step 7 the id entries of its renumbered placeholders.
  */
