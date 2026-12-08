@@ -11,7 +11,7 @@ Decided by the user on 2026-11-30 ([00](00-overview.md#decisions-formerly-open-q
 - **Live edits:** the blueprint stays editable while debugging. Edits take effect from the next tick and the simulation state is kept (hot reload).
 - **UI:** a debug mode with a **Debug** tool window in the right stripe, a timeline strip below the canvas, and canvas overlays.
 
-**Status:** steps 1 to 10 of § Build order are built: graph compile, combinator semantics, entity conditions and state, readings, the scenario schema with sources and injections (`src/core/sim/`), the session with history, step back and hot reload, run in a worker (`src/renderer/sim/`), and debug mode: the Debug tool window with the controls, the probe and the "Not simulated" list, the canvas overlays for wires and entity state, the inspector's Debug section, breakpoints with tracepoints and the log, watches with the timeline strip, the scenario editor with sources, injections and overrides, trains and stops, persistence with export and import, and the shared scenario library. The rest is specified, not built.
+**Status:** steps 1 to 10 of § Build order are built: graph compile, combinator semantics, entity conditions and state, readings, the scenario schema with sources and injections (`src/core/sim/`), the session with history, step back and hot reload, run in a worker (`src/renderer/sim/`), and debug mode: the Debug tool window with the controls, the probe and the "Not simulated" list, the canvas overlays for wires and entity state, the inspector's Debug section, breakpoints with tracepoints and the log, watches with the timeline strip, the scenario editor with sources, injections and overrides, trains and stops, persistence with export and import, and the shared scenario library. Of step 11 (agent tools), the read tools are built; `propose_scenario` and `propose_breakpoints` are not.
 
 ## Principles
 
@@ -494,6 +494,14 @@ Additions to 07's tools. Simulation results are derived from the blueprint, so t
 | `propose_breakpoints(breakpoints, watches?, summary)` | write | A proposal to add breakpoints and watches |
 
 Accepting a scenario or breakpoint proposal changes the config, not the document, and adds no undo step.
+
+Built (step 11, read tools):
+
+- `sim_run` takes `scenario` (a whole scenario, validated like an imported one) or `scenario_id` (one of the blueprint's), not both; none runs without a scenario, and `overrides` alone run on a blank one. Watches are `{ id, label?, target }` (at most 32; no colour), breakpoints use the saved form (at most 32), overrides at most 1,000. `ticks` is 1–36,000.
+- The run is `runHeadless` (`src/core/sim/headless.ts`): a `DebugSession` that keeps no keyframes after tick 0 and runs one tick at a time, so a pausing breakpoint is recorded (`{ id, tick, reason }`) and the run goes on; tracepoints add `{ id, tick, log }`. Watches come back as `{ id, label?, points: [tick, value][] }`, change points only. Train events are the session's `TrainEvent`s. It runs in a worker of its own per call (`src/renderer/sim/headless-run.ts`), not the debug sessions' worker, so it never holds up the user's session; the worker checks a 25 s deadline every 256 ticks and is ended if it has not answered 2 s after that. Either way the tool fails with `timeout`.
+- The result: `{ path, final_tick, watches, hits, train_events, not_simulated, unbound, truncated? }`.
+- `sim_get_config(path?)` → `{ path, scenarios, active, breakpoints, watches }`, the saved config of the blueprint at `path`.
+- `sim_get_session` → `null`, or the user's session of the document: `{ path, error?, tick, head, running, pause?, hits?, watches (id, label, value, values?), probe? (entity, red, green, output, state) }`, from the last frame the worker sent.
 
 ## Implementation layout
 

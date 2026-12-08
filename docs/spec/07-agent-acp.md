@@ -78,7 +78,7 @@ The agent works on blueprints **only through tools**. It never receives the raw 
 
 Limits: `query_entities` pages hold at most 500 entities (default 100; `next_offset` when more match). `get_analysis` cuts every list over 200 entries and sets `truncated`. `get_ascii_map` covers at most 150 × 150 tiles (`too-large` otherwise); characters are `A`–`Z`, `a`–`z`, digits and a few symbols per entity name, most frequent first, `#` for names beyond those, `.` empty and `,` tile only; rows run top to bottom from `origin`. `get_document_info` lists at most 500 book nodes (`tree_truncated`). `query_entities` with `type` needs game data.
 
-The circuit debugger adds `sim_get_config`, `sim_run` and `sim_get_session` ([09](09-circuit-debugger.md#agent-access)).
+The circuit debugger adds `sim_get_config`, `sim_run` and `sim_get_session` ([09](09-circuit-debugger.md#agent-access)); they fail with `disabled` where the debugger is not available, and `sim_run` with `timeout` after 25 s.
 
 ### Write tools (create proposals)
 
