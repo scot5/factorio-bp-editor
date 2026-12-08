@@ -24,6 +24,9 @@ import { useTool } from './tool'
 import { checkSources, freshSource, staleIds, useSourceChecks } from './subbp-sources'
 import { previewOf, showUpdateChanges, updateAll, useUpdatePreview } from './subbp-changes'
 import { flipPaste, pasteAt, turnPaste } from './clipboard-actions'
+import { ghostAt } from './place-actions'
+import { layoutBlueprint, type Blueprint } from '@core/model'
+import { fallbackPrototypeLookup } from '@core/prototypes'
 
 /** Placing sub-blueprints from the library (docs/spec/11-sub-blueprints.md § Canvas and UI). */
 
@@ -90,6 +93,27 @@ beforeEach(() => {
 })
 
 describe('placing sub-blueprints', () => {
+  it('marks a place ghost over a member as kept, and over the parent’s own entity as replacing', async () => {
+    useLibrary.setState((s) => ({
+      index: { ...s.index, entries: s.index.entries.map((e) => ({ ...e, uses: undefined })) }
+    }))
+    await takeSubBlueprint(SOURCE)
+    expect(pasteAt({ parts: [], offset: { x: 4, y: 2 }, state: '' }).ok).toBe(true)
+    const blueprint = (doc().envelope as { blueprint: Blueprint }).blueprint
+    const lookup = fallbackPrototypeLookup
+    const context = {
+      blueprint,
+      layout: layoutBlueprint(blueprint, lookup),
+      lookup,
+      spriteSource: null,
+      icon: () => null
+    }
+    const at = (x: number, y: number): string =>
+      ghostAt(context, 'wooden-chest', 0, { x, y }).overlap
+    expect(at(4.5, 2.5)).toBe('kept')
+    expect(at(8.5, 2.5)).toBe('none')
+  })
+
   it('refuses books, cycles and variant documents', async () => {
     expect(await takeSubBlueprint(BOOK)).toEqual({
       ok: false,

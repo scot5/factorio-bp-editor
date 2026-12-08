@@ -164,6 +164,13 @@ export function lockedIn(doc: OpenDocument, path: BookPath): ReturnType<typeof l
   return lockedMembers(doc.links.instances?.[pathKey(path)] ?? [])
 }
 
+/** The sub-blueprint members of the blueprint shown in the active document (empty without one). */
+export function activeLocked(): ReturnType<typeof lockedMembers> {
+  const { documents, activeId } = useDocuments.getState()
+  const doc = documents.find((d) => d.id === activeId)
+  return doc ? lockedIn(doc, doc.activePath) : new Map()
+}
+
 /** Whether the selection holds a member of an instance, so it must move as whole instances. */
 export function selectionHasMembers(
   doc: OpenDocument,

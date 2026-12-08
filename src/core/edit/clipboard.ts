@@ -271,19 +271,31 @@ export function entityIndex(entities: readonly EntityLayout[]): SpatialIndex<Ent
   return index
 }
 
-/** Indexes of the clipboard entities that would overlap an entity of the target at `offset`. */
+/** The clipboard entities a paste at an offset would land on something with (05 § Replacing). */
+export interface PasteCollisions {
+  /** Indexes of those that replace what they land on. */
+  replaces: number[]
+  /** Indexes of those that land on a sub-blueprint member: they are left out. */
+  kept: number[]
+}
+
+/** Which clipboard entities would overlap an entity of the target at `offset`, and how. */
 export function pasteCollisions(
   info: ClipInfo,
   offset: Position,
   index: SpatialIndex<EntityLayout>,
-  lookup: PrototypeLookup
-): number[] {
-  const hits: number[] = []
+  lookup: PrototypeLookup,
+  locked: LockedMembers = new Map()
+): PasteCollisions {
+  const out: PasteCollisions = { replaces: [], kept: [] }
   info.layout.entities.forEach((e, i) => {
     const moved = shiftedLayout(e, offset)
-    if (collisionsWith(moved, index.query(moved.box), lookup).length) hits.push(i)
+    const hits = collisionsWith(moved, index.query(moved.box), lookup)
+    if (!hits.length) return
+    if (hits.some((h) => locked.has(h.entity.entity_number))) out.kept.push(i)
+    else out.replaces.push(i)
   })
-  return hits
+  return out
 }
 
 export interface PasteArgs {

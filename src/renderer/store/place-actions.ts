@@ -1,12 +1,12 @@
 import { collisionsWith } from '@core/analysis/collision'
 import { placeEntity, placement, placementLayout } from '@core/edit'
 import type { Position } from '@core/geometry'
-import type { Blueprint, BlueprintEntity, BlueprintLayout } from '@core/model'
+import type { Blueprint, BlueprintEntity, BlueprintLayout, EntityLayout } from '@core/model'
 import { ROLLING_STOCK_TYPES, type PrototypeDb, type PrototypeLookup } from '@core/prototypes'
-import type { Ghost, SpriteSource } from '../canvas/scene'
+import type { Ghost, GhostOverlap, SpriteSource } from '../canvas/scene'
 import { useAssets } from './assets'
 import { useDocuments, type CommandResult } from './documents'
-import { lockedIn } from './subbp'
+import { activeLocked, lockedIn } from './subbp'
 import { useTool } from './tool'
 
 /**
@@ -36,8 +36,15 @@ export function ghostAt(
     layout: ghost,
     layers: context.spriteSource?.entity(ghost) ?? null,
     icon: context.icon(entity),
-    blocked: collisionsWith(ghost, layout.entities, lookup).length > 0
+    overlap: overlapOf(collisionsWith(ghost, layout.entities, lookup))
   }
+}
+
+/** What the ghost lands on: a sub-blueprint member keeps its place (05 § Replacing). */
+function overlapOf(hits: readonly EntityLayout[]): GhostOverlap {
+  if (!hits.length) return 'none'
+  const locked = activeLocked()
+  return hits.some((h) => locked.has(h.entity.entity_number)) ? 'kept' : 'replaces'
 }
 
 /** Places the ghost's entity in the active blueprint (one undo step per drag `stroke`). */

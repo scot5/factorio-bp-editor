@@ -355,8 +355,26 @@ describe('pasteCollisions', () => {
     const info = clipInfo(clip, lookup)
     const target = blueprint([{ name: 'iron-chest', position: { x: 10.5, y: 10.5 } }])
     const index = entityIndex(clipInfo(target, lookup).layout.entities)
-    expect(pasteCollisions(info, { x: 11, y: 11 }, index, lookup)).toEqual([1])
-    expect(pasteCollisions(info, { x: 20, y: 11 }, index, lookup)).toEqual([])
+    expect(pasteCollisions(info, { x: 11, y: 11 }, index, lookup)).toEqual({
+      replaces: [1],
+      kept: []
+    })
+    expect(pasteCollisions(info, { x: 20, y: 11 }, index, lookup)).toEqual({
+      replaces: [],
+      kept: []
+    })
+  })
+
+  it('tells a sub-blueprint member apart: the entity landing there is left out', () => {
+    const clip = copySelection(chests, [0, 1, 2], lookup)
+    const info = clipInfo(clip, lookup)
+    const target = blueprint([{ name: 'iron-chest', position: { x: 10.5, y: 10.5 } }])
+    const index = entityIndex(clipInfo(target, lookup).layout.entities)
+    const locked = new Map([[1, { id: 'i1', title: 'Unloader' }]])
+    expect(pasteCollisions(info, { x: 11, y: 11 }, index, lookup, locked)).toEqual({
+      replaces: [],
+      kept: [1]
+    })
   })
 })
 

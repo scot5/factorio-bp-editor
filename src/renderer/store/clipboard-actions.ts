@@ -16,10 +16,10 @@ import type { Position, SpatialIndex } from '@core/geometry'
 import { migrate1to2 } from '@core/migrate'
 import { getNode, type Blueprint, type BlueprintLayout, type EntityLayout } from '@core/model'
 import type { PrototypeLookup } from '@core/prototypes'
-import type { Ghost, PasteGhost, SpriteSource } from '../canvas/scene'
+import type { Ghost, GhostOverlap, PasteGhost, SpriteSource } from '../canvas/scene'
 import { migrateOptions, useAssets } from './assets'
 import { useDocuments, type CommandResult, type OpenDocument } from './documents'
-import { lockedIn, placeHeldInstance, reorientInstance } from './subbp'
+import { activeLocked, lockedIn, placeHeldInstance, reorientInstance } from './subbp'
 import { useTool } from './tool'
 
 /**
@@ -156,7 +156,7 @@ export function pasteParts(
     layout: e,
     layers: spriteSource?.entity(e) ?? null,
     icon: icon(e.entity.name),
-    blocked: false
+    overlap: 'none'
   }))
 }
 
@@ -177,12 +177,22 @@ export function pasteGhostFactory(context: PasteContext): (world: Position) => P
       index = entityIndex(layout.entities)
       indexes.set(layout, index)
     }
-    const blocked = new Set(pasteCollisions(info, offset, index, lookup))
-    const overlaps = blocked.size ? ` blocked ${blocked.size}` : ''
+    const hits = pasteCollisions(info, offset, index, lookup, activeLocked())
+    const overlap = new Map<number, GhostOverlap>([
+      ...hits.replaces.map((i): [number, GhostOverlap] => [i, 'replaces']),
+      ...hits.kept.map((i): [number, GhostOverlap] => [i, 'kept'])
+    ])
+    const counts = [
+      hits.replaces.length ? ` replaces ${hits.replaces.length}` : '',
+      hits.kept.length ? ` kept ${hits.kept.length}` : ''
+    ].join('')
     last = {
-      parts: parts.map((p, i) => (blocked.has(i) ? { ...p, blocked: true } : p)),
+      parts: parts.map((p, i) => {
+        const o = overlap.get(i)
+        return o ? { ...p, overlap: o } : p
+      }),
       offset,
-      state: `${parts.length}@${offset.x},${offset.y}${overlaps}`
+      state: `${parts.length}@${offset.x},${offset.y}${counts}`
     }
     return last
   }

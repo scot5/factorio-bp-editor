@@ -92,13 +92,25 @@ export interface DiffOverlay {
 /** Icon URL for an entity, or null when it has none. */
 export type IconSource = (entity: EntityLayout) => string | null
 
-/** The place tool's ghost: what a click would place, and whether it overlaps something. */
+/**
+ * What a ghost lands on (05 § Replacing): nothing, entities it replaces, or a
+ * sub-blueprint member, which stays (the new entity is left out).
+ */
+export type GhostOverlap = 'none' | 'replaces' | 'kept'
+
+/** The place tool's ghost: what a click would place, and what it lands on. */
 export interface Ghost {
   layout: EntityLayout
   /** Its sprites, or null without game graphics (footprint and icon). */
   layers: readonly SpriteLayer[] | null
   icon: string | null
-  blocked: boolean
+  overlap: GhostOverlap
+}
+
+const OVERLAP_COLORS: Record<GhostOverlap, number> = {
+  none: GHOST_COLORS.free,
+  replaces: GHOST_COLORS.replace,
+  kept: GHOST_COLORS.blocked
 }
 
 const GHOST_ALPHA = 0.6
@@ -111,7 +123,7 @@ export interface PasteGhost {
   parts: readonly Ghost[]
   /** Whole tiles added to every part. */
   offset: Position
-  /** For tests: on the canvas as `data-paste` ("n@dx,dy", plus " blocked k"). */
+  /** For tests: on the canvas as `data-paste` ("n@dx,dy", plus " replaces k" and " kept k"). */
   state: string
 }
 
@@ -846,9 +858,9 @@ export class Scene {
 
   /**
    * The ghost: its sprites (or icon) at reduced opacity over a footprint tinted
-   * green, or red when it overlaps another entity, with a direction arrow when
-   * no sprite shows the facing. The state is on the canvas as `data-ghost`
-   * ("name@x,y:direction" plus " blocked"), for tests.
+   * by what it lands on (`OVERLAP_COLORS`), with a direction arrow when no
+   * sprite shows the facing. The state is on the canvas as `data-ghost`
+   * ("name@x,y:direction" plus " replaces" or " kept"), for tests.
    */
   private drawGhost(): void {
     const g = this.ghostBox
@@ -882,7 +894,7 @@ export class Scene {
    */
   private drawGhostPart(g: Graphics, ghost: Ghost, start: number): [number, number] {
     const { box } = ghost.layout
-    const color = ghost.blocked ? GHOST_COLORS.blocked : GHOST_COLORS.free
+    const color = OVERLAP_COLORS[ghost.overlap]
     g.rect(box.left, box.top, box.right - box.left, box.bottom - box.top)
       .fill({ color, alpha: 0.18 })
       .stroke({ color, width: 0.06, alignment: 1 })
@@ -1213,11 +1225,11 @@ function strokeArrows(g: Graphics, entities: readonly EntityLayout[]): void {
   g.stroke({ color: 0x000000, width: 1, pixelLine: true, alpha: 0.8 })
 }
 
-/** `name@x,y:direction`, plus ` blocked`: the ghost on the canvas element, for tests. */
+/** `name@x,y:direction`, plus ` replaces` or ` kept`: the ghost on the canvas element, for tests. */
 function ghostState(ghost: Ghost): string {
   const { entity } = ghost.layout
   const state = `${entity.name}@${entity.position.x},${entity.position.y}:${entity.direction ?? 0}`
-  return ghost.blocked ? `${state} blocked` : state
+  return ghost.overlap === 'none' ? state : `${state} ${ghost.overlap}`
 }
 
 function shortName(name: string): string {
