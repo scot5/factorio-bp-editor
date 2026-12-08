@@ -1,5 +1,4 @@
 import { create } from 'zustand'
-import { decode, DecodeError, type BlueprintEnvelope } from '@core/codec'
 import {
   clipInfo,
   composed,
@@ -7,9 +6,13 @@ import {
   detachInstances,
   placeInstance,
   syncInstances,
+  emptyHistory,
+  execute,
   type MirrorAxis,
+  type SyncInstancesArgs,
   type Turn
 } from '@core/edit'
+import type { BlueprintEnvelope } from '@core/codec'
 import type { Position } from '@core/geometry'
 import { getNode, pathKey, type Blueprint, type BookPath } from '@core/model'
 import { variantsOf, type LibraryEntry, type LibraryIndex } from '@core/library'
@@ -19,12 +22,10 @@ import {
   instanceBoxes,
   lockedCells,
   lockedMembers,
-  materialise,
   orient,
   type Instance,
   type SyncSource
 } from '@core/subbp'
-import type { VariantDef } from '@core/variants'
 import type { InstanceOutline } from '../canvas/outlines'
 import { useAssets } from './assets'
 import {
@@ -34,6 +35,7 @@ import {
   type SelectionMode
 } from './documents'
 import { useLibrary } from './library'
+import { freshSource, loadSource, shownInstances } from './subbp-sources'
 import { useTool, type InstanceInHand } from './tool'
 
 /**
@@ -55,66 +57,10 @@ function activeDocument(): OpenDocument | undefined {
   return documents.find((d) => d.id === activeId)
 }
 
-/** The instances of the blueprint a document shows. */
-export function shownInstances(doc: OpenDocument | undefined): readonly Instance[] {
-  return doc?.links.instances?.[pathKey(doc.activePath)] ?? []
-}
-
-const decodeError = (error: unknown): string =>
-  error instanceof DecodeError ? error.userMessage : 'The blueprint could not be read.'
+export { shownInstances } from './subbp-sources'
 
 /** The latest Place request: an older one that finishes later is dropped. */
 let takeRequest = 0
-
-/** A library entry's blueprint (or a variant's base and definition), read from main. */
-async function readSource(
-  id: string,
-  kind: 'blueprint' | 'variant'
-): Promise<
-  { ok: true; blueprint: BlueprintEnvelope; variant?: VariantDef } | { ok: false; message: string }
-> {
-  const read =
-    kind === 'variant'
-      ? await window.api.library.readVariant(id)
-      : await window.api.library.read(id)
-  if (!read.ok) return read
-  const string = 'variant' in read.value ? read.value.base.string : read.value.string
-  try {
-    const blueprint = decode(string)
-    return 'variant' in read.value
-      ? { ok: true, blueprint, variant: read.value.variant }
-      : { ok: true, blueprint }
-  } catch (error) {
-    return { ok: false, message: decodeError(error) }
-  }
-}
-
-/**
- * A blueprint or variant entry read and materialised as a sub-blueprint
- * source, or why it cannot be one (not a blueprint, empty).
- */
-async function loadSource(
-  entry: LibraryEntry
-): Promise<{ ok: true; value: SyncSource } | { ok: false; message: string }> {
-  if (entry.kind !== 'blueprint' && entry.kind !== 'variant')
-    return fail('Only a blueprint or a variant can be a sub-blueprint.')
-  const read = await readSource(entry.id, entry.kind)
-  if (!read.ok) return read
-  if (!('blueprint' in read.blueprint))
-    return fail(`“${entry.title}” is not a blueprint, so it cannot be placed.`)
-  const materialised = materialise(
-    {
-      title: entry.title,
-      blueprint: read.blueprint.blueprint,
-      ...(read.variant ? { variant: read.variant } : {})
-    },
-    useAssets.getState().db ?? undefined
-  )
-  const { entities, tiles } = materialised.blueprint
-  if (!entities?.length && !tiles?.length)
-    return fail(`${entry.title} is empty, so it cannot be placed.`)
-  return { ok: true, value: { title: entry.title, materialised } }
-}
 
 /**
  * Place as sub-blueprint: reads and materialises a library entry and takes it
@@ -241,15 +187,16 @@ export function unlockedCells(
 }
 
 /**
- * The outlines of the shown blueprint's instances. An instance whose source
- * is no longer in the library is missing; out of date comes with the check on
- * open (11 § Out of date).
+ * The outlines of the shown blueprint's instances (11 § Canvas and UI): an
+ * instance whose source is no longer in the library is missing, and one in
+ * `stale` is out of date (11 § Out of date).
  */
 export function instanceOutlines(
   doc: OpenDocument | undefined,
   blueprint: Blueprint | null,
   index: LibraryIndex,
-  lookup: PrototypeLookup
+  lookup: PrototypeLookup,
+  stale: ReadonlySet<string> = new Set()
 ): InstanceOutline[] {
   const list = shownInstances(doc)
   if (!list.length || !blueprint) return []
@@ -260,10 +207,15 @@ export function instanceOutlines(
       id: instance.id,
       title: source?.title ?? instance.title,
       variant: source?.kind === 'variant',
-      state: source ? 'current' : 'missing',
+      state: outlineState(source !== undefined, stale.has(instance.id)),
       box
     }
   })
+}
+
+const outlineState = (found: boolean, stale: boolean): InstanceOutline['state'] => {
+  if (!found) return 'missing'
+  return stale ? 'stale' : 'current'
 }
 
 // ---------------------------------------------------------------------------
@@ -466,23 +418,23 @@ function targetInstances(
   return { ok: true, doc, list }
 }
 
+/** A sync of the shown blueprint ready to run, or why not. */
+type SyncPlan =
+  { ok: true; doc: OpenDocument; args: SyncInstancesArgs } | { ok: false; message: string }
+
 /**
- * Updates instances from their sources, or swaps them all to `target` (a
- * variant picker choice or a relink). Each source is read and materialised
- * once; the update is one undo step.
+ * The `syncInstances` arguments that update instances from their sources, or
+ * swap them all to `target`. Each source is read once (or taken from the
+ * out-of-date check, when still fresh).
  */
-export async function updateInstances(
-  ids: readonly string[],
-  target?: string
-): Promise<CommandResult> {
+async function planSync(ids: readonly string[], target?: string): Promise<SyncPlan> {
   const picked = targetInstances(ids)
   if (!picked.ok) return picked
   const { doc, list } = picked
   const index = useLibrary.getState().index
   const updates = list.map((i) => ({ id: i.id, source: target ?? i.source }))
-  const sourceIds = [...new Set(updates.map((u) => u.source))]
   const entries: LibraryEntry[] = []
-  for (const id of sourceIds) {
+  for (const id of new Set(updates.map((u) => u.source))) {
     const entry = index.entries.find((e) => e.id === id)
     if (!entry) {
       const title = list.find((i) => i.source === id)?.title ?? 'The source'
@@ -494,7 +446,7 @@ export async function updateInstances(
   }
   const sources: Record<string, SyncSource> = {}
   for (const entry of entries) {
-    const loaded = await loadSource(entry)
+    const loaded = await freshSource(entry)
     if (!loaded.ok) return loaded
     sources[entry.id] = loaded.value
   }
@@ -503,19 +455,44 @@ export async function updateInstances(
   if (now?.id !== doc.id || pathKey(now.activePath) !== pathKey(doc.activePath))
     return fail('The document changed; try again.')
   const { lookup, db } = useAssets.getState()
-  const selected = selectionParts(now, useDocuments.getState().selection, selectedIds()).whole
-  const result = useDocuments.getState().runCommand(syncInstances, {
-    path: doc.activePath,
-    updates,
-    sources,
-    lookup,
-    db,
-    ...(target === undefined ? {} : { swap: true })
-  })
+  const args: SyncInstancesArgs = { path: doc.activePath, updates, sources, lookup, db }
+  return { ok: true, doc: now, args: target === undefined ? args : { ...args, swap: true } }
+}
+
+/**
+ * Updates instances from their sources, or swaps them all to `target` (a
+ * variant picker choice or a relink). The update is one undo step.
+ */
+export async function updateInstances(
+  ids: readonly string[],
+  target?: string
+): Promise<CommandResult> {
+  const plan = await planSync(ids, target)
+  if (!plan.ok) return plan
+  const selected = selectionParts(plan.doc, useDocuments.getState().selection, selectedIds()).whole
+  const result = useDocuments.getState().runCommand(syncInstances, plan.args)
   // An update can remove and append members, so the indexes may now point
   // elsewhere: select the same instances again by id.
   if (result.ok && selected.length) selectInstances(selected.map((i) => i.id))
   return result
+}
+
+/**
+ * Show changes (11 § Out of date): the shown blueprint before and after
+ * updating `ids`, worked out on a copy; the document is not changed.
+ */
+export async function previewUpdate(
+  ids: readonly string[]
+): Promise<
+  | { ok: true; doc: OpenDocument; envelope: BlueprintEnvelope; warnings: string[] }
+  | { ok: false; message: string }
+> {
+  const plan = await planSync(ids)
+  if (!plan.ok) return plan
+  const { doc, args } = plan
+  const result = execute(doc.envelope, emptyHistory(), syncInstances, args, { links: doc.links })
+  if (!result.ok) return result
+  return { ok: true, doc, envelope: result.envelope, warnings: result.warnings }
 }
 
 /** Detach: the instances' entities become ordinary entities of the parent. */

@@ -71,3 +71,20 @@ export function isOutOfDate(stored: string, current: string): boolean {
   if (storedMain !== currentMain) return true
   return currentInputs !== undefined && currentInputs !== storedInputs
 }
+
+/**
+ * The ids of the instances that are out of date (11 § Out of date), given the
+ * current hash of each source that could be read. A source not in `current`
+ * (missing, unreadable, or not checked yet) marks none of its instances.
+ */
+export function staleInstances(
+  instances: readonly { id: string; source: string; hash: string }[],
+  current: ReadonlyMap<string, string>
+): Set<string> {
+  const stale = new Set<string>()
+  for (const instance of instances) {
+    const hash = current.get(instance.source)
+    if (hash !== undefined && isOutOfDate(instance.hash, hash)) stale.add(instance.id)
+  }
+  return stale
+}

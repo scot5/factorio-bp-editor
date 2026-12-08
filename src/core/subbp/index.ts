@@ -12,7 +12,7 @@ export {
   type Member,
   type Placement
 } from './types'
-export { fnv1a64, HASHED_KEYS, isOutOfDate, sourceHash } from './hash'
+export { fnv1a64, HASHED_KEYS, isOutOfDate, sourceHash, staleInstances } from './hash'
 export { evaluateFormula, parseFormula, variablesOf, type Formula } from './formula'
 export {
   applyRenumbering,

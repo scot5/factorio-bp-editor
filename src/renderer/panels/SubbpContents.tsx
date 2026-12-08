@@ -3,6 +3,7 @@ import type { Instance } from '@core/subbp'
 import type { OpenDocument } from '../store/documents'
 import { useLibrary } from '../store/library'
 import { selectInstances, shownInstances, sourceEntry } from '../store/subbp'
+import { useStaleIds } from '../store/subbp-sources'
 
 interface Group {
   source: string
@@ -20,6 +21,7 @@ interface Group {
 export function SubbpContents({ doc }: Readonly<{ doc: OpenDocument }>): React.JSX.Element | null {
   const index = useLibrary((s) => s.index)
   const list = shownInstances(doc)
+  const stale = useStaleIds(doc)
   const groups = useMemo(() => {
     const out = new Map<string, Group>()
     for (const instance of list) {
@@ -57,9 +59,7 @@ export function SubbpContents({ doc }: Readonly<{ doc: OpenDocument }>): React.J
                 {group.title}
                 {group.variant && <span className="text-ink-muted"> · variant</span>}
               </span>
-              <span className={group.missing ? 'text-danger' : 'font-mono text-ink-muted'}>
-                {group.missing ? 'missing' : group.instances.length}
-              </span>
+              <GroupCount group={group} stale={stale} />
             </button>
             <ul className="m-0 p-0">
               {group.instances.map((instance, n) => (
@@ -70,6 +70,7 @@ export function SubbpContents({ doc }: Readonly<{ doc: OpenDocument }>): React.J
                     data-testid="subbp-contents-row"
                   >
                     #{n + 1} at {instance.placement.offset.x}, {instance.placement.offset.y}
+                    {stale.has(instance.id) && <span className="text-accent"> · out of date</span>}
                   </button>
                 </li>
               ))}
@@ -78,5 +79,19 @@ export function SubbpContents({ doc }: Readonly<{ doc: OpenDocument }>): React.J
         ))}
       </ul>
     </div>
+  )
+}
+
+/** A source's count, with how many are out of date, or "missing". */
+function GroupCount({
+  group,
+  stale
+}: Readonly<{ group: Group; stale: ReadonlySet<string> }>): React.JSX.Element {
+  if (group.missing) return <span className="text-danger">missing</span>
+  const old = group.instances.filter((i) => stale.has(i.id)).length
+  return (
+    <span className={old ? 'font-mono text-accent' : 'font-mono text-ink-muted'}>
+      {old ? `${old} of ${group.instances.length} out of date` : group.instances.length}
+    </span>
   )
 }

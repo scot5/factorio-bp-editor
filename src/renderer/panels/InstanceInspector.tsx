@@ -4,6 +4,7 @@ import { RelinkDialog } from '../components/RelinkDialog'
 import type { CommandResult, OpenDocument } from '../store/documents'
 import { openEntry, useLibrary } from '../store/library'
 import { detachShownInstances, sourceEntry, updateInstances, variantChoices } from '../store/subbp'
+import { useStaleIds } from '../store/subbp-sources'
 
 /**
  * Inspector for whole sub-blueprint instances (docs/spec/11-sub-blueprints.md
@@ -27,6 +28,8 @@ export function InstanceInspector({
   const one = instances.length === 1 ? instances[0] : undefined
   const entry = one ? sourceEntry(index, one) : undefined
   const missing = instances.filter((i) => !sourceEntry(index, i)).length
+  const staleIds = useStaleIds(doc)
+  const stale = instances.filter((i) => staleIds.has(i.id)).length
 
   const run = async (action: () => Promise<CommandResult> | CommandResult): Promise<void> => {
     setBusy(true)
@@ -66,9 +69,7 @@ export function InstanceInspector({
             )}
           </dd>
           <dt>State</dt>
-          <dd className={entry ? undefined : 'text-danger'} data-testid="subbp-state">
-            {entry ? 'Linked to the library' : 'Source missing from the library'}
-          </dd>
+          <InstanceState found={entry !== undefined} stale={stale > 0} />
           <dt>Entities</dt>
           <dd>{one.members.length}</dd>
           <dt>Placement</dt>
@@ -76,6 +77,11 @@ export function InstanceInspector({
         </dl>
       ) : (
         <SourceCounts instances={instances} />
+      )}
+      {!one && stale > 0 && (
+        <p className="mx-3 my-1 text-[12px] text-accent" data-testid="subbp-state">
+          {stale === 1 ? '1 is' : `${stale} are`} out of date.
+        </p>
       )}
       {!one && missing > 0 && (
         <p className="mx-3 my-1 text-[12px] text-danger">
@@ -192,4 +198,24 @@ function reportOutcome(
     onResult(
       outcome.ok ? { ok: true, warnings: outcome.warning ? [outcome.warning] : [] } : outcome
     )
+}
+
+/** The state of one instance (11 § Out of date): missing, out of date, or linked. */
+function InstanceState({
+  found,
+  stale
+}: Readonly<{ found: boolean; stale: boolean }>): React.JSX.Element {
+  if (!found)
+    return (
+      <dd className="text-danger" data-testid="subbp-state">
+        Source missing from the library
+      </dd>
+    )
+  return stale ? (
+    <dd className="text-accent" data-testid="subbp-state">
+      Out of date: Update takes the source’s changes
+    </dd>
+  ) : (
+    <dd data-testid="subbp-state">Linked to the library</dd>
+  )
 }

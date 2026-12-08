@@ -18,6 +18,7 @@ import {
   readLinksFile,
   renumberPlaceholders,
   sourceHash,
+  staleInstances,
   usedPlaceholders,
   variablesOf,
   type Materialised,
@@ -180,6 +181,20 @@ describe('sourceHash and isOutOfDate', () => {
     const changed = unloader()
     changed['entities'] = []
     expect(isOutOfDate(plain, sourceHash(changed))).toBe(true)
+  })
+
+  it('lists the stale instances of the sources it knows', () => {
+    const plain = sourceHash(unloader())
+    const changed = unloader()
+    changed['entities'] = []
+    const now = sourceHash(changed)
+    const instances = [
+      { id: 'a', source: 'u', hash: plain },
+      { id: 'b', source: 'u', hash: now },
+      { id: 'c', source: 'gone', hash: plain }
+    ]
+    expect([...staleInstances(instances, new Map([['u', now]]))]).toEqual(['a'])
+    expect(staleInstances(instances, new Map()).size).toBe(0)
   })
 })
 
