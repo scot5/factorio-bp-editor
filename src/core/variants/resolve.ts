@@ -290,19 +290,35 @@ function updateEntries(
   for (const parameter of parameters) {
     const entry = parameter.setting ? undefined : list[parameter.index]
     if (!isJsonObject(entry)) continue
-    const change = filled.get(parameter.index)
-    if (change) fillEntry(entry, change.value)
-    const rename = renamed.get(parameter.index)
-    if (rename) {
-      entry['id'] = rename.to
-      if (rename.quality !== undefined) setCondition(entry, rename.quality, true)
-    }
-    if (change?.value.quality !== undefined) setCondition(entry, change.value.quality, false)
+    changeId(entry, filled.get(parameter.index), renamed.get(parameter.index))
     followReferences(entry, follow)
-    const formula = entry['formula']
-    if (typeof formula === 'string')
-      entry['formula'] = renameFormulaPlaceholders(formula, placeholders)
     replaceEntryNumber(entry, parameter, replaced)
+  }
+  renameFormulas(list, (formula) => renameFormulaPlaceholders(formula, placeholders))
+}
+
+/** A filled or renamed id entry: its `id`, and its condition when the value has a quality. */
+function changeId(
+  entry: JsonObject,
+  fill: IdChange | undefined,
+  rename: PlaceholderChange | undefined
+): void {
+  if (fill) {
+    fillEntry(entry, fill.value)
+    if (fill.value.quality !== undefined) setCondition(entry, fill.value.quality, false)
+  }
+  if (rename) {
+    entry['id'] = rename.to
+    if (rename.quality !== undefined) setCondition(entry, rename.quality, true)
+  }
+}
+
+/** Rewrites every formula of a parameter list. */
+function renameFormulas(list: readonly JsonValue[], rename: (formula: string) => string): void {
+  for (const entry of list) {
+    if (!isJsonObject(entry)) continue
+    const formula = entry['formula']
+    if (typeof formula === 'string') entry['formula'] = rename(formula)
   }
 }
 
@@ -382,19 +398,19 @@ function applyVariables(
     const variable = variables[i]!
     const key = keyOf(parameter, entries)
     if (JSON.stringify(key) !== JSON.stringify(variable.key)) out[i] = { ...variable, key }
-    const entry = list[parameter.index]
-    if (!isJsonObject(entry)) continue
     if (parameter.variable !== undefined && parameter.variable !== variable.variable)
       renamed.set(parameter.variable, variable.variable)
-    if ('variable' in entry) entry['variable'] = variable.variable
-    else insertKey(entry, 'variable', variable.variable, ENTRY_ORDER)
+    const entry = list[parameter.index]
+    if (isJsonObject(entry)) writeVariable(entry, variable.variable)
   }
-  for (const entry of list) {
-    const formula = isJsonObject(entry) ? entry['formula'] : undefined
-    if (typeof formula === 'string')
-      (entry as JsonObject)['formula'] = renameFormulaVariables(formula, renamed)
-  }
+  renameFormulas(list, (formula) => renameFormulaVariables(formula, renamed))
   return { variables: out, orphans: orphans.map((i) => variables[i]!) }
+}
+
+/** An entry's `variable`, in its place or after `name`. */
+function writeVariable(entry: JsonObject, variable: string): void {
+  if ('variable' in entry) entry['variable'] = variable
+  else insertKey(entry, 'variable', variable, ENTRY_ORDER)
 }
 
 /** A number entry whose base value was replaced takes the new one. */
