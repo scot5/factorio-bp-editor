@@ -200,6 +200,8 @@ export class Scene {
   private paste: PasteGhost | null = null
   private readonly wireDraftLayer = new Graphics()
   private wireDraft: WireDraft | null = null
+  /** While the wire tool is held, wires show at every zoom (spec 04). */
+  private wireToolHeld = false
   private readonly simOverlay = new SimOverlay()
   private sim: SimView | null = null
   private readonly outlineLayer = new OutlineLayer()
@@ -459,6 +461,13 @@ export class Scene {
   }
 
   /** The clipboard in hand, or null to hide it. */
+  /** Whether the wire tool is held: wires then show below 1/4 zoom too. */
+  setWireTool(held: boolean): void {
+    if (this.wireToolHeld === held) return
+    this.wireToolHeld = held
+    this.invalidate()
+  }
+
   setPaste(paste: PasteGhost | null): void {
     this.paste = paste
     this.invalidate()
@@ -696,7 +705,7 @@ export class Scene {
     let drawn = 0
     const { scale } = this.camera
     const visible =
-      scale >= WIRE_MIN_SCALE
+      scale >= WIRE_MIN_SCALE || this.wireToolHeld
         ? this.wireIndex.query(visibleBox(this.camera, this.width, this.height))
         : []
     const active = this.sim?.activeWires
