@@ -50,8 +50,11 @@ class Missing {
  * game data, with an unknown variable, or when a formula reads an unset
  * placeholder, the parameter keeps its literal.
  *
- * `pN` is read as the id parameter at position N of the list **(verify)**:
- * in every corpus blueprint that is also `parameter-N`.
+ * `pN` is the id parameter whose placeholder is `parameter-N` (said by the
+ * user on 2026-12-08: renaming a placeholder renames its formula variables).
+ * A parameter a variant filled in has no placeholder left: then `pN` is read
+ * as the id parameter at position N of the list, which is `parameter-N` in
+ * every corpus blueprint.
  */
 export function computeDependents(blueprint: JsonObject, db?: PrototypeDb): Dependents {
   const solver = new Solver(blueprint, db)
@@ -154,7 +157,10 @@ class Solver {
   }
 
   private gameValue(name: string, m: RegExpExecArray): number | Missing {
-    const target = this.parameters.find((p) => p.index === Number(m[1]))
+    const placeholder = `parameter-${m[1]}`
+    const target =
+      this.parameters.find((p) => p.type === 'id' && p.id === placeholder) ??
+      this.parameters.find((p) => p.index === Number(m[1]))
     if (target?.type !== 'id' || target.id === undefined)
       return new Missing(`uses ${name}, which names no id parameter`)
     if (isPlaceholder(target.id))

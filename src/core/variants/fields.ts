@@ -313,6 +313,25 @@ export function renameIds(blueprint: JsonObject, map: ReadonlyMap<string, string
   )
 }
 
+/** A formula's game variables (`p0_s`, `p1_i2`): the `pN` part, N being the placeholder's number. */
+const FORMULA_PLACEHOLDER = /\bp(\d+)(?=_(?:s|t|r|i[1-6])\b)/g
+
+/**
+ * Points a formula's game variables at renamed placeholders, in one pass
+ * (`parameter-0` → `parameter-1` makes `8*p0_s` read `8*p1_s`), so two
+ * placeholders can swap (docs/spec/10-variants.md § Resolving step 2).
+ */
+export function renameFormulaPlaceholders(
+  formula: string,
+  map: ReadonlyMap<string, string>
+): string {
+  if (!map.size) return formula
+  return formula.replaceAll(FORMULA_PLACEHOLDER, (variable, n: string) => {
+    const to = map.get(`parameter-${n}`)
+    return to === undefined ? variable : `p${to.slice('parameter-'.length)}`
+  })
+}
+
 type Entry = [string, JsonValue]
 
 /** Points a signal or filter object at another signal, keeping its key order. */

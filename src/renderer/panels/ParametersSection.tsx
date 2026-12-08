@@ -171,6 +171,8 @@ function VariantParameters({
     () => computedDependents(base, variant, rows, db),
     [base, variant, rows, db]
   )
+  // Formulas as resolved: a renamed placeholder renames their variables (10 § Resolving step 2).
+  const formulas = useMemo(() => resolvedFormulas(base, variant), [base, variant])
   const shown = rows.filter((r) => !r.hidden)
   const hidden = rows.filter((r) => r.hidden)
   const warnings = useMemo(
@@ -205,6 +207,7 @@ function VariantParameters({
             db={db}
             choices={row.parameter.setting ? settingChoices : choices}
             computed={computed.get(row.parameter.index)}
+            formula={formulas.get(row.parameter.index)}
             onResult={onResult}
           />
         ))}
@@ -219,6 +222,7 @@ function VariantParameters({
                 db={db}
                 choices={row.parameter.setting ? settingChoices : choices}
                 computed={computed.get(row.parameter.index)}
+                formula={formulas.get(row.parameter.index)}
                 onResult={onResult}
               />
             ))}
@@ -286,6 +290,16 @@ function computedDependents(
   return out
 }
 
+/** The formula of each dependent entry once the variant is resolved, by index. */
+function resolvedFormulas(base: JsonObject, variant: VariantDef): Map<number, string> {
+  const { blueprint } = resolveVariant(base, { values: variant.values })
+  return new Map(
+    parametersOf(blueprint).flatMap((p): [number, string][] =>
+      p.formula === undefined ? [] : [[p.index, p.formula]]
+    )
+  )
+}
+
 /** Rows without a name (and settings values), collapsed until opened. */
 function OtherValues({
   rows,
@@ -320,6 +334,7 @@ function ValueRow({
   db,
   choices,
   computed,
+  formula,
   onResult
 }: Readonly<{
   row: ParameterRow
@@ -329,6 +344,8 @@ function ValueRow({
   choices: readonly Choice[]
   /** A dependent parameter's computed value, with game data. */
   computed: number | undefined
+  /** Its formula once resolved; absent: the base's. */
+  formula?: string | undefined
   onResult: Run
 }>): React.JSX.Element {
   const runCommand = useDocuments((s) => s.runCommand)
@@ -435,6 +452,7 @@ function ValueRow({
       {p.dependent && (
         <Formula
           parameter={p}
+          formula={formula ?? p.formula}
           computed={computed}
           set={value?.type === 'number' ? value.value : undefined}
           onUse={setNumber}
@@ -493,11 +511,13 @@ function ParameterName({
 /** A dependent parameter's formula, and what the game would compute, which the variant can take. */
 function Formula({
   parameter: p,
+  formula,
   computed,
   set,
   onUse
 }: Readonly<{
   parameter: BaseParameter
+  formula: string | undefined
   computed: number | undefined
   set: number | undefined
   onUse: (value: number) => void
@@ -508,7 +528,7 @@ function Formula({
       data-testid={`parameter-formula-${p.index}`}
     >
       <span className="truncate">
-        = {p.formula ?? '?'} {set === undefined ? '(computed in game)' : '(set: not computed)'}
+        = {formula ?? '?'} {set === undefined ? '(computed in game)' : '(set, computed in game)'}
       </span>
       {computed !== undefined && computed !== set && (
         <button

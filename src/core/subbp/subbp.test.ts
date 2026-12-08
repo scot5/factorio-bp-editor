@@ -272,6 +272,25 @@ describe('computeDependents', () => {
     ])
   })
 
+  it('reads pN as the parameter with placeholder N, or the one at position N once filled', () => {
+    const b: JsonObject = {
+      parameters: [
+        { type: 'id', id: 'iron-plate', parameter: false },
+        { type: 'number', number: '1', formula: 'p0_s', dependent: true },
+        { type: 'id', id: 'parameter-1' },
+        { type: 'id', id: 'parameter-3' }
+      ]
+    }
+    expect([...computeDependents(b, db).values]).toEqual([[1, 100]])
+    // After a rename, p3 is the entry named parameter-3, not the one at position 3.
+    list(b, 'parameters')[1]!['formula'] = 'p3_s'
+    list(b, 'parameters')[3]!['id'] = 'iron-gear-wheel'
+    list(b, 'parameters')[0]!['id'] = 'parameter-3'
+    expect(computeDependents(b, db).kept.map((k) => k.reason)).toEqual([
+      'uses the unset parameter parameter-3'
+    ])
+  })
+
   it('keeps the literal of a first dependent that cannot be worked out', () => {
     const b: JsonObject = {
       parameters: [

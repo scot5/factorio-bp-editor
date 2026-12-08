@@ -3,7 +3,7 @@ import { ITEM_ORDER } from '../edit/book'
 import { copy } from '../edit/properties'
 import { insertKey } from '../edit/wires'
 import type { PrototypeDb } from '../prototypes'
-import { replaceIds, replaceNumbers, type IdUse } from './fields'
+import { renameFormulaPlaceholders, replaceIds, replaceNumbers, type IdUse } from './fields'
 import { matchValues, type Match } from './match'
 import { variantTargets } from './targets'
 import {
@@ -81,8 +81,6 @@ interface Collected {
   ids: Map<string, IdChange>
   renames: Map<string, PlaceholderChange>
   numbers: NumberChange[]
-  /** Dependent parameters the variant sets: no longer computed by the game. */
-  overridden: Set<number>
   conflicts: NumberConflict[]
   badNumbers: BaseParameter[]
   values: ParameterValue[]
@@ -146,7 +144,6 @@ function collect(
     ids: new Map(),
     renames: new Map(),
     numbers: [],
-    overridden: new Set(),
     conflicts: [],
     badNumbers: [],
     values: [...variant.values]
@@ -193,8 +190,6 @@ function collectNumber(
     out.badNumbers.push(parameter)
     return
   }
-  // A set dependent is no longer computed, also when another value wins its slots.
-  if (parameter.dependent) out.overridden.add(parameter.index)
   const kept = byBase.get(from)
   if (kept === undefined) byBase.set(from, { parameter, from, to })
   else if (kept.to !== to) out.conflicts.push({ parameter, wanted: to, kept })
@@ -228,24 +223,26 @@ const ENTRY_REFERENCES = ['ingredient-of']
  * The parameter entries: a filled id entry names its value and is no longer
  * asked (`parameter: false`, the shape the game writes for a listed signal);
  * a renamed one names its new placeholder and stays asked; entries that refer
- * to either (`ingredient-of`) follow. Every number entry whose base value was
+ * to either (`ingredient-of`) follow, and so do formulas that read a renamed
+ * placeholder (`p0_s` → `p1_s`). Every number entry whose base value was
  * replaced takes the new value, since its settings now hold it (the game
- * matches numbers by value), and a dependent entry the variant sets becomes a
- * plain number. Settings values have no entry.
+ * matches numbers by value); a dependent entry keeps its formula, so the game
+ * still computes it. Settings values have no entry.
  */
 function updateEntries(
   blueprint: JsonObject,
   parameters: readonly BaseParameter[],
-  { ids, renames, numbers, overridden }: Collected
+  { ids, renames, numbers }: Collected
 ): void {
   const list = blueprint['parameters']
   if (!Array.isArray(list)) return
   const filled = new Map([...ids.values()].map((c) => [c.parameter.index, c]))
   const renamed = new Map([...renames.values()].map((c) => [c.parameter.index, c]))
   const replaced = new Map(numbers.map((n) => [n.from, n.to]))
+  const placeholders = new Map([...renames].map(([from, c]): [string, string] => [from, c.to]))
   const follow = new Map<string, string>([
     ...[...ids].map(([from, c]): [string, string] => [from, c.value.name]),
-    ...[...renames].map(([from, c]): [string, string] => [from, c.to])
+    ...placeholders
   ])
   for (const parameter of parameters) {
     const entry = parameter.setting ? undefined : list[parameter.index]
@@ -255,11 +252,10 @@ function updateEntries(
     const rename = renamed.get(parameter.index)
     if (rename) entry['id'] = rename.to
     followReferences(entry, follow)
+    const formula = entry['formula']
+    if (typeof formula === 'string')
+      entry['formula'] = renameFormulaPlaceholders(formula, placeholders)
     replaceEntryNumber(entry, parameter, replaced)
-    if (overridden.has(parameter.index)) {
-      delete entry['dependent']
-      delete entry['formula']
-    }
   }
 }
 

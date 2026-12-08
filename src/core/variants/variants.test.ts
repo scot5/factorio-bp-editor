@@ -215,16 +215,19 @@ describe('resolveVariant', () => {
     expect(stop['priority']).toBe(3)
   })
 
-  it('sets a dependent parameter: its slots take the value and it becomes a plain number', () => {
+  it('sets a dependent parameter: its slots take the value and it keeps its formula', () => {
     const base = unloader()
     entities(base)[0]!['override_stack_size'] = 24
     const result = resolveVariant(base, changes([value(base, 2, 100)]))
     expect(result.orphans).toEqual([])
     expect(entities(result.blueprint)[0]!['override_stack_size']).toBe(100)
-    expect(entries(result.blueprint)[2]).toEqual({ type: 'number', number: '100', name: 'Stack' })
-    // A value equal to the base's still stops the game from computing it.
-    const same = resolveVariant(base, changes([value(base, 2, 24)]))
-    expect(entries(same.blueprint)[2]).toEqual({ type: 'number', number: '24', name: 'Stack' })
+    expect(entries(result.blueprint)[2]).toEqual({
+      type: 'number',
+      number: '100',
+      name: 'Stack',
+      formula: '24*p0_s',
+      dependent: true
+    })
   })
 
   it('sets its own label and description, and its own icons or none', () => {
@@ -740,6 +743,19 @@ describe('placeholder values (10 § Resolving step 2)', () => {
     })
   })
 
+  it('renames the formula variables of a renamed placeholder, in one pass', () => {
+    const base = twoIds()
+    entries(base)[2]!['formula'] = '24*p0_s+p1_i2-ts+xp0_s'
+    const swapped = resolveVariant(
+      base,
+      changes([value(base, 0, { name: 'parameter-1' }), value(base, 4, { name: 'parameter-0' })])
+    )
+    expect(entries(swapped.blueprint)[2]!['formula']).toBe('24*p1_s+p0_i2-ts+xp0_s')
+    // A fill leaves the formula as it is.
+    const filled = resolveVariant(base, changes([value(base, 4, { name: 'iron-plate' })]))
+    expect(entries(filled.blueprint)[2]!['formula']).toBe('24*p0_s+p1_i2-ts+xp0_s')
+  })
+
   it('makes ingredient-of follow a renamed parameter', () => {
     const base = twoIds()
     entries(base)[4]!['ingredient-of'] = 'parameter-0'
@@ -911,11 +927,17 @@ describe('review fixes (build step 6)', () => {
     expect(JSON.stringify(result.blueprint['schedules'])).toContain('"name":"iron-ore"')
   })
 
-  it('makes a conflicting dependent plain too, and warns when an amount takes a parameter value', () => {
+  it('a conflicting dependent keeps its formula, and an amount taking a parameter value warns', () => {
     const base = unloader()
     entries(base)[2]!['number'] = '3'
     const conflict = resolveVariant(base, changes([value(base, 1, 4), value(base, 2, 9)]))
-    expect(entries(conflict.blueprint)[2]).toEqual({ type: 'number', number: '4', name: 'Stack' })
+    expect(entries(conflict.blueprint)[2]).toEqual({
+      type: 'number',
+      number: '4',
+      name: 'Stack',
+      formula: '24*p0_s',
+      dependent: true
+    })
 
     const plain = withConstant()
     const result = resolveVariant(plain, changes([targetValue(plain, 5, 3)]))

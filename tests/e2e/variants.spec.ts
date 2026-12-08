@@ -267,7 +267,7 @@ test('renames a parameter, sets a dependent one and a value from the settings', 
     const limitRow = page.locator('[data-testid="parameter-row"][data-index="2"]')
     await expect(limitRow).toContainText('renamed from Train Limit')
 
-    // Priority Step is dependent (8*p0_s): it can be set, and is then no longer computed.
+    // Priority Step is dependent (8*p0_s): it can be set, and keeps its formula.
     const step = page.getByTestId('parameter-value-1')
     await expect(step).toHaveAttribute('placeholder', '8')
     await step.fill('800')
@@ -276,7 +276,7 @@ test('renames a parameter, sets a dependent one and a value from the settings', 
       'data-set',
       'true'
     )
-    await expect(page.getByTestId('parameter-formula-1')).toContainText('set: not computed')
+    await expect(page.getByTestId('parameter-formula-1')).toContainText('set, computed in game')
 
     // Values in the settings that are no parameter are under Other values, collapsed.
     const section = page.getByTestId('parameters-section')
