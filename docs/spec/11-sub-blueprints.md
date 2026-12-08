@@ -10,7 +10,7 @@ Decided by the user on 2026-12-07 ([00](00-overview.md#decisions-formerly-open-q
 - **Saving a source asks before updating its users.** It lists every blueprint that uses the source, directly or through other sub-blueprints, all ticked, with a diff preview. One click updates and saves them in order. A user that is skipped shows an "out of date" bar when opened.
 - **A source can be a blueprint entry or a variant entry.** One parent can hold instances of several variants of the same base, and of the base itself.
 
-**Status:** build steps 1–4 are built: the core (`src/core/subbp/`: the instance types and links file schema, materialising, placing, parameters and formulas, the hash, updating, locking, the use graph and outline boxes; `src/core/edit/subbp.ts`: the commands), the links file with `uses` and cycle refusal in the library, placing from the Library panel with outlines, and instance selection, the instance inspector (swap, update, detach, relink) and the Contents group (`src/renderer/store/subbp.ts`). Steps 5–6 (out-of-date checks, propagation) are specified, not built.
+**Status:** built (build steps 1–6): the core (`src/core/subbp/`: the instance types and links file schema, materialising, placing, parameters and formulas, the hash, updating, locking, the use graph with update order, and outline boxes; `src/core/edit/subbp.ts`: the commands), the links file with `uses` and cycle refusal in the library, placing from the Library panel with outlines, instance selection, the instance inspector (swap, update, detach, relink) and the Contents group (`src/renderer/store/subbp.ts`), out-of-date checks with the bar and Show changes, and propagation on save (`store/subbp-propagate.ts`). § Not yet lists what is left.
 
 ## Principles
 
@@ -122,15 +122,17 @@ An instance is **out of date** when the hash of its source differs from `Instanc
 
 ## Propagation on save
 
-Saving a blueprint or variant entry that other entries use opens **Update blueprints that use Unloader**:
+Saving a blueprint or variant entry that other entries use opens **Update blueprints that use Unloader** (`PropagateDialog`, `store/subbp-propagate.ts`) once the save is done:
 
-- The list holds every entry that uses the saved one, directly or indirectly, in update order (sources before their users). A base counts as used by everything that uses one of its variants. Each row shows the entry, how many instances it has to update, and **Show changes**. All rows are ticked.
-- **Update and save** goes down the list. For each entry: read it (string, history, links), run `syncInstances` for the out-of-date instances, and save it (string, history with the new step, links). Then its own users see the new content. An entry that is open in a tab is updated in that tab:
+- The list holds every entry that uses the saved one, directly or indirectly, in update order (`usersInOrder` in `graph.ts`: an entry comes after every entry in the list it uses, ties by title). A base counts as used by everything that uses one of its variants, at every level: a user of a variant of Station comes after Station. All rows are ticked. The help text says that each update is an undo step in that blueprint.
+- When the dialog opens, the whole chain is worked out in memory, without saving (`checkPropagation`): each row is read (from its tab when it is open), its instances whose source is the saved entry or an earlier row (or a variant of one) and whose hash differs are updated on a copy, and later rows materialise their sources from those copies. Each row then says "1 sub-blueprint to update", "Up to date", or why it will be skipped or cannot be updated. **Show changes** opens the row's changes below it: the entities added, changed and removed, the wires and tiles that change (the blueprint diff's counts, 06 § 7), and the update's warnings. (The spec first said a diff preview; the canvas preview of § Out of date needs the entry open in a tab, and the dialog covers the canvas, so the counts are shown instead. Decided in build step 6.)
+- **Update and save** goes down the ticked rows. For each entry: read it (string, history, links), run `syncInstances` for its out-of-date instances from changed sources (one undo step per blueprint of a book that has some), and save it (string, history with the new step, links). The sources are read from the library, so each row sees the rows saved before it. An entry that is open in a tab is updated in that tab:
   - When the tab is clean, it is saved too.
-  - When the tab has unsaved changes, the update is applied but not saved, and the entries that use it are skipped ("Station has unsaved changes. Save it to update Train grid").
-- A row that fails (unreadable entry, rejected command) is reported, and the entries that depend on it are skipped. The others go on.
-- **Skip** saves only the source. Users that are not updated show the out-of-date bar when opened.
-- The dialog is not shown when nothing uses the saved entry.
+  - When the tab has unsaved changes, the update is applied but not saved, and the entries that use it are skipped ("Station has unsaved changes. Save it to update Train grid.").
+- A row that fails (unreadable entry, broken links file, a source that cannot be read, rejected command) is reported, and the entries that use it, at any depth, are skipped ("Station could not be updated, so Train grid is skipped."). The others go on. An unticked row is left as it is; its users still take their updates from other changed sources. Each row then says what happened ("Updated 1 sub-blueprint and saved"), and the dialog offers **Close**.
+- Only instances from the changed sources are updated: an instance that was out of date for another reason stays so, and shows the bar when its entry is opened.
+- **Skip** leaves the users as they are (the source is already saved). Users that are not updated show the out-of-date bar when opened.
+- The dialog is not shown when nothing uses the saved entry. Saving a new entry never shows it.
 
 ## Library
 
@@ -154,7 +156,7 @@ userData/library/
 - **Inspector** for a selection of whole instances and nothing else (`InstanceInspector`, `selectionParts`): for one instance, the source (with **Open source**), the state (linked, out of date, or missing from the library), the member count and the placement; a **Variant** picker listing the base and all its variants (choosing one swaps the instance); and the buttons **Update**, **Detach** and **Relink…**. For several instances: the counts by source, how many are out of date, the same buttons, and the Variant picker when they share a base (it shows "Mixed" when their sources differ). Update and swap read each source once (`updateInstances`), and are refused for a source that is no longer in the library ("Unloader is no longer in the library: relink or detach it."). The warnings of an update show like those of any command. **Relink…** opens a list of the library's blueprints and variants, with a search, leaving out those that would form a cycle (`relinkChoices`).
 - **Contents panel** (04): a Sub-blueprints group below the book tree lists the instances of the shown blueprint by source, with their count ("2 of 3 out of date" when some are), or "missing"; an out-of-date instance's row says so. Clicking a source selects all its instances, and clicking an instance's row selects it.
 - **Detach** (`detachInstances`) removes the instance records and leaves the entities as ordinary entities of the parent. Undo brings the link back.
-- Test ids: `subbp-inspector`, `subbp-source`, `subbp-state`, `subbp-open-source`, `subbp-variant-picker`, `subbp-update`, `subbp-detach`, `subbp-relink`, `subbp-relink-dialog`, `subbp-relink-search`, `subbp-relink-entry`, `subbp-contents`, `subbp-contents-source`, `subbp-contents-row`, `subbp-stale-bar`, `subbp-update-all`, `subbp-show-changes`, `subbp-changes-close`, `propagate-dialog`, `propagate-row`, `propagate-submit`. Outlines are drawn on the canvas, so they have no element of their own: the canvas exposes `data-instances` (`12 stale 3 missing 0`) and `data-outlines` (how many are drawn in view) for tests.
+- Test ids: `subbp-inspector`, `subbp-source`, `subbp-state`, `subbp-open-source`, `subbp-variant-picker`, `subbp-update`, `subbp-detach`, `subbp-relink`, `subbp-relink-dialog`, `subbp-relink-search`, `subbp-relink-entry`, `subbp-contents`, `subbp-contents-source`, `subbp-contents-row`, `subbp-stale-bar`, `subbp-update-all`, `subbp-show-changes`, `subbp-changes-close`, `propagate-dialog`, `propagate-row` (`data-entry` = the entry id), `propagate-tick`, `propagate-state`, `propagate-show-changes`, `propagate-changes`, `propagate-skip`, `propagate-submit`, `propagate-close`. Outlines are drawn on the canvas, so they have no element of their own: the canvas exposes `data-instances` (`12 stale 3 missing 0`) and `data-outlines` (how many are drawn in view) for tests.
 
 ## Commands
 
@@ -176,13 +178,13 @@ In `src/core/edit/subbp.ts`. They take `{ path, … , lookup }` like the entity 
 
 ## Implementation layout
 
-- `src/core/subbp/`: `types.ts` (Instance, Placement and the links file schema, `readLinksFile`), `materialise.ts`, `parameters.ts` (`computeDependents`, `usedPlaceholders`, `renumberPlaceholders`), `formula.ts` (dependent formulas), `place.ts` (`orient`, `orientPoint`, `place`, `checkRailGrid`), `hash.ts` (`fnv1a64`, `sourceHash`, `isOutOfDate`, `staleInstances`), `sync.ts` (`syncInstancesIn`: align, match, write; `syncOverlaps`), `lock.ts` (`lockProblem`, `lockedMembers`, `lockedCells`, `lockMessage`), `graph.ts` (`sourcesOf`, `reaches`, `cycleMessage`, `directUsers`; update order comes with step 6), `outline.ts` (`instanceBoxes`)
+- `src/core/subbp/`: `types.ts` (Instance, Placement and the links file schema, `readLinksFile`), `materialise.ts`, `parameters.ts` (`computeDependents`, `usedPlaceholders`, `renumberPlaceholders`), `formula.ts` (dependent formulas), `place.ts` (`orient`, `orientPoint`, `place`, `checkRailGrid`), `hash.ts` (`fnv1a64`, `sourceHash`, `isOutOfDate`, `staleInstances`), `sync.ts` (`syncInstancesIn`: align, match, write; `syncOverlaps`), `lock.ts` (`lockProblem`, `lockedMembers`, `lockedCells`, `lockMessage`), `graph.ts` (`sourcesOf`, `reaches`, `cycleMessage`, `directUsers`, `usersInOrder`), `outline.ts` (`instanceBoxes`)
 - `src/core/edit/links.ts`: links keys follow book commands (`rekeyInstances`, `dropInstancesWithin`)
 - `src/core/analysis/match.ts`: the diff's alignment and matching passes, shared with `sync.ts`
 - `DocumentLinks.instances` in `src/core/edit/state.ts`
 - `src/core/edit/subbp.ts` (the commands), and the lock check in `execute` (`history.ts`)
 - `src/main/library/store.ts`: the links file with `create`, `update` and `read`, `uses`, and the cycle check (no new `LibraryCall` names)
-- `src/renderer/store/subbp.ts` (placing, whole-instance selection and commands, update, swap, relink and detach, the tile brush's locked cells, outlines; to come: propagation), `store/subbp-sources.ts` (reading a source, the out-of-date check), `store/subbp-changes.ts` (Show changes and the canvas preview), `canvas/outlines.ts`, `components/SubbpStatus.tsx`, `components/SubbpStaleBar.tsx`, `components/RelinkDialog.tsx`, `panels/InstanceInspector.tsx`, `panels/SubbpContents.tsx`; to come: `components/PropagateDialog.tsx`
+- `src/renderer/store/subbp.ts` (placing, whole-instance selection and commands, update, swap, relink and detach, the tile brush's locked cells, outlines), `store/subbp-sources.ts` (reading a source, the out-of-date check), `store/subbp-changes.ts` (Show changes and the canvas preview), `store/subbp-propagate.ts` (propagation on save; `saveClosedEntry` in `store/library.ts` saves an entry that is not open, and `runCommandIn` in `store/documents.ts` updates a tab that is not shown), `canvas/outlines.ts`, `components/SubbpStatus.tsx`, `components/SubbpStaleBar.tsx`, `components/RelinkDialog.tsx`, `components/PropagateDialog.tsx`, `panels/InstanceInspector.tsx`, `panels/SubbpContents.tsx`
 
 ## Testing
 
@@ -194,7 +196,7 @@ In `src/core/edit/subbp.ts`. They take `{ path, … , lookup }` like the entity 
 - **Cycles and order:** a chain of three, a diamond (two paths to one source), and a refused cycle through a variant.
 - **Propagation:** clean and dirty open tabs, a failing entry with its users skipped, and the persisted history step of an updated entry that was not open.
 - **Round trip:** the parent's exported string is an ordinary blueprint that round-trips (02), and a links file survives save and reopen.
-- **E2E:** drag two variants into a new blueprint, save it, change the base, save, accept the propagation dialog, and see the parent updated, with its undo step.
+- **E2E:** drag two variants into a new blueprint, save it, and find the links after a relaunch; an unloader → station → grid chain where saving the unloader updates the open station and the closed grid, and the grid opens updated, with its undo step.
 
 ## Build order
 
@@ -205,7 +207,7 @@ Each step is one PR. 10's step 1 (the edit state) comes first.
 3. Library: the links file, `uses`, cycles. Placing from the Library panel, with outlines (built). The selection commands (move, turn, mirror, delete) already go through `transformInstances` when the selection holds a member, so a box over whole instances moves and deletes them; selecting a whole instance from one member is step 4.
 4. Selection, the instance inspector, swap, detach, relink, the Contents group (built).
 5. Out-of-date checks on open, the bar, and Show changes (built).
-6. Propagation on save.
+6. Propagation on save (built).
 
 ## Not yet
 

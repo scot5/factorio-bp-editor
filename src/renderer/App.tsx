@@ -32,6 +32,8 @@ import { PanelResizer } from './components/PanelResizer'
 import { Timeline } from './components/Timeline'
 import { UpdateNotice } from './components/UpdateNotice'
 import { OrphanSaveDialog } from './components/OrphanSaveDialog'
+import { PropagateDialog } from './components/PropagateDialog'
+import { propagationRows, type PropagateRow } from './store/subbp-propagate'
 import { ReplaceDialog } from './components/ReplaceDialog'
 import { SaveDialog } from './components/SaveDialog'
 import { SubbpStaleBar } from './components/SubbpStaleBar'
@@ -138,6 +140,7 @@ export function App(): React.JSX.Element {
   const [saveFor, setSaveFor] = useState<{ docId: string; title: string; key: number } | null>(null)
   // Saving a base that would orphan variant values asks first (10 § Updating the base).
   const [orphanSave, setOrphanSave] = useState<OrphanSave | null>(null)
+  const [propagation, setPropagation] = useState<Propagation | null>(null)
   const [replaceOpen, setReplaceOpen] = useState(false)
   const [toast, setToast] = useState<Toast | null>(null)
   const [hover, setHover] = useState<CanvasHover | null>(null)
@@ -202,7 +205,13 @@ export function App(): React.JSX.Element {
   const reportRef = useRef(report)
 
   const requestSave = (asNew: boolean): void => {
-    if (doc) saveOrAsk(doc, asNew, { ask: setSaveFor, confirm: setOrphanSave, toast: setToast })
+    if (doc)
+      saveOrAsk(doc, asNew, {
+        ask: setSaveFor,
+        confirm: setOrphanSave,
+        toast: setToast,
+        propagate: setPropagation
+      })
   }
   const saveRef = useRef(requestSave)
   // Replace from string (Ctrl+Shift+V) on a library blueprint; false leaves the key to paste.
@@ -862,8 +871,23 @@ export function App(): React.JSX.Element {
         <OrphanSaveDialog
           lines={orphanSave.lines}
           unchecked={orphanSave.unchecked}
-          onSave={() => saveAnyway(orphanSave, { confirm: setOrphanSave, toast: setToast })}
+          onSave={() =>
+            saveAnyway(orphanSave, {
+              confirm: setOrphanSave,
+              toast: setToast,
+              propagate: setPropagation
+            })
+          }
           onClose={() => setOrphanSave(null)}
+        />
+      )}
+      {propagation && (
+        <PropagateDialog
+          key={propagation.key}
+          savedId={propagation.savedId}
+          title={propagation.title}
+          rows={propagation.rows}
+          onClose={() => setPropagation(null)}
         />
       )}
       {replaceOpen && doc && (
@@ -959,9 +983,13 @@ type Toast = { kind: 'error' | 'info'; text: string }
 /** A base save waiting for the user to confirm the variant values it orphans. */
 type OrphanSave = OrphanCheck & { docId: string; title: string }
 
+/** The users to update after a save (11 § Propagation on save). */
+type Propagation = { savedId: string; title: string; rows: PropagateRow[]; key: number }
+
 interface SaveUi {
   confirm(save: OrphanSave): void
   toast(toast: Toast): void
+  propagate(propagation: Propagation): void
 }
 
 /**
@@ -996,14 +1024,14 @@ function checkThenSave(save: { docId: string; title: string }, ui: SaveUi): void
       return
     }
     if (check.lines.length || check.unchecked.length) ui.confirm({ ...save, ...check })
-    else saveNow(save, ui.toast)
+    else saveNow(save, ui)
   })
 }
 
 /** Save anyway: saves what was checked, or checks again when the document changed since. */
 function saveAnyway(save: OrphanSave, ui: SaveUi): void {
   if (changedSince(save.docId, save.envelope)) checkThenSave(save, ui)
-  else saveNow(save, ui.toast)
+  else saveNow(save, ui)
 }
 
 /** Whether an open document no longer shows `envelope` (a closed one has nothing to check). */
@@ -1012,15 +1040,21 @@ function changedSince(docId: string, envelope: OrphanCheck['envelope']): boolean
   return current !== undefined && current !== envelope
 }
 
-/** Saves a document to its library entry and says how it went. */
-function saveNow(save: { docId: string; title: string }, toast: (toast: Toast) => void): void {
-  void saveDocument(save.docId).then((result) =>
-    toast(
-      result.ok
-        ? { kind: 'info', text: `Saved “${save.title}” to the library.` }
-        : { kind: 'error', text: result.message }
-    )
-  )
+/**
+ * Saves a document to its library entry and says how it went. When other
+ * entries use it, offers to update them (11 § Propagation on save).
+ */
+function saveNow(save: { docId: string; title: string }, ui: SaveUi): void {
+  void saveDocument(save.docId).then((result) => {
+    if (!result.ok) {
+      ui.toast({ kind: 'error', text: result.message })
+      return
+    }
+    ui.toast({ kind: 'info', text: `Saved “${save.title}” to the library.` })
+    const savedId = useDocuments.getState().documents.find((d) => d.id === save.docId)?.libraryId
+    const rows = savedId ? propagationRows(savedId) : []
+    if (savedId && rows.length) ui.propagate({ savedId, title: save.title, rows, key: Date.now() })
+  })
 }
 
 /** Escape: lets go of the wire's first end, else drops the tool in hand. */

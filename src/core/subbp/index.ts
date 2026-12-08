@@ -35,5 +35,5 @@ export {
   type SyncSource
 } from './sync'
 export { checkRailGrid } from './place'
-export { cycleMessage, directUsers, reaches, sourcesOf } from './graph'
+export { cycleMessage, directUsers, reaches, sourcesOf, usersInOrder, type UserRow } from './graph'
 export { instanceBoxes } from './outline'

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { LibraryEntry, LibraryIndex } from '../library'
-import { cycleMessage, directUsers, reaches, sourcesOf } from './graph'
+import { cycleMessage, directUsers, reaches, sourcesOf, usersInOrder } from './graph'
 import type { Instance } from './types'
 
 const id = (n: number): string => `00000000-0000-0000-0000-${String(n).padStart(12, '0')}`
@@ -64,5 +64,56 @@ describe('sub-blueprint graph (11 § Library)', () => {
     expect(directUsers(library, id(1)).map((e) => e.title)).toEqual(['Station', 'Train grid'])
     expect(directUsers(library, id(2)).map((e) => e.title)).toEqual(['Station'])
     expect(directUsers(library, id(4))).toEqual([])
+  })
+})
+
+describe('update order (11 § Propagation on save)', () => {
+  const rows = (lib: LibraryIndex, n: number): [string, string[]][] =>
+    usersInOrder(lib, id(n)).map((r) => [r.entry.title, r.after.map((a) => a.slice(-1))])
+
+  it('lists every user of a chain of three, sources first', () => {
+    // Unloader → Iron unloader → Station → Train grid, and the grid uses Unloader directly too.
+    expect(rows(library, 1)).toEqual([
+      ['Station', []],
+      ['Train grid', ['3']]
+    ])
+    // Saving the variant reaches the same users.
+    expect(rows(library, 2)).toEqual([
+      ['Station', []],
+      ['Train grid', ['3']]
+    ])
+    expect(rows(library, 3)).toEqual([['Train grid', []]])
+    expect(rows(library, 4)).toEqual([])
+  })
+
+  it('orders a diamond by use, not by title', () => {
+    // Cell (1) is in A wing (2) and B wing (3); Hub (4) holds both wings; Annex (5) holds Hub.
+    const diamond = index(
+      entry(1, 'Cell'),
+      entry(5, 'Annex', { uses: [id(4)] }),
+      entry(4, 'Hub', { uses: [id(2), id(3)] }),
+      entry(3, 'B wing', { uses: [id(1)] }),
+      entry(2, 'A wing', { uses: [id(1)] })
+    )
+    expect(rows(diamond, 1)).toEqual([
+      ['A wing', []],
+      ['B wing', []],
+      ['Hub', ['2', '3']],
+      ['Annex', ['4']]
+    ])
+  })
+
+  it('counts a user of a variant of a user as coming after it', () => {
+    // Station (3) has a variant (6); Depot (7) uses that variant.
+    const lib = index(
+      ...library.entries,
+      entry(6, 'Iron station', { kind: 'variant', base: id(3) }),
+      entry(7, 'Depot', { uses: [id(6)] })
+    )
+    expect(rows(lib, 1)).toEqual([
+      ['Station', []],
+      ['Depot', ['3']],
+      ['Train grid', ['3']]
+    ])
   })
 })
