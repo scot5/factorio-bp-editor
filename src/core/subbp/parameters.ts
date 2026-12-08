@@ -230,38 +230,61 @@ export function mergeEntries(
   owned: ReadonlySet<string>,
   others: ReadonlySet<string>
 ): MergedEntries {
-  const needed = new Set(added.flatMap((a) => a.entries.map(entryKey)))
-  const ours = (key: string | undefined): boolean =>
-    key !== undefined && owned.has(key) && !others.has(key)
-  const list = current.filter((e) => {
-    const key = entryKey(e)
-    return !ours(key) || needed.has(key)
-  })
-  const warnings: string[] = []
-  const written = new Set<string>()
-  const parents = new Set<string>()
-  for (const { title, entries } of added)
-    for (const entry of entries) {
-      const key = entryKey(entry)
-      if (key === undefined) continue
-      const at = list.findIndex((e) => entryKey(e) === key)
-      if (at < 0) {
-        list.push(copy(entry))
-        written.add(key)
-      } else if (ours(key) && !written.has(key)) {
-        if (!jsonEqual(list[at], entry)) list[at] = copy(entry)
-        written.add(key)
-      } else {
-        if (!owned.has(key) && !others.has(key) && !written.has(key)) parents.add(key)
-        if (entry['type'] === 'number' && !jsonEqual(list[at], entry))
-          warnings.push(
-            `${title}: the parent already has ${parameterTitle(
-              parametersOf({ parameters: [entry] })[0]!
-            )} with other values; the parent's is kept.`
-          )
-      }
-    }
+  const merger = new EntryMerger(current, added, owned, others)
+  for (const { title, entries } of added) for (const entry of entries) merger.put(title, entry)
+  const { list, parents, warnings } = merger
   return { list: jsonEqual(list, current) ? (current as JsonValue[]) : list, parents, warnings }
+}
+
+/** The state of one `mergeEntries`. */
+class EntryMerger {
+  readonly list: JsonValue[]
+  readonly parents = new Set<string>()
+  readonly warnings: string[] = []
+  /** Keys whose entry this merge wrote: the first instance to bring one wins. */
+  private readonly written = new Set<string>()
+
+  constructor(
+    current: readonly JsonValue[],
+    added: readonly InstanceEntries[],
+    private readonly owned: ReadonlySet<string>,
+    private readonly others: ReadonlySet<string>
+  ) {
+    const needed = new Set(added.flatMap((a) => a.entries.map(entryKey)))
+    this.list = current.filter((e) => {
+      const key = entryKey(e)
+      return key === undefined || !this.ours(key) || needed.has(key)
+    })
+  }
+
+  /** Held by the updated instances and by no other: theirs to change or remove. */
+  private ours(key: string): boolean {
+    return this.owned.has(key) && !this.others.has(key)
+  }
+
+  put(title: string, entry: JsonObject): void {
+    const key = entryKey(entry)
+    if (key === undefined) return
+    const at = this.list.findIndex((e) => entryKey(e) === key)
+    if (at < 0) {
+      this.list.push(copy(entry))
+      this.written.add(key)
+      return
+    }
+    if (this.ours(key) && !this.written.has(key)) {
+      if (!jsonEqual(this.list[at], entry)) this.list[at] = copy(entry)
+      this.written.add(key)
+      return
+    }
+    if (!this.owned.has(key) && !this.others.has(key) && !this.written.has(key))
+      this.parents.add(key)
+    if (entry['type'] === 'number' && !jsonEqual(this.list[at], entry))
+      this.warnings.push(
+        `${title}: the parent already has ${parameterTitle(
+          parametersOf({ parameters: [entry] })[0]!
+        )} with other values; the parent's is kept.`
+      )
+  }
 }
 
 /**
