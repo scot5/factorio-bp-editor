@@ -9,6 +9,7 @@ import {
   libraryName,
   MAX_SLOT,
   nextFreeSlot,
+  placeInSlot,
   slotChildren,
   sanitizeLibraryIndex,
   searchLibrary,
@@ -298,5 +299,69 @@ describe('slots', () => {
     expect(nextFreeSlot(index([], []), null)).toBe(0)
     const full = index([{ ...folder(1, 'A'), slot: MAX_SLOT }], [{ ...entry(2, 'B'), slot: 0 }])
     expect(nextFreeSlot(full, null)).toBe(1)
+  })
+})
+
+describe('placeInSlot', () => {
+  const book = (active: number): LibraryFolder['book'] => ({
+    blueprints: [],
+    item: 'blueprint-book',
+    active_index: active
+  })
+  const lib = (active = 0): LibraryIndex =>
+    index(
+      [{ ...folder(1, 'Book'), slot: 0, book: book(active) }],
+      [0, 1, 2, 5].map((slot, i) => ({ ...entry(10 + i, `E${slot}`, { folder: uuid(1) }), slot }))
+    )
+  const order = (l: LibraryIndex): [string, number][] =>
+    slotChildren(l, uuid(1)).map((c) => [c.type === 'entry' ? c.entry.title : '', c.slot])
+
+  it('takes the slot, moving the later ones up to the first gap', () => {
+    const l = lib()
+    const moved = l.entries[2]! // E2
+    expect(placeInSlot(l, uuid(1), moved, 0)).toBe(true)
+    expect(order(l)).toEqual([
+      ['E2', 0],
+      ['E0', 1],
+      ['E1', 2],
+      ['E5', 5]
+    ])
+  })
+
+  it('stops shifting at a gap', () => {
+    const l = lib()
+    const outsider = { ...entry(20, 'New'), slot: 0 }
+    l.entries.push(outsider)
+    expect(placeInSlot(l, uuid(1), outsider, 2)).toBe(true)
+    outsider.folder = uuid(1)
+    expect(order(l)).toEqual([
+      ['E0', 0],
+      ['E1', 1],
+      ['New', 2],
+      ['E2', 3],
+      ['E5', 5]
+    ])
+  })
+
+  it('makes the active slot follow its item', () => {
+    const shifted = lib(1)
+    placeInSlot(shifted, uuid(1), shifted.entries[3]!, 0) // E5 to the front: E0, E1, E2 move up
+    expect(shifted.folders[0]!.book!['active_index']).toBe(2)
+    const self = lib(5)
+    placeInSlot(self, uuid(1), self.entries[3]!, 3) // the active E5 itself moves
+    expect(self.folders[0]!.book!['active_index']).toBe(3)
+  })
+
+  it('refuses slots past the limit, changing nothing', () => {
+    const l = index(
+      [],
+      [
+        { ...entry(1, 'A'), slot: MAX_SLOT },
+        { ...entry(2, 'B'), slot: 0 }
+      ]
+    )
+    expect(placeInSlot(l, null, l.entries[1]!, MAX_SLOT)).toBe(false)
+    expect(l.entries.map((e) => e.slot)).toEqual([MAX_SLOT, 0])
+    expect(placeInSlot(l, null, l.entries[1]!, -1)).toBe(false)
   })
 })

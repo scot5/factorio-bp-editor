@@ -57,6 +57,40 @@ describe('library calls', () => {
     await expect(call(s, 'readVariant', 7)).rejects.toThrow('Invalid arguments')
   })
 
+  it('checks the folder book calls', async () => {
+    const s = store()
+    const folder = await call(s, 'createFolder', 'Trains', null)
+    if (!folder.ok) throw new Error(folder.message)
+    const id = (folder.value as { id: string }).id
+    const changes = {
+      description: 'Hi',
+      icons: [null, { name: 'iron-plate', type: 'item' }],
+      activeSlot: 2
+    }
+    expect(await call(s, 'setFolderBook', id, changes)).toMatchObject({
+      ok: true,
+      value: { book: { description: 'Hi', active_index: 2 } }
+    })
+    for (const bad of [
+      { icons: [1] },
+      { icons: [null, null, null, null, null] },
+      { activeSlot: -1 },
+      { activeSlot: 1.5 },
+      { description: 5 },
+      'nope'
+    ])
+      await expect(call(s, 'setFolderBook', id, bad)).rejects.toThrow('Invalid arguments')
+    await expect(call(s, 'moveFolder', id, null, 'x')).rejects.toThrow('Invalid arguments')
+    await expect(call(s, 'importBook', null, 'book')).rejects.toThrow('Invalid arguments')
+    await expect(call(s, 'readFolderTree', '../x')).rejects.toThrow('Invalid arguments')
+    const imported = await call(s, 'importBook', id, { item: 'blueprint-book', blueprints: [] })
+    expect(imported).toMatchObject({ ok: true, value: { entries: 0, folders: 1 } })
+    expect(await call(s, 'readFolderTree', id)).toMatchObject({
+      ok: true,
+      value: { name: 'Trains', children: [{ kind: 'folder', slot: 0 }] }
+    })
+  })
+
   it('creates, saves and reads a variant', async () => {
     const s = store()
     const base = await call(s, 'create', {

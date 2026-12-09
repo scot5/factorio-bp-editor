@@ -84,11 +84,14 @@ const api: BridgeApi = {
     createShared: (scenario) => libraryCall('createShared', scenario),
     removeShared: (id) => libraryCall('removeShared', id),
     renameEntry: (id, title) => libraryCall('renameEntry', id, title),
-    moveEntry: (id, folder) => libraryCall('moveEntry', id, folder),
+    moveEntry: (id, folder, slot) => libraryCall('moveEntry', id, folder, slot),
     removeEntry: (id) => libraryCall('removeEntry', id),
     createFolder: (name, parent) => libraryCall('createFolder', name, parent),
     renameFolder: (id, name) => libraryCall('renameFolder', id, name),
-    moveFolder: (id, parent) => libraryCall('moveFolder', id, parent),
+    moveFolder: (id, parent, slot) => libraryCall('moveFolder', id, parent, slot),
+    setFolderBook: (id, changes) => libraryCall('setFolderBook', id, changes),
+    importBook: (parent, book) => libraryCall('importBook', parent, book),
+    readFolderTree: (id) => libraryCall('readFolderTree', id),
     removeFolder: (id) => libraryCall('removeFolder', id)
   },
   agent: {

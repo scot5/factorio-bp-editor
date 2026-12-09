@@ -51,6 +51,10 @@ const bookShell = jsonObject(MAX_BOOK_SHELL_BYTES).refine(
     (v['blueprints'] === undefined ||
       (Array.isArray(v['blueprints']) && v['blueprints'].length === 0))
 )
+/** Whether `value` may be a folder's `book` (08 § Folders and books): checked before it is saved. */
+export const isBookShell = (value: unknown): value is JsonObject =>
+  bookShell.safeParse(value).success
+
 /** A book slot object with its item replaced by `null`. */
 const slotShell = jsonObject(64 * 1024)
 
@@ -345,6 +349,48 @@ export function nextFreeSlot(index: LibraryIndex, parent: string | null): number
   return slotClaimer(slotChildren(index, parent).map((c) => c.slot))() ?? 0
 }
 
+/** Something that has a slot in a folder: a folder (by `parent`) or an entry (by `folder`). */
+export type SlotHolder = LibraryFolder | LibraryEntry
+
+/**
+ * Puts `child` into `parent` (null: the root) at `slot`, in place: a child on
+ * that slot moves up one, and so on up to the first gap, so gaps further on
+ * stay (08 § Folders and books). The parent book's `active_index` follows the
+ * child it pointed at. False, changing nothing, when a slot would pass
+ * `MAX_SLOT`. The caller sets `child`'s parent field.
+ */
+export function placeInSlot(
+  index: LibraryIndex,
+  parent: string | null,
+  child: SlotHolder,
+  slot: number
+): boolean {
+  const others = new Map<number, SlotHolder>()
+  for (const c of slotChildren(index, parent)) {
+    const holder = c.type === 'folder' ? c.folder : c.entry
+    if (holder.id !== child.id) others.set(c.slot, holder)
+  }
+  const shifted: [SlotHolder, number][] = []
+  let at = slot
+  while (others.has(at)) {
+    shifted.push([others.get(at)!, at + 1])
+    at++
+  }
+  if (at > MAX_SLOT || slot < 0 || !Number.isInteger(slot)) return false
+  const book = index.folders.find((f) => f.id === parent)?.book
+  const active = book?.['active_index']
+  const was = child.slot
+  const stayed = ('parent' in child ? child.parent : child.folder) === parent
+  for (const [holder, next] of shifted) holder.slot = next
+  child.slot = slot
+  if (book && typeof active === 'number') {
+    const follow = shifted.find(([h]) => h.id !== child.id && (h.slot ?? 0) - 1 === active)
+    if (stayed && was === active) book['active_index'] = slot
+    else if (follow) book['active_index'] = active + 1
+  }
+  return true
+}
+
 /** How many entries a folder holds, at any depth (for the delete confirmation). */
 export function folderEntryCount(index: LibraryIndex, folderId: string): number {
   const tree = folderSubtree(index, folderId)
@@ -410,6 +456,18 @@ export interface LibraryVariantData {
   base: { id: string; title: string; string: string }
 }
 
+/** What importing a book made (08 § Folders and books). */
+export interface BookImport {
+  /** The folder the book became. */
+  folder: LibraryFolder
+  folders: number
+  entries: number
+  /** Slots left out: no item, or no whole-number index. */
+  skipped: number
+  /** Slots moved because their index was taken. */
+  moved: number
+}
+
 /** The answer of a library call: a value, or a message for the user. */
 export type LibraryResult<T> = { ok: true; value: T } | { ok: false; message: string }
 
@@ -422,3 +480,4 @@ export const searchDescription = (text: string): string | undefined =>
   text.trim() ? text.trim().slice(0, MAX_DESCRIPTION_LENGTH) : undefined
 
 export * from './book'
+export * from './export'

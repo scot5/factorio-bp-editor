@@ -6,7 +6,17 @@ import {
   MAX_LIBRARY_FOLDERS,
   MAX_VARIANTS_PER_BASE,
   canMoveFolder,
+  editBookShell,
   emptyLibrary,
+  explodeBook,
+  isBookShell,
+  placeInSlot,
+  slotChildren,
+  type BookFolderPart,
+  type BookImport,
+  type FolderBookChanges,
+  type FolderTree,
+  type FolderTreeChild,
   folderSubtree,
   isLibraryId,
   libraryName,
@@ -25,8 +35,15 @@ import {
   type NewLibraryVariant
 } from '@core/library'
 import { cycleMessage, LINKS_VERSION, MAX_LINKS_BYTES, readLinksFile, sourcesOf } from '@core/subbp'
-import { emptyVariant, readVariantDef, readVariantFile, variantFile } from '@core/variants'
+import {
+  emptyVariant,
+  readVariantDef,
+  readVariantFile,
+  variantFile,
+  type VariantDef
+} from '@core/variants'
 import { readChatFile, type ChatFile } from '@core/agent'
+import { encode, type BlueprintEnvelope, type JsonObject } from '@core/codec'
 import { HISTORY_FILE_VERSION, readHistoryFile } from '@core/edit'
 import { MAX_SIM_FILE_BYTES, readSimFile, type SimFile, type SimRead } from '@core/sim'
 
@@ -257,15 +274,17 @@ export class LibraryStore {
     })
   }
 
-  /** Moves an entry, and its variants with it; a variant cannot move on its own. */
-  moveEntry(id: string, folder: string | null): Promise<void> {
+  /**
+   * Moves an entry, and its variants with it; a variant cannot move on its own.
+   * With `slot`, it takes that slot in the folder (08 § Folders and books),
+   * also within its own folder; without, the slot after the highest.
+   */
+  moveEntry(id: string, folder: string | null, slot?: number): Promise<void> {
     return this.change((index) => {
       const entry = this.entry(index, id)
       if (entry.kind === 'variant') throw new LibraryError('A variant moves with its base.')
       const target = this.folderOf(index, folder)
-      if (target === entry.folder) return
-      entry.slot = nextFreeSlot(index, target)
-      delete entry.slotShell
+      if (!this.place(index, target, entry, slot)) return
       for (const e of index.entries) if (e.id === id || e.base === id) e.folder = target
     })
   }
@@ -296,23 +315,80 @@ export class LibraryStore {
     })
   }
 
+  /** Renames a folder; a folder with a book gets the name as the book's label too. */
   renameFolder(id: string, name: string): Promise<void> {
     return this.change((index) => {
-      this.folder(index, id).name = this.name(name)
+      const folder = this.folder(index, id)
+      folder.name = this.name(name)
+      if (folder.book) folder.book = editBookShell(folder.book, folder.name, { label: folder.name })
     })
   }
 
-  moveFolder(id: string, parent: string | null): Promise<void> {
+  /** Moves a folder, as `moveEntry`; never into itself or below it. */
+  moveFolder(id: string, parent: string | null, slot?: number): Promise<void> {
     return this.change((index) => {
       const folder = this.folder(index, id)
       const target = this.folderOf(index, parent)
       if (!canMoveFolder(index, id, target))
         throw new LibraryError('A folder cannot move into itself.')
-      if (target === folder.parent) return
-      folder.slot = nextFreeSlot(index, target)
-      delete folder.slotShell
-      folder.parent = target
+      if (this.place(index, target, folder, slot)) folder.parent = target
     })
+  }
+
+  /**
+   * Sets a folder's description, icons or active slot (08 § Folders and
+   * books); a folder without a book gets one.
+   */
+  setFolderBook(id: string, changes: FolderBookChanges): Promise<LibraryFolder> {
+    return this.change((index) => {
+      const folder = this.folder(index, id)
+      const book = editBookShell(folder.book, folder.name, { ...changes, label: undefined })
+      if (!isBookShell(book)) throw new LibraryError('The description is too long.')
+      folder.book = book
+      return { ...folder }
+    })
+  }
+
+  /**
+   * Imports a book as a folder tree at the end of `parent` (08 § Folders and
+   * books): a folder per book, an entry per item, with their slots.
+   */
+  async importBook(parent: string | null, book: JsonObject): Promise<BookImport> {
+    if (book['item'] !== 'blueprint-book') throw new LibraryError('That is not a blueprint book.')
+    const { root, skipped, moved } = explodeBook(book)
+    const plan = planImport(root)
+    return this.change(async (index) => {
+      const target = this.folderOf(index, parent)
+      if (index.entries.length + plan.entries > MAX_LIBRARY_ENTRIES)
+        throw new LibraryError('The library is full.')
+      if (index.folders.length + plan.folders > MAX_LIBRARY_FOLDERS)
+        throw new LibraryError('There are too many folders.')
+      const written: string[] = []
+      try {
+        const folder = await this.addFolder(
+          index,
+          root,
+          target,
+          { slot: nextFreeSlot(index, target) },
+          plan.strings,
+          written
+        )
+        return { folder, folders: plan.folders, entries: plan.entries, skipped, moved }
+      } catch (error) {
+        await this.removeFiles(written)
+        throw error
+      }
+    })
+  }
+
+  /** A folder with its subfolders, and every entry's string and variants, to export (08 § Folders and books). */
+  async readFolderTree(id: string): Promise<FolderTree> {
+    await this.queue
+    const index = await this.load()
+    this.folder(index, id)
+    const unreadable: string[] = []
+    const tree = await this.treeOf(index, id, unreadable)
+    return unreadable.length ? { ...tree, unreadable } : tree
   }
 
   /** Deletes a folder, its subfolders and every entry in them. */
@@ -332,6 +408,111 @@ export class LibraryStore {
   }
 
   // ---------------------------------------------------------------------------
+
+  /**
+   * Gives a child a slot in `target`: `slot`, shifting the others, or the slot
+   * after the highest. False when it already is in `target` and no slot is given.
+   */
+  private place(
+    index: LibraryIndex,
+    target: string | null,
+    child: LibraryFolder | LibraryEntry,
+    slot: number | undefined
+  ): boolean {
+    const current = 'parent' in child ? child.parent : child.folder
+    if (slot === undefined) {
+      if (current === target) return false
+      child.slot = nextFreeSlot(index, target)
+    } else if (!placeInSlot(index, target, child, slot)) {
+      throw new LibraryError('That folder has no free slot there.')
+    }
+    if (current !== target) delete child.slotShell
+    return true
+  }
+
+  private async addFolder(
+    index: LibraryIndex,
+    part: BookFolderPart,
+    parent: string | null,
+    place: { slot: number; slotShell?: JsonObject },
+    strings: Map<object, string>,
+    written: string[]
+  ): Promise<LibraryFolder> {
+    if (!isBookShell(part.book)) throw new LibraryError('The book’s description is too long.')
+    const folder: LibraryFolder = {
+      id: randomUUID(),
+      name: part.name,
+      parent,
+      ...place,
+      book: part.book
+    }
+    index.folders.push(folder)
+    const now = new Date().toISOString()
+    for (const child of part.children) {
+      const at = child.slotShell
+        ? { slot: child.slot, slotShell: child.slotShell }
+        : { slot: child.slot }
+      if (child.type === 'folder') {
+        await this.addFolder(index, child, folder.id, at, strings, written)
+        continue
+      }
+      const entry: LibraryEntry = {
+        id: randomUUID(),
+        title: child.title,
+        kind: child.kind,
+        folder: folder.id,
+        ...at,
+        createdAt: now,
+        updatedAt: now,
+        ...describe(child.description)
+      }
+      written.push(entry.id)
+      await this.write(this.file(entry.id, 'txt'), strings.get(child)!)
+      index.entries.push(entry)
+    }
+    return folder
+  }
+
+  private async treeOf(index: LibraryIndex, id: string, unreadable: string[]): Promise<FolderTree> {
+    const folder = this.folder(index, id)
+    const children: FolderTreeChild[] = []
+    for (const child of slotChildren(index, id)) {
+      const holder = child.type === 'folder' ? child.folder : child.entry
+      const place = holder.slotShell
+        ? { slot: child.slot, slotShell: holder.slotShell }
+        : { slot: child.slot }
+      if (child.type === 'folder') {
+        const sub = await this.treeOf(index, child.folder.id, unreadable)
+        children.push({ ...place, kind: 'folder', folder: sub })
+        continue
+      }
+      const entry = child.entry
+      if (entry.kind === 'variant' || entry.kind === 'blueprint_book') continue
+      let string: string
+      try {
+        string = await this.readString(entry)
+      } catch {
+        unreadable.push(entry.title)
+        continue
+      }
+      const variants: { title: string; variant: VariantDef }[] = []
+      for (const v of index.entries.filter((e) => e.base === entry.id)) {
+        const variant = await this.readVariantOf(v.id)
+        if (variant?.base === entry.id) variants.push({ title: v.title, variant })
+        else unreadable.push(v.title)
+      }
+      children.push({ ...place, kind: entry.kind, title: entry.title, string, variants })
+    }
+    return { name: folder.name, ...(folder.book ? { book: folder.book } : {}), children }
+  }
+
+  private async readVariantOf(id: string): Promise<VariantDef | null> {
+    try {
+      return readVariantFile(await readFile(this.file(id, 'variant.json'), 'utf8'))
+    } catch {
+      return null
+    }
+  }
 
   private async load(): Promise<LibraryIndex> {
     if (this.index) return this.index
@@ -464,6 +645,31 @@ export class LibraryStore {
   private folderOf(index: LibraryIndex, id: string | null): string | null {
     return id === null ? null : this.folder(index, id).id
   }
+}
+
+/** The strings an import writes (encoded before it queues), and how many folders and entries it makes. */
+function planImport(root: BookFolderPart): {
+  strings: Map<object, string>
+  folders: number
+  entries: number
+} {
+  const plan = { strings: new Map<object, string>(), folders: 0, entries: 0 }
+  const visit = (part: BookFolderPart): void => {
+    plan.folders++
+    for (const child of part.children) {
+      if (child.type === 'folder') {
+        visit(child)
+        continue
+      }
+      const string = encode({ [child.kind]: child.item } as BlueprintEnvelope)
+      if (string.length > MAX_ENTRY_BYTES)
+        throw new LibraryError(`"${child.title}" is too large to save.`)
+      plan.strings.set(child, string)
+      plan.entries++
+    }
+  }
+  visit(root)
+  return plan
 }
 
 function checkString(text: string): void {
