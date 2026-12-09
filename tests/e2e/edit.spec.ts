@@ -235,9 +235,9 @@ test('places entities from the palette, drags a line, pipettes, and undoes it al
   await page.keyboard.press('Control+z')
   await expect(page.getByTestId('entity-count')).toHaveText('2 entities')
 
-  // Over a chest the ghost is marked; a click replaces the chest with the belt.
+  // Over a chest the ghost says it replaces it (amber); a click does.
   await page.mouse.move(...screen(0.5, 0.5))
-  await expect.poll(ghost).toBe('transport-belt@0.5,0.5:4 blocked')
+  await expect.poll(ghost).toBe('transport-belt@0.5,0.5:4 replaces')
   await page.mouse.click(...screen(0.5, 0.5))
   await expect(page.getByTestId('undo-button')).toBeEnabled()
   await expect(page.getByTestId('entity-count')).toHaveText('2 entities')
@@ -831,7 +831,7 @@ test('copies, pastes, cuts and extracts the selection, and undoes it all', async
   await expect(page.getByTestId('entity-count')).toHaveText('7 entities')
   await expect(undoTitle).toHaveAttribute('title', /Undo paste 3 entities/)
   // It stays in hand, now over what it pasted; Escape drops it.
-  await expect.poll(pasteState).toBe('3@7,1 blocked 3')
+  await expect.poll(pasteState).toBe('3@7,1 replaces 3')
 
   // Dragging lays copies along a line, a footprint apart, as one undo step.
   const view = (await page.getByTestId('blueprint-canvas').boundingBox())!

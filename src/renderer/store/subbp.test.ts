@@ -8,6 +8,7 @@ import { deleteSelection, moveSelection } from './selection-actions'
 import {
   detachShownInstances,
   dropSubBlueprint,
+  lockedIn,
   noteFor,
   selectedIds,
   relinkChoices,
@@ -24,6 +25,9 @@ import { useTool } from './tool'
 import { checkSources, freshSource, staleIds, useSourceChecks } from './subbp-sources'
 import { previewOf, showUpdateChanges, updateAll, useUpdatePreview } from './subbp-changes'
 import { flipPaste, pasteAt, turnPaste } from './clipboard-actions'
+import { ghostAt } from './place-actions'
+import { layoutBlueprint, type Blueprint } from '@core/model'
+import { fallbackPrototypeLookup } from '@core/prototypes'
 
 /** Placing sub-blueprints from the library (docs/spec/11-sub-blueprints.md § Canvas and UI). */
 
@@ -90,6 +94,32 @@ beforeEach(() => {
 })
 
 describe('placing sub-blueprints', () => {
+  it('marks a place ghost over a member as kept, and over a detached one as replacing', async () => {
+    useLibrary.setState((s) => ({
+      index: { ...s.index, entries: s.index.entries.map((e) => ({ ...e, uses: undefined })) }
+    }))
+    await takeSubBlueprint(SOURCE)
+    expect(pasteAt({ parts: [], offset: { x: 4, y: 2 }, state: '' }).ok).toBe(true)
+    const blueprint = (doc().envelope as { blueprint: Blueprint }).blueprint
+    const lookup = fallbackPrototypeLookup
+    const context = {
+      blueprint,
+      layout: layoutBlueprint(blueprint, lookup),
+      lookup,
+      spriteSource: null,
+      icon: () => null,
+      locked: lockedIn(doc(), doc().activePath)
+    }
+    const at = (x: number, y: number, name = 'wooden-chest', locked = context.locked): string =>
+      ghostAt({ ...context, locked }, name, 0, { x, y }).overlap
+    expect(at(4.5, 2.5)).toBe('kept')
+    expect(at(8.5, 2.5)).toBe('none')
+    // Detached, the chest is the parent's own and a click replaces it.
+    expect(at(4.5, 2.5, 'wooden-chest', new Map())).toBe('replaces')
+    // The same entity already there: a click changes nothing.
+    expect(at(4.5, 2.5, 'iron-chest', new Map())).toBe('none')
+  })
+
   it('refuses books, cycles and variant documents', async () => {
     expect(await takeSubBlueprint(BOOK)).toEqual({
       ok: false,

@@ -415,7 +415,7 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     scene.setGhost(ghost)
     scene.setHover(null)
     propsRef.current.onHover(null)
-    if (!d || !ghost || ghost.blocked) return
+    if (!d || ghost?.overlap !== 'none') return
     // Skip spots that would overlap, including this drag's own entities (as the game does).
     const box = ghost.layout.box
     if (d.placed.some((b) => boxesOverlap(b, box))) return
