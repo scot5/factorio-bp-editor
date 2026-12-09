@@ -24,7 +24,7 @@ const files = (): string[] => readdirSync(join(dir, 'entries')).sort((a, b) => a
 
 describe('LibraryStore', () => {
   it('starts empty, creates entries and reads their strings back', async () => {
-    expect(await store.list()).toEqual({ version: 1, folders: [], entries: [] })
+    expect(await store.list()).toEqual({ version: 2, folders: [], entries: [] })
     const entry = await store.create({
       ...blueprint,
       title: ' Mall ',
@@ -68,8 +68,24 @@ describe('LibraryStore', () => {
     await expect(store.moveFolder(a.id, b.id)).rejects.toThrow('cannot move into itself')
     await store.removeFolder(a.id)
     index = await store.list()
-    expect(index).toEqual({ version: 1, folders: [], entries: [] })
+    expect(index).toEqual({ version: 2, folders: [], entries: [] })
     expect(files()).toEqual([])
+  })
+
+  it('gives new and moved entries and folders the slot after the highest in their parent', async () => {
+    const a = await store.create({ ...blueprint, title: 'A', folder: null })
+    const trains = await store.createFolder('Trains', null)
+    const b = await store.create({ ...blueprint, title: 'B', folder: null })
+    const inner = await store.createFolder('Inner', trains.id)
+    expect([a.slot, trains.slot, b.slot, inner.slot]).toEqual([0, 1, 2, 0])
+
+    await store.moveEntry(a.id, trains.id)
+    await store.moveEntry(b.id, null) // already there: keeps its slot
+    await store.moveFolder(inner.id, null)
+    const index = await store.list()
+    const slot = (id: string): number | undefined =>
+      [...index.entries, ...index.folders].find((x) => x.id === id)?.slot
+    expect([slot(a.id), slot(b.id), slot(inner.id)]).toEqual([1, 2, 3])
   })
 
   it('refuses bad names, unknown ids and empty strings, leaving the index as it was', async () => {

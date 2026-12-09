@@ -17,7 +17,7 @@ function entry(n: number, title: string, more: Partial<LibraryEntry> = {}): Libr
   }
 }
 
-const index = (...entries: LibraryEntry[]): LibraryIndex => ({ version: 1, folders: [], entries })
+const index = (...entries: LibraryEntry[]): LibraryIndex => ({ version: 2, folders: [], entries })
 
 // Unloader (1) with variant Iron unloader (2); Station (3) uses Iron unloader;
 // Train grid (4) uses Station and Unloader; Loose (5) uses nothing.

@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { RootKind } from '../codec'
+import { isJsonObject, type JsonObject, type RootKind } from '../codec'
 import type { History, HistoryFile } from '../edit'
 import type { Instance } from '../subbp'
 import type { VariantDef } from '../variants'
@@ -10,7 +10,11 @@ import type { VariantDef } from '../variants'
  * applying changes) and the renderer (tree, search).
  */
 
-export const LIBRARY_VERSION = 1
+export const LIBRARY_VERSION = 2
+/** The largest `book` a folder keeps, as JSON (08 § Folders and books). */
+export const MAX_BOOK_SHELL_BYTES = 1024 * 1024
+/** The largest slot number, as book paths allow (`PATH_KEY`). */
+export const MAX_SLOT = 999_999
 export const MAX_LIBRARY_ENTRIES = 10_000
 export const MAX_LIBRARY_FOLDERS = 1_000
 export const MAX_NAME_LENGTH = 100
@@ -35,7 +39,30 @@ const ROOT_KINDS = [
 const id = z.string().regex(ID)
 const name = z.string().trim().min(1).max(MAX_NAME_LENGTH)
 
-const FolderSchema = z.object({ id, name, parent: id.nullable() })
+const slot = z.int().min(0).max(MAX_SLOT)
+/** A JSON object no larger than `max` characters, kept as is. */
+const jsonObject = (max: number): z.ZodType<JsonObject> =>
+  z.custom<JsonObject>((v) => isJsonObject(v) && JSON.stringify(v).length <= max)
+/** A book item without its contents: `blueprints` an empty list (08 § Folders and books). */
+const bookShell = jsonObject(MAX_BOOK_SHELL_BYTES).refine(
+  (v) =>
+    (v['item'] === undefined || v['item'] === 'blueprint-book') &&
+    (v['blueprints'] === undefined ||
+      (Array.isArray(v['blueprints']) && v['blueprints'].length === 0))
+)
+/** A book slot object with its item replaced by `null`. */
+const slotShell = jsonObject(64 * 1024)
+
+const FolderSchema = z.object({
+  id,
+  name,
+  parent: id.nullable(),
+  /** Its slot in the parent folder; filled in by `sanitizeLibraryIndex` when missing. */
+  slot: slot.optional(),
+  slotShell: slotShell.optional().catch(undefined),
+  /** The book item it stands for, without contents (08 § Folders and books). */
+  book: bookShell.optional().catch(undefined)
+})
 const EntrySchema = z.object({
   id,
   title: name,
@@ -43,6 +70,9 @@ const EntrySchema = z.object({
   /** Variants: the base entry they are a variant of (10 § Library). */
   base: id.optional(),
   folder: id.nullable(),
+  /** Its slot in its folder; variants have none (they show under their base). */
+  slot: slot.optional(),
+  slotShell: slotShell.optional().catch(undefined),
   createdAt: z.string().max(40),
   updatedAt: z.string().max(40),
   description: z.string().max(MAX_DESCRIPTION_LENGTH).optional(),
@@ -58,6 +88,7 @@ export type LibraryEntry = z.infer<typeof EntrySchema> & { kind: LibraryEntryKin
 
 export interface LibraryIndex {
   version: typeof LIBRARY_VERSION
+  /** After `sanitizeLibraryIndex`, every folder and every entry that is no variant has a `slot`. */
   folders: LibraryFolder[]
   entries: LibraryEntry[]
 }
@@ -105,8 +136,46 @@ export function sanitizeLibraryIndex(value: unknown): LibraryIndex {
     pick(record['entries'], EntrySchema, MAX_LIBRARY_ENTRIES) as LibraryEntry[]
   )
   for (const e of entries) if (e.folder !== null && !ids.has(e.folder)) e.folder = null
-  return { version: LIBRARY_VERSION, folders, entries: followBases(entries) }
+  const index: LibraryIndex = { version: LIBRARY_VERSION, folders, entries: followBases(entries) }
+  assignSlots(index, record['version'] === 1)
+  return index
 }
+
+type Child = LibraryFolder | LibraryEntry
+const parentOf = (child: Child): string | null => ('parent' in child ? child.parent : child.folder)
+
+/**
+ * Gives every folder and every entry that is no variant a slot unique in its
+ * parent: the first child with a slot keeps it, the rest take the next free
+ * slots after the parent's highest, in index order. A version 1 index had no
+ * slots: its children are numbered in the order the panel showed them.
+ */
+function assignSlots(index: LibraryIndex, fromV1: boolean): void {
+  for (const e of index.entries) if (e.kind === 'variant') delete e.slot
+  const byParent = new Map<string | null, Child[]>()
+  const add = (child: Child): void => {
+    const list = byParent.get(parentOf(child)) ?? []
+    list.push(child)
+    byParent.set(parentOf(child), list)
+  }
+  const folders = fromV1 ? index.folders.toSorted(byName) : index.folders
+  const entries = fromV1 ? index.entries.toSorted(newestFirst) : index.entries
+  for (const f of folders) add(f)
+  for (const e of entries) if (e.kind !== 'variant') add(e)
+  for (const children of byParent.values()) {
+    const used = new Set<number>()
+    const loose: Child[] = []
+    for (const child of children) {
+      if (fromV1 || child.slot === undefined || used.has(child.slot)) loose.push(child)
+      else used.add(child.slot)
+    }
+    let next = used.size ? Math.max(...used) + 1 : 0
+    for (const child of loose) child.slot = next++
+  }
+}
+
+const byName = (a: LibraryFolder, b: LibraryFolder): number =>
+  a.name.localeCompare(b.name) || a.id.localeCompare(b.id)
 
 /**
  * Drops a variant whose base is missing or is no blueprint, and the `base` of
@@ -216,22 +285,39 @@ export function searchLibrary(index: LibraryIndex, query: string): LibraryEntry[
     .toSorted(newestFirst)
 }
 
+/** A child of a folder in slot order: a subfolder or an entry. */
+export type LibraryChild =
+  | { type: 'folder'; slot: number; folder: LibraryFolder }
+  | { type: 'entry'; slot: number; entry: LibraryEntry }
+
 /**
- * A folder's contents for the tree: subfolders by name, then entries newest
- * first. Variants are not listed: they show under their base (`variantsOf`).
+ * A folder's contents (null: the root) in slot order, folders and entries
+ * mixed (08 § Folders and books). Variants are not listed: they show under
+ * their base (`variantsOf`).
  */
-export function folderChildren(
-  index: LibraryIndex,
-  parent: string | null
-): { folders: LibraryFolder[]; entries: LibraryEntry[] } {
-  return {
-    folders: index.folders
+export function slotChildren(index: LibraryIndex, parent: string | null): LibraryChild[] {
+  const children: LibraryChild[] = [
+    ...index.folders
       .filter((f) => f.parent === parent)
-      .toSorted((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
-    entries: index.entries
+      .map((folder): LibraryChild => ({ type: 'folder', slot: folder.slot ?? 0, folder })),
+    ...index.entries
       .filter((e) => e.folder === parent && e.kind !== 'variant')
-      .toSorted(newestFirst)
-  }
+      .map((entry): LibraryChild => ({ type: 'entry', slot: entry.slot ?? 0, entry }))
+  ]
+  return children.toSorted((a, b) => a.slot - b.slot)
+}
+
+/**
+ * The slot after the highest in a folder (null: the root): where a new or
+ * moved child goes. Past `MAX_SLOT`, the lowest free slot instead.
+ */
+export function nextFreeSlot(index: LibraryIndex, parent: string | null): number {
+  const used = new Set(slotChildren(index, parent).map((c) => c.slot))
+  const next = used.size ? Math.max(...used) + 1 : 0
+  if (next <= MAX_SLOT) return next
+  let free = 0
+  while (used.has(free)) free++
+  return free
 }
 
 /** How many entries a folder holds, at any depth (for the delete confirmation). */
@@ -309,3 +395,5 @@ export const isRootKind = (value: unknown): value is RootKind =>
 /** Plain description text for search: the first `MAX_DESCRIPTION_LENGTH` characters. */
 export const searchDescription = (text: string): string | undefined =>
   text.trim() ? text.trim().slice(0, MAX_DESCRIPTION_LENGTH) : undefined
+
+export * from './book'

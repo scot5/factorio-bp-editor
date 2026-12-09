@@ -57,7 +57,7 @@ beforeEach(() => {
   readVariant.mockReset()
   useLibrary.setState({
     index: {
-      version: 1,
+      version: 2,
       folders: [],
       entries: [
         { ...entry(BASE, 'Unloader'), kind: 'blueprint', base: undefined } as LibraryEntry,
