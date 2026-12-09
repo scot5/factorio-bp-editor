@@ -265,6 +265,19 @@ test('a watch follows a signal on the timeline; clicking the timeline seeks', as
     .toBe(before + 16)
   await page.getByTestId('watch-remove').click()
   await expect(page.getByTestId('timeline')).toHaveAttribute('data-rows', '0')
+
+  // The inspector's Debug section opens the same forms in the Debug tool window.
+  await openPanel(page, 'inspector')
+  await page.getByTestId('inspector-debug-watch').click()
+  await expect(page.getByTestId('debug-panel')).toBeVisible()
+  await page.getByTestId('watch-label').fill('From the inspector')
+  await page.getByTestId('watch-save').click()
+  await expect(page.getByTestId('timeline-row')).toContainText('From the inspector')
+  await openPanel(page, 'inspector')
+  await page.getByTestId('inspector-debug-break').click()
+  await page.getByTestId('breakpoint-save').click()
+  await expect(page.getByTestId('breakpoint-row')).toHaveCount(1)
+  await page.getByTestId('watch-remove').click()
 })
 
 /** An iron chest (1) reading its contents onto a green wire to a lamp (2) that lights while iron > 10. */

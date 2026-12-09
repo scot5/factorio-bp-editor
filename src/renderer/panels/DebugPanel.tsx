@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { RichText } from '../components/RichText'
 import type { BlueprintLayout } from '@core/model'
 import { displayName } from '@core/prototypes'
@@ -43,6 +43,20 @@ export function DebugPanel({
   const [editing, setEditing] = useState<Editing | null>(null)
   const [watchEditing, setWatchEditing] = useState<WatchEditing | null>(null)
   const [partEditing, setPartEditing] = useState<PartEditing | null>(null)
+  // "Break when…" / "Watch…" from the inspector's Debug section open their form here.
+  const request = useDebug((s) => s.formRequest)
+  useEffect(() => {
+    if (!request || !session || request.docId !== session.docId) return
+    useDebug.getState().requestForm(null)
+    // The request is an event from another panel (a store), not state derived during render.
+    /* eslint-disable react-hooks/set-state-in-effect */
+    if (request.form === 'break') setEditing(breakHere(session, request.entity))
+    else {
+      const color = freeColor(watchesOf(useDebug.getState(), session.docId, session.path))
+      if (color !== undefined) setWatchEditing(watchHere(session, request.entity, color))
+    }
+    /* eslint-enable react-hooks/set-state-in-effect */
+  }, [request, session])
   if (!session)
     return (
       <div className="flex flex-col gap-2 p-3" data-testid="debug-idle">
@@ -125,6 +139,17 @@ function breakHere(session: DebugSessionState, entity: number): Editing {
     enabled: true,
     // The input only when the entity has values there and none on its output.
     draft: frame?.output.length === 0 && top ? { ...draft, place: 'input' } : draft
+  }
+}
+
+/** A new watch on an entity: its largest signal, or all its signals when it has none yet. */
+function watchHere(session: DebugSessionState, entity: number, color: number): WatchEditing {
+  // Built on click: the entity's values arrive a moment after it is probed.
+  const { draft } = breakHere(useDebug.getState().sessions[session.docId] ?? session, entity)
+  return {
+    id: crypto.randomUUID(),
+    color,
+    draft: draft.signal ? draft : { ...draft, signalMode: 'everything' }
   }
 }
 
@@ -240,15 +265,7 @@ function WatchButton({
   onEdit(editing: WatchEditing): void
 }>): React.JSX.Element {
   const color = useDebug((s) => freeColor(watchesOf(s, session.docId, session.path)))
-  const watch = (c: number): void => {
-    // Built on click: the entity's values arrive a moment after it is probed.
-    const { draft } = breakHere(useDebug.getState().sessions[session.docId] ?? session, entity)
-    onEdit({
-      id: crypto.randomUUID(),
-      color: c,
-      draft: draft.signal ? draft : { ...draft, signalMode: 'everything' }
-    })
-  }
+  const watch = (c: number): void => onEdit(watchHere(session, entity, c))
   return (
     <button
       className="btn"

@@ -1,0 +1,41 @@
+import { freeColor } from '@core/sim'
+import { useDebug, watchesOf } from '../store/debug'
+import { usePanels } from '../store/panels'
+
+/**
+ * "Break when…" and "Watch…" for an entity in the inspector's Debug section
+ * (09 § UI): they open the Debug tool window with the form filled in, as the
+ * same buttons on its Probe section do.
+ */
+export function DebugFormButtons({
+  docId,
+  entity
+}: Readonly<{ docId: string; entity: number }>): React.JSX.Element | null {
+  const session = useDebug((s) => s.sessions[docId])
+  const color = useDebug((s) =>
+    session ? freeColor(watchesOf(s, session.docId, session.path)) : undefined
+  )
+  if (!session) return null
+  const open = (form: 'break' | 'watch'): void => {
+    useDebug.getState().requestForm({ docId, entity, form })
+    usePanels.getState().show('right', 'debug')
+  }
+  return (
+    <div className="mt-1.5 flex flex-wrap gap-1.5">
+      <button className="btn" onClick={() => open('break')} data-testid="inspector-debug-break">
+        Break when…
+      </button>
+      <button
+        className="btn"
+        disabled={color === undefined}
+        title={
+          color === undefined ? 'At most 8 watches' : 'Watch a signal here and on the timeline'
+        }
+        onClick={() => open('watch')}
+        data-testid="inspector-debug-watch"
+      >
+        Watch…
+      </button>
+    </div>
+  )
+}
