@@ -4,6 +4,7 @@ import type { AgentEvent } from '../../src/core/agent'
 import type { BridgeApi } from '../../src/core/ipc'
 import { CircuitBuilder, sig } from '../../src/core/sim/test-circuits'
 import { importText, launchWithFakeAgent } from './fake-agent'
+import { openPanel } from './launch'
 
 /**
  * 09 § Agent access: the fake agent runs the circuit simulation headless
@@ -35,53 +36,82 @@ let app: ElectronApplication
 let page: Page
 
 test.beforeAll(async () => {
-  ;({ app, page } = await launchWithFakeAgent({
-    turns: [
-      {
-        steps: [
-          {
-            mcpCall: {
-              tool: 'sim_run',
-              args: {
-                ticks: 120,
-                watches: [{ id: 'clock', target: out }],
-                breakpoints: [
-                  {
-                    id: 'top',
-                    enabled: true,
-                    when: { kind: 'crosses', value: out, direction: 'up', threshold: 59 }
-                  }
-                ]
+  ;({ app, page } = await launchWithFakeAgent(
+    {
+      turns: [
+        {
+          steps: [
+            {
+              mcpCall: {
+                tool: 'sim_run',
+                args: {
+                  ticks: 120,
+                  watches: [{ id: 'clock', target: out }],
+                  breakpoints: [
+                    {
+                      id: 'top',
+                      enabled: true,
+                      when: { kind: 'crosses', value: out, direction: 'up', threshold: 59 }
+                    }
+                  ]
+                }
+              }
+            },
+            { mcpCall: { tool: 'sim_get_config' } },
+            { mcpCall: { tool: 'sim_get_session' } },
+            { mcpCall: { tool: 'sim_run', args: { scenario_id: 'nope', ticks: 1 } } }
+          ]
+        },
+        {
+          steps: [
+            {
+              mcpCall: {
+                tool: 'propose_breakpoints',
+                args: {
+                  breakpoints: [
+                    {
+                      id: 'top',
+                      enabled: true,
+                      when: { kind: 'crosses', value: out, direction: 'up', threshold: 59 }
+                    }
+                  ],
+                  watches: [{ id: 'clock', label: 'Clock', target: out }],
+                  summary: 'Break when the clock wraps.'
+                }
               }
             }
-          },
-          { mcpCall: { tool: 'sim_get_config' } },
-          { mcpCall: { tool: 'sim_get_session' } },
-          { mcpCall: { tool: 'sim_run', args: { scenario_id: 'nope', ticks: 1 } } }
-        ]
-      }
-    ]
-  }))
+          ]
+        },
+        { steps: [{ mcpCall: { tool: 'sim_get_config' } }] }
+      ]
+    },
+    { noticeAccepted: true }
+  ))
 })
 
 test.afterAll(async () => {
   await app?.close()
 })
 
-test('the agent runs the simulation headless and reads the config', async () => {
-  await importText(page, clock(), '2 entities')
-  const messages = await page.evaluate(async () => {
+/** Sends a prompt and returns the fake agent's messages (one per step). */
+function prompt(text: string): Promise<string[]> {
+  return page.evaluate(async (text) => {
     const events: AgentEvent[] = []
     const off = window.api.agent.onEvent((e) => events.push(e))
-    await window.api.agent.prompt('doc-1', 'run it')
+    await window.api.agent.prompt('doc-1', text)
     off()
     return events.flatMap((e) =>
       e.type === 'update' && e.update.kind === 'message' ? [e.update.text] : []
     )
-  })
-  const [run, config, session, unknown] = messages
-  const json = (text: string | undefined): Record<string, unknown> =>
-    JSON.parse((text ?? '').replace(/^mcp: /, '')) as Record<string, unknown>
+  }, text)
+}
+
+const json = (text: string | undefined): Record<string, unknown> =>
+  JSON.parse((text ?? '').replace(/^mcp: /, '')) as Record<string, unknown>
+
+test('the agent runs the simulation headless and reads the config', async () => {
+  await importText(page, clock(), '2 entities')
+  const [run, config, session, unknown] = await prompt('run it')
   const result = json(run)
   expect(result).toMatchObject({ path: [], final_tick: 120, train_events: [], not_simulated: [] })
   const [watch] = result['watches'] as { id: string; points: [number, number][] }[]
@@ -102,4 +132,20 @@ test('the agent runs the simulation headless and reads the config', async () => 
   })
   expect(session).toBe('mcp: null')
   expect(unknown).toBe('mcp error: invalid-input: No scenario nope in this blueprint.')
+})
+
+test('a breakpoint proposal changes the debug config only once accepted', async () => {
+  await openPanel(page, 'agent')
+  const [proposed] = await prompt('watch it')
+  expect(json(proposed)).toMatchObject({ proposal: { kind: 'breakpoints', path: [] } })
+  const card = page.getByTestId('config-proposal')
+  await expect(card).toContainText('Debug config: 1 breakpoint(s), 1 watch(es)')
+  await expect(card.getByTestId('config-proposal-item')).toHaveCount(2)
+  await card.getByTestId('config-proposal-accept').click()
+  await expect(card).toBeHidden()
+  const [config] = await prompt('check')
+  expect(json(config)).toMatchObject({
+    breakpoints: [{ id: 'top' }],
+    watches: [{ id: 'clock', label: 'Clock', color: 0 }]
+  })
 })
