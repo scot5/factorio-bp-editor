@@ -8,6 +8,7 @@ import { deleteSelection, moveSelection } from './selection-actions'
 import {
   detachShownInstances,
   dropSubBlueprint,
+  lockedIn,
   noteFor,
   selectedIds,
   relinkChoices,
@@ -93,7 +94,7 @@ beforeEach(() => {
 })
 
 describe('placing sub-blueprints', () => {
-  it('marks a place ghost over a member as kept, and over the parent’s own entity as replacing', async () => {
+  it('marks a place ghost over a member as kept, and over a detached one as replacing', async () => {
     useLibrary.setState((s) => ({
       index: { ...s.index, entries: s.index.entries.map((e) => ({ ...e, uses: undefined })) }
     }))
@@ -106,12 +107,17 @@ describe('placing sub-blueprints', () => {
       layout: layoutBlueprint(blueprint, lookup),
       lookup,
       spriteSource: null,
-      icon: () => null
+      icon: () => null,
+      locked: lockedIn(doc(), doc().activePath)
     }
-    const at = (x: number, y: number): string =>
-      ghostAt(context, 'wooden-chest', 0, { x, y }).overlap
+    const at = (x: number, y: number, name = 'wooden-chest', locked = context.locked): string =>
+      ghostAt({ ...context, locked }, name, 0, { x, y }).overlap
     expect(at(4.5, 2.5)).toBe('kept')
     expect(at(8.5, 2.5)).toBe('none')
+    // Detached, the chest is the parent's own and a click replaces it.
+    expect(at(4.5, 2.5, 'wooden-chest', new Map())).toBe('replaces')
+    // The same entity already there: a click changes nothing.
+    expect(at(4.5, 2.5, 'iron-chest', new Map())).toBe('none')
   })
 
   it('refuses books, cycles and variant documents', async () => {

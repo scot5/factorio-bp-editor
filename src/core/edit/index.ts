@@ -57,6 +57,7 @@ export {
   type Placement,
   type PlacementQuery
 } from './place'
+export { sameSpot, type LockedMembers } from './replace'
 export {
   replaceEntity,
   setEntityProperty,
