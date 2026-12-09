@@ -1,10 +1,28 @@
 import { describe, expect, it } from 'vitest'
-import { dataUrl, iconUrl, parseAssetUrl } from './asset-url'
+import { assetVersion, dataUrl, iconUrl, parseAssetUrl } from './asset-url'
 
 describe('asset URLs', () => {
   it('builds and parses icon URLs', () => {
     const url = iconUrl('item', 'iron-plate')
     expect(url).toBe('factorio-asset://icons/item/iron-plate.png')
+    expect(parseAssetUrl(url)).toEqual({ root: 'icons', segments: ['item', 'iron-plate.png'] })
+  })
+
+  it('keys icon URLs by the game data, and parses them the same', () => {
+    const db = {
+      formatVersion: 20,
+      gameVersion: '2.1.25',
+      mods: [{ name: 'base', version: '2.1.25' }]
+    }
+    const key = assetVersion(db)
+    expect(key).toMatch(/^[a-z0-9]{1,16}$/)
+    expect(assetVersion({ ...db })).toBe(key)
+    expect(assetVersion({ ...db, gameVersion: '2.1.26' })).not.toBe(key)
+    expect(
+      assetVersion({ ...db, mods: [...db.mods, { name: 'quality', version: '2.1.25' }] })
+    ).not.toBe(key)
+    const url = iconUrl('item', 'iron-plate', key)
+    expect(url).toBe(`factorio-asset://icons/item/iron-plate.png?v=${key}`)
     expect(parseAssetUrl(url)).toEqual({ root: 'icons', segments: ['item', 'iron-plate.png'] })
   })
 
@@ -36,6 +54,9 @@ describe('asset URLs', () => {
     'factorio-asset://icons/item//x.png',
     'factorio-asset://icons/item/x.exe',
     'factorio-asset://icons/item/x.png?y=1',
+    'factorio-asset://icons/item/x.png?v=1&y=2',
+    'factorio-asset://icons/item/x.png?v=../a',
+    'factorio-asset://icons/item/x.png?v=',
     'factorio-asset://icons/a/b/c.png',
     'factorio-asset://data/base/../../x.png',
     'factorio-asset://data/../x.png',

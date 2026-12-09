@@ -182,9 +182,10 @@ Exception, decided in M3 step 7a: the DB builder reads the dump as `unknown` and
 ### Asset protocol
 
 Implemented in `src/main/assets/protocol.ts`, with URL building and parsing in `src/core/assets/asset-url.ts`.
-- **URL forms:** `factorio-asset://icons/<category>/<name>.png` for the icon cache, and `factorio-asset://data/<mod>/<path>` for the install's `data/<mod>` folder. Mod zips are not supported yet.
+- **URL forms:** `factorio-asset://icons/<category>/<name>.png?v=<key>` for the icon cache, and `factorio-asset://data/<mod>/<path>` for the install's `data/<mod>` folder. Mod zips are not supported yet.
+- **Cache key:** responses are `Cache-Control: immutable`, and the renderer caches textures by URL, so icon URLs carry `?v=<key>` (`assetVersion`: a hash of the data format, game version and mods). Icons from other game data (a game update, other mods) then get other URLs instead of stale cached images. The path ignores the key. Data URLs carry none yet: their files only change with the install.
 - **CORS:** the scheme is registered as standard, secure and CORS-enabled, and responses carry `Access-Control-Allow-Origin: *`. This is required because the page has a different origin, and WebGL refuses to upload images without CORS ("The image element contains cross-origin data"). Images used as textures must set `crossOrigin = 'anonymous'`.
-- **Path safety:** the URL parser rejects `..`, `.`, empty segments, encoded `/` and `\`, `:`, NUL and query strings. The handler then resolves the path and checks it stays inside the root, both before and after `realpath`, so symlinks and junctions cannot escape. Both checks are tested.
+- **Path safety:** the URL parser rejects `..`, `.`, empty segments, encoded `/` and `\`, `:`, NUL and any query but `?v=` with 1–16 letters and digits. The handler then resolves the path and checks it stays inside the root, both before and after `realpath`, so symlinks and junctions cannot escape. Both checks are tested.
 
 The main process registers `factorio-asset://` and maps:
 

@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { iconUrl } from '@core/assets'
+import { assetVersion, iconUrl } from '@core/assets'
 import type { AssetStatus, GamePathChoice } from '@core/ipc'
 import { targetVersionFor, type MigrateOptions } from '@core/migrate'
 import {
@@ -34,13 +34,14 @@ function iconResolver(db: PrototypeDb | null): AssetsState['icon'] {
   for (const [category, names] of Object.entries(db.icons)) {
     sets.set(category as IconCategory, new Set(names))
   }
+  const version = assetVersion(db)
   return (kind, name) => {
     const category = iconCategoryFor(kind)
-    if (sets.get(category)?.has(name)) return iconUrl(category, name)
+    if (sets.get(category)?.has(name)) return iconUrl(category, name, version)
     // Items and entities usually share names; fall back to the other folder.
     const other: IconCategory | null =
       category === 'item' ? 'entity' : category === 'entity' ? 'item' : null
-    return other && sets.get(other)?.has(name) ? iconUrl(other, name) : null
+    return other && sets.get(other)?.has(name) ? iconUrl(other, name, version) : null
   }
 }
 
