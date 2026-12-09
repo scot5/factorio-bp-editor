@@ -63,6 +63,18 @@ export interface SyncContext {
    * that lands on one of another instance is left out (05 § Replacing).
    */
   locked?: LockedMembers
+  /**
+   * Keep each instance's placement as it is instead of aligning the source to
+   * the old members: for re-adding an instance whose placement is known, when
+   * members may have been changed (§ Replacing the parent).
+   */
+  keepPlacement?: boolean
+  /**
+   * Refuse, rather than replace, when a new entity lands on another entity
+   * (the parent's own, or a member of another instance that it did not share
+   * before): re-adding an instance never removes what stands in its way.
+   */
+  refuseBlocked?: boolean
 }
 
 export interface SyncJob {
@@ -253,6 +265,7 @@ class ParentWriter {
     const near = this.layout.filter((e) => !mine.has(e.entity.entity_number))
     const incoming = fresh.map((e, i) => layoutEntity(e, i, this.ctx.lookup(e.name)))
     const plan = planReplacement(near, incoming, this.ctx.lookup, locked)
+    if (this.ctx.refuseBlocked) this.refuseBlocked(n, fresh, plan)
 
     const before = new Set((instance.shared ?? []).map((k) => k.src))
     const shared: { src: number; end: EndEntity & { instance: string } }[] = []
@@ -278,6 +291,27 @@ class ParentWriter {
     return shared
   }
 
+  /** Refuses an entity the new ones would replace, or a member they would newly share. */
+  private refuseBlocked(
+    n: number,
+    fresh: readonly BlueprintEntity[],
+    plan: { kept: ReadonlyMap<number, number>; successors: ReadonlyMap<number, number> }
+  ): void {
+    const before = new Set((this.jobs[n]!.instance.shared ?? []).map((k) => k.src))
+    const blocks: [number, number][] = [...plan.successors]
+    for (const [i, member] of plan.kept)
+      if (!before.has(fresh[i]!.entity_number)) blocks.push([member, i])
+    if (!blocks.length) return
+    blocks.sort((a, b) => a[0] - b[0])
+    const [number, i] = blocks[0]!
+    const blocker = this.baseEntities[this.indexOf.get(number)!]!
+    const { x, y } = blocker.position
+    const more = blocks.length > 1 ? ` (and ${blocks.length - 1} more)` : ''
+    throw new CommandRejected(
+      `${blocker.name} at ${x}, ${y} stands where ${this.jobs[n]!.source.title} builds ${fresh[i]!.name}${more}.`
+    )
+  }
+
   /**
    * The placement with its offset moved so the new source lines up with the
    * old members. A shift that is not whole tiles, or puts rails off the rail
@@ -289,7 +323,7 @@ class ParentWriter {
     oriented: Blueprint
   ): Placement {
     const at = (oriented.entities ?? []).map((e) => shifted(e, placement.offset))
-    const shift = alignmentOffset(old, at)
+    const shift = this.ctx.keepPlacement ? { x: 0, y: 0 } : alignmentOffset(old, at)
     const kept = copy(placement as unknown as JsonObject) as unknown as Placement
     const whole = Number.isInteger(shift.x) && Number.isInteger(shift.y)
     if (whole && (shift.x !== 0 || shift.y !== 0)) {

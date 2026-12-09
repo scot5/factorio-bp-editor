@@ -2,7 +2,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
-import { encode } from '../../src/core/codec'
+import { decode, encode } from '../../src/core/codec'
 import { importCorpus } from './fake-agent'
 import { launchApp, openPanel } from './launch'
 
@@ -378,5 +378,58 @@ test('finds out-of-date instances on open, shows the changes, and updates them w
     await page.keyboard.press('Control+z')
     await expect(page.getByTestId('entity-count')).toHaveText('6 entities')
     await expect(canvasEl).toHaveAttribute('data-instances', '2 stale 2 missing 0')
+  })
+})
+
+test('Replace from string asks what to do with a sub-blueprint changed in the game', async () => {
+  const userData = mkdtempSync(join(tmpdir(), 'fbe-e2e-'))
+  await withApp(userData, async (page) => {
+    await importString(page, unloader(2), 2)
+    await save(page, 'Unloader')
+    await importString(page, GRID, 2)
+    await save(page, 'Grid')
+    await openPanel(page, 'library')
+    await dropEntry(page, 'Unloader')
+    await expect(page.getByTestId('entity-count')).toHaveText('4 entities')
+    const canvasEl = page.locator('[data-testid="blueprint-canvas"] canvas')
+    await expect(canvasEl).toHaveAttribute('data-instances', '1 stale 0 missing 0')
+
+    // The string as the game exports it, with one chest of the Unloader removed.
+    await page.getByTestId('export-button').click()
+    const grid = decode(await page.getByTestId('export-text').inputValue())
+    await page.keyboard.press('Escape')
+    const blueprint = grid['blueprint'] as { entities: { name: string; position: object }[] }
+    const chest = blueprint.entities.findIndex((e) => e.name === 'iron-chest')
+    const [removed] = blueprint.entities.splice(chest, 1)
+
+    // Re-add in full puts the chest back, keeping the link.
+    await page.getByTestId('replace-button').click()
+    await page.getByTestId('replace-text').fill(encode(grid))
+    await page.getByTestId('replace-submit').click()
+    const row = page.getByTestId('replace-row')
+    await expect(row).toContainText('Unloader: 1 part removed')
+    await expect(page.getByTestId('replace-apply')).toBeDisabled()
+    await row.getByTestId('replace-restore').check()
+    await page.getByTestId('replace-apply').click()
+    await expect(page.getByTestId('replace-dialog')).toBeHidden()
+    await expect(page.getByTestId('entity-count')).toHaveText('4 entities')
+    await expect(canvasEl).toHaveAttribute('data-instances', '1 stale 0 missing 0')
+
+    // An inserter where the chest was blocks Re-add; Unmark keeps the entities.
+    blueprint.entities.push({ ...removed!, name: 'inserter' })
+    await page.getByTestId('replace-button').click()
+    await page.getByTestId('replace-text').fill(encode(grid))
+    await page.getByTestId('replace-submit').click()
+    await expect(row.getByTestId('replace-blocked')).toContainText(
+      /^inserter at .+ stands where Unloader builds iron-chest\.$/
+    )
+    await expect(row.getByTestId('replace-restore')).toBeDisabled()
+    await row.getByTestId('replace-unmark').check()
+    await page.getByTestId('replace-apply').click()
+    await expect(page.getByTestId('replace-dialog')).toBeHidden()
+    await expect(page.getByTestId('entity-count')).toHaveText('4 entities')
+    await expect(canvasEl).toHaveAttribute('data-instances', '0 stale 0 missing 0')
+    await page.keyboard.press('Control+z')
+    await expect(canvasEl).toHaveAttribute('data-instances', '1 stale 0 missing 0')
   })
 })

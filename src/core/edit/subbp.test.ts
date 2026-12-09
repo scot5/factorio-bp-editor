@@ -13,6 +13,7 @@ import { NO_LINKS, type DocumentLinks, type StateCommand } from './state'
 import {
   detachInstances,
   placeInstance,
+  type RelinkChoices,
   syncInstances,
   type SyncInstancesArgs,
   transformInstances,
@@ -1059,8 +1060,26 @@ describe('replaceItem keeps sub-blueprint links (11 § Replacing the parent)', (
     ])
     return out
   }
-  const replace = (doc: Doc, item: JsonObject): Doc =>
-    run(doc, replaceItem, { path, item, label: 'Replace from string' })
+  const replace = (doc: Doc, item: JsonObject, choices?: RelinkChoices): Doc =>
+    run(doc, replaceItem, { path, item, label: 'Replace from string', ...choices })
+  const restore: RelinkChoices = {
+    choices: { i1: 'restore' },
+    sources: { 'src-a': { title: 'Unloader', materialised: made(source()) } },
+    lookup
+  }
+  /** A re-export without the inserter, and the combinator turned. */
+  function edited(doc: Doc): JsonObject {
+    const item = reexported(doc, 0, 0)
+    const list = item['entities'] as unknown as BlueprintEntity[]
+    list.splice(
+      list.findIndex((e) => e.name === 'inserter'),
+      1
+    )
+    list.find((e) => e.name === 'constant-combinator')!.direction = 4
+    return item
+  }
+  const named = (doc: Doc, name: string): BlueprintEntity[] =>
+    entities(doc).filter((e) => e.name === name)
 
   it('re-finds the members in a re-centred, renumbered re-export', () => {
     const before = placed()
@@ -1084,24 +1103,65 @@ describe('replaceItem keeps sub-blueprint links (11 § Replacing the parent)', (
     expect(synced.history.undo).toHaveLength(after.history.undo.length)
   })
 
-  it('warns about members changed or removed in the game, and an update puts them back', () => {
+  it('unmarks an instance changed in the game when there is no choice, with a warning', () => {
+    const before = placed()
+    const after = replace(before, edited(before))
+    expect(after.warnings).toEqual([
+      'Unmarked Unloader: 1 part removed and 1 part changed in the game.'
+    ])
+    expect(after.links).toEqual({})
+    expect(entities(after)).toHaveLength(entities(before).length - 1)
+  })
+
+  it('unmarks on the unmark choice, keeping the entities as they are', () => {
+    const before = placed()
+    const after = replace(before, edited(before), { choices: { i1: 'unmark' } })
+    expect(after.warnings).toEqual([])
+    expect(after.links).toEqual({})
+    expect(named(after, 'constant-combinator')[0]!.direction).toBe(4)
+  })
+
+  it('re-adds in full: removed and changed parts come back from the source, in one step', () => {
+    const before = placed()
+    const after = replace(before, edited(before), restore)
+    expect(after.warnings).toEqual([])
+    expect(named(after, 'inserter')).toHaveLength(1)
+    expect(named(after, 'constant-combinator')[0]!.direction).toBeUndefined()
+    expect(instance(after).placement).toEqual(instance(before).placement)
+    expect(instance(after).members).toHaveLength(3)
+    expectPlaced(after)
+    expect(after.history.undo).toHaveLength(before.history.undo.length + 1)
+    const back = undo(after.envelope, after.history, after.links)!
+    expect(back.envelope).toEqual(before.envelope)
+    expect(back.links).toEqual(before.links)
+  })
+
+  it('re-adds an upgraded member as the source has it, without moving the instance', () => {
     const before = placed()
     const item = reexported(before, 0, 0)
     const list = item['entities'] as unknown as BlueprintEntity[]
-    const inserter = list.findIndex((e) => e.name === 'inserter')
-    list.splice(inserter, 1)
-    list.find((e) => e.name === 'constant-combinator')!.direction = 4
-    const after = replace(before, item)
-    expect(after.warnings).toEqual([
-      "Unloader: 1 part is gone and 1 entity differs from the source; Update puts the source's back."
+    list.find((e) => e.name === 'inserter')!.name = 'fast-inserter'
+    // Without a choice it is unmarked: the upgrade counts as a change.
+    expect(replace(before, item, { lookup }).warnings).toEqual([
+      'Unmarked Unloader: 1 part changed in the game.'
     ])
-    expect(instance(after).members).toHaveLength(2)
-    const synced = sync(after, made(source()))
-    expect(entities(synced).filter((e) => e.name === 'inserter')).toHaveLength(1)
-    expect(
-      entities(synced).find((e) => e.name === 'constant-combinator')!.direction
-    ).toBeUndefined()
-    expectPlaced(synced)
+    const after = replace(before, item, restore)
+    expect(instance(after).placement).toEqual(instance(before).placement)
+    expect(named(after, 'inserter')).toHaveLength(1)
+    expect(named(after, 'fast-inserter')).toHaveLength(0)
+    expectPlaced(after)
+  })
+
+  it('refuses a re-add when an entity stands where the sub-blueprint builds', () => {
+    const before = placed()
+    const item = edited(before)
+    const list = item['entities'] as unknown as BlueprintEntity[]
+    list.push({ entity_number: 200, name: 'wooden-chest', position: { x: 12.5, y: 0.5 } })
+    expect(refused(before, replaceItem, { path, item, label: 'Replace', ...restore })).toBe(
+      'wooden-chest at 12.5, 0.5 stands where Unloader builds inserter.'
+    )
+    // Unmarking it is still possible.
+    expect(replace(before, item, { choices: { i1: 'unmark' } }).links).toEqual({})
   })
 
   it('aligns by tiles when the parent has no entities', () => {
@@ -1130,20 +1190,6 @@ describe('replaceItem keeps sub-blueprint links (11 § Replacing the parent)', (
     expect(instance(after).tiles).toEqual(
       instance(before).tiles.map((t) => ({ x: t.x - 3, y: t.y + 2 }))
     )
-  })
-
-  it('leaves out a member upgraded in the game, so an update puts it back in place', () => {
-    const before = placed()
-    const item = reexported(before, 0, 0)
-    const list = item['entities'] as unknown as BlueprintEntity[]
-    list.find((e) => e.name === 'inserter')!.name = 'fast-inserter'
-    const after = replace(before, item)
-    expect(after.warnings).toEqual(["Unloader: 1 part is gone; Update puts the source's back."])
-    const synced = sync(after, made(source()))
-    expect(instance(synced).placement).toEqual(instance(before).placement)
-    expect(entities(synced).filter((e) => e.name === 'inserter')).toHaveLength(1)
-    expect(entities(synced).filter((e) => e.name === 'fast-inserter')).toHaveLength(0)
-    expectPlaced(synced)
   })
 
   it('drops an instance with nothing left in the new blueprint, and undoes back to the links', () => {
