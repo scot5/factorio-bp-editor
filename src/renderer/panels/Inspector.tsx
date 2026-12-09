@@ -15,6 +15,7 @@ import { Icon } from '../components/Icon'
 import { kindLabel } from '../components/kinds'
 import { useAssets } from '../store/assets'
 import { useDebug } from '../store/debug'
+import { DebugFormButtons } from './DebugFormButtons'
 import { DebugProbe } from './DebugProbe'
 import { useDocuments, type CommandResult, type OpenDocument } from '../store/documents'
 import { EntityForms } from './EntityForms'
@@ -206,6 +207,7 @@ function EntityDetails({
           <div className="panel-title mt-2">Debug</div>
           <div className="px-3 text-[12px]" data-testid="inspector-debug">
             <DebugProbe docId={docId} entity={e.entity.entity_number} />
+            <DebugFormButtons docId={docId} entity={e.entity.entity_number} />
           </div>
         </>
       )}

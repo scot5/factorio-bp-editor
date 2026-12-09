@@ -252,7 +252,7 @@ While paused or running, the user can **set a reading's value** on any entity th
   - Setting a value at a past tick starts a new branch there, as running on from it does: the history, log lines and series points after it are dropped, since they ran without the value (2026-11-30).
   - Save to scenario takes the manual track the window last showed, and only those events leave the worker's track; a value set meanwhile stays there.
 - **Save to scenario** adds the manual track to the active scenario's `overrides` (a new scenario when none is active) and empties the manual track. A reset then replays them exactly. Changed from "keyframes of the active scenario" (2026-11-30): sources of one reading add up and keyframes hold their last value, so keyframes cannot say "replace the sources until cleared".
-- Built: **Set value…** (a reading of the probed entity) and **Inject…** (the network on one of its connectors) on the Probe section, with the signals of the entity's output filled in. The Scenario section lists the run's manual track. **Not yet:** the same actions in the inspector's Debug section.
+- Built: **Set value…** (a reading of the probed entity) and **Inject…** (the network on one of its connectors) on the Probe section, with the signals of the entity's output filled in. The Scenario section lists the run's manual track. The inspector's Debug section has the same two buttons, which open the form in the Debug tool window.
 
 ## Trains
 
@@ -400,7 +400,7 @@ type SignalAt = {
 
   - A `target` with `anything` / `everything` watches the whole place: the section lists its signals, and the plotted value is how many signals it holds. A target that no longer exists shows "target missing" and plots a gap.
   - At most 8 watches per blueprint, one colour slot each. A new watch takes the lowest free slot, so a watch keeps its colour while others come and go, and colours never repeat (dataviz: categorical hues in fixed order, never cycled).
-  - Created with **Watch…** in the Probe section (the probed entity's largest signal on its output, or all its signals when it has none yet), with the same place choices as the breakpoint form. Watches are kept per blueprint for the app session, like breakpoints, and library entries save them (§ Persistence). **Not yet:** a Watch button in the inspector.
+  - Created with **Watch…** in the Probe section (the probed entity's largest signal on its output, or all its signals when it has none yet), with the same place choices as the breakpoint form. Watches are kept per blueprint for the app session, like breakpoints, and library entries save them (§ Persistence). The inspector's Debug section has the same **Watch…** (and **Break when…**): it opens the Debug tool window with the form (`useDebug.requestForm`).
   - The worker records each watch as change points while the run goes forward, so the plot shows the run as it happened, also after stepping back across an edit. A new watch is filled in by replaying the kept history with the current blueprint. Running on from a past tick drops the points after it, like the history. Points older than the oldest kept tick are dropped with it. Frames carry the new points only (the whole series after a reset, a new branch or a change of watches).
 - The **timeline strip** sits below the canvas while debug mode is on (default 160 px, resizable like the side panels):
   - Watched signals are plotted as step lines over the kept history, one row per watch, with a shared tick axis. Each row has its own scale (its smallest and largest value in view, shown at its left edge), so rows are small multiples, and a label gutter names each row with its colour and its value at the current tick, or at the tick under the pointer while hovering.
@@ -438,7 +438,7 @@ The canvas stays fully interactive. Edits made in debug mode hot-reload (§ Live
   - Log
   - Not simulated: entities without a model, and readings without a source.
 - **Entering debug mode:** opening the Debug tool window, or **Debug** in the toolbar (F5 when no session runs). Leaving debug mode ends the session; the scenario config stays.
-- **Inspector:** in debug mode the inspector gains a **Debug** section for the selected entity. It shows its live signals, lets the user set reading overrides, and adds a breakpoint or watch on it. Built so far: the live signals.
+- **Inspector:** in debug mode the inspector gains a **Debug** section for the selected entity. It shows its live signals, lets the user set reading overrides, and adds a breakpoint or watch on it. Built: the live signals, and **Break when…**, **Watch…**, **Set value…** (entities with a reading) and **Inject…**, which open their form in the Debug tool window (`useDebug.requestForm`).
 - **What frames carry:** the entities in view (when at most 2,000 are), the hovered and selected ones, and the probe. The canvas changes its subscription 120 ms after the camera stops. Frames also list the networks that carry signals, and `compiled` maps each wire to its network, so the wire overlay covers every network. Frames carry every train and the tick's train events; `compiled` lists the stops with their station names.
 
 ## Persistence
