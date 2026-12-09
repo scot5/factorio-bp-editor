@@ -1,3 +1,4 @@
+import { current, isDraft, type Draft } from 'immer'
 import { z } from 'zod'
 import type { BlueprintEnvelope, JsonObject, JsonValue } from '../codec'
 import {
@@ -29,6 +30,8 @@ import { copy } from '../edit/properties'
 import { sameSpot, type LockedMembers } from '../edit/replace'
 import { getNode, pathKey, type Blueprint, type BlueprintEntity, type BookPath } from '../model'
 import { lockedMembers } from '../subbp/lock'
+import { relinkInstances } from '../subbp/relink'
+import type { Instance } from '../subbp/types'
 import type { PrototypeDb, PrototypeLookup } from '../prototypes'
 
 /**
@@ -405,23 +408,55 @@ function tilesText(op: SetTilesOp): string {
   return op.name === null ? `Remove tiles on ${where}` : `Lay ${op.name} on ${where}`
 }
 
+/** A draft's current value, or the value itself when it is not a draft. */
+const plain = <T>(value: T): T => (isDraft(value) ? current(value as Draft<T>) : value)
+
 /**
  * Replaces the item at `path` with another of the same kind (`propose_import`,
- * Replace from string). Its sub-blueprint links go: the new item has no link
- * to them (11 § Instance).
+ * Replace from string). A blueprint replaced with a blueprint keeps the
+ * sub-blueprint links whose entities or tiles are still in the new one
+ * (`relinkInstances`); the others go (11 § Replacing the parent).
  */
-export const replaceItem = defineStateCommand<{ path: BookPath; item: JsonObject; label: string }>({
+export const replaceItem = defineStateCommand<{
+  path: BookPath
+  item: JsonObject
+  label: string
+  lookup?: PrototypeLookup
+}>({
   name: 'replaceItem',
   label: (args) => args.label,
   ownsInstances: true,
   run(draft, args) {
     const node = getNode(draft.envelope as BlueprintEnvelope, args.path)
     if (!node) throw new CommandRejected('That book slot no longer exists.')
-    for (const key of Object.keys(node.payload)) delete node.payload[key]
+    const key = pathKey(args.path)
+    const instances = draft.links.instances?.[key]
+    const before =
+      instances?.length && node.kind === 'blueprint' && args.item.item === 'blueprint'
+        ? (plain(node.payload) as Blueprint)
+        : undefined
+    for (const k of Object.keys(node.payload)) delete node.payload[k]
     Object.assign(node.payload, copy(args.item))
-    const dropped = dropInstancesWithin(draft, args.path)
-    if (!dropped) return
-    const what = dropped === 1 ? '1 sub-blueprint link' : `${dropped} sub-blueprint links`
-    return { warnings: [`Removed ${what}; the new blueprint has no link to them.`] }
+    let dropped = dropInstancesWithin(draft, args.path)
+    const warnings: string[] = []
+    if (before && instances) {
+      const relinked = relinkInstances(
+        before,
+        args.item as Blueprint,
+        plain(instances),
+        args.lookup
+      )
+      if (relinked.instances.length) {
+        const links = draft.links as { instances?: Record<string, Instance[]> }
+        links.instances = { ...links.instances, [key]: relinked.instances }
+      }
+      dropped -= relinked.instances.length
+      warnings.push(...relinked.warnings)
+    }
+    if (dropped) {
+      const what = dropped === 1 ? '1 sub-blueprint link' : `${dropped} sub-blueprint links`
+      warnings.unshift(`Removed ${what}; the new blueprint has no link to them.`)
+    }
+    return warnings.length ? { warnings } : undefined
   }
 })

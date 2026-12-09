@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { runOps } from '../agent/ops'
+import { replaceItem, runOps } from '../agent/ops'
 import type { BlueprintEnvelope, JsonObject } from '../codec'
 import type { Blueprint, BlueprintEntity, BlueprintTile } from '../model'
 import { fallbackPrototypeLookup } from '../prototypes'
@@ -1040,5 +1040,78 @@ describe('updating over other instances', () => {
       [8, 1, 9, 1],
       [11, 1, 12, 1]
     ])
+  })
+})
+
+describe('replaceItem keeps sub-blueprint links (11 § Replacing the parent)', () => {
+  /** The parent as the game re-exports it: re-centred, renumbered from 101 in reverse order. */
+  function reexported(doc: Doc, dx = -3, dy = 2): JsonObject {
+    const out = moved(blueprint(doc), dx, dy)
+    const list = out['entities'] as unknown as BlueprintEntity[]
+    const numbers = new Map(list.map((e, i) => [e.entity_number, 100 + list.length - i]))
+    for (const e of list) e.entity_number = numbers.get(e.entity_number)!
+    list.reverse()
+    out['wires'] = wires(doc).map(([a, ca, b, cb]) => [
+      numbers.get(a!)!,
+      ca!,
+      numbers.get(b!)!,
+      cb!
+    ])
+    return out
+  }
+  const replace = (doc: Doc, item: JsonObject): Doc =>
+    run(doc, replaceItem, { path, item, label: 'Replace from string', lookup })
+
+  it('re-finds the members in a re-centred, renumbered re-export', () => {
+    const before = placed()
+    const after = replace(before, reexported(before))
+    expect(after.warnings).toEqual([])
+    const old = instance(before)
+    const now = instance(after)
+    expect(now.placement.offset).toEqual({ x: old.placement.offset.x - 3, y: 2 })
+    expect(now.members.map((m) => entity(after, m.entity).name)).toEqual(
+      old.members.map((m) => m.name)
+    )
+    expect(now.tiles).toEqual(old.tiles.map((t) => ({ x: t.x - 3, y: t.y + 2 })))
+    expectPlaced(after)
+    // An update from the unchanged source finds nothing to do.
+    const synced = run(after, syncInstances, {
+      path,
+      updates: [{ id: 'i1', source: 'src-a' }],
+      sources: { 'src-a': { title: 'Unloader', materialised: made(source()) } },
+      lookup
+    })
+    expect(synced.history.undo.length).toBe(after.history.undo.length)
+  })
+
+  it('warns about members changed or removed in the game, and an update puts them back', () => {
+    const before = placed()
+    const item = reexported(before, 0, 0)
+    const list = item['entities'] as unknown as BlueprintEntity[]
+    const inserter = list.findIndex((e) => e.name === 'inserter')
+    list.splice(inserter, 1)
+    list.find((e) => e.name === 'constant-combinator')!.direction = 4
+    const after = replace(before, item)
+    expect(after.warnings).toEqual([
+      "Unloader: 1 part is gone and 1 entity differs from the source; Update puts the source's back."
+    ])
+    expect(instance(after).members).toHaveLength(2)
+    const synced = sync(after, made(source()))
+    expect(entities(synced).filter((e) => e.name === 'inserter')).toHaveLength(1)
+    expect(
+      entities(synced).find((e) => e.name === 'constant-combinator')!.direction
+    ).toBeUndefined()
+    expectPlaced(synced)
+  })
+
+  it('drops an instance with nothing left in the new blueprint, and undoes back to the links', () => {
+    const before = placed()
+    const item = { item: 'blueprint', label: 'Other', version: 562954250027018 }
+    const after = replace(before, item)
+    expect(after.links).toEqual({})
+    expect(after.warnings).toEqual([
+      'Removed 1 sub-blueprint link; the new blueprint has no link to them.'
+    ])
+    expect(undo(after.envelope, after.history, after.links)?.links).toEqual(before.links)
   })
 })

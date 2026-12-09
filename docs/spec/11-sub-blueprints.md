@@ -56,7 +56,7 @@ interface Member {
 }
 ```
 
-- A parent's instances are stored per blueprint, by book path (`''` for a lone blueprint, `'0/2'` in a book, as 09 § Persistence). Book commands (`addItem`, `removeItem`, `moveItem`) are state commands that move or drop the matching keys in the same draft (`rekeyInstances` in `src/core/edit/links.ts`), so links follow their blueprint; a duplicated item has plain entities, without links. `replaceItem` (Replace from string, an accepted `propose_import`) drops the links of the replaced item and says so ("Removed 2 sub-blueprint links; the new blueprint has no link to them.").
+- A parent's instances are stored per blueprint, by book path (`''` for a lone blueprint, `'0/2'` in a book, as 09 § Persistence). Book commands (`addItem`, `removeItem`, `moveItem`) are state commands that move or drop the matching keys in the same draft (`rekeyInstances` in `src/core/edit/links.ts`), so links follow their blueprint; a duplicated item has plain entities, without links. `replaceItem` (Replace from string, an accepted `propose_import`) re-finds a replaced blueprint's instances in the new one (§ Replacing the parent) and drops the links of the rest, and of everything inside a replaced book, saying so ("Removed 2 sub-blueprint links; the new blueprint has no link to them.").
 - The mirror and the turns are around the source's origin, so a placement means the same for every version of a source (an update re-places with it, § Updating an instance). The paste transforms (`mirrorClip`, `rotateClip`) turn around the clip's centre; `orient` moves their result back by the whole tiles between the two pivots (`orientPoint` gives where a source point goes).
 - Members are found by `entity_number`, which the document never renumbers (05 § Export renumbers only the exported string).
 - An entity belongs to at most one instance. Nested sub-blueprints are already materialised in their source, so to the parent they are just entities of the outer instance.
@@ -109,6 +109,17 @@ For each instance:
 Only what differs is written: an update from an unchanged source changes nothing and adds no undo step, whatever the order of the instances. An instance listed twice in one update is refused. Each instance is planned on the parent as it was before the update, and the wires, removals, train references and tiles are written in one pass at the end, so 100 instances of a 200-entity source update in well under a second.
 
 A new source that is empty is refused ("Unloader is empty, so it cannot be placed."). The caller refuses one that is not a blueprint or would form a cycle (step 3).
+
+## Replacing the parent
+
+A parent is often edited in the game and pasted back with Replace from string (10 § Updating the base). The game re-centres the blueprint and renumbers its entities on export, so `replaceItem` keeps the replaced blueprint's links by matching (`relinkInstances` in `src/core/subbp/relink.ts`; asked for by the user on 2026-12-09, so that instances need not be placed again after each edit in the game; before, every link was dropped):
+
+1. **Align** the old blueprint to the new one: the shift that lines up the most entities by name and position (`alignmentOffset`, as § Updating an instance step 2). A shift that is not whole tiles keeps no links.
+2. **Match** old entities to new ones with the diff's passes at the shifted position (`matchEntities`: identical, same name, same type with game data).
+3. **Relink** each instance: a member points at the entity its old entity matched; one that matched nothing is left out, and so is a `shared` entry. The placement's offset and the tile cells move by the shift; a cell with no tile in the new blueprint is left out. `entries` keep only the keys the new blueprint's parameters still have. `source`, `title` and `hash` are kept, so the instance is out of date only when its source is.
+4. An instance with no member and no tile left is dropped (counted in the "Removed N sub-blueprint links" warning). One with members gone or changed in the game (a matched entity whose fields differ from its old ones) is kept with a warning: "Unloader: 1 part is gone and 2 entities differ from the source; Update puts the source's back." Update writes what differs from the source, so it restores them.
+
+It is part of the one `replaceItem` step, and undo restores the old links with the old blueprint. Only a blueprint replaced by a blueprint keeps links; a book replaced by a book drops all of its items' links.
 
 ## Locking
 
@@ -187,7 +198,7 @@ In `src/core/edit/subbp.ts`. They take `{ path, … , lookup }` like the entity 
 
 ## Implementation layout
 
-- `src/core/subbp/`: `types.ts` (Instance, Placement and the links file schema, `readLinksFile`), `materialise.ts`, `parameters.ts` (`entryKey`, `mergeEntries`, `instanceEntryKeys`, `computeDependents`), `formula.ts` (dependent formulas), `place.ts` (`orient`, `orientPoint`, `place`, `checkRailGrid`), `hash.ts` (`fnv1a64`, `sourceHash`, `isOutOfDate`, `staleInstances`), `sync.ts` (`syncInstancesIn`: align, match, write; `syncOverlaps`), `lock.ts` (`lockProblem`, `lockedMembers`, `lockedCells`, `lockMessage`), `graph.ts` (`sourcesOf`, `reaches`, `cycleMessage`, `directUsers`, `usersInOrder`), `outline.ts` (`instanceBoxes`)
+- `src/core/subbp/`: `types.ts` (Instance, Placement and the links file schema, `readLinksFile`), `materialise.ts`, `parameters.ts` (`entryKey`, `mergeEntries`, `instanceEntryKeys`, `computeDependents`), `formula.ts` (dependent formulas), `place.ts` (`orient`, `orientPoint`, `place`, `checkRailGrid`), `hash.ts` (`fnv1a64`, `sourceHash`, `isOutOfDate`, `staleInstances`), `sync.ts` (`syncInstancesIn`: align, match, write; `syncOverlaps`), `lock.ts` (`lockProblem`, `lockedMembers`, `lockedCells`, `lockMessage`), `graph.ts` (`sourcesOf`, `reaches`, `cycleMessage`, `directUsers`, `usersInOrder`), `outline.ts` (`instanceBoxes`), `relink.ts` (`relinkInstances`, § Replacing the parent)
 - `src/core/edit/links.ts`: links keys follow book commands (`rekeyInstances`, `dropInstancesWithin`)
 - `src/core/analysis/match.ts`: the diff's alignment and matching passes, shared with `sync.ts`
 - `DocumentLinks.instances` in `src/core/edit/state.ts`
@@ -202,6 +213,7 @@ In `src/core/edit/subbp.ts`. They take `{ path, … , lookup }` like the entity 
 - **Variants:** one parent with instances of two variants and the base; updating the base updates all of them, each with its own values. A swap keeps the placement and external wires.
 - **Parameters:** placeholders shared with the parent, entries merged once with their names, variables and formulas, a differing number entry kept with a warning, entries updated and removed only when the updated instances hold them, a record from before build step 7, the warning for a formula that reads a filled placeholder, and both updated stations in one parent with a variant on `parameter-1` and renamed variables (`subbp.test.ts`, `edit/subbp.test.ts`, `tests/unit/subbp-corpus.test.ts`). `computeDependents` with and without game data.
 - **Locking:** each refused and allowed edit in § Locking, and agent ops.
+- **Replacing the parent:** a re-centred, renumbered re-export keeps every member, tile and placement (an update then changes nothing); members removed or changed in the game are warned about and an update restores them; a blueprint with nothing of an instance drops it, and undo restores the links (`edit/subbp.test.ts`, `store/replace-actions.test.ts`).
 - **Cycles and order:** a chain of three, a diamond (two paths to one source), and a refused cycle through a variant.
 - **Propagation:** clean and dirty open tabs, a failing entry with its users skipped, and the persisted history step of an updated entry that was not open.
 - **Round trip:** the parent's exported string is an ordinary blueprint that round-trips (02), and a links file survives save and reopen.

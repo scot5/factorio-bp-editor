@@ -2,7 +2,7 @@ import { decode, DecodeError, type BlueprintEnvelope } from '@core/codec'
 import { replaceItem } from '@core/agent'
 import { migrate1to2 } from '@core/migrate'
 import { getNode } from '@core/model'
-import { migrateOptions } from './assets'
+import { migrateOptions, useAssets } from './assets'
 import { useDocuments, VARIANT_READ_ONLY, type CommandResult, type OpenDocument } from './documents'
 
 /**
@@ -43,6 +43,7 @@ export function replaceFromString(text: string): CommandResult {
   return store.runCommand(replaceItem, {
     path: doc.activePath,
     item: envelope.blueprint,
-    label: REPLACE_LABEL
+    label: REPLACE_LABEL,
+    lookup: useAssets.getState().lookup
   })
 }

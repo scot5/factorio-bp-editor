@@ -30,6 +30,37 @@ describe('replaceFromString', () => {
     expect(active().envelope).toEqual(blueprint('Old', { description: 'old' }))
   })
 
+  it('keeps the sub-blueprint links of a re-export from the game (11 § Replacing the parent)', () => {
+    const entities = (start: number, dx: number): Record<string, unknown>[] => [
+      { entity_number: start, name: 'inserter', position: { x: 0.5 + dx, y: 0.5 } },
+      { entity_number: start + 1, name: 'small-electric-pole', position: { x: 1.5 + dx, y: 0.5 } }
+    ]
+    const instance = {
+      id: 'i1',
+      source: 'src',
+      title: 'Unloader',
+      placement: { turns: 0 as const, mirror: false, offset: { x: 0, y: 0 } },
+      members: [{ entity: 2, src: 2, name: 'small-electric-pole', at: { x: 1.5, y: 0.5 } }],
+      tiles: [],
+      parameters: [],
+      hash: 'h'
+    }
+    for (const d of store().documents) store().closeDocument(d.id)
+    const old = blueprint('Old', { entities: entities(1, 0) })
+    expect(store().openLibraryEntry(ENTRY, encode(old), null, { '': [instance] })).toEqual({
+      ok: true
+    })
+    const next = blueprint('Old', { entities: entities(5, 4) })
+    expect(replaceFromString(encode(next))).toEqual({ ok: true, warnings: [] })
+    expect(active().links.instances?.['']).toEqual([
+      {
+        ...instance,
+        placement: { ...instance.placement, offset: { x: 4, y: 0 } },
+        members: [{ ...instance.members[0], entity: 6 }]
+      }
+    ])
+  })
+
   it('refuses books, planners and bad strings, leaving the blueprint as it was', () => {
     openEntry(blueprint('Old'))
     const book = encode({ blueprint_book: { item: 'blueprint-book', blueprints: [], version: 1 } })
