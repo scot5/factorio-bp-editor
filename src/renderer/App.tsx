@@ -69,7 +69,7 @@ import { BookTree } from './panels/BookTree'
 import { Inspector } from './panels/Inspector'
 import { Palette } from './panels/Palette'
 import { useAgent } from './store/agent'
-import { useAnalysis } from './store/analysis'
+import { loadResearch, useAnalysis } from './store/analysis'
 import { useAssets } from './store/assets'
 import { useDiff } from './store/diff'
 import {
@@ -159,6 +159,7 @@ export function App(): React.JSX.Element {
   const spriteResolver = useMemo(() => (db ? spriteResolverFor(db) : null), [db])
   useEffect(() => useAssets.getState().init(), [])
   useEffect(() => void loadSections(), [])
+  useEffect(() => void loadResearch(), [])
   useEffect(() => void loadPanels(), [])
   const panels = usePanelLayout()
   useEffect(() => installToolHost(), [])
