@@ -87,6 +87,12 @@ export interface CanvasOverlays {
 export const configKey = (docId: string, path: readonly number[]): string =>
   `${docId}:${path.join('/')}`
 
+export interface DebugFormRequest {
+  docId: string
+  entity: number
+  form: 'break' | 'watch' | 'set' | 'inject'
+}
+
 interface DebugStore {
   sessions: Readonly<Record<string, DebugSessionState>>
   /** Breakpoints by `configKey`; kept when a session ends. */
@@ -128,6 +134,12 @@ interface DebugStore {
   /** Replaces a blueprint's breakpoints, and sends them to its session. */
   setBreakpoints(docId: string, path: readonly number[], breakpoints: readonly Breakpoint[]): void
   clearLog(docId: string): void
+  /**
+   * A form the Debug tool window should open for an entity: "Break when…" or
+   * "Watch…" from the inspector's Debug section (09 § UI). The window takes it.
+   */
+  formRequest: DebugFormRequest | null
+  requestForm(request: DebugFormRequest | null): void
 }
 
 /** The breakpoints of a document's session (or of the item it shows). */
@@ -314,6 +326,7 @@ export const useDebug = create<DebugStore>()((set, get) => {
     speed: 1,
     stepN: DEFAULT_STEP_N,
     overlays: { wires: true, states: true },
+    formRequest: null,
 
     start(docId, path, blueprint, db) {
       get().sessions[docId]?.handle.close()
@@ -480,6 +493,10 @@ export const useDebug = create<DebugStore>()((set, get) => {
     },
     clearLog(docId) {
       update(docId, () => ({ log: [] }))
+    },
+
+    requestForm(formRequest) {
+      set({ formRequest })
     }
   }
 })

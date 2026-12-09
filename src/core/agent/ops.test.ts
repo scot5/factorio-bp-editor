@@ -44,6 +44,8 @@ describe('AGENT_OP', () => {
       { op: 'set_quality', entities: [1], quality: 'rare' },
       { op: 'set_modules', entities: [1], modules: [{ name: 'speed-module' }, null] },
       { op: 'set_property', entities: [1], key: 'bar', value: 3 },
+      { op: 'set_tiles', area: { left: 0, top: 0, right: 2, bottom: 1 }, name: 'concrete' },
+      { op: 'set_tiles', cells: [{ x: 0, y: 0 }], name: null },
       { op: 'connect_wire', from: { entity: 1, connector: 1 }, to: { entity: 2, connector: 1 } },
       { op: 'disconnect_wire', from: { entity: 1, connector: 1 }, to: { entity: 2, connector: 1 } }
     ]
@@ -156,6 +158,51 @@ describe('runOps', () => {
   })
 })
 
+describe('set_tiles', () => {
+  const tileCtx: OpContext = { ...ctx, db: { ...powerDb, tiles: ['concrete'] } }
+  const tilesOf = (env: BlueprintEnvelope): unknown =>
+    (env as { blueprint: Blueprint }).blueprint.tiles
+
+  it('lays a tile on an area and removes it on cells', () => {
+    const area = { left: 0, top: 0, right: 2, bottom: 2 }
+    const laid = runOps(envelope(), [{ op: 'set_tiles', area, name: 'concrete' }], tileCtx)
+    expect(laid.results).toEqual([{ ok: true }])
+    expect(tilesOf(laid.envelope)).toHaveLength(4)
+    const removed = runOps(
+      laid.envelope,
+      [{ op: 'set_tiles', cells: [{ x: 0, y: 0 }], name: null }],
+      tileCtx
+    )
+    expect(tilesOf(removed.envelope)).toHaveLength(3)
+  })
+
+  it('refuses an unknown tile with game data, both or neither of area and cells, and an empty area', () => {
+    const refused = (op: AgentOp): string | undefined =>
+      runOps(envelope(), [op], tileCtx).results[0]!.error
+    expect(refused({ op: 'set_tiles', cells: [{ x: 0, y: 0 }], name: 'lava' })).toBe(
+      'Unknown tile lava.'
+    )
+    expect(refused({ op: 'set_tiles', name: 'concrete' })).toBe('Give area or cells (one of them).')
+    expect(
+      refused({
+        op: 'set_tiles',
+        area: { left: 0, top: 0, right: 1, bottom: 1 },
+        cells: [],
+        name: 'concrete'
+      })
+    ).toBe('Give area or cells (one of them).')
+    expect(
+      refused({ op: 'set_tiles', area: { left: 2, top: 0, right: 2, bottom: 1 }, name: 'concrete' })
+    ).toBe('The area is empty.')
+    // Without game data any name goes.
+    const plain = runOps(envelope(), [{ op: 'set_tiles', cells: [{ x: 0, y: 0 }], name: 'lava' }], {
+      ...ctx,
+      db: null
+    })
+    expect(plain.results[0]!.ok).toBe(true)
+  })
+})
+
 describe('applyAgentOps', () => {
   it('applies all ops as one undo step', () => {
     const before = envelope()
@@ -251,6 +298,7 @@ describe('opEntities', () => {
     expect(opEntities({ op: 'place', name: 'inserter', position: { x: 0, y: 0 } }, ok)).toEqual([])
     expect(opEntities({ op: 'rotate', entities: [1, 2], turn: 'cw' }, ok)).toEqual([1, 2])
     expect(opEntities({ op: 'delete', entities: [3] }, ok)).toEqual([])
+    expect(opEntities({ op: 'set_tiles', cells: [], name: null }, ok)).toEqual([])
     expect(
       opEntities(
         { op: 'connect_wire', from: { entity: 1, connector: 1 }, to: { entity: 4, connector: 1 } },
@@ -277,6 +325,16 @@ describe('describeOp', () => {
     )
     expect(describeOp({ op: 'set_recipe', entities: [1], recipe: null })).toBe(
       'Clear recipe of entity 1'
+    )
+    expect(
+      describeOp({
+        op: 'set_tiles',
+        area: { left: -2, top: 0, right: 2, bottom: 3 },
+        name: 'concrete'
+      })
+    ).toBe('Lay concrete on 4×3 at -2, 0')
+    expect(describeOp({ op: 'set_tiles', cells: [{ x: 0, y: 0 }], name: null })).toBe(
+      'Remove tiles on 1 cell'
     )
   })
 })

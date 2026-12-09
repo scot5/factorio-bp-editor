@@ -34,6 +34,8 @@ import { exportScenario, importScenario } from '../store/sim-persist'
 import { SELECT, SMALL_BUTTON } from './form-styles'
 import { PersistNote } from './PersistNote'
 import { ShareScenario } from './ShareScenario'
+import { SHARED_OPTION, useSharedApply } from '../sim/shared-apply'
+import { SharedOptions } from './SharedOptions'
 import { PartRow } from './PartRow'
 import { ScenarioTrains } from './ScenarioTrains'
 import { Section } from './Section'
@@ -85,6 +87,7 @@ export function DebugScenario({
   const [fileError, setFileError] = useState<string | null>(null)
   const [sharing, setSharing] = useState(false)
   const [shareNote, setShareNote] = useState<string | null>(null)
+  const shared = useSharedApply()
 
   return (
     <Section id="debug.scenario" title="Scenario" summary={active?.name}>
@@ -96,7 +99,9 @@ export function DebugScenario({
             onChange={(e) => {
               // An open form belongs to the scenario it was opened on.
               onEdit(null)
-              saveConfig(config.list, e.target.value || null)
+              const value = e.target.value
+              if (value.startsWith(SHARED_OPTION)) shared.start(value.slice(SHARED_OPTION.length))
+              else saveConfig(config.list, value || null)
             }}
             aria-label="Active scenario"
             data-testid="scenario-select"
@@ -107,6 +112,7 @@ export function DebugScenario({
                 {s.name}
               </option>
             ))}
+            <SharedOptions />
           </select>
           <button
             type="button"
@@ -214,6 +220,7 @@ export function DebugScenario({
             {shareNote}
           </output>
         )}
+        {shared.view}
         {active?.from !== undefined && (
           <p className="m-0 text-ink-muted" data-testid="scenario-from">
             Applied from the scenario library.

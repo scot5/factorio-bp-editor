@@ -6,10 +6,12 @@ import {
   MAX_BLUEPRINT_FILE_BYTES,
   type AppInfo,
   type AssetStatus,
+  type GamePathChoice,
   type OpenedFile,
   type SectionState,
   sanitizeSectionState
 } from '@core/ipc'
+import { sanitizeResearch, type ResearchBonuses } from '@core/analysis'
 import { sanitizePanels, type SavedPanels } from '@core/panels'
 import { MAX_SIM_FILE_BYTES, SCENARIO_FILE_EXTENSION } from '@core/sim'
 import type { PrototypeDb } from '@core/prototypes'
@@ -117,7 +119,7 @@ export function registerIpcHandlers(
   ipcMain.handle(IpcChannel.AssetsGetStatus, (): AssetStatus => assets.getStatus())
   ipcMain.handle(IpcChannel.AssetsLoad, (): Promise<AssetStatus> => assets.load())
   ipcMain.handle(IpcChannel.AssetsGetDb, (): Promise<PrototypeDb | null> => assets.getDb())
-  ipcMain.handle(IpcChannel.AssetsChooseGamePath, async (event): Promise<boolean> => {
+  ipcMain.handle(IpcChannel.AssetsChooseGamePath, async (event): Promise<GamePathChoice> => {
     const window = BrowserWindow.fromWebContents(event.sender)
     const options = {
       title: 'Select the Factorio folder (the one containing "data" and "bin")',
@@ -127,9 +129,10 @@ export function registerIpcHandlers(
       ? await dialog.showOpenDialog(window, options)
       : await dialog.showOpenDialog(options)
     const path = result.filePaths[0]
-    if (result.canceled || !path) return false
-    return assets.setGamePath(path)
+    if (result.canceled || !path) return 'cancelled'
+    return (await assets.setGamePath(path)) ? 'chosen' : 'invalid'
   })
+  ipcMain.handle(IpcChannel.AssetsClearGamePath, (): Promise<AssetStatus> => assets.clearGamePath())
   // Push status changes to every window.
   assets.onStatus((status) => {
     for (const window of BrowserWindow.getAllWindows()) {
@@ -142,6 +145,12 @@ export function registerIpcHandlers(
   )
   ipcMain.handle(IpcChannel.UiSetSections, (_event, state: unknown): void => {
     settings.update({ sections: sanitizeSectionState(state) })
+  })
+  ipcMain.handle(IpcChannel.UiGetResearch, (): ResearchBonuses =>
+    sanitizeResearch(settings.get().research)
+  )
+  ipcMain.handle(IpcChannel.UiSetResearch, (_event, research: unknown): void => {
+    settings.update({ research: sanitizeResearch(research) })
   })
   ipcMain.handle(IpcChannel.UiGetPanels, (): SavedPanels => sanitizePanels(settings.get().panels))
   ipcMain.handle(IpcChannel.UiSetPanels, (_event, panels: unknown): void => {
