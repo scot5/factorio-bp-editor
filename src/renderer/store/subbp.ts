@@ -14,7 +14,7 @@ import {
 } from '@core/edit'
 import type { BlueprintEnvelope } from '@core/codec'
 import type { Position } from '@core/geometry'
-import { getNode, pathKey, type Blueprint, type BookPath } from '@core/model'
+import { getNode, pathKey, type Blueprint, type BookPath, ROOT_PATH, rootNode } from '@core/model'
 import { variantsOf, type LibraryEntry, type LibraryIndex } from '@core/library'
 import type { PrototypeLookup } from '@core/prototypes'
 import {
@@ -69,7 +69,7 @@ let takeRequest = 0
  */
 export async function takeSubBlueprint(entryId: string): Promise<CommandResult> {
   const doc = activeDocument()
-  if (!doc || getNode(doc.envelope, doc.activePath)?.kind !== 'blueprint')
+  if (!doc || rootNode(doc.envelope).kind !== 'blueprint')
     return fail('Open a blueprint to place a sub-blueprint in.')
   if (doc.base) return fail('A variant cannot hold sub-blueprints: edit its base.')
   const index = useLibrary.getState().index
@@ -134,7 +134,7 @@ export function placeHeldInstance(offset: Position): CommandResult {
   const cycle = cycleFor(doc, instance.source)
   if (cycle) return fail(cycle)
   return useDocuments.getState().runCommand(placeInstance, {
-    path: doc.activePath,
+    path: ROOT_PATH,
     id: crypto.randomUUID(),
     source: instance.source,
     title: instance.title,
@@ -151,7 +151,7 @@ export async function dropSubBlueprint(entryId: string, world: Position): Promis
   if (!taken.ok) return taken
   const doc = activeDocument()
   const paste = useTool.getState().paste
-  const node = doc && getNode(doc.envelope, doc.activePath)
+  const node = doc && rootNode(doc.envelope)
   if (!paste || node?.kind !== 'blueprint') return taken
   const { lookup } = useAssets.getState()
   const offset = pasteOffset(node.payload as Blueprint, clipInfo(paste.clip, lookup), world, lookup)
@@ -229,7 +229,7 @@ const outlineState = (found: boolean, stale: boolean): InstanceOutline['state'] 
 
 /** The entities of the blueprint a document shows. */
 function shownEntities(doc: OpenDocument): readonly { entity_number: number }[] {
-  const node = getNode(doc.envelope, doc.activePath)
+  const node = rootNode(doc.envelope)
   return node?.kind === 'blueprint' ? ((node.payload as Blueprint).entities ?? []) : []
 }
 
@@ -458,10 +458,9 @@ async function planSync(ids: readonly string[], target?: string): Promise<SyncPl
   }
   // The sources were read asynchronously: run only on the document they were read for.
   const now = activeDocument()
-  if (now?.id !== doc.id || pathKey(now.activePath) !== pathKey(doc.activePath))
-    return fail('The document changed; try again.')
+  if (now?.id !== doc.id) return fail('The document changed; try again.')
   const { lookup, db } = useAssets.getState()
-  const args: SyncInstancesArgs = { path: doc.activePath, updates, sources, lookup, db }
+  const args: SyncInstancesArgs = { path: ROOT_PATH, updates, sources, lookup, db }
   return { ok: true, doc: now, args: target === undefined ? args : { ...args, swap: true } }
 }
 
@@ -506,7 +505,7 @@ export function detachShownInstances(ids: readonly string[]): CommandResult {
   const picked = targetInstances(ids)
   if (!picked.ok) return picked
   return useDocuments.getState().runCommand(detachInstances, {
-    path: picked.doc.activePath,
+    path: ROOT_PATH,
     ids: picked.list.map((i) => i.id)
   })
 }

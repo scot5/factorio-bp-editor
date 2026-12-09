@@ -28,7 +28,7 @@ Blueprint strings are opaque. Inside the game you can place them and look at the
 
 ## Core user flows
 
-1. Paste a string (or open a `.txt` file, or drop it on the window) → the blueprint renders → the analysis panel fills in.
+2. Paste or import a book → it becomes a folder in the library, with an entry per blueprint → open one to view, analyse and edit it; export the folder as a book again.
 2. Pick a blueprint inside a book from the book tree → view, analyse and edit it.
 3. Make edits → **Export** copies the new string to the clipboard.
 4. Open the agent panel → ask a question → the agent calls tools → the answer appears, possibly with a proposed change → the user previews the diff → Accept or Reject.

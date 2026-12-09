@@ -8,7 +8,15 @@ import {
   removeWires
 } from '@core/edit'
 import type { Position } from '@core/geometry'
-import type { Blueprint, BlueprintLayout, EntityLayout, WireColor, WireEnd } from '@core/model'
+import {
+  ROOT_PATH,
+  type Blueprint,
+  type BlueprintLayout,
+  type BookPath,
+  type EntityLayout,
+  type WireColor,
+  type WireEnd
+} from '@core/model'
 import type { PrototypeDb, PrototypeLookup, WireVec } from '@core/prototypes'
 import {
   entitiesByNumber,
@@ -137,9 +145,10 @@ function draftState(from: WireEnd | null, target: WireEnd | null, color: WireCol
   return `${color} ${endText(from)}>${endText(target)}`
 }
 
-function activePath(): number[] | null {
+/** The shown document's item, or null when none is open. */
+function activePath(): BookPath | null {
   const { documents, activeId } = useDocuments.getState()
-  return documents.find((d) => d.id === activeId)?.activePath ?? null
+  return documents.some((d) => d.id === activeId) ? ROOT_PATH : null
 }
 
 const OK: CommandResult = { ok: true, warnings: [] }

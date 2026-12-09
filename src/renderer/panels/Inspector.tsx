@@ -5,7 +5,8 @@ import {
   type BlueprintLayout,
   type BookPath,
   type EntityLayout,
-  type EnvelopeNode
+  type EnvelopeNode,
+  ROOT_PATH
 } from '@core/model'
 import { setDescription, setLabel } from '@core/edit'
 import { displayName } from '@core/prototypes'
@@ -72,7 +73,7 @@ export function Inspector({
   const note = noteFor(rawNote, selection)
   const parts = useMemo(() => selectionParts(doc, selection, note.ids), [doc, selection, note.ids])
 
-  const path = doc.activePath
+  const path = ROOT_PATH
   // Whole sub-blueprint instances get their own inspector (11 § Canvas and UI).
   // An Alt+click member is inspected as an entity (read-only), even when it is the whole instance.
   if (!note.member && parts.whole.length > 0 && parts.partial.length === 0 && parts.loose === 0)

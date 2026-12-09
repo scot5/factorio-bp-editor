@@ -2,7 +2,7 @@ import { decode, DecodeError, type BlueprintEnvelope, type JsonObject } from '@c
 import { replaceItem } from '@core/agent'
 import { emptyHistory, execute, type ReplaceChoice } from '@core/edit'
 import { migrate1to2 } from '@core/migrate'
-import { getNode, pathKey, type Blueprint, type BookPath } from '@core/model'
+import { rootNode, ROOT_PATH, type Blueprint, type BookPath } from '@core/model'
 import { relinkInstances, type RelinkDiffers, type SyncSource } from '@core/subbp'
 import { migrateOptions, useAssets } from './assets'
 import { useDocuments, VARIANT_READ_ONLY, type CommandResult, type OpenDocument } from './documents'
@@ -22,7 +22,7 @@ export function canReplace(doc: OpenDocument | undefined): doc is OpenDocument {
   return (
     doc?.libraryId !== undefined &&
     doc.base === undefined &&
-    getNode(doc.envelope, doc.activePath)?.kind === 'blueprint'
+    rootNode(doc.envelope).kind === 'blueprint'
   )
 }
 
@@ -63,12 +63,12 @@ export function prepareReplace(text: string): Prepared {
     return { ok: false, message: 'Paste a single blueprint, not a book or a planner.' }
   const item = envelope.blueprint
   const instances = shownInstances(doc)
-  const before = getNode(doc.envelope, doc.activePath)!.payload as Blueprint
+  const before = rootNode(doc.envelope).payload as Blueprint
   const differs = instances.length
     ? relinkInstances(before, item as unknown as Blueprint, instances, useAssets.getState().lookup)
         .differs
     : []
-  return { ok: true, value: { docId: doc.id, path: doc.activePath, item, differs } }
+  return { ok: true, value: { docId: doc.id, path: ROOT_PATH, item, differs } }
 }
 
 /** One sub-blueprint to choose for, and why it cannot be re-added, if it cannot. */
@@ -140,7 +140,7 @@ export function applyReplace(
   sources: Readonly<Record<string, SyncSource>> = {}
 ): CommandResult {
   const doc = activeDoc()
-  if (doc?.id !== prepared.docId || pathKey(doc.activePath) !== pathKey(prepared.path))
+  if (doc?.id !== prepared.docId || prepared.path.length > 0)
     return { ok: false, message: 'The document changed; paste the string again.' }
   return useDocuments.getState().runCommand(replaceItem, argsFor(prepared, choices, sources))
 }

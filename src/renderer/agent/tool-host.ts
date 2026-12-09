@@ -1,3 +1,4 @@
+import { ROOT_PATH } from '@core/model'
 import { ToolError, runTool, type ToolImage, type ToolResult } from '@core/agent'
 import type { BookPath } from '@core/model'
 import { analyseBlueprint } from '../analysis/analyse'
@@ -24,7 +25,7 @@ export function installToolHost(): () => void {
     return runTool(call.tool, call.args, {
       title: doc.title,
       envelope: doc.envelope,
-      activePath: doc.activePath,
+      activePath: ROOT_PATH,
       selection: state.activeId === doc.id ? state.selection : [],
       db,
       analyse: (blueprint) => analyseBlueprint(blueprint, db),
@@ -40,8 +41,7 @@ export function installToolHost(): () => void {
 /** The canvas as a PNG, when it shows the document's item at `path` (07 § Blueprint tools). */
 function snapshot(docId: string, path: BookPath): Promise<ToolImage> {
   const docs = useDocuments.getState()
-  const doc = docs.documents.find((d) => d.id === docId)
-  if (docs.activeId !== docId || doc?.activePath.join('/') !== path.join('/')) {
+  if (docs.activeId !== docId || path.length > 0) {
     throw new ToolError(
       'disabled',
       'Only the item the user has on screen can be captured. Ask the user to open it, or use get_ascii_map.'

@@ -12,7 +12,7 @@ import {
 } from '@core/agent'
 import type { AnalysisResult } from '@core/analysis'
 import { decode, rootKind, rootPayload, type BlueprintEnvelope, type JsonObject } from '@core/codec'
-import { getNode, type Blueprint, type BookPath } from '@core/model'
+import { getNode, type Blueprint, type BookPath, ROOT_PATH } from '@core/model'
 import type { PrototypeDb, PrototypeLookup } from '@core/prototypes'
 import { analyseBlueprint } from '../analysis/analyse'
 import { useAssets } from './assets'
@@ -265,7 +265,7 @@ function documentOf(docId: string): OpenDocument {
 }
 
 function blueprintPath(doc: OpenDocument, path: BookPath | undefined): BookPath {
-  const at = path ?? doc.activePath
+  const at = path ?? ROOT_PATH
   const node = getNode(doc.envelope, at)
   if (!node) throw new ToolError('bad-path', `No book slot at path [${at.join(', ')}]`)
   if (node.kind !== 'blueprint') {

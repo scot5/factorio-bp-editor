@@ -1,3 +1,4 @@
+import { ROOT_PATH } from '@core/model'
 import { collisionsWith } from '@core/analysis/collision'
 import { placeEntity, placement, placementLayout, sameSpot, type LockedMembers } from '@core/edit'
 import type { Position } from '@core/geometry'
@@ -59,13 +60,13 @@ export function placeGhost(ghost: Ghost, stroke: number | undefined): CommandRes
   if (!doc) return { ok: true, warnings: [] }
   const { entity } = ghost.layout
   return useDocuments.getState().runCommand(placeEntity, {
-    path: doc.activePath,
+    path: ROOT_PATH,
     name: entity.name,
     point: entity.position,
     direction: useTool.getState().direction,
     lookup: useAssets.getState().lookup,
     db: useAssets.getState().db,
-    locked: lockedIn(doc, doc.activePath),
+    locked: lockedIn(doc, ROOT_PATH),
     connect: true,
     ...(stroke === undefined ? {} : { stroke })
   })

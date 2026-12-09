@@ -3,7 +3,7 @@ import { join } from 'path'
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { launchApp, openPanel } from './launch'
 import { compare } from '../../src/core/analysis'
-import { decode, encode, rootPayload } from '../../src/core/codec'
+import { decode, encode, rootPayload, type BlueprintEnvelope } from '../../src/core/codec'
 import type { Blueprint } from '../../src/core/model'
 import { richTextToPlain } from '../../src/core/richtext'
 
@@ -249,36 +249,37 @@ test('rejects an invalid string with a readable message', async () => {
   await page.keyboard.press('Escape')
 })
 
-test('pasting anywhere imports, and books open on their active item', async () => {
+test('a pasted book goes to the library, as a folder', async () => {
   const text = corpus('balancer_book.txt')
   await page.evaluate((t) => {
     const data = new DataTransfer()
     data.setData('text/plain', t)
     document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true }))
   }, text)
-  const tree = page.getByTestId('book-tree')
-  await expect(tree).toContainText('Balancers')
-  // active_index 1 → "2 to X Balancers" book → its first item is shown, not the book.
-  await expect(page.getByTestId('entity-count')).toHaveText(/\d+ entities/)
+  const dialog = page.getByTestId('import-book-dialog')
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByTestId('import-book-text')).toHaveValue(text)
+  await dialog.getByTestId('import-book-submit').click()
+  await expect(dialog).toBeHidden()
+  await expect(page.getByTestId('library-folder').first()).toHaveText(/Balancers/)
+})
 
-  await tree.getByText('128_128_balancer (128x95)').click()
-  await expect(page.getByTestId('entity-count')).toHaveText('8512 entities')
-
-  // Export only the selected item.
-  await page.getByTestId('export-button').click()
-  await page.getByText('Selected item only').click()
-  const exported = decode(await page.getByTestId('export-text').inputValue())
-  expect(Object.keys(exported)).toEqual(['blueprint'])
-  expect((exported as { blueprint: { label: string } }).blueprint.label).toBe(
-    '128_128_balancer (128x95)'
-  )
+test('the Import dialog sends a book to the library too', async () => {
+  await importViaDialog(corpus('upgrade_book.txt'))
+  await expect(page.getByTestId('import-dialog')).toBeHidden()
+  await expect(page.getByTestId('import-book-dialog')).toBeVisible()
   await page.keyboard.press('Escape')
+  await expect(page.getByTestId('import-book-dialog')).toBeHidden()
 })
 
 test('stays responsive with a 16,937-entity blueprint', async () => {
-  await importViaDialog(corpus('legacy-1.1/self_building_rocket_book.txt'))
+  // Step 7 of the rocket book, as a blueprint string of its own.
+  const book = decode(corpus('legacy-1.1/self_building_rocket_book.txt')) as {
+    blueprint_book: { blueprints: { blueprint?: { label?: string } }[] }
+  }
+  const step7 = book.blueprint_book.blueprints.find((s) => s.blueprint?.label === 'Step 7')
+  await importViaDialog(encode({ blueprint: step7!.blueprint! } as BlueprintEnvelope))
   await expect(page.getByText('migrated from 1.1', { exact: true })).toBeVisible()
-  await page.getByTestId('book-tree').getByText('Step 7').click()
   await expect(page.getByTestId('entity-count')).toHaveText('16937 entities')
 
   // Zoom and pan for ~1 s while measuring frame intervals.

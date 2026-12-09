@@ -12,6 +12,12 @@ import { isJsonObject, type JsonObject } from '../codec/json'
 
 export type BookPath = readonly number[]
 
+/**
+ * The path of a document's item. A document is always one blueprint or planner
+ * (08 § Folders and books), so its item is the root.
+ */
+export const ROOT_PATH: BookPath = []
+
 export interface EnvelopeNode {
   kind: RootKind
   /** The raw JSON object (blueprint, book or planner). Mutations affect the envelope. */

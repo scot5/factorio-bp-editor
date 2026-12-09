@@ -4,7 +4,7 @@ import { setItemKey } from './book'
 import { CommandRejected, defineCommand } from './command'
 
 /**
- * Blueprint and book commands (docs/spec/05-editing.md § Blueprint and book commands).
+ * Blueprint commands (docs/spec/05-editing.md § Blueprint commands).
  * They apply to any item: blueprint, book or planner, addressed by its book path.
  */
 

@@ -251,7 +251,7 @@ export interface FolderBookChanges {
 
 /**
  * A folder's book with `changes` made, as the game writes them (key order of
- * 05 § Blueprint and book commands). A folder without a book gets a new one
+ * 05 § Blueprint commands). A folder without a book gets a new one
  * labelled `name` (no version: export gives it its items' highest).
  */
 export function editBookShell(

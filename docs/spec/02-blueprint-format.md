@@ -30,7 +30,7 @@ The JSON object has exactly one of these root keys:
 | `deconstruction_planner` | `settings` with entity/tile filters, filter modes, trees and rocks options |
 | `upgrade_planner` | `settings.mappers: [{ index, from, to }]` |
 
-Books nest without a depth limit. The book tree UI MUST handle sparse `index` values (empty slots).
+Books nest without a depth limit. Book import (08 § Folders and books) MUST handle sparse `index` values (empty slots).
 
 ## Blueprint object (2.x)
 

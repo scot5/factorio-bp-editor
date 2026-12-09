@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { Blueprint } from '@core/model'
-import { getNode } from '@core/model'
+import { ROOT_PATH, rootNode } from '@core/model'
 import { matchSlots, searchShared, type Scenario, type SlotEntity } from '@core/sim'
 import { RichText } from '../components/RichText'
 import { useAssets } from '../store/assets'
@@ -26,7 +26,7 @@ export function SharedScenarios(): React.JSX.Element {
   // The blueprint a mapping is for: a new one starts the mapping over.
   const target = useDocuments((s) => {
     const doc = s.documents.find((d) => d.id === s.activeId)
-    return doc ? `${doc.id}:${doc.activePath.join('/')}` : ''
+    return doc?.id ?? ''
   })
   const [query, setQuery] = useState('')
   const [applying, setApplying] = useState<{ id: string; scenario: Scenario } | null>(null)
@@ -153,7 +153,7 @@ export function SlotMapping({
 }>): React.JSX.Element {
   const doc = useDocuments((s) => s.documents.find((d) => d.id === s.activeId))
   const lookup = useAssets((s) => s.lookup)
-  const node = doc ? getNode(doc.envelope, doc.activePath) : undefined
+  const node = doc ? rootNode(doc.envelope) : undefined
   const blueprint = node?.kind === 'blueprint' ? (node.payload as Blueprint) : undefined
   const entities = useMemo(
     () => slotEntitiesOf(blueprint?.entities ?? [], lookup),
@@ -179,7 +179,7 @@ export function SlotMapping({
       className="flex flex-col gap-1.5 rounded border border-accent/50 p-2"
       onSubmit={(e) => {
         e.preventDefault()
-        onDone(applyShared(scenario, sharedId, mapping, doc.id, doc.activePath, entities))
+        onDone(applyShared(scenario, sharedId, mapping, doc.id, ROOT_PATH, entities))
       }}
       data-testid="slot-mapping"
     >

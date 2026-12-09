@@ -2,7 +2,6 @@ import { useEffect, useMemo } from 'react'
 import { create } from 'zustand'
 import { decode, DecodeError, type BlueprintEnvelope } from '@core/codec'
 import type { LibraryEntry, LibraryIndex } from '@core/library'
-import { pathKey } from '@core/model'
 import type { PrototypeDb } from '@core/prototypes'
 import { materialise, staleInstances, type Instance, type SyncSource } from '@core/subbp'
 import type { VariantDef } from '@core/variants'
@@ -24,7 +23,7 @@ const fail = (message: string): { ok: false; message: string } => ({ ok: false, 
 
 /** The instances of the blueprint a document shows. */
 export function shownInstances(doc: OpenDocument | undefined): readonly Instance[] {
-  return doc?.links.instances?.[pathKey(doc.activePath)] ?? []
+  return doc?.links.instances?.[''] ?? []
 }
 
 const decodeError = (error: unknown): string =>

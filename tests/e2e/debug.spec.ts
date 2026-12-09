@@ -149,37 +149,6 @@ test('an edit hot-reloads the running session and keeps the tick', async () => {
   await expect(page.getByTestId('debug-idle')).toBeVisible()
 })
 
-test('switching book items asks first, then ends the session', async () => {
-  const book = {
-    item: 'blueprint-book',
-    active_index: 0,
-    version: 562954250027018,
-    blueprints: [
-      { index: 0, blueprint: clockBlueprint() },
-      { index: 1, blueprint: clockBlueprint() }
-    ]
-  }
-  await page.getByTestId('import-button').click()
-  await page.getByTestId('import-text').fill(encode({ blueprint_book: book }))
-  await page.getByTestId('import-submit').click()
-  await expect(page.getByTestId('entity-count')).toHaveText('3 entities')
-  const row = (path: string): ReturnType<Page['locator']> =>
-    page.locator(`[data-testid="book-tree"] [data-path="${path}"]`)
-  await openPanel(page, 'blueprint')
-  await startDebug()
-  await page.locator('body').press('F10')
-  await expectTick(1)
-
-  await row('1').click()
-  await expect(page.getByTestId('debug-switch-confirm')).toBeVisible()
-  await page.getByRole('button', { name: 'Cancel' }).click()
-  await expectTick(1)
-
-  await row('1').click()
-  await page.getByTestId('debug-switch-confirm-ok').click()
-  await expect(page.getByTestId('debug-idle')).toBeVisible()
-})
-
 test('a crossing breakpoint pauses on its tick; a tracepoint logs; step back rewinds hits', async () => {
   await page.getByTestId('import-button').click()
   await page.getByTestId('import-text').fill(clock())

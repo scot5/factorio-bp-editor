@@ -20,7 +20,7 @@ import {
   type Transcript
 } from '@core/agent'
 import { formatVersion, rootKind, unpackVersion } from '@core/codec'
-import { getNode } from '@core/model'
+import { getNode, rootNode } from '@core/model'
 import { useAnalysis } from './analysis'
 import { useAssets } from './assets'
 import { useDocuments } from './documents'
@@ -268,7 +268,7 @@ export function promptContext(docId: string): PromptContext | null {
   const docs = useDocuments.getState()
   const doc = docs.documents.find((d) => d.id === docId)
   if (!doc) return null
-  const node = getNode(doc.envelope, doc.activePath)
+  const node = rootNode(doc.envelope)
   const root = getNode(doc.envelope, [])
   const version = root?.payload['version']
   const entities =

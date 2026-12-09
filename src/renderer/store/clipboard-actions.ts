@@ -15,7 +15,14 @@ import {
 } from '@core/edit'
 import type { Position, SpatialIndex } from '@core/geometry'
 import { migrate1to2 } from '@core/migrate'
-import { getNode, type Blueprint, type BlueprintLayout, type EntityLayout } from '@core/model'
+import {
+  ROOT_PATH,
+  rootNode,
+  type Blueprint,
+  type BlueprintLayout,
+  type BookPath,
+  type EntityLayout
+} from '@core/model'
 import type { PrototypeLookup } from '@core/prototypes'
 import type { WireSegment } from '@core/sprites'
 import type { Ghost, GhostOverlap, PasteGhost, SpriteSource } from '../canvas/scene'
@@ -37,14 +44,14 @@ const plural = (n: number): string => (n === 1 ? '1 entity' : `${n} entities`)
 function activeSelection(): {
   doc: OpenDocument
   blueprint: Blueprint
-  path: number[]
+  path: BookPath
   selection: number[]
 } | null {
   const { documents, activeId, selection } = useDocuments.getState()
   const doc = documents.find((d) => d.id === activeId)
-  const node = doc && getNode(doc.envelope, doc.activePath)
+  const node = doc && rootNode(doc.envelope)
   if (node?.kind !== 'blueprint') return null
-  return { doc: doc!, blueprint: node.payload as Blueprint, path: doc!.activePath, selection }
+  return { doc: doc!, blueprint: node.payload as Blueprint, path: ROOT_PATH, selection }
 }
 
 /** The selection as a clipboard blueprint, or null when nothing is selected. */

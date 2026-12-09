@@ -29,6 +29,7 @@ import {
 } from '@core/variants'
 import type { PrototypeDb } from '@core/prototypes'
 import { persistChat, restoreChat } from './agent'
+import { useBookImport } from './book-import'
 import { useDocuments, type OpenDocument } from './documents'
 import { persistSim, restoreSim } from './sim-persist'
 
@@ -382,6 +383,11 @@ async function openString(id: string): Promise<LibraryOutcome> {
   if (!result.ok) return result
   const { string, history, links, linksBroken } = result.value
   const opened = useDocuments.getState().openLibraryEntry(id, string, history, links)
+  if (!opened.ok && opened.book) {
+    // An old book entry that could not become a folder (08 § Converting old book entries).
+    useBookImport.getState().ask(string)
+    return { ok: true }
+  }
   return opened.ok && linksBroken ? { ok: true, warning: linksBroken } : opened
 }
 

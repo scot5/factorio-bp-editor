@@ -37,7 +37,7 @@ src/
   preload/       contextBridge API, typed
   renderer/      React app
     canvas/      PixiJS scene, layers, sprite resolution (04)
-    panels/      Book tree, inspector, analysis, agent chat
+    panels/      Contents, library, inspector, analysis, agent chat
     store/       Zustand stores
 tests/
   corpus/        Real blueprint strings used for round-trip tests

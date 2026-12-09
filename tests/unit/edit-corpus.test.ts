@@ -3,7 +3,6 @@ import { readFileSync } from 'fs'
 import { join } from 'path'
 import { decode, encode, type BlueprintEnvelope } from '@core/codec'
 import {
-  addItem,
   connectWire,
   copySelection,
   cutEntities,
@@ -11,19 +10,14 @@ import {
   disconnectWire,
   emptyHistory,
   execute,
-  freeIndex,
   mirrorEntities,
-  moveItem,
-  newItem,
   moveEntities,
   pasteEntities,
   placeEntity,
-  removeItem,
   removeWires,
   railGridOrigin,
   replaceEntity,
   rotateEntities,
-  setActiveIndex,
   setDescription,
   setControlBehavior,
   setIcons,
@@ -38,7 +32,7 @@ import {
   type StateCommand,
   type History
 } from '@core/edit'
-import { bookSlots, defaultPath, findAll, getNode, type Blueprint } from '@core/model'
+import { defaultPath, findAll, getNode, type Blueprint } from '@core/model'
 import { fallbackPrototypeLookup as lookup, railGridOffset } from '@core/prototypes'
 import { CORPUS_DIR, loadCorpus } from './corpus'
 
@@ -174,27 +168,6 @@ describe.each(loadCorpus())('$name', ({ text }) => {
           setSnapping as Command<never>,
           { path, grid: { x: 3, y: 5 }, absolute: true, offset: { x: 1, y: 2 } }
         ])
-    }
-    const root = getNode(envelope, [])!
-    if (root.kind === 'blueprint_book') {
-      const slots = bookSlots(root.payload)
-      const free = freeIndex(root.payload)
-      items.push(
-        [
-          addItem as StateCommand<never>,
-          { path: [], index: free, kind: 'blueprint', item: newItem('blueprint', 1) }
-        ],
-        [setActiveIndex as Command<never>, { path: [], index: free }]
-      )
-      if (slots.length > 1) {
-        items.push(
-          [
-            moveItem as StateCommand<never>,
-            { from: [slots[0]!.index], to: [], index: slots[1]!.index }
-          ],
-          [removeItem as StateCommand<never>, { path: [slots.at(-1)!.index] }]
-        )
-      }
     }
     for (const [command, args] of items) {
       const result = execute(envelope, history, command, args as never)
