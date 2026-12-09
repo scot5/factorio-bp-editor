@@ -1,6 +1,7 @@
 import type { SimToolHost } from '@core/agent'
 import type { PrototypeDb } from '@core/prototypes'
 import { runHeadlessInWorker } from '../sim/headless-run'
+import { proposeBreakpoints, proposeScenario } from '../store/config-proposals'
 import { breakpointsOf, scenariosOf, useDebug, watchesOf } from '../store/debug'
 
 /**
@@ -22,7 +23,10 @@ export function simToolHost(docId: string, db: PrototypeDb | null): SimToolHost 
       }
     },
     run: (blueprint, request) => runHeadlessInWorker(blueprint, db, request),
-    session: () => sessionView(docId)
+    session: () => sessionView(docId),
+    proposeScenario: (path, scenario, summary) => proposeScenario(docId, path, scenario, summary),
+    proposeBreakpoints: (path, breakpoints, watches, summary) =>
+      proposeBreakpoints(docId, path, breakpoints, watches, summary)
   }
 }
 

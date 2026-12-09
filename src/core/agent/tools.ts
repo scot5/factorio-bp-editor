@@ -30,6 +30,7 @@ import { richTextToPlain } from '../richtext'
 import {
   BreakpointSchema,
   MAX_HEADLESS_TICKS,
+  MAX_WATCHES,
   OverrideSchema,
   parseScenario,
   SignalAtSchema,
@@ -37,7 +38,8 @@ import {
   type HeadlessRequest,
   type HeadlessResult,
   type Scenario,
-  type Watch
+  type Watch,
+  type WatchProposal
 } from '../sim'
 import { AGENT_OP, type AgentOp } from './ops'
 
@@ -82,6 +84,18 @@ export interface SimToolHost {
   run(blueprint: Blueprint, request: HeadlessRequest): Promise<HeadlessResult>
   /** The user's debug session of this document, if one is running; plain JSON. */
   session(): unknown
+  /**
+   * Config proposals (write tools): replace the document's open config
+   * proposal; nothing changes until the user accepts. Resolve to the tool
+   * result; a ToolError refuses.
+   */
+  proposeScenario(path: BookPath, scenario: Scenario, summary: string): unknown
+  proposeBreakpoints(
+    path: BookPath,
+    breakpoints: readonly Breakpoint[],
+    watches: readonly WatchProposal[],
+    summary: string
+  ): unknown
 }
 
 /** Builds the proposal the user reviews (07 § Write tools); nothing changes the document. */
@@ -149,6 +163,15 @@ const area = z
   .object({ left: z.number(), top: z.number(), right: z.number(), bottom: z.number() })
   .describe('Tile area: left/top inclusive, right/bottom exclusive.')
 
+/** A watch as the agent gives it: no colour (the app picks one). */
+const watchInput = z.object({
+  id: z.string().min(1).max(100),
+  label: z.string().max(500).optional(),
+  target: SignalAtSchema
+})
+
+const summary = z.string().min(1).max(4000).describe('What it is for and why, for the user')
+
 const REPORTS = ['inventory', 'production', 'logistics', 'power', 'circuits', 'validation'] as const
 
 export const TOOL_INPUTS = {
@@ -194,27 +217,31 @@ export const TOOL_INPUTS = {
       .describe('A whole scenario (as sim_get_config returns them). Omit both for none.'),
     scenario_id: z.string().optional().describe('The id of one of the blueprint’s scenarios.'),
     ticks: z.int().positive().max(MAX_HEADLESS_TICKS).describe('Ticks to run (60 per second).'),
-    watches: z
-      .array(
-        z.object({
-          id: z.string().min(1).max(100),
-          label: z.string().max(500).optional(),
-          target: SignalAtSchema
-        })
-      )
-      .max(32)
-      .optional(),
+    watches: z.array(watchInput).max(32).optional(),
     breakpoints: z.array(BreakpointSchema).max(32).optional(),
     overrides: z.array(OverrideSchema).max(1000).optional()
   }),
-  sim_get_session: z.object({})
+  sim_get_session: z.object({}),
+  propose_scenario: z.object({
+    path,
+    scenario: z.unknown().describe('A whole scenario; one with an existing id replaces it.'),
+    summary
+  }),
+  propose_breakpoints: z.object({
+    path,
+    breakpoints: z.array(BreakpointSchema).max(32),
+    watches: z.array(watchInput).max(MAX_WATCHES).optional(),
+    summary
+  })
 } as const
 
 /** Tools that build proposals; all others only read. */
 export const WRITE_TOOLS: ReadonlySet<string> = new Set([
   'propose_edits',
   'propose_import',
-  'discard_proposal'
+  'discard_proposal',
+  'propose_scenario',
+  'propose_breakpoints'
 ])
 
 export type ToolName = keyof typeof TOOL_INPUTS
@@ -249,7 +276,11 @@ export const TOOL_DESCRIPTIONS: Readonly<Record<ToolName, string>> = {
   sim_run:
     'Runs the circuit simulation headless from tick 0 (never the user’s session), at most 36,000 ticks, with a scenario (scenario or scenario_id), watches, breakpoints and extra overrides. Returns watch change points [tick, value], breakpoint hits (pausing ones do not stop the run; tracepoints carry their log line), train events, entities not simulated, unbound scenario parts and the final tick. Lists are cut at 2,000 and flagged truncated.',
   sim_get_session:
-    'The user’s circuit debug session of this document, if one is running: its blueprint path, tick, why it paused, the breakpoint hits that paused it, the watch values and the probed entity’s signals. null when none runs.'
+    'The user’s circuit debug session of this document, if one is running: its blueprint path, tick, why it paused, the breakpoint hits that paused it, the watch values and the probed entity’s signals. null when none runs.',
+  propose_scenario:
+    'Propose adding a scenario to one blueprint’s circuit debugger config (or replacing the one with its id). Replaces any open config proposal. Nothing changes until the user accepts; it changes the config, not the blueprint.',
+  propose_breakpoints:
+    'Propose adding breakpoints and watches (at most 8 watches per blueprint) to one blueprint’s circuit debugger config; an existing id is replaced. Replaces any open config proposal. Nothing changes until the user accepts.'
 }
 
 /** Validates `args` and runs the tool; never throws. */
@@ -301,7 +332,19 @@ const RUNNERS: { [N in ToolName]: Runner<N> } = {
     return { path, ...config }
   },
   sim_run: simRun,
-  sim_get_session: (ctx) => simHost(ctx).session() ?? null
+  sim_get_session: (ctx) => simHost(ctx).session() ?? null,
+  propose_scenario: (ctx, args) => {
+    const { path } = blueprintAt(ctx, args.path)
+    const parsed = parseScenario(args.scenario)
+    if (!parsed.ok) throw new ToolError('invalid-input', parsed.message)
+    return simHost(ctx).proposeScenario(path, parsed.scenario, args.summary)
+  },
+  propose_breakpoints: (ctx, args) => {
+    const { path } = blueprintAt(ctx, args.path)
+    if (!args.breakpoints.length && !args.watches?.length)
+      throw new ToolError('invalid-input', 'Give at least one breakpoint or watch.')
+    return simHost(ctx).proposeBreakpoints(path, args.breakpoints, args.watches ?? [], args.summary)
+  }
 }
 
 function simHost(ctx: ToolContext): SimToolHost {

@@ -9,6 +9,7 @@ import {
   pasteOffset,
   rotateClip,
   type ClipInfo,
+  type LockedMembers,
   type MirrorAxis,
   type Turn
 } from '@core/edit'
@@ -20,7 +21,7 @@ import type { WireSegment } from '@core/sprites'
 import type { Ghost, GhostOverlap, PasteGhost, SpriteSource } from '../canvas/scene'
 import { migrateOptions, useAssets } from './assets'
 import { useDocuments, type CommandResult, type OpenDocument } from './documents'
-import { activeLocked, lockedIn, placeHeldInstance, reorientInstance } from './subbp'
+import { lockedIn, placeHeldInstance, reorientInstance } from './subbp'
 import { useTool } from './tool'
 
 /**
@@ -147,6 +148,8 @@ export interface PasteContext {
   parts: readonly Ghost[]
   /** The clipboard's wires, where its entities are in the clipboard. */
   wires: readonly WireSegment[]
+  /** The target's sub-blueprint members (`lockedIn`), which a paste keeps. */
+  locked: LockedMembers
 }
 
 /** The clipboard's entities as ghosts, with sprites from a sprite source of the clipboard itself. */
@@ -172,7 +175,7 @@ const indexes = new WeakMap<BlueprintLayout, SpatialIndex<EntityLayout>>()
 export function pasteGhostFactory(context: PasteContext): (world: Position) => PasteGhost {
   let last: PasteGhost | null = null
   return (world) => {
-    const { blueprint, layout, lookup, info, parts, wires } = context
+    const { blueprint, layout, lookup, info, parts, wires, locked } = context
     const offset = pasteOffset(blueprint, info, world, lookup)
     if (last?.offset.x === offset.x && last.offset.y === offset.y) return last
     let index = indexes.get(layout)
@@ -180,7 +183,7 @@ export function pasteGhostFactory(context: PasteContext): (world: Position) => P
       index = entityIndex(layout.entities)
       indexes.set(layout, index)
     }
-    const hits = pasteCollisions(info, offset, index, lookup, activeLocked())
+    const hits = pasteCollisions(info, offset, index, lookup, locked)
     const overlap = new Map<number, GhostOverlap>([
       ...hits.replaces.map((i): [number, GhostOverlap] => [i, 'replaces']),
       ...hits.kept.map((i): [number, GhostOverlap] => [i, 'kept'])

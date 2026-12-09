@@ -371,7 +371,14 @@ describe('sim tools', () => {
         runs.push(request)
         return Promise.resolve(result)
       },
-      session: () => null
+      session: () => null,
+      proposeScenario: (path, s, summary) => ({ path, name: s.name, summary }),
+      proposeBreakpoints: (path, breakpoints, watches, summary) => ({
+        path,
+        breakpoints: breakpoints.length,
+        watches: watches.length,
+        summary
+      })
     }
   }
 
@@ -438,6 +445,43 @@ describe('sim tools', () => {
     expect(await fail('sim_run', { ticks: 10 }, context({ sim }))).toMatchObject({
       code: 'timeout'
     })
+  })
+
+  it('propose_scenario checks the scenario and hands it to the host', async () => {
+    const ctx = context({ sim: host() })
+    expect(await ok('propose_scenario', { scenario, summary: 'Busy station' }, ctx)).toEqual({
+      path: [1],
+      name: 'Busy',
+      summary: 'Busy station'
+    })
+    expect(
+      await fail('propose_scenario', { scenario: { id: 'x' }, summary: 'x' }, ctx)
+    ).toMatchObject({ code: 'invalid-input' })
+  })
+
+  it('propose_breakpoints needs a breakpoint or a watch, and takes at most 8 watches', async () => {
+    const ctx = context({ sim: host() })
+    const target = {
+      signal: { type: 'virtual', name: 'signal-A' },
+      at: { entity: { entity: 1 }, side: 'output', wires: 'both' }
+    }
+    expect(
+      await ok(
+        'propose_breakpoints',
+        { breakpoints: [], watches: [{ id: 'w', target }], summary: 'x' },
+        ctx
+      )
+    ).toMatchObject({ breakpoints: 0, watches: 1 })
+    expect(await fail('propose_breakpoints', { breakpoints: [], summary: 'x' }, ctx)).toMatchObject(
+      {
+        code: 'invalid-input',
+        message: 'Give at least one breakpoint or watch.'
+      }
+    )
+    const nine = Array.from({ length: 9 }, (_, i) => ({ id: `w${i}`, target }))
+    expect(
+      await fail('propose_breakpoints', { breakpoints: [], watches: nine, summary: 'x' }, ctx)
+    ).toMatchObject({ code: 'invalid-input' })
   })
 
   it('sim_get_session is null when no session runs', async () => {
