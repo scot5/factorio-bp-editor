@@ -87,12 +87,18 @@ export async function reviewReplace(
   const index = useLibrary.getState().index
   const sources: Record<string, SyncSource> = {}
   const missing = new Map<string, string>()
-  for (const id of new Set(prepared.differs.map((d) => d.source))) {
-    const entry = index.entries.find((e) => e.id === id)
-    const loaded = entry ? await freshSource(entry) : undefined
-    if (loaded?.ok) sources[id] = loaded.value
-    else missing.set(id, loaded?.message ?? 'Its source is no longer in the library.')
-  }
+  const ids = [...new Set(prepared.differs.map((d) => d.source))]
+  const loaded = await Promise.all(
+    ids.map((id) => {
+      const entry = index.entries.find((e) => e.id === id)
+      return entry ? freshSource(entry) : undefined
+    })
+  )
+  ids.forEach((id, i) => {
+    const read = loaded[i]
+    if (read?.ok) sources[id] = read.value
+    else missing.set(id, read?.message ?? 'Its source is no longer in the library.')
+  })
   const doc = useDocuments.getState().documents.find((d) => d.id === prepared.docId)
   const rows = prepared.differs.map((d): ReplaceRow => {
     const why = missing.get(d.source)
