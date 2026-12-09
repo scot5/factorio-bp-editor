@@ -74,7 +74,8 @@ All renderer ⇄ main calls go through one typed API exposed by the preload scri
 interface BridgeApi {
   assets: {
     getStatus(): Promise<AssetStatus>;             // install found? dump fresh? versions
-    setGamePath(path: string): Promise<AssetStatus>;
+    chooseGamePath(): Promise<'chosen' | 'invalid' | 'cancelled'>;  // folder picker; overrides detection
+    clearGamePath(): Promise<AssetStatus>;         // forget the chosen folder, detect again
     rebuildPrototypes(): Promise<void>;            // re-run data dump
     getPrototypeDb(): Promise<PrototypeDbSnapshot>;
   };
