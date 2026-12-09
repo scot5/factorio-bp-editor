@@ -1,6 +1,6 @@
 import { wireLength, wireReach } from '../analysis/validation'
 import type { BlueprintEnvelope, JsonObject, JsonValue } from '../codec'
-import type { Position } from '../geometry'
+import { SpatialIndex, type Position } from '../geometry'
 import {
   getNode,
   layoutEntity,
@@ -428,19 +428,37 @@ interface Edge {
   numbers: [number, number]
 }
 
-/** Pole pairs within the shorter reach, shortest first, ties by entity_number. */
+/**
+ * Pole pairs within the shorter reach, shortest first, ties by entity_number.
+ * Each pole only meets the poles within its own reach of its centre (a
+ * spatial index of the centres), so a large selection is not O(n²).
+ */
 function edgesInReach(db: PrototypeDb, poles: readonly Wired[]): Edge[] {
+  const centres = new SpatialIndex<number>()
+  poles.forEach(({ entity: { position: p } }, i) => {
+    centres.insert({ left: p.x, top: p.y, right: p.x, bottom: p.y }, i)
+  })
   const edges: Edge[] = []
-  for (let i = 0; i < poles.length; i++)
-    for (let j = i + 1; j < poles.length; j++) {
-      const a = poles[i]!
+  for (let i = 0; i < poles.length; i++) {
+    const a = poles[i]!
+    const { x, y } = a.entity.position
+    const reach = wireReach(db, a.layout)! + 1e-6
+    const near = centres.query({
+      left: x - reach,
+      top: y - reach,
+      right: x + reach,
+      bottom: y + reach
+    })
+    for (const j of near) {
+      if (j <= i) continue
       const b = poles[j]!
       const length = wireLength(db, a.layout, b.layout)
       if (length > Math.min(wireReach(db, a.layout)!, wireReach(db, b.layout)!) + 1e-6) continue
-      const x = a.entity.entity_number
-      const y = b.entity.entity_number
-      edges.push({ a, b, length, numbers: x < y ? [x, y] : [y, x] })
+      const m = a.entity.entity_number
+      const n = b.entity.entity_number
+      edges.push({ a, b, length, numbers: m < n ? [m, n] : [n, m] })
     }
+  }
   return edges.sort(
     (p, q) => p.length - q.length || p.numbers[0] - q.numbers[0] || p.numbers[1] - q.numbers[1]
   )

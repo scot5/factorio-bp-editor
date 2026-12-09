@@ -354,6 +354,26 @@ describe('connectPoles', () => {
     expect(bp(result.envelope)['wires']).toEqual([[2, 5, 3, 5]])
   })
 
+  it('joins a pole exactly at the reach', () => {
+    const reach = db.entities['small-electric-pole']!.stats!.maxWireDistance!
+    const env = envelope([pole(1, 0.5), pole(2, 0.5 + reach)])
+    const result = ok(env, connectPoles, { path: [], indexes: [0, 1], db, lookup })
+    expect(bp(result.envelope)['wires']).toEqual([[1, 5, 2, 5]])
+  })
+
+  it('joins a large grid with one wire per pole but one, between neighbours', () => {
+    const side = 40
+    const poles = Array.from({ length: side * side }, (_, i) =>
+      pole(i + 1, (i % side) * 5 + 0.5, Math.floor(i / side) * 5 + 0.5)
+    )
+    const env = envelope(poles)
+    const indexes = poles.map((_, i) => i)
+    const result = ok(env, connectPoles, { path: [], indexes, db, lookup })
+    const added = bp(result.envelope)['wires'] as [number, number, number, number][]
+    expect(added).toHaveLength(side * side - 1)
+    for (const [a, , b] of added) expect([1, side]).toContain(Math.abs(a - b))
+  })
+
   it('says so when everything is connected already, and rejects without poles or game data', () => {
     const env = envelope([pole(1, 0.5), pole(2, 2.5)], { wires: [[1, 5, 2, 5]] })
     const same = ok(env, connectPoles, { path: [], indexes: [0, 1], db, lookup })
