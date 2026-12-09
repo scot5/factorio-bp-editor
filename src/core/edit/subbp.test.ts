@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { runOps } from '../agent/ops'
+import { replaceItem, runOps } from '../agent/ops'
 import type { BlueprintEnvelope, JsonObject } from '../codec'
 import type { Blueprint, BlueprintEntity, BlueprintTile } from '../model'
 import { fallbackPrototypeLookup } from '../prototypes'
@@ -13,6 +13,7 @@ import { NO_LINKS, type DocumentLinks, type StateCommand } from './state'
 import {
   detachInstances,
   placeInstance,
+  type RelinkChoices,
   syncInstances,
   type SyncInstancesArgs,
   transformInstances,
@@ -1040,5 +1041,165 @@ describe('updating over other instances', () => {
       [8, 1, 9, 1],
       [11, 1, 12, 1]
     ])
+  })
+})
+
+describe('replaceItem keeps sub-blueprint links (11 § Replacing the parent)', () => {
+  /** The parent as the game re-exports it: re-centred, renumbered from 101 in reverse order. */
+  function reexported(doc: Doc, dx = -3, dy = 2): JsonObject {
+    const out = moved(blueprint(doc), dx, dy)
+    const list = out['entities'] as unknown as BlueprintEntity[]
+    const numbers = new Map(list.map((e, i) => [e.entity_number, 100 + list.length - i]))
+    for (const e of list) e.entity_number = numbers.get(e.entity_number)!
+    list.reverse()
+    out['wires'] = wires(doc).map(([a, ca, b, cb]) => [
+      numbers.get(a!)!,
+      ca!,
+      numbers.get(b!)!,
+      cb!
+    ])
+    return out
+  }
+  const replace = (doc: Doc, item: JsonObject, choices?: RelinkChoices): Doc =>
+    run(doc, replaceItem, { path, item, label: 'Replace from string', ...choices })
+  const restore: RelinkChoices = {
+    choices: { i1: 'restore' },
+    sources: { 'src-a': { title: 'Unloader', materialised: made(source()) } },
+    lookup
+  }
+  /** A re-export without the inserter, and the combinator turned. */
+  function edited(doc: Doc): JsonObject {
+    const item = reexported(doc, 0, 0)
+    const list = item['entities'] as unknown as BlueprintEntity[]
+    list.splice(
+      list.findIndex((e) => e.name === 'inserter'),
+      1
+    )
+    list.find((e) => e.name === 'constant-combinator')!.direction = 4
+    return item
+  }
+  const named = (doc: Doc, name: string): BlueprintEntity[] =>
+    entities(doc).filter((e) => e.name === name)
+
+  it('re-finds the members in a re-centred, renumbered re-export', () => {
+    const before = placed()
+    const after = replace(before, reexported(before))
+    expect(after.warnings).toEqual([])
+    const old = instance(before)
+    const now = instance(after)
+    expect(now.placement.offset).toEqual({ x: old.placement.offset.x - 3, y: 2 })
+    expect(now.members.map((m) => entity(after, m.entity).name)).toEqual(
+      old.members.map((m) => m.name)
+    )
+    expect(now.tiles).toEqual(old.tiles.map((t) => ({ x: t.x - 3, y: t.y + 2 })))
+    expectPlaced(after)
+    // An update from the unchanged source finds nothing to do.
+    const synced = run(after, syncInstances, {
+      path,
+      updates: [{ id: 'i1', source: 'src-a' }],
+      sources: { 'src-a': { title: 'Unloader', materialised: made(source()) } },
+      lookup
+    })
+    expect(synced.history.undo).toHaveLength(after.history.undo.length)
+  })
+
+  it('unmarks an instance changed in the game when there is no choice, with a warning', () => {
+    const before = placed()
+    const after = replace(before, edited(before))
+    expect(after.warnings).toEqual([
+      'Unmarked Unloader: 1 part removed and 1 part changed in the game.'
+    ])
+    expect(after.links).toEqual({})
+    expect(entities(after)).toHaveLength(entities(before).length - 1)
+  })
+
+  it('unmarks on the unmark choice, keeping the entities as they are', () => {
+    const before = placed()
+    const after = replace(before, edited(before), { choices: { i1: 'unmark' } })
+    expect(after.warnings).toEqual([])
+    expect(after.links).toEqual({})
+    expect(named(after, 'constant-combinator')[0]!.direction).toBe(4)
+  })
+
+  it('re-adds in full: removed and changed parts come back from the source, in one step', () => {
+    const before = placed()
+    const after = replace(before, edited(before), restore)
+    expect(after.warnings).toEqual([])
+    expect(named(after, 'inserter')).toHaveLength(1)
+    expect(named(after, 'constant-combinator')[0]!.direction).toBeUndefined()
+    expect(instance(after).placement).toEqual(instance(before).placement)
+    expect(instance(after).members).toHaveLength(3)
+    expectPlaced(after)
+    expect(after.history.undo).toHaveLength(before.history.undo.length + 1)
+    const back = undo(after.envelope, after.history, after.links)!
+    expect(back.envelope).toEqual(before.envelope)
+    expect(back.links).toEqual(before.links)
+  })
+
+  it('re-adds an upgraded member as the source has it, without moving the instance', () => {
+    const before = placed()
+    const item = reexported(before, 0, 0)
+    const list = item['entities'] as unknown as BlueprintEntity[]
+    list.find((e) => e.name === 'inserter')!.name = 'fast-inserter'
+    // Without a choice it is unmarked: the upgrade counts as a change.
+    expect(replace(before, item, { lookup }).warnings).toEqual([
+      'Unmarked Unloader: 1 part changed in the game.'
+    ])
+    const after = replace(before, item, restore)
+    expect(instance(after).placement).toEqual(instance(before).placement)
+    expect(named(after, 'inserter')).toHaveLength(1)
+    expect(named(after, 'fast-inserter')).toHaveLength(0)
+    expectPlaced(after)
+  })
+
+  it('refuses a re-add when an entity stands where the sub-blueprint builds', () => {
+    const before = placed()
+    const item = edited(before)
+    const list = item['entities'] as unknown as BlueprintEntity[]
+    list.push({ entity_number: 200, name: 'wooden-chest', position: { x: 12.5, y: 0.5 } })
+    expect(refused(before, replaceItem, { path, item, label: 'Replace', ...restore })).toBe(
+      'wooden-chest at 12.5, 0.5 stands where Unloader builds inserter.'
+    )
+    // Unmarking it is still possible.
+    expect(replace(before, item, { choices: { i1: 'unmark' } }).links).toEqual({})
+  })
+
+  it('aligns by tiles when the parent has no entities', () => {
+    const tilesOnly: JsonObject = {
+      tiles: [
+        { name: 'stone-path', position: { x: 0, y: 0 } },
+        { name: 'concrete', position: { x: 1, y: 0 } }
+      ],
+      item: 'blueprint',
+      label: 'Floor',
+      version: 562954250027018
+    }
+    const doc: Doc = {
+      ...start(),
+      envelope: { blueprint: { item: 'blueprint', version: 562954250027018 } }
+    }
+    const before = placed(doc, made(tilesOnly))
+    const item = copy(blueprint(before))
+    for (const t of item['tiles'] as unknown as BlueprintTile[]) {
+      t.position.x -= 3
+      t.position.y += 2
+    }
+    const after = replace(before, item)
+    expect(after.warnings).toEqual([])
+    expect(instance(after).placement.offset).toEqual({ x: 7, y: 2 })
+    expect(instance(after).tiles).toEqual(
+      instance(before).tiles.map((t) => ({ x: t.x - 3, y: t.y + 2 }))
+    )
+  })
+
+  it('drops an instance with nothing left in the new blueprint, and undoes back to the links', () => {
+    const before = placed()
+    const item = { item: 'blueprint', label: 'Other', version: 562954250027018 }
+    const after = replace(before, item)
+    expect(after.links).toEqual({})
+    expect(after.warnings).toEqual([
+      'Removed 1 sub-blueprint link; the new blueprint has no link to them.'
+    ])
+    expect(undo(after.envelope, after.history, after.links)?.links).toEqual(before.links)
   })
 })

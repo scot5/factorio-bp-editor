@@ -38,3 +38,4 @@ export {
 export { checkRailGrid } from './place'
 export { cycleMessage, directUsers, reaches, sourcesOf, usersInOrder, type UserRow } from './graph'
 export { instanceBoxes } from './outline'
+export { differsText, relinkInstances, type RelinkDiffers, type RelinkResult } from './relink'

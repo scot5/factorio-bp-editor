@@ -1,4 +1,4 @@
-import { current, original } from 'immer'
+import { current, isDraft, original } from 'immer'
 import type { BlueprintEnvelope, JsonObject } from '../codec'
 import { mirrorPosition, rotatePosition, unionBoxes, type Box, type Position } from '../geometry'
 import {
@@ -15,6 +15,7 @@ import { lockedCells, lockedMembers, lockMessage } from '../subbp/lock'
 import type { Materialised } from '../subbp/materialise'
 import { dropEntries, instanceEntryKeys } from '../subbp/parameters'
 import { place } from '../subbp/place'
+import { differsText, relinkInstances, type RelinkDiffers } from '../subbp/relink'
 import { syncInstancesIn, syncOverlaps, type SyncSource } from '../subbp/sync'
 import type { Instance, Placement } from '../subbp/types'
 import { settingSignals } from '../variants'
@@ -121,6 +122,10 @@ export interface SyncInstancesArgs {
   db?: PrototypeDb | null
   /** A swap or relink to another source: labelled "Swap to <title>". */
   swap?: boolean
+  /** Keep the placements, without aligning (`SyncContext.keepPlacement`). */
+  keepPlacement?: boolean
+  /** Refuse instead of replacing what stands in the way (`SyncContext.refuseBlocked`). */
+  refuseBlocked?: boolean
 }
 
 function syncLabel(args: SyncInstancesArgs): string {
@@ -151,7 +156,10 @@ export const syncInstances = defineStateCommand<SyncInstancesArgs>({
         ? args.sources[update.source]
         : undefined
       if (!source) throw new CommandRejected('The source of that sub-blueprint is not loaded.')
-      return { instance: original(list[at[n]!]!) ?? list[at[n]!]!, sourceId: update.source, source }
+      const record = list[at[n]!]!
+      // Records written earlier in the same draft are plain objects, not drafts.
+      const instance = isDraft(record) ? (original(record) ?? record) : record
+      return { instance, sourceId: update.source, source }
     })
     const others = list.filter((i) => !ids.has(i.id))
     const takenCells = new Set(lockedCells(others).keys())
@@ -177,6 +185,63 @@ export const syncInstances = defineStateCommand<SyncInstancesArgs>({
 /** Writes a record only where it differs, so an unchanged update leaves no patch. */
 function replaceRecord(list: Instance[], at: number, next: Instance): void {
   if (JSON.stringify(list[at]) !== JSON.stringify(next)) list[at] = next
+}
+
+// ---------------------------------------------------------------------------
+// Replacing the parent (11 § Replacing the parent)
+
+/** What becomes of an instance whose parts were removed or changed in the game. */
+export type ReplaceChoice = 'unmark' | 'restore'
+
+export interface RelinkChoices {
+  /** By instance id. An instance that differs and has no choice is unmarked, with a warning. */
+  choices?: Readonly<Record<string, ReplaceChoice>>
+  /** Materialised sources by library entry id, for the instances to re-add. */
+  sources?: Readonly<Record<string, SyncSource>>
+  lookup?: PrototypeLookup
+  db?: PrototypeDb | null
+}
+
+/**
+ * Keeps the instances of the blueprint at `path` after it was replaced (it
+ * was `before`, with `instances`): those still in it are relinked; one whose
+ * parts were removed or changed is unmarked (detached) or re-added in full
+ * from its source at its placement, refused when something stands where it
+ * builds. Returns how many instances were dropped, and the warnings.
+ */
+export function relinkReplaced(
+  draft: EditState,
+  path: BookPath,
+  before: Blueprint,
+  instances: readonly Instance[],
+  opts: RelinkChoices
+): { dropped: number; warnings: string[] } {
+  const parent = blueprintAt(draft.envelope as BlueprintEnvelope, path)
+  const after = (isDraft(parent) ? current(parent) : parent) as unknown as Blueprint
+  const relinked = relinkInstances(before, after, instances, opts.lookup)
+  instancesOf(draft)[pathKey(path)] = relinked.instances
+  const choice = (d: RelinkDiffers): ReplaceChoice | undefined => opts.choices?.[d.id]
+  const unmark = relinked.differs.filter((d) => choice(d) !== 'restore')
+  const restore = relinked.differs.filter((d) => choice(d) === 'restore')
+  const warnings: string[] = []
+  if (unmark.length) detachInstances.run(draft, { path, ids: unmark.map((d) => d.id) })
+  for (const d of unmark)
+    if (!choice(d)) warnings.push(`Unmarked ${d.title}: ${differsText(d)} in the game.`)
+  if (restore.length) {
+    if (!opts.lookup) throw new CommandRejected('Load the sub-blueprints before re-adding them.')
+    const outcome = syncInstances.run(draft, {
+      path,
+      updates: restore.map((d) => ({ id: d.id, source: d.source })),
+      sources: opts.sources ?? {},
+      lookup: opts.lookup,
+      db: opts.db ?? null,
+      keepPlacement: true,
+      refuseBlocked: true
+    })
+    warnings.push(...(outcome?.warnings ?? []))
+  }
+  tidy(draft, path)
+  return { dropped: relinked.dropped, warnings }
 }
 
 // ---------------------------------------------------------------------------
