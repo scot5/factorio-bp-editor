@@ -27,6 +27,18 @@ import {
   type PrototypeLookup
 } from '../prototypes'
 import { richTextToPlain } from '../richtext'
+import {
+  BreakpointSchema,
+  MAX_HEADLESS_TICKS,
+  OverrideSchema,
+  parseScenario,
+  SignalAtSchema,
+  type Breakpoint,
+  type HeadlessRequest,
+  type HeadlessResult,
+  type Scenario,
+  type Watch
+} from '../sim'
 import { AGENT_OP, type AgentOp } from './ops'
 
 /**
@@ -53,6 +65,23 @@ export interface ToolContext {
    * screen; absent otherwise (`render_snapshot` then fails with `disabled`).
    */
   snapshot?: (path: BookPath) => Promise<ToolImage>
+  /** The circuit debugger (09 § Agent access); absent where it is not available. */
+  sim?: SimToolHost
+}
+
+/** What the `sim_*` tools see of the circuit debugger. */
+export interface SimToolHost {
+  /** The blueprint's saved debug config. */
+  config(path: BookPath): {
+    scenarios: readonly Scenario[]
+    active: string | null
+    breakpoints: readonly Breakpoint[]
+    watches: readonly Watch[]
+  }
+  /** A separate headless run from tick 0; rejects with a `timeout` ToolError past the deadline. */
+  run(blueprint: Blueprint, request: HeadlessRequest): Promise<HeadlessResult>
+  /** The user's debug session of this document, if one is running; plain JSON. */
+  session(): unknown
 }
 
 /** Builds the proposal the user reviews (07 § Write tools); nothing changes the document. */
@@ -155,7 +184,30 @@ export const TOOL_INPUTS = {
     string: z.string().min(1).max(MAX_IMPORT_LENGTH).describe('A blueprint string (0eN…)'),
     summary: z.string().min(1).max(4000)
   }),
-  discard_proposal: z.object({})
+  discard_proposal: z.object({}),
+  sim_get_config: z.object({ path }),
+  sim_run: z.object({
+    path,
+    scenario: z
+      .unknown()
+      .optional()
+      .describe('A whole scenario (as sim_get_config returns them). Omit both for none.'),
+    scenario_id: z.string().optional().describe('The id of one of the blueprint’s scenarios.'),
+    ticks: z.int().positive().max(MAX_HEADLESS_TICKS).describe('Ticks to run (60 per second).'),
+    watches: z
+      .array(
+        z.object({
+          id: z.string().min(1).max(100),
+          label: z.string().max(500).optional(),
+          target: SignalAtSchema
+        })
+      )
+      .max(32)
+      .optional(),
+    breakpoints: z.array(BreakpointSchema).max(32).optional(),
+    overrides: z.array(OverrideSchema).max(1000).optional()
+  }),
+  sim_get_session: z.object({})
 } as const
 
 /** Tools that build proposals; all others only read. */
@@ -188,10 +240,16 @@ export const TOOL_DESCRIPTIONS: Readonly<Record<ToolName, string>> = {
     'A PNG of the canvas as the user sees it (the open blueprint, current view). Only available when the user allows screenshots.',
   export_string: 'The blueprint string of the whole document.',
   propose_edits:
-    'Propose edits to one blueprint as a list of ops (place, delete, move, rotate, mirror, set_recipe, set_quality, set_modules, set_property, connect_wire, disconnect_wire). Entities are named by entity_number. Nothing changes until the user accepts. Calls add to the open proposal; each op is checked and the result lists refused ops, created entity_numbers, the diff and warnings before and after.',
+    'Propose edits to one blueprint as a list of ops (place, delete, move, rotate, mirror, set_recipe, set_quality, set_modules, set_property, set_tiles, connect_wire, disconnect_wire). Entities are named by entity_number. Nothing changes until the user accepts. Calls add to the open proposal; each op is checked and the result lists refused ops, created entity_numbers, the diff and warnings before and after.',
   propose_import:
     'Propose replacing one blueprint with a whole new one from a blueprint string (for redesigns). Replaces any open proposal. Nothing changes until the user accepts.',
-  discard_proposal: 'Withdraw the open proposal.'
+  discard_proposal: 'Withdraw the open proposal.',
+  sim_get_config:
+    'The circuit debugger config of one blueprint: its scenarios (with the active one), breakpoints and watches.',
+  sim_run:
+    'Runs the circuit simulation headless from tick 0 (never the user’s session), at most 36,000 ticks, with a scenario (scenario or scenario_id), watches, breakpoints and extra overrides. Returns watch change points [tick, value], breakpoint hits (pausing ones do not stop the run; tracepoints carry their log line), train events, entities not simulated, unbound scenario parts and the final tick. Lists are cut at 2,000 and flagged truncated.',
+  sim_get_session:
+    'The user’s circuit debug session of this document, if one is running: its blueprint path, tick, why it paused, the breakpoint hits that paused it, the watch values and the probed entity’s signals. null when none runs.'
 }
 
 /** Validates `args` and runs the tool; never throws. */
@@ -236,7 +294,62 @@ const RUNNERS: { [N in ToolName]: Runner<N> } = {
   propose_edits: (ctx, args) => proposalHost(ctx).edits(args.ops, args.summary, args.path),
   propose_import: (ctx, args) =>
     proposalHost(ctx).importString(args.string, args.summary, args.path),
-  discard_proposal: (ctx) => proposalHost(ctx).discard()
+  discard_proposal: (ctx) => proposalHost(ctx).discard(),
+  sim_get_config: (ctx, args) => {
+    const { path } = blueprintAt(ctx, args.path)
+    const config = simHost(ctx).config(path)
+    return { path, ...config }
+  },
+  sim_run: simRun,
+  sim_get_session: (ctx) => simHost(ctx).session() ?? null
+}
+
+function simHost(ctx: ToolContext): SimToolHost {
+  if (!ctx.sim) throw new ToolError('disabled', 'The circuit debugger is not available here.')
+  return ctx.sim
+}
+
+/** The scenario a `sim_run` names: a whole one, one of the blueprint's by id, or none. */
+function runScenario(
+  host: SimToolHost,
+  path: BookPath,
+  args: Input<'sim_run'>
+): Scenario | undefined {
+  if (args.scenario !== undefined && args.scenario_id !== undefined)
+    throw new ToolError('invalid-input', 'Give scenario or scenario_id, not both.')
+  if (args.scenario_id !== undefined) {
+    const found = host.config(path).scenarios.find((s) => s.id === args.scenario_id)
+    if (!found)
+      throw new ToolError('invalid-input', `No scenario ${args.scenario_id} in this blueprint.`)
+    return found
+  }
+  if (args.scenario === undefined) return undefined
+  const parsed = parseScenario(args.scenario)
+  if (!parsed.ok) throw new ToolError('invalid-input', parsed.message)
+  return parsed.scenario
+}
+
+async function simRun(ctx: ToolContext, args: Input<'sim_run'>): Promise<unknown> {
+  const host = simHost(ctx)
+  const { path, blueprint } = blueprintAt(ctx, args.path)
+  const scenario = runScenario(host, path, args)
+  const result = await host.run(blueprint, {
+    ticks: args.ticks,
+    ...(scenario ? { scenario } : {}),
+    watches: (args.watches ?? []).map((w) => ({ ...w, color: 0 })),
+    breakpoints: args.breakpoints ?? [],
+    overrides: args.overrides ?? []
+  })
+  return compact({
+    path,
+    final_tick: result.finalTick,
+    watches: result.watches,
+    hits: result.hits,
+    train_events: result.trainEvents,
+    not_simulated: result.notSimulated,
+    unbound: result.unbound,
+    truncated: result.truncated || undefined
+  })
 }
 
 /** A tool result with an image (only `render_snapshot`). */

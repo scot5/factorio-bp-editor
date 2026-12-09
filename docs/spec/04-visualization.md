@@ -20,6 +20,14 @@ The agent panel docks on the right as a tab next to Analysis, or opens as a sepa
 
 The toolbar's button groups (file, undo/redo, view, selection, clipboard, wires) each stay on one row; on a narrow window (down to the 900 px minimum) whole groups wrap to a second row, and the open-document tabs move there first. The tabs scroll sideways when there are more than fit.
 
+## Settings
+
+The ⚙ button at the right end of the status bar, or `Ctrl+,`, opens the **Settings** dialog (`SettingsDialog.tsx`). There is no theme choice (user decision, 2026-11-29).
+
+- **Game:** the install the app reads, with its version and folder, and whether it was **found automatically** or is a **chosen folder** (`AssetStatus.install.chosen`). **Choose folder…** opens the folder picker; a folder that is not a Factorio install is refused with a note, and Cancel changes nothing. **Find automatically** (only for a chosen folder) forgets it (`settings.json` → `gamePath`) and runs detection again (03 § Prototype data). **Load game data** (or **Reload game data** once loaded) is the same action as in the status bar: it starts the game, so only on this click. The buttons are disabled while detecting or loading.
+- **Agent:** the same settings as the Agent tab's ⚙ (07 § Permissions, § Model and reasoning), saved the same way. The model and reasoning lists are those of the last session the agent reported, else the fallback aliases.
+- Test ids: `settings-button`, `settings-dialog`, `settings-game` (`data-state` = the asset state), `settings-game-install`, `settings-game-path` (`data-chosen`), `settings-choose-game`, `settings-detect-game`, `settings-load-game`, `settings-close`.
+
 ## Side panel
 
 The right side shows the **Inspector**, **Analysis** or **Agent** tool window, chosen in its stripe (§ Side panels).
@@ -77,8 +85,8 @@ The right side shows the **Inspector**, **Analysis** or **Agent** tool window, c
 
 The renderer must stay smooth (≥ 50 fps pan/zoom) for blueprints with **20,000 entities** on mid-range hardware. The e2e test "stays responsive with a 16,937-entity blueprint" checks a median frame below 20 ms locally, and below 50 ms on CI: the GPU-less Windows runner renders in software and measured up to 31 ms.
 
-- Below about 1/4 zoom: skip shadows and wires, and draw entity bodies as coloured footprints from a per-type palette.
-- Wires are drawn from 1/4 zoom up in both sprite and footprint mode, with or without game data: those whose curve box meets the view (a spatial index of the boxes, so a wire crossing the view with both ends outside still shows), at most 20,000 per frame. The drawn count is on the canvas element as `data-wires`, for tests.
+- Below about 1/4 zoom: skip shadows and wires (wires still show while the wire tool is held, 05 § Tools), and draw entity bodies as coloured footprints from a per-type palette.
+- Wires are drawn from 1/4 zoom up, and at every zoom while the wire tool is held, in both sprite and footprint mode, with or without game data: those whose curve box meets the view (a spatial index of the boxes, so a wire crossing the view with both ends outside still shows), at most 20,000 per frame. The drawn count is on the canvas element as `data-wires`, for tests.
 - A highlighted circuit network (see § Overlays) is drawn at every zoom, since a network is worth seeing zoomed out: its wires in their colour at 1.5 × the normal width over a white halo 3 px wider, at most 20,000 wires. The count is on the canvas as `data-wire-highlight`.
 - From 1/4 zoom (16 px per tile) up, entities with game graphics are drawn as sprites, at most 6,000 visible entities (otherwise footprints). Entities without graphics, and those whose sheets are still loading, keep a footprint and icon (and their direction arrow). Inserters show their facing through the arm, so they have no arrow in sprite mode. Implemented in `src/renderer/canvas/scene.ts`, using pooled sprites for visible entities only: one pool per pass above, in that order (`DrawLayer` in `src/core/sprites/types.ts`).
 - Shadows are drawn as one group at 50 % opacity (an `AlphaFilter` on the shadow layer), so overlapping shadows do not get darker, as in the game.

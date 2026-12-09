@@ -200,9 +200,10 @@ export function pasteGhostFactory(context: PasteContext): (world: Position) => P
 
 /**
  * A click with the clipboard in hand: pastes it at the ghost (it stays in
- * hand). With a sub-blueprint in hand, places an instance (11).
+ * hand). Pastes of one drag share a `stroke` (one undo step). With a
+ * sub-blueprint in hand, places an instance (11).
  */
-export function pasteAt(ghost: PasteGhost): CommandResult {
+export function pasteAt(ghost: PasteGhost, stroke?: number): CommandResult {
   const active = activeSelection()
   const paste = useTool.getState().paste
   if (!active || !paste) return { ok: true, warnings: [] }
@@ -214,6 +215,7 @@ export function pasteAt(ghost: PasteGhost): CommandResult {
     offset: ghost.offset,
     lookup,
     db,
-    locked: lockedIn(active.doc, active.path)
+    locked: lockedIn(active.doc, active.path),
+    ...(stroke === undefined ? {} : { stroke })
   })
 }

@@ -181,6 +181,7 @@ export {
   mirrorClip,
   pasteCollisions,
   pasteEntities,
+  pasteLine,
   pasteOffset,
   rotateClip,
   shiftedLayout,

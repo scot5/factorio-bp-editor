@@ -10,10 +10,13 @@ import {
   TOOL_INPUTS,
   TOOL_NAMES,
   runTool,
+  ToolError,
   trimLists,
+  type SimToolHost,
   type ToolContext,
   type ToolResult
 } from './tools'
+import { parseScenario, type HeadlessRequest, type HeadlessResult } from '../sim'
 
 /**
  * Contract tests for the blueprint read tools (docs/spec/07-agent-acp.md § Testing):
@@ -344,5 +347,101 @@ describe('get_selection, export_string and render_snapshot', () => {
       image: { data: 'iVBOR', mimeType: 'image/png' }
     })
     expect(paths).toEqual([[1]])
+  })
+})
+
+describe('sim tools', () => {
+  const scenario = { version: 1, id: 's1', name: 'Busy', seed: 0 }
+  const result: HeadlessResult = {
+    finalTick: 60,
+    watches: [{ id: 'w', points: [[0, 1]] }],
+    hits: [],
+    trainEvents: [],
+    notSimulated: [],
+    unbound: [],
+    truncated: false
+  }
+
+  function host(runs: HeadlessRequest[] = []): SimToolHost {
+    const parsed = parseScenario(scenario)
+    if (!parsed.ok) throw new Error(parsed.message)
+    return {
+      config: () => ({ scenarios: [parsed.scenario], active: 's1', breakpoints: [], watches: [] }),
+      run: (_blueprint, request) => {
+        runs.push(request)
+        return Promise.resolve(result)
+      },
+      session: () => null
+    }
+  }
+
+  it('fails with disabled where the debugger is not available', async () => {
+    expect(await fail('sim_get_session')).toMatchObject({ code: 'disabled' })
+  })
+
+  it('sim_get_config returns the blueprint’s config with its path', async () => {
+    const data = await ok('sim_get_config', {}, context({ sim: host() }))
+    expect(data).toMatchObject({ path: [1], active: 's1', breakpoints: [], watches: [] })
+    expect(data['scenarios']).toHaveLength(1)
+  })
+
+  it('sim_run passes the scenario by id, the watches and the ticks to the host', async () => {
+    const runs: HeadlessRequest[] = []
+    const target = {
+      signal: { type: 'virtual', name: 'signal-A' },
+      at: { entity: { entity: 1 }, side: 'output', wires: 'both' }
+    }
+    const data = await ok(
+      'sim_run',
+      { scenario_id: 's1', ticks: 60, watches: [{ id: 'w', target }] },
+      context({ sim: host(runs) })
+    )
+    expect(data).toEqual({
+      path: [1],
+      final_tick: 60,
+      watches: [{ id: 'w', points: [[0, 1]] }],
+      hits: [],
+      train_events: [],
+      not_simulated: [],
+      unbound: []
+    })
+    expect(runs[0]).toMatchObject({ ticks: 60, scenario: { id: 's1' } })
+    expect(runs[0]!.watches).toEqual([{ id: 'w', target, color: 0 }])
+  })
+
+  it('sim_run takes a whole scenario and checks it', async () => {
+    const runs: HeadlessRequest[] = []
+    await ok('sim_run', { scenario, ticks: 1 }, context({ sim: host(runs) }))
+    expect(runs[0]!.scenario?.name).toBe('Busy')
+    const bad = await fail('sim_run', { scenario: { id: 'x' }, ticks: 1 }, context({ sim: host() }))
+    expect(bad).toMatchObject({ code: 'invalid-input' })
+  })
+
+  it('sim_run refuses both scenario kinds, an unknown id, and too many ticks', async () => {
+    const ctx = context({ sim: host() })
+    expect(await fail('sim_run', { scenario, scenario_id: 's1', ticks: 1 }, ctx)).toMatchObject({
+      code: 'invalid-input'
+    })
+    const unknown = await fail('sim_run', { scenario_id: 'nope', ticks: 1 }, ctx)
+    expect(unknown).toMatchObject({
+      code: 'invalid-input',
+      message: 'No scenario nope in this blueprint.'
+    })
+    expect(await fail('sim_run', { ticks: 36_001 }, ctx)).toMatchObject({ code: 'invalid-input' })
+  })
+
+  it('sim_run passes a timeout through', async () => {
+    const sim: SimToolHost = {
+      ...host(),
+      run: () => Promise.reject(new ToolError('timeout', 'The run did not finish in time.'))
+    }
+    expect(await fail('sim_run', { ticks: 10 }, context({ sim }))).toMatchObject({
+      code: 'timeout'
+    })
+  })
+
+  it('sim_get_session is null when no session runs', async () => {
+    const result = await runTool('sim_get_session', {}, context({ sim: host() }))
+    expect(result).toEqual({ ok: true, data: null })
   })
 })

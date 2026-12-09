@@ -92,7 +92,7 @@ export class AssetService {
     if (!this.install) return this.setStatus({ state: 'no-install' })
     const { key, mods } = this.cacheKey(this.install)
     this.cacheDir = join(this.cacheRoot, key)
-    const base = { install: { path: this.install.path, version: this.install.version }, mods }
+    const base = { install: this.installStatus(this.install), mods }
     if (existsSync(join(this.cacheDir, 'prototype-db.json')))
       return this.setStatus({ state: 'ready', ...base })
     return this.setStatus({ state: 'not-loaded', ...base })
@@ -106,6 +106,20 @@ export class AssetService {
     return true
   }
 
+  /** Forgets the folder the user picked, so detection decides again. */
+  async clearGamePath(): Promise<AssetStatus> {
+    if (this.settings.get().gamePath !== undefined) this.settings.update({ gamePath: undefined })
+    return this.detect()
+  }
+
+  /** The install as the status reports it; `chosen` when it is the folder the user picked. */
+  private installStatus(install: FactorioInstall): NonNullable<AssetStatus['install']> {
+    const { path, version } = install
+    return this.settings.get().gamePath === path
+      ? { path, version, chosen: true }
+      : { path, version }
+  }
+
   /** Runs the game's data and icon dumps and builds the cache. */
   async load(): Promise<AssetStatus> {
     if (!this.install || !this.cacheDir) await this.detect()
@@ -113,7 +127,7 @@ export class AssetService {
     const cacheDir = this.cacheDir
     if (!install || !cacheDir) return this.status
     const { mods } = this.cacheKey(install)
-    const base = { install: { path: install.path, version: install.version }, mods }
+    const base = { install: this.installStatus(install), mods }
     const scriptOutput = join(writeDataDir(install), 'script-output')
 
     try {

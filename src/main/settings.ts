@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { dirname } from 'path'
 import type { AgentPreferences } from '@core/agent'
+import type { ResearchBonuses } from '@core/analysis'
 import type { SectionState } from '@core/ipc'
 import type { SavedPanels } from '@core/panels'
 
@@ -10,6 +11,8 @@ export interface Settings {
   gamePath?: string
   /** Open/closed state of collapsible panel sections (docs/spec/04-visualization.md § Side panel). */
   sections?: SectionState
+  /** Research levels for the logistics report (docs/spec/06-analysis.md § 3). */
+  research?: ResearchBonuses
   /** Side panel widths and open tool windows (docs/spec/04-visualization.md § Side panels). */
   panels?: SavedPanels
   /**
