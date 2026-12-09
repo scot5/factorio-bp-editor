@@ -11,6 +11,9 @@ import {
   type LibraryFolder,
   type LibraryResult
 } from '@core/library'
+import { FolderBookDialog } from '../components/FolderBookDialog'
+import { FolderExportDialog } from '../components/FolderExportDialog'
+import { ImportBookDialog } from '../components/ImportBookDialog'
 import { KindBadge } from '../components/KindBadge'
 import { NewVariantDialog } from '../components/NewVariantDialog'
 import { VariantBookDialog } from '../components/VariantBookDialog'
@@ -19,6 +22,7 @@ import { LIBRARY_DRAG_TYPE } from '../library-drag'
 import type { CommandResult } from '../store/documents'
 import { useDocuments } from '../store/documents'
 import { detachVariant, openEntry, useLibrary, type LibraryOutcome } from '../store/library'
+import { moveTo, setActiveSlot, type LibraryDropTarget } from '../store/library-books'
 import { takeSubBlueprint } from '../store/subbp'
 
 /**
@@ -37,7 +41,11 @@ interface PanelActions {
   commitRename(item: Item, name: string | null): void
   askDelete(item: Item): void
   open(id: string): void
-  drop(target: string | null, event: React.DragEvent): void
+  drop(target: LibraryDropTarget, event: React.DragEvent): void
+  /** Makes a child the slot its folder's book opens on. */
+  makeActive(folder: string, slot: number): void
+  bookDetails(folder: LibraryFolder): void
+  exportFolder(folder: LibraryFolder): void
   newVariant(base: LibraryEntry): void
   exportVariants(base: string): void
   detach(id: string): void
@@ -54,6 +62,9 @@ export function LibraryPanel(): React.JSX.Element {
   const [variantOf, setVariantOf] = useState<LibraryEntry | null>(null)
   const [bookOf, setBookOf] = useState<string | null>(null)
   const [usersOf, setUsersOf] = useState<LibraryEntry | null>(null)
+  const [detailsOf, setDetailsOf] = useState<LibraryFolder | null>(null)
+  const [exportOf, setExportOf] = useState<LibraryFolder | null>(null)
+  const [importing, setImporting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -89,15 +100,16 @@ export function LibraryPanel(): React.JSX.Element {
       event.preventDefault()
       event.stopPropagation()
       const item = JSON.parse(raw) as Item
-      if (item.kind === 'folder' && item.id === target) return
+      if (item.kind === 'folder' && target.kind === 'into' && item.id === target.folder) return
       // Variants are dragged only onto the canvas: they move with their base.
       if (index.entries.find((e) => e.id === item.id)?.kind === 'variant') return
-      void run(() =>
-        item.kind === 'entry'
-          ? window.api.library.moveEntry(item.id, target)
-          : window.api.library.moveFolder(item.id, target)
-      )
+      void moveTo(item, target).then(report)
     },
+    makeActive(folder, slot) {
+      void setActiveSlot(folder, slot).then(report)
+    },
+    bookDetails: setDetailsOf,
+    exportFolder: setExportOf,
     newVariant: setVariantOf,
     exportVariants: setBookOf,
     detach(id) {
@@ -171,6 +183,15 @@ export function LibraryPanel(): React.JSX.Element {
         >
           <span>+ Folder</span>
         </button>
+        <button
+          className="btn shrink-0 px-1.5"
+          title="Import a blueprint book: it becomes a folder in the selected folder"
+          aria-label="Import a blueprint book"
+          onClick={() => setImporting(true)}
+          data-testid="library-import-book"
+        >
+          <span>+ Book</span>
+        </button>
       </div>
       {error && (
         <p role="alert" className="m-0 px-3 pb-1 text-danger">
@@ -204,7 +225,7 @@ export function LibraryPanel(): React.JSX.Element {
         aria-label="Library"
         tabIndex={-1}
         onDragOver={(e) => e.preventDefault()}
-        onDrop={(e) => actions.drop(null, e)}
+        onDrop={(e) => actions.drop({ kind: 'into', folder: null }, e)}
         // A click on the empty area below the tree, or Escape, selects the root.
         onClick={(e) => {
           if (e.target === e.currentTarget) useLibrary.getState().selectFolder(null)
@@ -233,6 +254,9 @@ export function LibraryPanel(): React.JSX.Element {
         />
       )}
       {bookOf && <VariantBookDialog base={bookOf} onClose={() => setBookOf(null)} />}
+      {detailsOf && <FolderBookDialog folder={detailsOf} onClose={() => setDetailsOf(null)} />}
+      {exportOf && <FolderExportDialog folder={exportOf} onClose={() => setExportOf(null)} />}
+      {importing && <ImportBookDialog onClose={() => setImporting(false)} onDone={report} />}
       {usersOf && (
         <UsedByBox
           entry={usersOf}
@@ -272,24 +296,52 @@ function FolderContents({
   actions
 }: Readonly<{ parent: string | null; depth: number; actions: PanelActions }>): React.JSX.Element {
   const index = useLibrary((s) => s.index)
+  const book = parent === null ? undefined : index.folders.find((f) => f.id === parent)?.book
+  const active = typeof book?.['active_index'] === 'number' ? book['active_index'] : undefined
   return (
     <>
-      {slotChildren(index, parent).map((child) =>
-        child.type === 'folder' ? (
-          <FolderNode key={child.folder.id} folder={child.folder} depth={depth} actions={actions} />
+      {slotChildren(index, parent).map((child) => {
+        const place: SlotPlace = { parent, slot: child.slot, active: child.slot === active }
+        return child.type === 'folder' ? (
+          <FolderNode
+            key={child.folder.id}
+            folder={child.folder}
+            depth={depth}
+            place={place}
+            actions={actions}
+          />
         ) : (
-          <EntryRow key={child.entry.id} entry={child.entry} depth={depth} actions={actions} />
+          <EntryRow
+            key={child.entry.id}
+            entry={child.entry}
+            depth={depth}
+            place={place}
+            actions={actions}
+          />
         )
-      )}
+      })}
     </>
   )
+}
+
+/** Where a row sits in its folder: its slot, and whether the folder's book opens on it. */
+interface SlotPlace {
+  parent: string | null
+  slot: number
+  active: boolean
 }
 
 function FolderNode({
   folder,
   depth,
+  place,
   actions
-}: Readonly<{ folder: LibraryFolder; depth: number; actions: PanelActions }>): React.JSX.Element {
+}: Readonly<{
+  folder: LibraryFolder
+  depth: number
+  place: SlotPlace
+  actions: PanelActions
+}>): React.JSX.Element {
   const open = useLibrary((s) => s.expanded[folder.id] ?? false)
   const selected = useLibrary((s) => s.folder === folder.id)
   const item: Item = { kind: 'folder', id: folder.id }
@@ -303,11 +355,13 @@ function FolderNode({
         actions={actions}
         name={folder.name}
         testId="library-folder"
+        place={place}
+        into={folder.id}
+        buttons={<FolderButtons folder={folder} actions={actions} />}
         onActivate={() => {
           useLibrary.getState().selectFolder(folder.id)
           useLibrary.getState().toggleFolder(folder.id)
         }}
-        onDrop={(e) => actions.drop(folder.id, e)}
       >
         <span aria-hidden className="w-3 shrink-0 text-ink-muted">
           {open ? '▾' : '▸'}
@@ -321,11 +375,14 @@ function FolderNode({
 function EntryRow({
   entry,
   depth,
+  place,
   actions,
   showPath = false
 }: Readonly<{
   entry: LibraryEntry
   depth: number
+  /** Its slot in its folder; none for variants and search results (they cannot be dropped on). */
+  place?: SlotPlace
   actions: PanelActions
   showPath?: boolean
 }>): React.JSX.Element {
@@ -349,6 +406,7 @@ function EntryRow({
         name={entry.title}
         testId={isVariant ? 'library-variant' : 'library-entry'}
         onActivate={() => actions.open(entry.id)}
+        place={place}
         detail={path || savedAgo(entry.updatedAt)}
         buttons={<EntryButtons entry={entry} actions={actions} />}
       >
@@ -384,6 +442,41 @@ function EntryRow({
         variants.map((variant) => (
           <EntryRow key={variant.id} entry={variant} depth={depth + 1} actions={actions} />
         ))}
+    </>
+  )
+}
+
+/** Hover buttons of a folder: its book details, and Export as book. */
+function FolderButtons({
+  folder,
+  actions
+}: Readonly<{ folder: LibraryFolder; actions: PanelActions }>): React.JSX.Element {
+  return (
+    <>
+      <button
+        className="px-0.5 text-ink-muted hover:text-ink"
+        title="Book details: the description and icons it exports with"
+        aria-label={`Book details of ${folder.name}`}
+        onClick={(e) => {
+          e.stopPropagation()
+          actions.bookDetails(folder)
+        }}
+        data-testid="library-folder-details"
+      >
+        <span aria-hidden>ⓘ</span>
+      </button>
+      <button
+        className="px-0.5 text-ink-muted hover:text-ink"
+        title="Export as book"
+        aria-label={`Export ${folder.name} as a book`}
+        onClick={(e) => {
+          e.stopPropagation()
+          actions.exportFolder(folder)
+        }}
+        data-testid="library-export-folder"
+      >
+        <span aria-hidden>⇪</span>
+      </button>
     </>
   )
 }
@@ -493,8 +586,9 @@ function Row({
   testId,
   detail,
   buttons,
+  place,
+  into,
   onActivate,
-  onDrop,
   children
 }: Readonly<{
   item: Item
@@ -510,11 +604,28 @@ function Row({
   detail?: string
   /** More hover buttons, before Rename and Delete. */
   buttons?: React.ReactNode
+  /** Its slot in its folder: a drop above or below it takes the slot before or after it. */
+  place?: SlotPlace
+  /** A folder's id: a drop on the middle of the row goes into it. */
+  into?: string
   onActivate(): void
-  onDrop?(event: React.DragEvent): void
   children: React.ReactNode
 }>): React.JSX.Element {
   const renaming = actions.renaming?.kind === item.kind && actions.renaming.id === item.id
+  const [zone, setZone] = useState<DropZone | null>(null)
+  const droppable = place !== undefined || into !== undefined
+  const onDragOver = (event: React.DragEvent): void => {
+    if (!event.dataTransfer.types.includes(LIBRARY_DRAG_TYPE)) return
+    event.preventDefault()
+    event.stopPropagation()
+    setZone(dropZone(event, place !== undefined, into !== undefined))
+  }
+  const onDrop = (event: React.DragEvent): void => {
+    const at = dropZone(event, place !== undefined, into !== undefined)
+    setZone(null)
+    const target = dropTarget(at, place, into)
+    if (target) actions.drop(target, event)
+  }
   const onKeyDown = (event: React.KeyboardEvent): void => {
     // Keys on a hover button belong to the button (Enter clicks it), not the row.
     if (event.target !== event.currentTarget) return
@@ -528,7 +639,10 @@ function Row({
     <div
       className={clsx(
         'group flex items-center gap-1.5 rounded px-1.5 py-0.5',
-        selected ? 'bg-accent/15 text-ink' : 'hover:bg-white/5'
+        selected ? 'bg-accent/15 text-ink' : 'hover:bg-white/5',
+        zone === 'before' && 'shadow-[inset_0_2px_0_0_var(--color-accent)]',
+        zone === 'after' && 'shadow-[inset_0_-2px_0_0_var(--color-accent)]',
+        zone === 'into' && 'ring-1 ring-accent'
       )}
       style={{ paddingLeft: 6 + depth * 14 }}
       role="treeitem"
@@ -537,8 +651,10 @@ function Row({
       tabIndex={0}
       draggable={movable && !renaming}
       onDragStart={(e) => e.dataTransfer.setData(LIBRARY_DRAG_TYPE, JSON.stringify(item))}
-      onDragOver={onDrop ? (e) => e.preventDefault() : undefined}
-      onDrop={onDrop}
+      onDragOver={droppable ? onDragOver : undefined}
+      onDragLeave={droppable ? () => setZone(null) : undefined}
+      onDrop={droppable ? onDrop : undefined}
+      data-drop={zone ?? undefined}
       onDoubleClick={item.kind === 'entry' ? onActivate : undefined}
       onClick={item.kind === 'folder' ? onActivate : undefined}
       onKeyDown={renaming ? undefined : onKeyDown}
@@ -553,6 +669,15 @@ function Row({
           {name}
         </span>
       )}
+      {place?.active && (
+        <span
+          className="shrink-0 text-accent"
+          title="The book opens on this slot in the game"
+          data-testid="library-active"
+        >
+          ★
+        </span>
+      )}
       {detail && !renaming && (
         <span className="shrink-0 text-[10px] text-ink-muted group-focus-within:hidden group-hover:hidden">
           {detail}
@@ -561,6 +686,20 @@ function Row({
       {!renaming && (
         <span className="hidden shrink-0 gap-0.5 group-focus-within:flex group-hover:flex">
           {buttons}
+          {place?.parent && !place.active && (
+            <button
+              className="px-0.5 text-ink-muted hover:text-ink"
+              title="Make active: the book opens on this slot in the game"
+              aria-label={`Make ${name} the active slot`}
+              onClick={(e) => {
+                e.stopPropagation()
+                actions.makeActive(place.parent!, place.slot)
+              }}
+              data-testid="library-make-active"
+            >
+              <span aria-hidden>☆</span>
+            </button>
+          )}
           <button
             className="px-0.5 text-ink-muted hover:text-ink"
             title="Rename (F2)"
@@ -587,6 +726,32 @@ function Row({
       )}
     </div>
   )
+}
+
+type DropZone = 'before' | 'after' | 'into'
+
+/**
+ * Where on a row a drag is: on a folder, the top and bottom quarters are
+ * before and after it and the middle is into it; on an entry, the top and
+ * bottom halves.
+ */
+function dropZone(event: React.DragEvent, hasSlot: boolean, folder: boolean): DropZone {
+  const box = event.currentTarget.getBoundingClientRect()
+  const y = box.height ? (event.clientY - box.top) / box.height : 0.5
+  if (!hasSlot) return 'into'
+  if (!folder) return y < 0.5 ? 'before' : 'after'
+  if (y < 0.25) return 'before'
+  return y > 0.75 ? 'after' : 'into'
+}
+
+function dropTarget(
+  zone: DropZone,
+  place: SlotPlace | undefined,
+  into: string | undefined
+): LibraryDropTarget | null {
+  if (zone === 'into') return into === undefined ? null : { kind: 'into', folder: into }
+  if (!place) return null
+  return { kind: 'at', parent: place.parent, slot: zone === 'before' ? place.slot : place.slot + 1 }
 }
 
 /** Inline rename: Enter commits, Escape cancels, leaving the field commits. */
