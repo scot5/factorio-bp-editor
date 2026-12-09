@@ -686,7 +686,7 @@ function Row({
       {!renaming && (
         <span className="hidden shrink-0 gap-0.5 group-focus-within:flex group-hover:flex">
           {buttons}
-          {place && place.parent !== null && !place.active && (
+          {place?.parent && !place.active && (
             <button
               className="px-0.5 text-ink-muted hover:text-ink"
               title="Make active: the book opens on this slot in the game"
