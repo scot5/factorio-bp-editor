@@ -15,6 +15,7 @@ import type { EntityCategory, WireVec } from '@core/prototypes'
 import {
   DRAW_LAYERS,
   wireCurve,
+  wireDistance,
   type DrawLayer,
   type SpriteLayer,
   type WireSegment
@@ -71,6 +72,7 @@ const WIRE_WIDTH = 1.5 // screen px, at least
 const WIRE_WIDTH_PER_PX = 0.04 // wider when zoomed in: tiles (×px/tile), up to 4 px
 const WIRE_SEGMENT_PX = 10 // screen px per straight piece of a sagging wire
 const MAX_WIRES = 20000 // visible wires drawn per frame; more are skipped
+const WIRE_HIT_PX = 4 // how near on screen the pointer must be to hover a wire
 const HIGHLIGHT_HALO = 0xffffff // behind highlighted wires
 const HIGHLIGHT_HALO_PX = 3 // screen px of halo around a highlighted wire
 const SIM_IDLE_WIRE_ALPHA = 0.3 // debug mode: wires of empty networks are dimmed
@@ -480,6 +482,31 @@ export class Scene {
         ? (best.box.right - best.box.left) * (best.box.bottom - best.box.top)
         : Infinity
       if (area < bestArea) best = h
+    }
+    return best
+  }
+
+  /**
+   * The circuit wire (red or green) closest to a world point, within
+   * WIRE_HIT_PX on screen of its drawn curve; for hovering a wire in debug mode.
+   */
+  hitWire(p: Position): WireSegment | undefined {
+    const reach = WIRE_HIT_PX / this.camera.scale
+    const near = this.wireIndex.query({
+      left: p.x - reach,
+      top: p.y - reach,
+      right: p.x + reach,
+      bottom: p.y + reach
+    })
+    let best: WireSegment | undefined
+    let bestDistance = reach
+    for (const w of near) {
+      if (w.color === 'copper') continue
+      const d = wireDistance([p.x, p.y], w.a, w.b)
+      if (d <= bestDistance) {
+        best = w
+        bestDistance = d
+      }
     }
     return best
   }

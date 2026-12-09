@@ -265,6 +265,40 @@ export function wireCurve(a: WireVec, b: WireVec): [WireVec, WireVec] {
 }
 
 /**
+ * Distance in tiles from a point to a wire's drawn curve (`wireCurve`),
+ * measured to 16 straight pieces along it: for hovering a wire.
+ */
+export function wireDistance(p: WireVec, a: WireVec, b: WireVec): number {
+  const [c1, c2] = wireCurve(a, b)
+  const at = (t: number): WireVec => {
+    const u = 1 - t
+    const [k0, k1, k2, k3] = [u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t]
+    return [
+      k0 * a[0] + k1 * c1[0] + k2 * c2[0] + k3 * b[0],
+      k0 * a[1] + k1 * c1[1] + k2 * c2[1] + k3 * b[1]
+    ]
+  }
+  let best = Infinity
+  let prev = a
+  for (let i = 1; i <= 16; i++) {
+    const next = at(i / 16)
+    best = Math.min(best, segmentDistance(p, prev, next))
+    prev = next
+  }
+  return best
+}
+
+function segmentDistance(p: WireVec, a: WireVec, b: WireVec): number {
+  const dx = b[0] - a[0]
+  const dy = b[1] - a[1]
+  const length2 = dx * dx + dy * dy
+  const t = length2
+    ? Math.min(Math.max(((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length2, 0), 1)
+    : 0
+  return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy))
+}
+
+/**
  * Every drawable wire of a layout: both ends on entities in the blueprint and
  * a known colour. `db` null draws them from the fallback offsets.
  */

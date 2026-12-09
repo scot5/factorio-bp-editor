@@ -27,6 +27,7 @@ import { AgentPanel } from './panels/AgentPanel'
 import { AnalysisPanel } from './panels/AnalysisPanel'
 import { DebugPanel } from './panels/DebugPanel'
 import { DebugProbe } from './panels/DebugProbe'
+import { DebugWireTooltip } from './panels/DebugWireTooltip'
 import { useDebugMode } from './sim/use-debug-mode'
 import { PanelResizer } from './components/PanelResizer'
 import { Timeline } from './components/Timeline'
@@ -703,6 +704,7 @@ export function App(): React.JSX.Element {
               }}
               moveStep={moveStep(blueprint, selection)}
               onHover={setHover}
+              onWireHover={debug.onWireHover}
               onCursor={setCursor}
               onZoom={setScale}
               onView={debug.onView}
@@ -733,6 +735,7 @@ export function App(): React.JSX.Element {
               </div>
             )}
             {hover && <HoverTooltip hover={hover} debugDoc={debug.debugDoc} />}
+            <DebugWireTooltip docId={debug.debugDoc} hover={debug.wireHover} />
             {dragging && (
               <div className="pointer-events-none absolute inset-2 grid place-content-center rounded-lg border-2 border-dashed border-accent bg-accent/10 text-[15px]">
                 Drop a blueprint string or .txt file

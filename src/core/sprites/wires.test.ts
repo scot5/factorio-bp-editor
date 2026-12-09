@@ -16,6 +16,7 @@ import {
   poleVariations,
   WIRE_SAG,
   wireCurve,
+  wireDistance,
   wireEndpoint,
   wirePointIndex,
   wireSegments
@@ -295,6 +296,19 @@ describe('pipeIndex', () => {
       expect(pipeIndex(pipePicture(sides, false))).toBe(mask)
       expect(pipeIndex(pipePicture(sides, true))).toBe(mask)
     }
+  })
+})
+
+describe('wireDistance', () => {
+  it('measures to the drawn curve, sag included', () => {
+    expect(wireDistance([0, 5], [0, 0], [0, 10])).toBeCloseTo(0)
+    expect(wireDistance([1, 5], [0, 0], [0, 10])).toBeCloseTo(1)
+    expect(wireDistance([0, -2], [0, 0], [0, 10])).toBeCloseTo(2)
+    // A horizontal wire sags: its middle is below the straight line.
+    const [c1] = wireCurve([0, 0], [10, 0])
+    expect(c1[1]).toBeGreaterThan(0)
+    expect(wireDistance([5, 0], [0, 0], [10, 0])).toBeGreaterThan(0.1)
+    expect(wireDistance([0, 0], [0, 0], [10, 0])).toBeCloseTo(0)
   })
 })
 

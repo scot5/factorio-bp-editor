@@ -10,6 +10,7 @@ import {
   type SignalValue,
   type Watch,
   type LogLine,
+  type NetworkRef,
   type NoSource,
   type NotSimulated,
   type Unbound
@@ -72,6 +73,8 @@ export interface DebugSessionState {
   /** What frames carry: entities in view, hovered and selected (plus the probe). */
   view: readonly number[]
   hover: number | null
+  /** The network of the hovered circuit wire (its index in `compiled.networks`), or null. */
+  hoverNet: number | null
   selected: readonly number[]
   subscribed: string
 }
@@ -116,6 +119,8 @@ interface DebugStore {
   setProbe(docId: string, entity: number | null): void
   setView(docId: string, entities: readonly number[]): void
   setHover(docId: string, entity: number | null): void
+  /** The hovered circuit wire, by its index in the blueprint's `wires`; frames then carry its network. */
+  setHoverWire(docId: string, wire: number | null): void
   setSelected(docId: string, entities: readonly number[]): void
   /** Replaces a blueprint's scenarios; the active one goes to its session when it changed. */
   setScenarios(docId: string, path: readonly number[], config: ScenarioConfig): void
@@ -242,6 +247,12 @@ function nextLog(log: readonly LogLine[], frame: SimFrame): readonly LogLine[] {
   return all.length > MAX_LOG_LINES ? all.slice(all.length - MAX_LOG_LINES) : all
 }
 
+/** The reference frames carry a network under: its anchor connector. */
+export const netRef = (net: NetworkSummary): NetworkRef => ({
+  entity: { entity: net.anchor.entity },
+  connector: net.anchor.connector
+})
+
 const subscriptionOf = (s: DebugSessionState): number[] => {
   const set = new Set<number>(s.view)
   if (s.hover !== null) set.add(s.hover)
@@ -266,10 +277,12 @@ export const useDebug = create<DebugStore>()((set, get) => {
     const s = get().sessions[docId]
     if (!s) return
     const entities = subscriptionOf(s)
-    const key = entities.join(',')
+    const net = s.hoverNet === null ? undefined : s.compiled?.networks[s.hoverNet]
+    const nets = net ? [netRef(net)] : []
+    const key = `${entities.join(',')}|${s.hoverNet ?? ''}`
     if (key === s.subscribed) return
     update(docId, () => ({ subscribed: key }))
-    s.handle.subscribe(entities, [])
+    s.handle.subscribe(entities, nets)
   }
 
   const onMessage = (docId: string, id: string, response: SimResponse): void => {
@@ -337,6 +350,7 @@ export const useDebug = create<DebugStore>()((set, get) => {
         probe: null,
         view: [],
         hover: null,
+        hoverNet: null,
         selected: [],
         subscribed: ''
       }
@@ -420,6 +434,14 @@ export const useDebug = create<DebugStore>()((set, get) => {
     setHover(docId, entity) {
       if (get().sessions[docId]?.hover === entity) return
       update(docId, () => ({ hover: entity }))
+      resubscribe(docId)
+    },
+    setHoverWire(docId, wire) {
+      const s = get().sessions[docId]
+      const net = wire === null ? -1 : (s?.compiled?.wireNets[wire] ?? -1)
+      const hoverNet = net >= 0 ? net : null
+      if (!s || s.hoverNet === hoverNet) return
+      update(docId, () => ({ hoverNet }))
       resubscribe(docId)
     },
     setSelected(docId, entities) {
