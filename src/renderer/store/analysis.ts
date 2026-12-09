@@ -34,6 +34,17 @@ let researchChosen = false
 
 let latest = 0
 
+/**
+ * Edits in quick succession (a drag, a tile brush stroke, typing) are
+ * coalesced: a run within DEBOUNCE_MS of the last request waits until then,
+ * and only the newest blueprint of that wait is analysed. A single edit after
+ * a pause still runs at once. Until it runs, the store keeps the previous
+ * blueprint and result, so nothing takes the old result for the new one.
+ */
+export const DEBOUNCE_MS = 150
+let lastRequest = Number.NEGATIVE_INFINITY
+let pending: { timer: ReturnType<typeof setTimeout>; blueprint: Blueprint | null } | null = null
+
 function onResponse(response: AnalysisResponse): void {
   if (response.id !== latest) return
   if (!response.ok) useAnalysis.setState({ status: 'error', result: null, error: response.message })
@@ -53,13 +64,21 @@ export const useAnalysis = create<AnalysisState>()((set, get) => ({
   settings: DEFAULT_ANALYSIS_SETTINGS,
 
   run(blueprint, db) {
-    if (blueprint === get().blueprint && db === currentWorkerDb()) return
-    analyseNow(blueprint, db)
+    const dbChanged = db !== currentWorkerDb()
+    if (!dbChanged && blueprint === (pending ? pending.blueprint : get().blueprint)) return
+    cancelPending()
+    const wait = lastRequest + DEBOUNCE_MS - Date.now()
+    // A cleared blueprint, new game data or the first run after a pause go at once.
+    if (!blueprint || dbChanged || wait <= 0) {
+      analyseNow(blueprint, db)
+      return
+    }
+    pending = { timer: setTimeout(() => analyseNow(blueprint, db), wait), blueprint }
   },
 
   setSettings(settings) {
     set({ settings })
-    analyseNow(get().blueprint, currentWorkerDb() ?? null)
+    analyseNow(pending ? pending.blueprint : get().blueprint, currentWorkerDb() ?? null)
   },
 
   setResearch(research) {
@@ -77,7 +96,14 @@ export async function loadResearch(): Promise<void> {
   setSettings({ ...settings, research: saved })
 }
 
+function cancelPending(): void {
+  if (pending) clearTimeout(pending.timer)
+  pending = null
+}
+
 function analyseNow(blueprint: Blueprint | null, db: PrototypeDb | null): void {
+  cancelPending()
+  lastRequest = Date.now()
   const set = useAnalysis.setState
   if (!blueprint) {
     latest = 0
