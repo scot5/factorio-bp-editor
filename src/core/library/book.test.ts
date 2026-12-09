@@ -116,6 +116,20 @@ describe('explodeBook', () => {
     ])
   })
 
+  it('moves a slot past the slot limit to the lowest free one', () => {
+    const { root, skipped, moved } = explodeBook(
+      book([
+        { blueprint: blueprint('Far'), index: MAX_SLOT + 1 },
+        { blueprint: blueprint('A'), index: 0 }
+      ])
+    )
+    expect([skipped, moved]).toEqual([0, 1])
+    expect(root.children.map((c) => [c.type === 'entry' && c.title, c.slot])).toEqual([
+      ['A', 0],
+      ['Far', 1]
+    ])
+  })
+
   it('keeps a moved slot within the slot limit', () => {
     const { root, moved } = explodeBook(
       book([

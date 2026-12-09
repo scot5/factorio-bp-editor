@@ -27,6 +27,7 @@ import type { PrototypeLookup } from '@core/prototypes'
 import type { WireSegment } from '@core/sprites'
 import type { Ghost, GhostOverlap, PasteGhost, SpriteSource } from '../canvas/scene'
 import { migrateOptions, useAssets } from './assets'
+import { useBookImport } from './book-import'
 import { useDocuments, type CommandResult, type OpenDocument } from './documents'
 import { lockedIn, placeHeldInstance, reorientInstance } from './subbp'
 import { useTool } from './tool'
@@ -122,12 +123,26 @@ export function startPaste(text: string): boolean {
   return true
 }
 
-/** Paste button: the system clipboard's blueprint in hand. */
+/**
+ * Paste button: the system clipboard's blueprint in hand. A book goes to the
+ * library's Import a book dialog, as with Ctrl+V (05 § Copy and paste).
+ */
 export async function pasteFromClipboard(): Promise<CommandResult> {
   const text = await window.api.clipboard.readText()
-  return startPaste(text)
-    ? { ok: true, warnings: [] }
-    : { ok: false, message: 'The clipboard holds no blueprint to paste.' }
+  if (startPaste(text)) return { ok: true, warnings: [] }
+  if (isBookString(text)) {
+    useBookImport.getState().ask(text)
+    return { ok: true, warnings: [] }
+  }
+  return { ok: false, message: 'The clipboard holds no blueprint to paste.' }
+}
+
+function isBookString(text: string): boolean {
+  try {
+    return rootKind(decode(text)) === 'blueprint_book'
+  } catch {
+    return false
+  }
 }
 
 /** R / Shift+R and F / G while pasting: turns or flips the clipboard in hand. */

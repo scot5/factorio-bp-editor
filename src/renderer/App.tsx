@@ -149,7 +149,7 @@ export function App(): React.JSX.Element {
   const [propagation, setPropagation] = useState<Propagation | null>(null)
   const [replaceOpen, setReplaceOpen] = useState(false)
   const [toast, setToast] = useState<Toast | null>(null)
-  const bookImport = useBookImport((s) => s.text)
+  const bookImport = useBookImport((s) => s.queue[0])
   const [hover, setHover] = useState<CanvasHover | null>(null)
   const [cursor, setCursor] = useState<Position | null>(null)
   const [scale, setScale] = useState(PX_PER_TILE)
@@ -880,9 +880,10 @@ export function App(): React.JSX.Element {
       </footer>
 
       <ImportDialog open={importOpen} onOpenChange={setImportOpen} />
-      {bookImport !== null && (
+      {bookImport && (
         <ImportBookDialog
-          initial={bookImport}
+          key={bookImport.id}
+          initial={bookImport.text}
           onClose={() => useBookImport.getState().close()}
           onDone={(result) => {
             usePanels.getState().show('left', 'library')

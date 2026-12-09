@@ -221,7 +221,7 @@ describe('converting book entries', () => {
     })
   })
 
-  it('keeps a book with a slot the folders cannot hold as a book', async () => {
+  it('converts a book with a slot past the limit, moving it to a free slot', async () => {
     const store = new LibraryStore(dir)
     const far = {
       ...book,
@@ -234,10 +234,10 @@ describe('converting book entries', () => {
       string: encode({ blueprint_book: far })
     })
     const fresh = new LibraryStore(dir)
-    expect((await fresh.list()).entries.map((e) => [e.id, e.kind])).toEqual([
-      [entry.id, 'blueprint_book']
-    ])
-    expect(await fresh.takeConversion()).toMatchObject({ converted: [], failed: ['Far book'] })
+    const index = await fresh.list()
+    expect(index.entries.some((e) => e.id === entry.id)).toBe(false)
+    expect(index.entries.map((e) => [e.title, e.kind, e.slot])).toEqual([['Far', 'blueprint', 0]])
+    expect(await fresh.takeConversion()).toMatchObject({ converted: ['Far book'], failed: [] })
   })
 
   it('says so when the old files could not be moved', async () => {
