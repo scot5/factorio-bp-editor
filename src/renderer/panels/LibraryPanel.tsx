@@ -3,9 +3,9 @@ import clsx from 'clsx'
 import { useEffect, useRef, useState } from 'react'
 import {
   entryPath,
-  folderChildren,
   folderEntryCount,
   searchLibrary,
+  slotChildren,
   variantsOf,
   type LibraryEntry,
   type LibraryFolder,
@@ -249,15 +249,15 @@ function FolderContents({
   actions
 }: Readonly<{ parent: string | null; depth: number; actions: PanelActions }>): React.JSX.Element {
   const index = useLibrary((s) => s.index)
-  const { folders, entries } = folderChildren(index, parent)
   return (
     <>
-      {folders.map((folder) => (
-        <FolderNode key={folder.id} folder={folder} depth={depth} actions={actions} />
-      ))}
-      {entries.map((entry) => (
-        <EntryRow key={entry.id} entry={entry} depth={depth} actions={actions} />
-      ))}
+      {slotChildren(index, parent).map((child) =>
+        child.type === 'folder' ? (
+          <FolderNode key={child.folder.id} folder={child.folder} depth={depth} actions={actions} />
+        ) : (
+          <EntryRow key={child.entry.id} entry={child.entry} depth={depth} actions={actions} />
+        )
+      )}
     </>
   )
 }

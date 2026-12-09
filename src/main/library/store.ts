@@ -10,6 +10,7 @@ import {
   folderSubtree,
   isLibraryId,
   libraryName,
+  nextFreeSlot,
   sanitizeLibraryIndex,
   searchDescription,
   type LibraryEntry,
@@ -105,6 +106,7 @@ export class LibraryStore {
         title,
         kind: input.kind,
         folder,
+        slot: nextFreeSlot(index, folder),
         createdAt: now,
         updatedAt: now,
         ...describe(input.description)
@@ -261,6 +263,9 @@ export class LibraryStore {
       const entry = this.entry(index, id)
       if (entry.kind === 'variant') throw new LibraryError('A variant moves with its base.')
       const target = this.folderOf(index, folder)
+      if (target === entry.folder) return
+      entry.slot = nextFreeSlot(index, target)
+      delete entry.slotShell
       for (const e of index.entries) if (e.id === id || e.base === id) e.folder = target
     })
   }
@@ -279,10 +284,12 @@ export class LibraryStore {
     return this.change((index) => {
       if (index.folders.length >= MAX_LIBRARY_FOLDERS)
         throw new LibraryError('There are too many folders.')
+      const target = this.folderOf(index, parent)
       const folder: LibraryFolder = {
         id: randomUUID(),
         name: this.name(name),
-        parent: this.folderOf(index, parent)
+        parent: target,
+        slot: nextFreeSlot(index, target)
       }
       index.folders.push(folder)
       return folder
@@ -301,6 +308,9 @@ export class LibraryStore {
       const target = this.folderOf(index, parent)
       if (!canMoveFolder(index, id, target))
         throw new LibraryError('A folder cannot move into itself.')
+      if (target === folder.parent) return
+      folder.slot = nextFreeSlot(index, target)
+      delete folder.slotShell
       folder.parent = target
     })
   }

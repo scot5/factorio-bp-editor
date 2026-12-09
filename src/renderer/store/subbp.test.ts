@@ -80,7 +80,7 @@ beforeEach(() => {
   })
   useLibrary.setState({
     index: {
-      version: 1,
+      version: 2,
       folders: [],
       entries: [
         entry(SOURCE, 'Unloader', { uses: [PARENT] }),

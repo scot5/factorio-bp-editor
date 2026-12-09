@@ -2,12 +2,14 @@ import { describe, expect, it } from 'vitest'
 import {
   canMoveFolder,
   entryPath,
-  folderChildren,
   folderEntryCount,
   folderPath,
   folderSubtree,
   isLibraryId,
   libraryName,
+  MAX_SLOT,
+  nextFreeSlot,
+  slotChildren,
   sanitizeLibraryIndex,
   searchLibrary,
   searchDescription,
@@ -36,7 +38,7 @@ const entry = (n: number, title: string, extra: Partial<LibraryEntry> = {}): Lib
 })
 
 const index = (folders: LibraryFolder[], entries: LibraryEntry[]): LibraryIndex => ({
-  version: 1,
+  version: 2,
   folders,
   entries
 })
@@ -68,7 +70,12 @@ describe('sanitizeLibraryIndex', () => {
       folders: [folder(1, 'Trains'), { id: 'bad', name: 'x', parent: null }, folder(1, 'Dup')],
       entries: [entry(2, 'Mall', { folder: uuid(1) }), { ...entry(3, ''), title: '' }]
     })
-    expect(clean).toEqual(index([folder(1, 'Trains')], [entry(2, 'Mall', { folder: uuid(1) })]))
+    expect(clean).toEqual(
+      index(
+        [{ ...folder(1, 'Trains'), slot: 0 }],
+        [{ ...entry(2, 'Mall', { folder: uuid(1) }), slot: 0 }]
+      )
+    )
   })
 
   it('moves orphans to the root and breaks folder cycles', () => {
@@ -95,7 +102,7 @@ describe('folders', () => {
     expect(folderPath(lib, null)).toBe('')
   })
 
-  it('lists the subfolders of a folder by name and entries newest first, and counts entries below', () => {
+  it('counts the entries below a folder', () => {
     const withEntries = {
       ...lib,
       entries: [
@@ -104,10 +111,6 @@ describe('folders', () => {
         entry(6, 'New', { folder: uuid(2) })
       ]
     }
-    const root = folderChildren(withEntries, null)
-    expect(root.folders.map((f) => f.name)).toEqual(['Malls', 'Trains'])
-    expect(root.entries.map((e) => e.title)).toEqual(['Root'])
-    expect(folderChildren(withEntries, uuid(2)).entries.map((e) => e.title)).toEqual(['New', 'Old'])
     expect(folderEntryCount(withEntries, uuid(1))).toBe(2)
   })
 
@@ -146,7 +149,7 @@ describe('variants', () => {
       folders: [folder(1, 'Trains')],
       entries: [base, variant(3, 'Iron', { folder: null })]
     })
-    expect(clean.entries).toEqual([base, variant(3, 'Iron')])
+    expect(clean.entries).toEqual([{ ...base, slot: 0 }, variant(3, 'Iron')])
   })
 
   it('drops variants without a base, of a missing base or of a non-blueprint', () => {
@@ -179,7 +182,8 @@ describe('variants', () => {
       [base, variant(3, 'Iron'), variant(4, 'Copper'), entry(5, 'Other', { folder: uuid(1) })]
     )
     expect(variantsOf(lib, uuid(2)).map((e) => e.title)).toEqual(['Copper', 'Iron'])
-    expect(folderChildren(lib, uuid(1)).entries.map((e) => e.title)).toEqual(['Other', 'Unloader'])
+    const titles = slotChildren(lib, uuid(1)).map((c) => c.type === 'entry' && c.entry.title)
+    expect(titles).toEqual(['Unloader', 'Other'])
   })
 
   it('finds variants by title and by their base, showing the base in the path', () => {
@@ -188,5 +192,111 @@ describe('variants', () => {
     expect(found.map((e) => e.title)).toEqual(['Iron', 'Unloader'])
     expect(entryPath(lib, found[0]!)).toBe('Trains › Unloader')
     expect(entryPath(lib, base)).toBe('Trains')
+  })
+})
+
+describe('slots', () => {
+  const titleOf = (c: ReturnType<typeof slotChildren>[number]): string =>
+    c.type === 'folder' ? c.folder.name : c.entry.title
+
+  it('numbers a version 1 index in the order the panel showed it', () => {
+    const clean = sanitizeLibraryIndex({
+      version: 1,
+      folders: [folder(1, 'Trains'), folder(2, 'Malls'), folder(3, 'Inner', 1)],
+      entries: [entry(4, 'Old'), entry(6, 'New'), entry(5, 'In trains', { folder: uuid(1) })]
+    })
+    expect(slotChildren(clean, null).map((c) => [titleOf(c), c.slot])).toEqual([
+      ['Malls', 0],
+      ['Trains', 1],
+      ['New', 2],
+      ['Old', 3]
+    ])
+    expect(slotChildren(clean, uuid(1)).map((c) => [titleOf(c), c.slot])).toEqual([
+      ['Inner', 0],
+      ['In trains', 1]
+    ])
+  })
+
+  it('keeps the first of a taken slot and moves the rest after the highest', () => {
+    const clean = sanitizeLibraryIndex({
+      version: 2,
+      folders: [{ ...folder(1, 'A'), slot: 5 }],
+      entries: [
+        { ...entry(2, 'B'), slot: 5 },
+        { ...entry(3, 'C'), slot: 2 },
+        entry(4, 'No slot'),
+        { ...entry(5, 'Bad slot'), slot: -1 }
+      ]
+    })
+    expect(clean.entries.map((e) => e.title)).toEqual(['B', 'C', 'No slot'])
+    expect(slotChildren(clean, null).map((c) => [titleOf(c), c.slot])).toEqual([
+      ['C', 2],
+      ['A', 5],
+      ['B', 6],
+      ['No slot', 7]
+    ])
+  })
+
+  it('keeps repaired slots within the slot limit', () => {
+    const clean = sanitizeLibraryIndex({
+      version: 2,
+      folders: [],
+      entries: [
+        { ...entry(1, 'A'), slot: MAX_SLOT },
+        { ...entry(2, 'B'), slot: MAX_SLOT },
+        entry(3, 'C')
+      ]
+    })
+    expect(clean.entries.map((e) => e.slot)).toEqual([MAX_SLOT, 0, 1])
+  })
+
+  it('gives variants no slot', () => {
+    const clean = sanitizeLibraryIndex({
+      version: 2,
+      folders: [],
+      entries: [
+        { ...entry(1, 'Base'), slot: 3 },
+        { ...entry(2, 'V', { kind: 'variant', base: uuid(1) }), slot: 3 }
+      ]
+    })
+    expect(clean.entries.map((e) => e.slot)).toEqual([3, undefined])
+  })
+
+  it('keeps a folder book and drops a bad one', () => {
+    const book = { blueprints: [], item: 'blueprint-book', label: 'Trains', version: 1 }
+    const clean = sanitizeLibraryIndex({
+      version: 2,
+      folders: [
+        { ...folder(1, 'Trains'), slot: 0, book },
+        { ...folder(2, 'Full'), slot: 1, book: { ...book, blueprints: [{}] } },
+        { ...folder(3, 'Other'), slot: 2, book: { item: 'blueprint' } },
+        { ...folder(4, 'Huge'), slot: 3, book: { label: 'x'.repeat(1024 * 1024) } },
+        // Fewer than 1 MB characters, but more than 1 MB as UTF-8.
+        { ...folder(5, 'Wide'), slot: 4, book: { label: '界'.repeat(400_000) } }
+      ],
+      entries: []
+    })
+    expect(clean.folders.map((f) => f.book)).toEqual([
+      book,
+      undefined,
+      undefined,
+      undefined,
+      undefined
+    ])
+  })
+
+  it('picks the slot after the highest, or the lowest free one past the limit', () => {
+    const lib = index(
+      [{ ...folder(1, 'A'), slot: 4 }],
+      [
+        { ...entry(2, 'B'), slot: 1 },
+        { ...entry(3, 'In A', { folder: uuid(1) }), slot: 0 }
+      ]
+    )
+    expect(nextFreeSlot(lib, null)).toBe(5)
+    expect(nextFreeSlot(lib, uuid(1))).toBe(1)
+    expect(nextFreeSlot(index([], []), null)).toBe(0)
+    const full = index([{ ...folder(1, 'A'), slot: MAX_SLOT }], [{ ...entry(2, 'B'), slot: 0 }])
+    expect(nextFreeSlot(full, null)).toBe(1)
   })
 })
