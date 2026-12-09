@@ -294,6 +294,11 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     sceneRef.current?.setTileBrush(tileTool && world ? tileTool.brushAt(world) : null)
   }, [ready, tileTool])
 
+  // Holding the wire tool shows wires at every zoom.
+  useEffect(() => {
+    if (ready) sceneRef.current?.setWireTool(wireTool !== null)
+  }, [ready, wireTool])
+
   // The wire in hand follows the cursor; rebuilt when the tool, its first end or the blueprint change.
   useEffect(() => {
     const scene = sceneRef.current
