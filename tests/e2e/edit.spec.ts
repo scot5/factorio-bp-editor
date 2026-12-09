@@ -832,6 +832,23 @@ test('copies, pastes, cuts and extracts the selection, and undoes it all', async
   await expect(undoTitle).toHaveAttribute('title', /Undo paste 3 entities/)
   // It stays in hand, now over what it pasted; Escape drops it.
   await expect.poll(pasteState).toBe('3@7,1 blocked 3')
+
+  // Dragging lays copies along a line, a footprint apart, as one undo step.
+  const view = (await page.getByTestId('blueprint-canvas').boundingBox())!
+  const tile = Math.min((view.width - 96) / 11, (view.height - 96) / 1, 64)
+  const below = (rows: number): [number, number] => {
+    const [x, y] = screen(6.5)
+    return [x, y + rows * tile]
+  }
+  await page.mouse.move(...below(2))
+  await expect.poll(pasteState).toBe('3@7,3')
+  await page.mouse.down()
+  await page.mouse.move(...below(3), { steps: 4 })
+  await page.mouse.move(...below(4), { steps: 4 })
+  await page.mouse.up()
+  await expect(page.getByTestId('entity-count')).toHaveText('16 entities')
+  await page.keyboard.press('Control+z')
+  await expect(page.getByTestId('entity-count')).toHaveText('7 entities')
   await page.keyboard.press('Escape')
   await expect(status).toBeHidden()
   await expect.poll(pasteState).toBe('')

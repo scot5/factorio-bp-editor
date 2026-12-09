@@ -282,8 +282,13 @@ export function App(): React.JSX.Element {
       info: pasteInfo,
       parts
     })
-    return { at, paste: (ghost) => reportRef.current(pasteAt(ghost)) }
-  }, [pasteInfo, parts, payload, layout, lookup])
+    return {
+      at,
+      // A sub-blueprint in hand places one instance per click.
+      step: paste?.instance ? null : pasteInfo.step,
+      paste: (ghost, stroke) => reportRef.current(pasteAt(ghost, stroke))
+    }
+  }, [paste, pasteInfo, parts, payload, layout, lookup])
 
   // Tile brush (05 § Tiles): the square follows the cursor; a press lays or (Shift) removes tiles.
   const tile = useTool((s) => s.tile)
