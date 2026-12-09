@@ -43,17 +43,21 @@ export function DebugPanel({
   const [editing, setEditing] = useState<Editing | null>(null)
   const [watchEditing, setWatchEditing] = useState<WatchEditing | null>(null)
   const [partEditing, setPartEditing] = useState<PartEditing | null>(null)
-  // "Break when…" / "Watch…" from the inspector's Debug section open their form here.
+  const [override, setOverride] = useState<OverrideEditing | null>(null)
+  // "Break when…" / "Watch…" / "Set value…" / "Inject…" from the inspector's Debug section open their form here.
   const request = useDebug((s) => s.formRequest)
   useEffect(() => {
     if (!request || !session || request.docId !== session.docId) return
     useDebug.getState().requestForm(null)
     // The request is an event from another panel (a store), not state derived during render.
     /* eslint-disable react-hooks/set-state-in-effect */
-    if (request.form === 'break') setEditing(breakHere(session, request.entity))
+    const { entity, form } = request
+    if (form === 'break') setEditing(breakHere(session, entity))
+    else if (form === 'set') setOverride(readingHere(session, entity))
+    else if (form === 'inject') setOverride(injectHere(entity))
     else {
       const color = freeColor(watchesOf(useDebug.getState(), session.docId, session.path))
-      if (color !== undefined) setWatchEditing(watchHere(session, request.entity, color))
+      if (color !== undefined) setWatchEditing(watchHere(session, entity, color))
     }
     /* eslint-enable react-hooks/set-state-in-effect */
   }, [request, session])
@@ -86,6 +90,8 @@ export function DebugPanel({
       <ProbeSection
         session={session}
         layout={layout}
+        override={override}
+        onOverride={setOverride}
         onBreak={setEditing}
         onWatch={setWatchEditing}
         onPart={setPartEditing}
@@ -153,21 +159,36 @@ function watchHere(session: DebugSessionState, entity: number, color: number): W
   }
 }
 
+/** "Set value…": the entity's reading, filled with its output signals now. */
+function readingHere(session: DebugSessionState, entity: number): OverrideEditing {
+  const now = useDebug.getState().sessions[session.docId]?.entities.get(entity)?.output ?? []
+  return { mode: 'reading', entity, rows: now.map((v) => signalRow(v.signal, v.count)) }
+}
+
+/** "Inject…": one empty signal row on the entity's network. */
+function injectHere(entity: number): OverrideEditing {
+  return { mode: 'inject', entity, rows: [{ id: rowId(), key: '', count: '1' }] }
+}
+
 /** The Probe section: the pinned entity's signals and what can be done with them. */
 function ProbeSection({
   session,
   layout,
+  override,
+  onOverride: setOverride,
   onBreak,
   onWatch,
   onPart
 }: Readonly<{
   session: DebugSessionState
   layout: BlueprintLayout | null
+  /** The open Set value… / Inject… form. */
+  override: OverrideEditing | null
+  onOverride(editing: OverrideEditing | null): void
   onBreak(editing: Editing): void
   onWatch(editing: WatchEditing): void
   onPart(editing: PartEditing): void
 }>): React.JSX.Element {
-  const [override, setOverride] = useState<OverrideEditing | null>(null)
   const probe = session.probe
   if (probe === null)
     return (
@@ -201,7 +222,7 @@ function ProbeSection({
           {readings.length > 0 && (
             <button
               className="btn"
-              onClick={() => setOverride({ mode: 'reading', entity: probe, rows: rowsNow() })}
+              onClick={() => setOverride(readingHere(session, probe))}
               data-testid="probe-set"
             >
               Set value…
@@ -209,13 +230,7 @@ function ProbeSection({
           )}
           <button
             className="btn"
-            onClick={() =>
-              setOverride({
-                mode: 'inject',
-                entity: probe,
-                rows: [{ id: rowId(), key: '', count: '1' }]
-              })
-            }
+            onClick={() => setOverride(injectHere(probe))}
             data-testid="probe-inject"
           >
             Inject…

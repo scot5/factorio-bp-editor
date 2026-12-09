@@ -344,6 +344,15 @@ test('a chest override shows on the probe and the timeline, and saves into the s
   await page.getByTestId('track-signals-count').fill('5')
   await page.getByTestId('scenario-part-save').click()
   await expect(page.getByTestId('scenario-source')).toContainText('contents: iron-plate 5')
+
+  // Set value… and Inject… from the inspector open the same forms in the Debug tool window.
+  await openPanel(page, 'inspector')
+  await page.getByTestId('inspector-debug-set').click()
+  await expect(page.getByTestId('override-editor')).toBeVisible()
+  await expect(page.getByTestId('override-reading')).toBeVisible()
+  await openPanel(page, 'inspector')
+  await page.getByTestId('inspector-debug-inject').click()
+  await expect(page.getByTestId('override-connector')).toBeVisible()
 })
 
 /** A constant combinator (1) sending L = 1 to a train stop "Iron" (2) that reads its trains. */

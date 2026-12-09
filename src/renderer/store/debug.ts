@@ -90,7 +90,7 @@ export const configKey = (docId: string, path: readonly number[]): string =>
 export interface DebugFormRequest {
   docId: string
   entity: number
-  form: 'break' | 'watch'
+  form: 'break' | 'watch' | 'set' | 'inject'
 }
 
 interface DebugStore {

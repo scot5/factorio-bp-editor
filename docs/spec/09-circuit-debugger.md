@@ -252,7 +252,7 @@ While paused or running, the user can **set a reading's value** on any entity th
   - Setting a value at a past tick starts a new branch there, as running on from it does: the history, log lines and series points after it are dropped, since they ran without the value (2026-11-30).
   - Save to scenario takes the manual track the window last showed, and only those events leave the worker's track; a value set meanwhile stays there.
 - **Save to scenario** adds the manual track to the active scenario's `overrides` (a new scenario when none is active) and empties the manual track. A reset then replays them exactly. Changed from "keyframes of the active scenario" (2026-11-30): sources of one reading add up and keyframes hold their last value, so keyframes cannot say "replace the sources until cleared".
-- Built: **Set value…** (a reading of the probed entity) and **Inject…** (the network on one of its connectors) on the Probe section, with the signals of the entity's output filled in. The Scenario section lists the run's manual track. **Not yet:** the same actions in the inspector's Debug section.
+- Built: **Set value…** (a reading of the probed entity) and **Inject…** (the network on one of its connectors) on the Probe section, with the signals of the entity's output filled in. The Scenario section lists the run's manual track. The inspector's Debug section has the same two buttons, which open the form in the Debug tool window.
 
 ## Trains
 
@@ -438,7 +438,7 @@ The canvas stays fully interactive. Edits made in debug mode hot-reload (§ Live
   - Log
   - Not simulated: entities without a model, and readings without a source.
 - **Entering debug mode:** opening the Debug tool window, or **Debug** in the toolbar (F5 when no session runs). Leaving debug mode ends the session; the scenario config stays.
-- **Inspector:** in debug mode the inspector gains a **Debug** section for the selected entity. It shows its live signals, lets the user set reading overrides, and adds a breakpoint or watch on it. Built so far: the live signals, and **Break when…** / **Watch…**, which open their form in the Debug tool window. Not yet: Set value… and Inject… there.
+- **Inspector:** in debug mode the inspector gains a **Debug** section for the selected entity. It shows its live signals, lets the user set reading overrides, and adds a breakpoint or watch on it. Built: the live signals, and **Break when…**, **Watch…**, **Set value…** (entities with a reading) and **Inject…**, which open their form in the Debug tool window (`useDebug.requestForm`).
 - **What frames carry:** the entities in view (when at most 2,000 are), the hovered and selected ones, and the probe. The canvas changes its subscription 120 ms after the camera stops. Frames also list the networks that carry signals, and `compiled` maps each wire to its network, so the wire overlay covers every network. Frames carry every train and the tick's train events; `compiled` lists the stops with their station names.
 
 ## Persistence
