@@ -1,7 +1,7 @@
 import { isJsonObject, ROOT_KINDS, type JsonObject, type JsonValue, type RootKind } from '../codec'
 import { ITEM_ORDER } from '../edit/book'
 import { insertKey } from '../edit/wires'
-import { MAX_NAME_LENGTH, MAX_SLOT, searchDescription } from './index'
+import { MAX_NAME_LENGTH, MAX_SLOT, searchDescription, slotClaimer } from './index'
 
 /**
  * Books as folders (docs/spec/08-library.md § Folders and books): a book
@@ -79,7 +79,7 @@ function shellOf(slot: JsonObject, kind: RootKind): JsonObject | undefined {
   const keys = Object.keys(slot)
   if (keys.length === 2 && keys[0] === kind && keys[1] === 'index') return undefined
   const shell: JsonObject = {}
-  for (const key of keys) shell[key] = key === kind ? null : (slot[key] as JsonValue)
+  for (const key of keys) setOwn(shell, key, key === kind ? null : (slot[key] as JsonValue))
   return shell
 }
 
@@ -96,7 +96,7 @@ function explodeFolder(
 ): BookFolderPart {
   const shell: JsonObject = {}
   for (const key of Object.keys(book))
-    shell[key] = key === 'blueprints' ? [] : structuredJson(book[key] as JsonValue)
+    setOwn(shell, key, key === 'blueprints' ? [] : structuredJson(book[key] as JsonValue))
   const children: BookChildPart[] = []
   const used = new Set<number>()
   const late: BookChildPart[] = []
@@ -112,9 +112,14 @@ function explodeFolder(
       children.push(child)
     }
   }
-  let next = used.size ? Math.max(...used) + 1 : 0
+  const claim = slotClaimer(used)
   for (const child of late) {
-    child.slot = next++
+    const slot = claim()
+    if (slot === undefined) {
+      counts.skipped++
+      continue
+    }
+    child.slot = slot
     counts.moved++
     children.push(child)
   }
@@ -149,8 +154,18 @@ function structuredJson(value: JsonValue): JsonValue {
   if (Array.isArray(value)) return value.map(structuredJson)
   if (!isJsonObject(value)) return value
   const out: JsonObject = {}
-  for (const key of Object.keys(value)) out[key] = structuredJson(value[key] as JsonValue)
+  for (const key of Object.keys(value)) setOwn(out, key, structuredJson(value[key] as JsonValue))
   return out
+}
+
+/** Sets a key as an own property, so a `__proto__` key from `JSON.parse` stays a key. */
+function setOwn(object: JsonObject, key: string, value: JsonValue): void {
+  Object.defineProperty(object, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true
+  })
 }
 
 /** A folder to export: its book (if it has one), its name, and its children. */
@@ -193,9 +208,10 @@ export function assembleBook(folder: FolderToAssemble, version: number): JsonObj
 
 function slotObject(kind: RootKind, item: JsonObject, place: SlotPlace): JsonObject {
   const shell = place.slotShell
-  if (!shell || !(kind in shell)) return { [kind]: item, index: place.slot }
+  if (!shell || !Object.hasOwn(shell, kind)) return { [kind]: item, index: place.slot }
   const slot: JsonObject = {}
-  for (const key of Object.keys(shell)) slot[key] = key === kind ? item : (shell[key] as JsonValue)
+  for (const key of Object.keys(shell))
+    setOwn(slot, key, key === kind ? item : (shell[key] as JsonValue))
   slot['index'] = place.slot
   return slot
 }

@@ -1,3 +1,4 @@
+import { strToU8 } from 'fflate'
 import { z } from 'zod'
 import { isJsonObject, type JsonObject, type RootKind } from '../codec'
 import type { History, HistoryFile } from '../edit'
@@ -40,9 +41,9 @@ const id = z.string().regex(ID)
 const name = z.string().trim().min(1).max(MAX_NAME_LENGTH)
 
 const slot = z.int().min(0).max(MAX_SLOT)
-/** A JSON object no larger than `max` characters, kept as is. */
+/** A JSON object no larger than `max` bytes as UTF-8 JSON, kept as is. */
 const jsonObject = (max: number): z.ZodType<JsonObject> =>
-  z.custom<JsonObject>((v) => isJsonObject(v) && JSON.stringify(v).length <= max)
+  z.custom<JsonObject>((v) => isJsonObject(v) && strToU8(JSON.stringify(v)).length <= max)
 /** A book item without its contents: `blueprints` an empty list (08 § Folders and books). */
 const bookShell = jsonObject(MAX_BOOK_SHELL_BYTES).refine(
   (v) =>
@@ -162,15 +163,43 @@ function assignSlots(index: LibraryIndex, fromV1: boolean): void {
   const entries = fromV1 ? index.entries.toSorted(newestFirst) : index.entries
   for (const f of folders) add(f)
   for (const e of entries) if (e.kind !== 'variant') add(e)
-  for (const children of byParent.values()) {
-    const used = new Set<number>()
-    const loose: Child[] = []
-    for (const child of children) {
-      if (fromV1 || child.slot === undefined || used.has(child.slot)) loose.push(child)
-      else used.add(child.slot)
+  for (const children of byParent.values()) numberChildren(children, fromV1)
+}
+
+/** Keeps the first child on each slot; the others (all of them with `renumber`) get new ones. */
+function numberChildren(children: readonly Child[], renumber: boolean): void {
+  const used = new Set<number>()
+  const loose: Child[] = []
+  for (const child of children) {
+    if (renumber || child.slot === undefined || used.has(child.slot)) loose.push(child)
+    else used.add(child.slot)
+  }
+  const claim = slotClaimer(used)
+  // A parent holds at most every folder and entry, far fewer than there are slots.
+  for (const child of loose) child.slot = claim() ?? 0
+}
+
+/**
+ * Hands out free slots of a parent whose children use `used`: the slot after
+ * the highest, and once that passes `MAX_SLOT`, the lowest free ones.
+ * Undefined when every slot is taken.
+ */
+export function slotClaimer(used: Iterable<number>): () => number | undefined {
+  const taken = new Set(used)
+  let next = 0
+  for (const slot of taken) next = Math.max(next, slot + 1)
+  let free = 0
+  return () => {
+    let slot: number
+    if (next <= MAX_SLOT) {
+      slot = next++
+    } else {
+      while (taken.has(free)) free++
+      if (free > MAX_SLOT) return undefined
+      slot = free
     }
-    let next = used.size ? Math.max(...used) + 1 : 0
-    for (const child of loose) child.slot = next++
+    taken.add(slot)
+    return slot
   }
 }
 
@@ -312,12 +341,8 @@ export function slotChildren(index: LibraryIndex, parent: string | null): Librar
  * moved child goes. Past `MAX_SLOT`, the lowest free slot instead.
  */
 export function nextFreeSlot(index: LibraryIndex, parent: string | null): number {
-  const used = new Set(slotChildren(index, parent).map((c) => c.slot))
-  const next = used.size ? Math.max(...used) + 1 : 0
-  if (next <= MAX_SLOT) return next
-  let free = 0
-  while (used.has(free)) free++
-  return free
+  // The library's limits keep a parent far below `MAX_SLOT` children.
+  return slotClaimer(slotChildren(index, parent).map((c) => c.slot))() ?? 0
 }
 
 /** How many entries a folder holds, at any depth (for the delete confirmation). */

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { JsonObject } from '../codec'
 import { assembleBook, bookName, explodeBook, type BookChildPart } from './book'
+import { MAX_SLOT } from './index'
 
 const blueprint = (label?: string, version = 1): JsonObject => ({
   item: 'blueprint',
@@ -107,6 +108,37 @@ describe('explodeBook', () => {
       ['C', 1],
       ['B', 4]
     ])
+  })
+
+  it('keeps a moved slot within the slot limit', () => {
+    const { root, moved } = explodeBook(
+      book([
+        { blueprint: blueprint('A'), index: MAX_SLOT },
+        { blueprint: blueprint('B'), index: MAX_SLOT }
+      ])
+    )
+    expect(moved).toBe(1)
+    expect(slotsOf(root.children)).toEqual([MAX_SLOT, 0])
+  })
+
+  it('keeps a __proto__ key as a key through a round trip', () => {
+    const input = JSON.parse(
+      '{"blueprints":[{"blueprint":{"item":"blueprint","__proto__":{"a":1},"version":1},"index":0,"__proto__":2}],"item":"blueprint-book","__proto__":3,"version":1}'
+    ) as JsonObject
+    const { root } = explodeBook(input)
+    const assembled = assembleBook(
+      {
+        name: root.name,
+        book: root.book,
+        children: root.children.map((c) =>
+          c.type === 'entry'
+            ? { slot: c.slot, slotShell: c.slotShell, kind: c.kind, item: c.item }
+            : { slot: c.slot, kind: 'folder', folder: { name: c.name, children: [] } }
+        )
+      },
+      1
+    )
+    expect(JSON.stringify(assembled)).toBe(JSON.stringify(input))
   })
 
   it('keeps an unusual slot object as a shell', () => {

@@ -237,6 +237,19 @@ describe('slots', () => {
     ])
   })
 
+  it('keeps repaired slots within the slot limit', () => {
+    const clean = sanitizeLibraryIndex({
+      version: 2,
+      folders: [],
+      entries: [
+        { ...entry(1, 'A'), slot: MAX_SLOT },
+        { ...entry(2, 'B'), slot: MAX_SLOT },
+        entry(3, 'C')
+      ]
+    })
+    expect(clean.entries.map((e) => e.slot)).toEqual([MAX_SLOT, 0, 1])
+  })
+
   it('gives variants no slot', () => {
     const clean = sanitizeLibraryIndex({
       version: 2,
@@ -257,11 +270,19 @@ describe('slots', () => {
         { ...folder(1, 'Trains'), slot: 0, book },
         { ...folder(2, 'Full'), slot: 1, book: { ...book, blueprints: [{}] } },
         { ...folder(3, 'Other'), slot: 2, book: { item: 'blueprint' } },
-        { ...folder(4, 'Huge'), slot: 3, book: { label: 'x'.repeat(1024 * 1024) } }
+        { ...folder(4, 'Huge'), slot: 3, book: { label: 'x'.repeat(1024 * 1024) } },
+        // Fewer than 1 MB characters, but more than 1 MB as UTF-8.
+        { ...folder(5, 'Wide'), slot: 4, book: { label: '界'.repeat(400_000) } }
       ],
       entries: []
     })
-    expect(clean.folders.map((f) => f.book)).toEqual([book, undefined, undefined, undefined])
+    expect(clean.folders.map((f) => f.book)).toEqual([
+      book,
+      undefined,
+      undefined,
+      undefined,
+      undefined
+    ])
   })
 
   it('picks the slot after the highest, or the lowest free one past the limit', () => {
