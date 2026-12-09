@@ -828,6 +828,10 @@ test('copies, pastes, cuts and extracts the selection, and undoes it all', async
     'data-paste-wires',
     '1'
   )
+  await expect(page.locator('[data-testid="blueprint-canvas"] canvas')).toHaveAttribute(
+    'data-paste-drawn',
+    '3'
+  )
   await page.keyboard.press('r')
   await page.keyboard.press('Shift+r')
   await page.mouse.move(...screen(6.6))
