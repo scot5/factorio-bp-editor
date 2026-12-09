@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { boxCells } from '@core/edit'
+import { boxCells, pasteLine } from '@core/edit'
 import { boxesOverlap, type Box, type Position } from '@core/geometry'
 import type { BlueprintLayout, EntityLayout } from '@core/model'
 import type { WireSegment } from '@core/sprites'
@@ -45,7 +45,10 @@ export interface PlaceTool {
  */
 export interface PasteTool {
   at(world: Position): PasteGhost
-  paste(ghost: PasteGhost): void
+  /** Whole tiles between copies when dragging lays a line (`pasteLine`), or null when dragging only pastes once. */
+  step: Position | null
+  /** Pastes at the ghost. Pastes in one press share a `stroke` id (one undo step). */
+  paste(ghost: PasteGhost, stroke?: number): void
 }
 
 /**
@@ -139,6 +142,15 @@ interface PlaceDrag {
   stroke: number
   /** Footprints placed in this drag: a drag never places over its own entities. */
   placed: Box[]
+}
+
+interface PasteDrag {
+  kind: 'paste'
+  stroke: number
+  /** The offset of the press's paste: the line starts there. */
+  start: Position
+  /** Offsets this press already pasted at. */
+  done: Set<string>
 }
 
 interface TileDrag {
@@ -306,6 +318,11 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     sceneRef.current?.setTileBrush(tileTool && world ? tileTool.brushAt(world) : null)
   }, [ready, tileTool])
 
+  // Holding the wire tool shows wires at every zoom.
+  useEffect(() => {
+    if (ready) sceneRef.current?.setWireTool(wireTool !== null)
+  }, [ready, wireTool])
+
   // The wire in hand follows the cursor; rebuilt when the tool, its first end or the blueprint change.
   useEffect(() => {
     const scene = sceneRef.current
@@ -330,6 +347,7 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     | (MoveDrag & { kind: 'pending-move' })
     | (MoveDrag & { kind: 'move' })
     | PlaceDrag
+    | PasteDrag
     | TileDrag
     | null
   >(null)
@@ -357,7 +375,11 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     }
     const paste = propsRef.current.pasteTool
     if (paste) {
-      paste.paste(paste.at(screenToWorld(cameraRef.current, p.x, p.y)))
+      const ghost = paste.at(screenToWorld(cameraRef.current, p.x, p.y))
+      const stroke = Date.now()
+      paste.paste(ghost, stroke)
+      const { x, y } = ghost.offset
+      if (paste.step) drag.current = { kind: 'paste', stroke, start: { x, y }, done: new Set() }
       return
     }
     const tiles = propsRef.current.tileTool
@@ -405,7 +427,7 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     scene.setGhost(ghost)
     scene.setHover(null)
     clearHover()
-    if (!d || !ghost || ghost.blocked) return
+    if (!d || ghost?.overlap !== 'none') return
     // Skip spots that would overlap, including this drag's own entities (as the game does).
     const box = ghost.layout.box
     if (d.placed.some((b) => boxesOverlap(b, box))) return
@@ -456,20 +478,34 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     world: Position,
     p: Position,
     shift: boolean,
-    d: PlaceDrag | TileDrag | null
+    d: PlaceDrag | PasteDrag | TileDrag | null
   ): boolean => {
     const { wireTool, placeTool, pasteTool, tileTool } = propsRef.current
     if (wireTool) moveWireTool(scene, wireTool, world, p)
-    else if (pasteTool) movePasteTool(scene, pasteTool, world)
+    else if (pasteTool) movePasteTool(scene, pasteTool, world, d?.kind === 'paste' ? d : null)
     else if (tileTool) moveTileTool(scene, tileTool, world, shift, d?.kind === 'tiles' ? d : null)
     else if (placeTool) movePlaceTool(scene, placeTool, world, d?.kind === 'place' ? d : null)
     return wireTool !== null || placeTool !== null || pasteTool !== null || tileTool !== null
   }
 
-  const movePasteTool = (scene: Scene, tool: PasteTool, world: Position): void => {
-    scene.setPaste(tool.at(world))
+  /** The clipboard follows the cursor; while the button is down, dragging lays copies along a line. */
+  const movePasteTool = (
+    scene: Scene,
+    tool: PasteTool,
+    world: Position,
+    d: PasteDrag | null
+  ): void => {
+    const ghost = tool.at(world)
+    scene.setPaste(ghost)
     scene.setHover(null)
     clearHover()
+    if (!d || !tool.step) return
+    for (const offset of pasteLine(d.start, ghost.offset, tool.step)) {
+      const key = `${offset.x},${offset.y}`
+      if (d.done.has(key)) continue
+      d.done.add(key)
+      tool.paste({ ...ghost, offset }, d.stroke)
+    }
   }
 
   const onPointerMove = (event: React.PointerEvent): void => {
@@ -481,9 +517,9 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     cursorWorld.current = world
 
     const d = drag.current
-    const toolDrag = d?.kind === 'place' || d?.kind === 'tiles' ? d : null
+    const toolDrag = d?.kind === 'place' || d?.kind === 'paste' || d?.kind === 'tiles' ? d : null
     if (d?.kind !== 'pan' && moveTool(scene, world, p, event.shiftKey, toolDrag)) return
-    if (d?.kind === 'place' || d?.kind === 'tiles') return // the tool was dropped mid-drag
+    if (d?.kind === 'place' || d?.kind === 'paste' || d?.kind === 'tiles') return // the tool was dropped mid-drag
     if (d?.kind === 'pan') {
       const c = cameraRef.current
       setCamera({ ...c, x: c.x - (p.x - d.last.x) / c.scale, y: c.y - (p.y - d.last.y) / c.scale })
@@ -534,7 +570,7 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     const scene = sceneRef.current
     const d = drag.current
     drag.current = null
-    if (!scene || !d || d.kind === 'pan' || d.kind === 'place') return
+    if (!scene || !d || d.kind === 'pan' || d.kind === 'place' || d.kind === 'paste') return
     if (d.kind === 'tiles') {
       releaseTileTool(
         scene,

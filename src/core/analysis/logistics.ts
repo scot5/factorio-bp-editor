@@ -22,6 +22,25 @@ export interface ResearchBonuses {
   bulkInserterCapacityBonus?: number
 }
 
+/** The levels each research setting can take, lowest and highest (06 § 3). */
+export const RESEARCH_RANGES: Readonly<Record<keyof ResearchBonuses, readonly [number, number]>> = {
+  beltStackSize: [1, 4],
+  inserterCapacityBonus: [0, 3],
+  bulkInserterCapacityBonus: [0, 11]
+}
+
+/** Keeps the whole numbers in range of untrusted research settings (saved settings). */
+export function sanitizeResearch(value: unknown): ResearchBonuses {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  const out: ResearchBonuses = {}
+  for (const [key, [low, high]] of Object.entries(RESEARCH_RANGES)) {
+    const level = (value as Record<string, unknown>)[key]
+    if (typeof level === 'number' && Number.isInteger(level) && level >= low && level <= high)
+      out[key as keyof ResearchBonuses] = level
+  }
+  return out
+}
+
 export const DEFAULT_RESEARCH: Required<ResearchBonuses> = {
   beltStackSize: 1,
   inserterCapacityBonus: 0,

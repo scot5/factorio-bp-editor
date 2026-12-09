@@ -142,7 +142,7 @@ export function SharedScenarios(): React.JSX.Element {
 }
 
 /** The mapping dialog: each slot with its match, which the user confirms, changes or leaves unbound. */
-function SlotMapping({
+export function SlotMapping({
   sharedId,
   scenario,
   onDone

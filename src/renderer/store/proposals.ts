@@ -145,10 +145,19 @@ export const useProposals = create<ProposalState>()((set, get) => ({
 
 function finish(docId: string, outcome: string): void {
   const proposals = without(useProposals.getState().proposals, docId)
+  useProposals.setState({ proposals, focus: null })
+  noteOutcome(docId, outcome)
+}
+
+/**
+ * Keeps what the user did with a proposal for the next prompt's context;
+ * a note not yet sent is kept before the new one.
+ */
+export function noteOutcome(docId: string, outcome: string): void {
+  const outcomes = useProposals.getState().outcomes
+  const earlier = outcomes[docId]
   useProposals.setState({
-    proposals,
-    focus: null,
-    outcomes: { ...useProposals.getState().outcomes, [docId]: outcome }
+    outcomes: { ...outcomes, [docId]: earlier ? `${earlier}\n${outcome}` : outcome }
   })
 }
 

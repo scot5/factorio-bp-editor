@@ -27,6 +27,7 @@ import type {
   NewLibraryEntry,
   NewLibraryVariant
 } from './library'
+import type { ResearchBonuses } from './analysis/logistics'
 import type { SavedPanels } from './panels'
 import type { Scenario } from './sim/scenario'
 import type { SharedEntry, SharedIndex } from './sim/shared'
@@ -45,9 +46,12 @@ export const IpcChannel = {
   AssetsGetStatus: 'assets:get-status',
   AssetsLoad: 'assets:load',
   AssetsChooseGamePath: 'assets:choose-game-path',
+  AssetsClearGamePath: 'assets:clear-game-path',
   AssetsGetDb: 'assets:get-db',
   UiGetSections: 'ui:get-sections',
   UiSetSections: 'ui:set-sections',
+  UiGetResearch: 'ui:get-research',
+  UiSetResearch: 'ui:set-research',
   UiGetPanels: 'ui:get-panels',
   UiSetPanels: 'ui:set-panels',
   UpdatesGetStatus: 'updates:get-status',
@@ -104,9 +108,13 @@ export type AssetState =
   | 'ready'
   | 'error'
 
+/** How the game folder picker ended. */
+export type GamePathChoice = 'chosen' | 'invalid' | 'cancelled'
+
 export interface AssetStatus {
   state: AssetState
-  install?: { path: string; version: string }
+  /** `chosen`: the user picked this folder (Settings), so it overrides detection. */
+  install?: { path: string; version: string; chosen?: boolean }
   mods?: { name: string; version: string }[]
   /** Progress text while loading, or the error message. */
   message?: string
@@ -157,8 +165,10 @@ export interface BridgeApi {
     getStatus(): Promise<AssetStatus>
     /** Runs Factorio's data and icon dumps (only on user request). */
     load(): Promise<AssetStatus>
-    /** Folder picker for the game; resolves to false if the folder is not a Factorio install. */
-    chooseGamePath(): Promise<boolean>
+    /** Folder picker for the game: `invalid` if the folder is not a Factorio install. */
+    chooseGamePath(): Promise<GamePathChoice>
+    /** Forgets the folder the user picked and detects the install again. */
+    clearGamePath(): Promise<AssetStatus>
     /** The prototype database, or null when not ready. */
     getDb(): Promise<PrototypeDb | null>
     onStatus(listener: (status: AssetStatus) => void): () => void
@@ -177,6 +187,10 @@ export interface BridgeApi {
     getSections(): Promise<SectionState>
     /** Replaces the saved section state. */
     setSections(state: SectionState): Promise<void>
+    /** Saved research levels for the logistics report (06 § 3). */
+    getResearch(): Promise<ResearchBonuses>
+    /** Replaces the saved research levels. */
+    setResearch(research: ResearchBonuses): Promise<void>
     /** Saved side panel widths and open tool windows (04 § Side panels). */
     getPanels(): Promise<SavedPanels>
     /** Replaces the saved side panel layout. */

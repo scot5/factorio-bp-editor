@@ -37,6 +37,7 @@ const api: BridgeApi = {
     getStatus: () => ipcRenderer.invoke(IpcChannel.AssetsGetStatus),
     load: () => ipcRenderer.invoke(IpcChannel.AssetsLoad),
     chooseGamePath: () => ipcRenderer.invoke(IpcChannel.AssetsChooseGamePath),
+    clearGamePath: () => ipcRenderer.invoke(IpcChannel.AssetsClearGamePath),
     getDb: () => ipcRenderer.invoke(IpcChannel.AssetsGetDb),
     onStatus: (listener) => {
       const handler = (_event: unknown, status: AssetStatus): void => listener(status)
@@ -61,6 +62,8 @@ const api: BridgeApi = {
   ui: {
     getSections: () => ipcRenderer.invoke(IpcChannel.UiGetSections),
     setSections: (state) => ipcRenderer.invoke(IpcChannel.UiSetSections, state),
+    getResearch: () => ipcRenderer.invoke(IpcChannel.UiGetResearch),
+    setResearch: (research) => ipcRenderer.invoke(IpcChannel.UiSetResearch, research),
     getPanels: () => ipcRenderer.invoke(IpcChannel.UiGetPanels),
     setPanels: (panels) => ipcRenderer.invoke(IpcChannel.UiSetPanels, panels)
   },
