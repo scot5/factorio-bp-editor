@@ -1060,7 +1060,7 @@ describe('replaceItem keeps sub-blueprint links (11 § Replacing the parent)', (
     return out
   }
   const replace = (doc: Doc, item: JsonObject): Doc =>
-    run(doc, replaceItem, { path, item, label: 'Replace from string', lookup })
+    run(doc, replaceItem, { path, item, label: 'Replace from string' })
 
   it('re-finds the members in a re-centred, renumbered re-export', () => {
     const before = placed()
@@ -1081,7 +1081,7 @@ describe('replaceItem keeps sub-blueprint links (11 § Replacing the parent)', (
       sources: { 'src-a': { title: 'Unloader', materialised: made(source()) } },
       lookup
     })
-    expect(synced.history.undo.length).toBe(after.history.undo.length)
+    expect(synced.history.undo).toHaveLength(after.history.undo.length)
   })
 
   it('warns about members changed or removed in the game, and an update puts them back', () => {
@@ -1101,6 +1101,48 @@ describe('replaceItem keeps sub-blueprint links (11 § Replacing the parent)', (
     expect(
       entities(synced).find((e) => e.name === 'constant-combinator')!.direction
     ).toBeUndefined()
+    expectPlaced(synced)
+  })
+
+  it('aligns by tiles when the parent has no entities', () => {
+    const tilesOnly: JsonObject = {
+      tiles: [
+        { name: 'stone-path', position: { x: 0, y: 0 } },
+        { name: 'concrete', position: { x: 1, y: 0 } }
+      ],
+      item: 'blueprint',
+      label: 'Floor',
+      version: 562954250027018
+    }
+    const doc: Doc = {
+      ...start(),
+      envelope: { blueprint: { item: 'blueprint', version: 562954250027018 } }
+    }
+    const before = placed(doc, made(tilesOnly))
+    const item = copy(blueprint(before))
+    for (const t of item['tiles'] as unknown as BlueprintTile[]) {
+      t.position.x -= 3
+      t.position.y += 2
+    }
+    const after = replace(before, item)
+    expect(after.warnings).toEqual([])
+    expect(instance(after).placement.offset).toEqual({ x: 7, y: 2 })
+    expect(instance(after).tiles).toEqual(
+      instance(before).tiles.map((t) => ({ x: t.x - 3, y: t.y + 2 }))
+    )
+  })
+
+  it('leaves out a member upgraded in the game, so an update puts it back in place', () => {
+    const before = placed()
+    const item = reexported(before, 0, 0)
+    const list = item['entities'] as unknown as BlueprintEntity[]
+    list.find((e) => e.name === 'inserter')!.name = 'fast-inserter'
+    const after = replace(before, item)
+    expect(after.warnings).toEqual(["Unloader: 1 part is gone; Update puts the source's back."])
+    const synced = sync(after, made(source()))
+    expect(instance(synced).placement).toEqual(instance(before).placement)
+    expect(entities(synced).filter((e) => e.name === 'inserter')).toHaveLength(1)
+    expect(entities(synced).filter((e) => e.name === 'fast-inserter')).toHaveLength(0)
     expectPlaced(synced)
   })
 

@@ -3,7 +3,8 @@ import {
   changedKeys,
   IGNORED_ENTITY_KEYS,
   matchEntities,
-  posKey
+  posKey,
+  type Positioned
 } from '../analysis/match'
 import type { JsonValue } from '../codec'
 import type { Position } from '../geometry'
@@ -17,8 +18,10 @@ import type { Instance } from './types'
  * string, such as the same blueprint re-exported from the game
  * (docs/spec/11-sub-blueprints.md § Replacing the parent). The game re-centres
  * and renumbers a blueprint on export, so the old blueprint is aligned to the
- * new one and its entities are matched with the diff's passes (06 § 7); each
- * member then points at the entity it matched.
+ * new one (by its entities and tiles) and its entities are matched by name at
+ * the shifted position (06 § 7); each member then points at the entity it
+ * matched. A member upgraded in the game to another prototype is not matched:
+ * an Update aligns members by name, and a renamed one would mislead it.
  */
 
 export interface RelinkResult {
@@ -29,25 +32,31 @@ export interface RelinkResult {
   warnings: string[]
 }
 
+/** No prototype types: only the identical and same-name passes of `matchEntities` match. */
 const noLookup: PrototypeLookup = () => undefined
+
+/** Entities and tiles for the alignment, so a parent of tiles only aligns too. */
+const alignable = (blueprint: Blueprint): Positioned[] => [
+  ...(blueprint.entities ?? []),
+  ...(blueprint.tiles ?? []).map((t) => ({ name: `tile:${t.name}`, position: t.position }))
+]
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
 
 export function relinkInstances(
   before: Blueprint,
   after: Blueprint,
-  instances: readonly Instance[],
-  lookup: PrototypeLookup = noLookup
+  instances: readonly Instance[]
 ): RelinkResult {
   const old = before.entities ?? []
   const next = after.entities ?? []
-  const shift = alignmentOffset(old, next)
+  const shift = alignmentOffset(alignable(before), alignable(after))
   if (!Number.isInteger(shift.x) || !Number.isInteger(shift.y))
     return { instances: [], dropped: instances.length, warnings: [] }
 
   // Old entity_number → the new entity it matched.
   const matched = new Map<number, BlueprintEntity>()
-  for (const [i, j] of matchEntities(old, next, shift, lookup))
+  for (const [i, j] of matchEntities(old, next, shift, noLookup))
     matched.set(old[i]!.entity_number, next[j]!)
   const oldByNumber = new Map(old.map((e) => [e.entity_number, e]))
   const tileCells = new Set((after.tiles ?? []).map((t) => posKey(t.position.x, t.position.y)))
@@ -84,7 +93,7 @@ function relinkOne(
     const now = matched.get(m.entity)
     if (!now) return []
     const was = oldByNumber.get(m.entity)!
-    if (was.name !== now.name || changedKeys(was, now, IGNORED_ENTITY_KEYS).length) changed++
+    if (changedKeys(was, now, IGNORED_ENTITY_KEYS).length) changed++
     return [{ ...m, entity: now.entity_number }]
   })
   const tiles = instance.tiles

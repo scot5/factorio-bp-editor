@@ -98,8 +98,7 @@ export const useProposals = create<ProposalState>()((set, get) => ({
       const result = useDocuments.getState().runCommand(replaceItem, {
         path: p.path,
         item: p.item!,
-        label: 'Agent: replace blueprint',
-        lookup
+        label: 'Agent: replace blueprint'
       })
       if (result.ok) finish(docId, 'The user accepted the proposed replacement blueprint.')
       return result

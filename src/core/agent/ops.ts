@@ -421,7 +421,6 @@ export const replaceItem = defineStateCommand<{
   path: BookPath
   item: JsonObject
   label: string
-  lookup?: PrototypeLookup
 }>({
   name: 'replaceItem',
   label: (args) => args.label,
@@ -440,12 +439,7 @@ export const replaceItem = defineStateCommand<{
     let dropped = dropInstancesWithin(draft, args.path)
     const warnings: string[] = []
     if (before && instances) {
-      const relinked = relinkInstances(
-        before,
-        args.item as Blueprint,
-        plain(instances),
-        args.lookup
-      )
+      const relinked = relinkInstances(before, args.item as Blueprint, plain(instances))
       if (relinked.instances.length) {
         const links = draft.links as { instances?: Record<string, Instance[]> }
         links.instances = { ...links.instances, [key]: relinked.instances }
