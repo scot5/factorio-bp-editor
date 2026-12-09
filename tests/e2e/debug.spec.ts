@@ -265,6 +265,19 @@ test('a watch follows a signal on the timeline; clicking the timeline seeks', as
     .toBe(before + 16)
   await page.getByTestId('watch-remove').click()
   await expect(page.getByTestId('timeline')).toHaveAttribute('data-rows', '0')
+
+  // The inspector's Debug section opens the same forms in the Debug tool window.
+  await openPanel(page, 'inspector')
+  await page.getByTestId('inspector-debug-watch').click()
+  await expect(page.getByTestId('debug-panel')).toBeVisible()
+  await page.getByTestId('watch-label').fill('From the inspector')
+  await page.getByTestId('watch-save').click()
+  await expect(page.getByTestId('timeline-row')).toContainText('From the inspector')
+  await openPanel(page, 'inspector')
+  await page.getByTestId('inspector-debug-break').click()
+  await page.getByTestId('breakpoint-save').click()
+  await expect(page.getByTestId('breakpoint-row')).toHaveCount(1)
+  await page.getByTestId('watch-remove').click()
 })
 
 /** An iron chest (1) reading its contents onto a green wire to a lamp (2) that lights while iron > 10. */
@@ -331,6 +344,15 @@ test('a chest override shows on the probe and the timeline, and saves into the s
   await page.getByTestId('track-signals-count').fill('5')
   await page.getByTestId('scenario-part-save').click()
   await expect(page.getByTestId('scenario-source')).toContainText('contents: iron-plate 5')
+
+  // Set value… and Inject… from the inspector open the same forms in the Debug tool window.
+  await openPanel(page, 'inspector')
+  await page.getByTestId('inspector-debug-set').click()
+  await expect(page.getByTestId('override-editor')).toBeVisible()
+  await expect(page.getByTestId('override-reading')).toBeVisible()
+  await openPanel(page, 'inspector')
+  await page.getByTestId('inspector-debug-inject').click()
+  await expect(page.getByTestId('override-connector')).toBeVisible()
 })
 
 /** A constant combinator (1) sending L = 1 to a train stop "Iron" (2) that reads its trains. */

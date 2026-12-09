@@ -1,9 +1,9 @@
 import { collisionsWith } from '@core/analysis/collision'
-import { placeEntity, placement, placementLayout } from '@core/edit'
+import { placeEntity, placement, placementLayout, sameSpot, type LockedMembers } from '@core/edit'
 import type { Position } from '@core/geometry'
-import type { Blueprint, BlueprintEntity, BlueprintLayout } from '@core/model'
+import type { Blueprint, BlueprintEntity, BlueprintLayout, EntityLayout } from '@core/model'
 import { ROLLING_STOCK_TYPES, type PrototypeDb, type PrototypeLookup } from '@core/prototypes'
-import type { Ghost, SpriteSource } from '../canvas/scene'
+import type { Ghost, GhostOverlap, SpriteSource } from '../canvas/scene'
 import { useAssets } from './assets'
 import { useDocuments, type CommandResult } from './documents'
 import { lockedIn } from './subbp'
@@ -20,6 +20,8 @@ export interface GhostContext {
   lookup: PrototypeLookup
   spriteSource: SpriteSource | null
   icon: (name: string) => string | null
+  /** The blueprint's sub-blueprint members (`lockedIn`), which a click keeps. */
+  locked: LockedMembers
 }
 
 /** What a click at `world` would place, and whether it overlaps an entity. */
@@ -32,12 +34,22 @@ export function ghostAt(
   const { blueprint, layout, lookup } = context
   const place = placement(blueprint, { name: entity, point: world, direction, lookup })
   const ghost = placementLayout(place, lookup(entity))
+  // The same entity already there: a click changes nothing (`placeEntity`).
+  const same = layout.entities.some((e) => sameSpot(e.entity, ghost.entity))
   return {
     layout: ghost,
     layers: context.spriteSource?.entity(ghost) ?? null,
     icon: context.icon(entity),
-    blocked: collisionsWith(ghost, layout.entities, lookup).length > 0
+    overlap: same
+      ? 'none'
+      : overlapOf(collisionsWith(ghost, layout.entities, lookup), context.locked)
   }
+}
+
+/** What the ghost lands on: a sub-blueprint member keeps its place (05 § Replacing). */
+function overlapOf(hits: readonly EntityLayout[], locked: LockedMembers): GhostOverlap {
+  if (!hits.length) return 'none'
+  return hits.some((h) => locked.has(h.entity.entity_number)) ? 'kept' : 'replaces'
 }
 
 /** Places the ghost's entity in the active blueprint (one undo step per drag `stroke`). */
@@ -54,6 +66,7 @@ export function placeGhost(ghost: Ghost, stroke: number | undefined): CommandRes
     lookup: useAssets.getState().lookup,
     db: useAssets.getState().db,
     locked: lockedIn(doc, doc.activePath),
+    connect: true,
     ...(stroke === undefined ? {} : { stroke })
   })
 }

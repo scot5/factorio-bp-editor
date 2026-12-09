@@ -9,6 +9,7 @@ import {
   pasteOffset,
   rotateClip,
   type ClipInfo,
+  type LockedMembers,
   type MirrorAxis,
   type Turn
 } from '@core/edit'
@@ -16,7 +17,8 @@ import type { Position, SpatialIndex } from '@core/geometry'
 import { migrate1to2 } from '@core/migrate'
 import { getNode, type Blueprint, type BlueprintLayout, type EntityLayout } from '@core/model'
 import type { PrototypeLookup } from '@core/prototypes'
-import type { Ghost, PasteGhost, SpriteSource } from '../canvas/scene'
+import type { WireSegment } from '@core/sprites'
+import type { Ghost, GhostOverlap, PasteGhost, SpriteSource } from '../canvas/scene'
 import { migrateOptions, useAssets } from './assets'
 import { useDocuments, type CommandResult, type OpenDocument } from './documents'
 import { lockedIn, placeHeldInstance, reorientInstance } from './subbp'
@@ -144,6 +146,10 @@ export interface PasteContext {
   info: ClipInfo
   /** The clipboard's ghosts where its entities are in the clipboard. */
   parts: readonly Ghost[]
+  /** The clipboard's wires, where its entities are in the clipboard. */
+  wires: readonly WireSegment[]
+  /** The target's sub-blueprint members (`lockedIn`), which a paste keeps. */
+  locked: LockedMembers
 }
 
 /** The clipboard's entities as ghosts, with sprites from a sprite source of the clipboard itself. */
@@ -156,7 +162,7 @@ export function pasteParts(
     layout: e,
     layers: spriteSource?.entity(e) ?? null,
     icon: icon(e.entity.name),
-    blocked: false
+    overlap: 'none'
   }))
 }
 
@@ -169,7 +175,7 @@ const indexes = new WeakMap<BlueprintLayout, SpatialIndex<EntityLayout>>()
 export function pasteGhostFactory(context: PasteContext): (world: Position) => PasteGhost {
   let last: PasteGhost | null = null
   return (world) => {
-    const { blueprint, layout, lookup, info, parts } = context
+    const { blueprint, layout, lookup, info, parts, wires, locked } = context
     const offset = pasteOffset(blueprint, info, world, lookup)
     if (last?.offset.x === offset.x && last.offset.y === offset.y) return last
     let index = indexes.get(layout)
@@ -177,12 +183,23 @@ export function pasteGhostFactory(context: PasteContext): (world: Position) => P
       index = entityIndex(layout.entities)
       indexes.set(layout, index)
     }
-    const blocked = new Set(pasteCollisions(info, offset, index, lookup))
-    const overlaps = blocked.size ? ` blocked ${blocked.size}` : ''
+    const hits = pasteCollisions(info, offset, index, lookup, locked)
+    const overlap = new Map<number, GhostOverlap>([
+      ...hits.replaces.map((i): [number, GhostOverlap] => [i, 'replaces']),
+      ...hits.kept.map((i): [number, GhostOverlap] => [i, 'kept'])
+    ])
+    const counts = [
+      hits.replaces.length ? ` replaces ${hits.replaces.length}` : '',
+      hits.kept.length ? ` kept ${hits.kept.length}` : ''
+    ].join('')
     last = {
-      parts: parts.map((p, i) => (blocked.has(i) ? { ...p, blocked: true } : p)),
+      parts: parts.map((p, i) => {
+        const o = overlap.get(i)
+        return o ? { ...p, overlap: o } : p
+      }),
       offset,
-      state: `${parts.length}@${offset.x},${offset.y}${overlaps}`
+      wires,
+      state: `${parts.length}@${offset.x},${offset.y}${counts}`
     }
     return last
   }
@@ -190,9 +207,10 @@ export function pasteGhostFactory(context: PasteContext): (world: Position) => P
 
 /**
  * A click with the clipboard in hand: pastes it at the ghost (it stays in
- * hand). With a sub-blueprint in hand, places an instance (11).
+ * hand). Pastes of one drag share a `stroke` (one undo step). With a
+ * sub-blueprint in hand, places an instance (11).
  */
-export function pasteAt(ghost: PasteGhost): CommandResult {
+export function pasteAt(ghost: PasteGhost, stroke?: number): CommandResult {
   const active = activeSelection()
   const paste = useTool.getState().paste
   if (!active || !paste) return { ok: true, warnings: [] }
@@ -204,6 +222,7 @@ export function pasteAt(ghost: PasteGhost): CommandResult {
     offset: ghost.offset,
     lookup,
     db,
-    locked: lockedIn(active.doc, active.path)
+    locked: lockedIn(active.doc, active.path),
+    ...(stroke === undefined ? {} : { stroke })
   })
 }

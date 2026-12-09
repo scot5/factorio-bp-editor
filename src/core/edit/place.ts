@@ -22,6 +22,7 @@ import { pasteInto } from './clipboard'
 import { CommandRejected, defineCommand } from './command'
 import { railGridOrigin } from './grid'
 import { sameSpot, type LockedMembers } from './replace'
+import { autoConnectPole } from './wires'
 
 export { nextEntityNumber, railGridOrigin } from './grid'
 
@@ -53,6 +54,11 @@ export interface PlaceArgs extends PlacementQuery {
   db?: PrototypeDb | null
   /** Members of the blueprint's sub-blueprint instances: kept, never replaced (`lockedMembers`). */
   locked?: LockedMembers
+  /**
+   * Wire a new electric pole to the poles in reach, as building one in the
+   * game does (`autoConnectPole`; needs `db`). The place tool sets it.
+   */
+  connect?: boolean
 }
 
 /** The fields of a new entity, without its `entity_number`. */
@@ -128,6 +134,12 @@ export const placeEntity = defineCommand<PlaceArgs>({
       ...(args.locked ? { locked: args.locked } : {})
     })
     if (!args.lookup(args.name)) warnings.unshift(`${args.name} is not a known prototype.`)
+    if (args.connect && args.db) {
+      const placed = ((blueprint['entities'] ?? []) as BlueprintEntity[]).find((e) =>
+        sameSpot(e, entity)
+      )
+      if (placed) autoConnectPole(blueprint, placed.entity_number, args.db, args.lookup)
+    }
     return { warnings }
   }
 })

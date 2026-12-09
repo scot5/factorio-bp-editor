@@ -12,6 +12,7 @@ import {
   mirrorClip,
   pasteCollisions,
   pasteEntities,
+  pasteLine,
   pasteOffset,
   rotateClip,
   undo,
@@ -349,14 +350,74 @@ describe('pasteOffset', () => {
   })
 })
 
+describe('pasteLine', () => {
+  it('spaces copies by the footprint, rounded up (to even with rails)', () => {
+    expect(clipInfo(copySelection(chests, [0, 1, 2], lookup), lookup).step).toEqual({ x: 3, y: 1 })
+    const rail = blueprint([{ name: 'straight-rail', position: { x: 1, y: 1 } }])
+    expect(clipInfo(rail, lookup).step).toEqual({ x: 2, y: 2 })
+    const tiles = blueprint(null, { tiles: [{ name: 'concrete', position: { x: 0, y: 0 } }] })
+    expect(clipInfo(tiles, lookup).step).toEqual({ x: 1, y: 1 })
+  })
+
+  it('lays copies from the press towards the cursor along the longer axis', () => {
+    const step = { x: 3, y: 1 }
+    const start = { x: 10, y: 5 }
+    expect(pasteLine(start, { x: 10, y: 5 }, step)).toEqual([])
+    expect(pasteLine(start, { x: 11, y: 5 }, step)).toEqual([])
+    expect(pasteLine(start, { x: 17, y: 6 }, step)).toEqual([
+      { x: 13, y: 5 },
+      { x: 16, y: 5 }
+    ])
+    expect(pasteLine(start, { x: 8, y: 2 }, step)).toEqual([
+      { x: 10, y: 4 },
+      { x: 10, y: 3 },
+      { x: 10, y: 2 }
+    ])
+  })
+
+  it('merges the pastes of one drag into one undo step', () => {
+    const clip = copySelection(chests, [0, 1, 2], lookup)
+    let env = envelope(blueprint([]))
+    let history = emptyHistory()
+    for (const x of [0, 3, 6]) {
+      const args: PasteArgs = { path: [], clip, offset: { x, y: 0 }, lookup, stroke: 7 }
+      const r = ok(execute(env, history, pasteEntities, args, { now: x }))
+      env = r.envelope
+      history = r.history
+    }
+    expect(history.undo).toHaveLength(1)
+    expect(payload(env).entities).toHaveLength(9)
+    const undone = undo(env, history)
+    expect(undone && payload(undone.envelope).entities).toEqual([])
+  })
+})
+
 describe('pasteCollisions', () => {
   it('names the clipboard entities that would overlap', () => {
     const clip = copySelection(chests, [0, 1, 2], lookup)
     const info = clipInfo(clip, lookup)
     const target = blueprint([{ name: 'iron-chest', position: { x: 10.5, y: 10.5 } }])
     const index = entityIndex(clipInfo(target, lookup).layout.entities)
-    expect(pasteCollisions(info, { x: 11, y: 11 }, index, lookup)).toEqual([1])
-    expect(pasteCollisions(info, { x: 20, y: 11 }, index, lookup)).toEqual([])
+    expect(pasteCollisions(info, { x: 11, y: 11 }, index, lookup)).toEqual({
+      replaces: [1],
+      kept: []
+    })
+    expect(pasteCollisions(info, { x: 20, y: 11 }, index, lookup)).toEqual({
+      replaces: [],
+      kept: []
+    })
+  })
+
+  it('tells a sub-blueprint member apart: the entity landing there is left out', () => {
+    const clip = copySelection(chests, [0, 1, 2], lookup)
+    const info = clipInfo(clip, lookup)
+    const target = blueprint([{ name: 'iron-chest', position: { x: 10.5, y: 10.5 } }])
+    const index = entityIndex(clipInfo(target, lookup).layout.entities)
+    const locked = new Map([[1, { id: 'i1', title: 'Unloader' }]])
+    expect(pasteCollisions(info, { x: 11, y: 11 }, index, lookup, locked)).toEqual({
+      replaces: [],
+      kept: [1]
+    })
   })
 })
 

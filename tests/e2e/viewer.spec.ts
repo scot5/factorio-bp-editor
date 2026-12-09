@@ -59,6 +59,14 @@ test('imports a string, shows its entities and exports it unchanged', async () =
       { intervals: [50], timeout: 5000 }
     )
     .toMatch(/^[1-9]\d*$/)
+
+  // Zoomed out, wires show only while the wire tool is held.
+  for (let i = 0; i < 12; i++) await page.mouse.wheel(0, 120)
+  await expect(wires).toHaveAttribute('data-wires', '0')
+  await canvas.press('w')
+  await expect(wires).toHaveAttribute('data-wires', /^[1-9]\d*$/)
+  await canvas.press('Escape')
+  await expect(wires).toHaveAttribute('data-wires', '0')
   await page.getByRole('button', { name: 'Fit' }).click()
 })
 

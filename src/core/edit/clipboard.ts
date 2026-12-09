@@ -212,6 +212,11 @@ export interface ClipInfo {
   railOrigin: Position
   /** The clipboard laid out where its entities are in the clipboard. */
   layout: BlueprintLayout
+  /**
+   * Whole tiles between copies when a paste is dragged along a line
+   * (`pasteLine`): the footprint's size, rounded up (to even with rails).
+   */
+  step: Position
 }
 
 export function clipInfo(clip: Blueprint, lookup: PrototypeLookup): ClipInfo {
@@ -219,13 +224,38 @@ export function clipInfo(clip: Blueprint, lookup: PrototypeLookup): ClipInfo {
   const box =
     unionBoxes(layout.entities.map((e) => e.box)) ?? unionBoxes((clip.tiles ?? []).map(tileBox))
   const railGrid = selectionOnRailGrid(clip.entities ?? [], lookup)
+  const span = (low: number, high: number): number => {
+    const tiles = Math.max(Math.ceil(high - 1e-9) - Math.floor(low + 1e-9), 1)
+    return railGrid ? tiles + (tiles % 2) : tiles
+  }
   return {
     clip,
     centre: box ? boxCenter(box) : { x: 0, y: 0 },
     railGrid,
     railOrigin: railGridOrigin(clip, lookup),
-    layout
+    layout,
+    step: box ? { x: span(box.left, box.right), y: span(box.top, box.bottom) } : { x: 1, y: 1 }
   }
+}
+
+/**
+ * Dragging a paste lays copies along a line, as in the game: the offsets from
+ * the press (`start`, not included) towards the cursor's offset `at`, spaced
+ * by `step` along whichever axis the drag went further on (in copies).
+ */
+export function pasteLine(start: Position, at: Position, step: Position): Position[] {
+  const kx = Math.round((at.x - start.x) / step.x)
+  const ky = Math.round((at.y - start.y) / step.y)
+  const alongX = Math.abs(kx) >= Math.abs(ky)
+  const k = alongX ? kx : ky
+  const out: Position[] = []
+  for (let i = 1; i <= Math.abs(k); i++) {
+    const d = Math.sign(k) * i
+    out.push(
+      alongX ? { x: start.x + d * step.x, y: start.y } : { x: start.x, y: start.y + d * step.y }
+    )
+  }
+  return out
 }
 
 /**
@@ -271,19 +301,31 @@ export function entityIndex(entities: readonly EntityLayout[]): SpatialIndex<Ent
   return index
 }
 
-/** Indexes of the clipboard entities that would overlap an entity of the target at `offset`. */
+/** The clipboard entities a paste at an offset would land on something with (05 § Replacing). */
+export interface PasteCollisions {
+  /** Indexes of those that replace what they land on. */
+  replaces: number[]
+  /** Indexes of those that land on a sub-blueprint member: they are left out. */
+  kept: number[]
+}
+
+/** Which clipboard entities would overlap an entity of the target at `offset`, and how. */
 export function pasteCollisions(
   info: ClipInfo,
   offset: Position,
   index: SpatialIndex<EntityLayout>,
-  lookup: PrototypeLookup
-): number[] {
-  const hits: number[] = []
+  lookup: PrototypeLookup,
+  locked: LockedMembers = new Map()
+): PasteCollisions {
+  const out: PasteCollisions = { replaces: [], kept: [] }
   info.layout.entities.forEach((e, i) => {
     const moved = shiftedLayout(e, offset)
-    if (collisionsWith(moved, index.query(moved.box), lookup).length) hits.push(i)
+    const hits = collisionsWith(moved, index.query(moved.box), lookup)
+    if (!hits.length) return
+    if (hits.some((h) => locked.has(h.entity.entity_number))) out.kept.push(i)
+    else out.replaces.push(i)
   })
-  return hits
+  return out
 }
 
 export interface PasteArgs {
@@ -298,6 +340,8 @@ export interface PasteArgs {
   db?: PrototypeDb | null
   /** Members of the blueprint's sub-blueprint instances: kept, never replaced (`lockedMembers`). */
   locked?: LockedMembers
+  /** Pastes made in one drag share a stroke id and merge into one undo step. */
+  stroke?: number
 }
 
 const count = (n: number): string => (n === 1 ? '1 entity' : `${n} entities`)
@@ -314,6 +358,7 @@ export const pasteEntities = defineCommand<PasteArgs>({
     const n = args.clip.entities?.length ?? 0
     return n ? `Paste ${count(n)}` : 'Paste tiles'
   },
+  mergeKey: (args) => (args.stroke === undefined ? undefined : `paste:${args.stroke}`),
   run(draft, args) {
     const { offset, clip } = args
     if (!Number.isInteger(offset.x) || !Number.isInteger(offset.y))

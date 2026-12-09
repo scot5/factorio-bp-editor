@@ -92,16 +92,30 @@ export interface DiffOverlay {
 /** Icon URL for an entity, or null when it has none. */
 export type IconSource = (entity: EntityLayout) => string | null
 
-/** The place tool's ghost: what a click would place, and whether it overlaps something. */
+/**
+ * What a ghost lands on (05 § Replacing): nothing, entities it replaces, or a
+ * sub-blueprint member, which stays (the new entity is left out).
+ */
+export type GhostOverlap = 'none' | 'replaces' | 'kept'
+
+/** The place tool's ghost: what a click would place, and what it lands on. */
 export interface Ghost {
   layout: EntityLayout
   /** Its sprites, or null without game graphics (footprint and icon). */
   layers: readonly SpriteLayer[] | null
   icon: string | null
-  blocked: boolean
+  overlap: GhostOverlap
+}
+
+const OVERLAP_COLORS: Record<GhostOverlap, number> = {
+  none: GHOST_COLORS.free,
+  replaces: GHOST_COLORS.replace,
+  kept: GHOST_COLORS.blocked
 }
 
 const GHOST_ALPHA = 0.6
+/** Tiles around the view in which paste ghost parts are still drawn (sprites reach past footprints). */
+const GHOST_CULL_MARGIN = 4
 
 /**
  * The clipboard in hand (05 § Copy and paste): one ghost per entity, at its
@@ -111,7 +125,9 @@ export interface PasteGhost {
   parts: readonly Ghost[]
   /** Whole tiles added to every part. */
   offset: Position
-  /** For tests: on the canvas as `data-paste` ("n@dx,dy", plus " blocked k"). */
+  /** The clipboard's wires, at its clipboard positions like the parts. */
+  wires: readonly WireSegment[]
+  /** For tests: on the canvas as `data-paste` ("n@dx,dy", plus " replaces k" and " kept k"). */
   state: string
 }
 
@@ -200,6 +216,8 @@ export class Scene {
   private paste: PasteGhost | null = null
   private readonly wireDraftLayer = new Graphics()
   private wireDraft: WireDraft | null = null
+  /** While the wire tool is held, wires show at every zoom (spec 04). */
+  private wireToolHeld = false
   private readonly simOverlay = new SimOverlay()
   private sim: SimView | null = null
   private readonly outlineLayer = new OutlineLayer()
@@ -459,6 +477,13 @@ export class Scene {
   }
 
   /** The clipboard in hand, or null to hide it. */
+  /** Whether the wire tool is held: wires then show below 1/4 zoom too. */
+  setWireTool(held: boolean): void {
+    if (this.wireToolHeld === held) return
+    this.wireToolHeld = held
+    this.invalidate()
+  }
+
   setPaste(paste: PasteGhost | null): void {
     this.paste = paste
     this.invalidate()
@@ -696,7 +721,7 @@ export class Scene {
     let drawn = 0
     const { scale } = this.camera
     const visible =
-      scale >= WIRE_MIN_SCALE
+      scale >= WIRE_MIN_SCALE || this.wireToolHeld
         ? this.wireIndex.query(visibleBox(this.camera, this.width, this.height))
         : []
     const active = this.sim?.activeWires
@@ -846,9 +871,9 @@ export class Scene {
 
   /**
    * The ghost: its sprites (or icon) at reduced opacity over a footprint tinted
-   * green, or red when it overlaps another entity, with a direction arrow when
-   * no sprite shows the facing. The state is on the canvas as `data-ghost`
-   * ("name@x,y:direction" plus " blocked"), for tests.
+   * by what it lands on (`OVERLAP_COLORS`), with a direction arrow when no
+   * sprite shows the facing. The state is on the canvas as `data-ghost`
+   * ("name@x,y:direction" plus " replaces" or " kept"), for tests.
    */
   private drawGhost(): void {
     const g = this.ghostBox
@@ -857,10 +882,27 @@ export class Scene {
     const offset = (!this.ghost && this.paste?.offset) || { x: 0, y: 0 }
     g.position.set(offset.x, offset.y)
     this.ghostSprites.position.set(offset.x, offset.y)
+    const shown = this.ghost ? parts : this.visibleParts(parts, offset)
+    this.drawGhostParts(g, shown)
+    const wires = this.ghost ? 0 : this.drawPasteWires(g)
+    if (this.ready) {
+      this.app.canvas.dataset['ghost'] = this.ghost ? ghostState(this.ghost) : ''
+      this.app.canvas.dataset['paste'] = this.paste?.state ?? ''
+      this.app.canvas.dataset['pasteWires'] = this.paste ? String(wires) : ''
+      this.app.canvas.dataset['pasteDrawn'] = this.paste ? String(shown.length) : ''
+    }
+  }
+
+  /**
+   * The ghost's parts with their arrows; sprites past the ones used are
+   * hidden. More than MAX_SPRITE_ENTITIES parts are drawn as footprints only.
+   */
+  private drawGhostParts(g: Graphics, parts: readonly Ghost[]): void {
+    const withSprites = parts.length <= MAX_SPRITE_ENTITIES
     let used = 0
     const arrows: EntityLayout[] = []
     for (const ghost of parts) {
-      const [count, sprites] = this.drawGhostPart(g, ghost, used)
+      const [count, sprites] = this.drawGhostPart(g, ghost, used, withSprites)
       used += count
       if (sprites === 0) arrows.push(ghost.layout)
     }
@@ -870,24 +912,54 @@ export class Scene {
       sprites[i]!.visible = false
       sprites[i]!.texture = Texture.EMPTY
     }
-    if (this.ready) {
-      this.app.canvas.dataset['ghost'] = this.ghost ? ghostState(this.ghost) : ''
-      this.app.canvas.dataset['paste'] = this.paste?.state ?? ''
-    }
+  }
+
+  /**
+   * The paste ghost's parts in view (with a margin for sprites that reach past
+   * the footprint), so a huge clipboard only draws what can be seen.
+   */
+  private visibleParts(parts: readonly Ghost[], offset: Position): readonly Ghost[] {
+    const view = visibleBox(this.camera, this.width, this.height)
+    const left = view.left - offset.x - GHOST_CULL_MARGIN
+    const top = view.top - offset.y - GHOST_CULL_MARGIN
+    const right = view.right - offset.x + GHOST_CULL_MARGIN
+    const bottom = view.bottom - offset.y + GHOST_CULL_MARGIN
+    return parts.filter(({ layout: { box } }) => {
+      return box.right >= left && box.left <= right && box.bottom >= top && box.top <= bottom
+    })
+  }
+
+  /**
+   * The clipboard's wires over its ghost, faded, at the zooms where the
+   * blueprint's own wires show. Returns how many were drawn.
+   */
+  private drawPasteWires(g: Graphics): number {
+    const wires = this.paste?.wires ?? []
+    const { scale } = this.camera
+    if (wires.length > MAX_WIRES || scale < WIRE_MIN_SCALE) return 0
+    let drawn = 0
+    for (const color of ['copper', 'red', 'green'] as const)
+      drawn += strokeWires(g, wires, color, scale, GHOST_ALPHA)
+    return drawn
   }
 
   /**
    * One ghost: its footprint, then its sprites or icon from sprite `start` on.
    * Returns the sprites used and how many of them are entity sprites.
    */
-  private drawGhostPart(g: Graphics, ghost: Ghost, start: number): [number, number] {
+  private drawGhostPart(
+    g: Graphics,
+    ghost: Ghost,
+    start: number,
+    withSprites = true
+  ): [number, number] {
     const { box } = ghost.layout
-    const color = ghost.blocked ? GHOST_COLORS.blocked : GHOST_COLORS.free
+    const color = OVERLAP_COLORS[ghost.overlap]
     g.rect(box.left, box.top, box.right - box.left, box.bottom - box.top)
       .fill({ color, alpha: 0.18 })
       .stroke({ color, width: 0.06, alignment: 1 })
-    const spriteCount = this.drawGhostSprites(ghost, start)
-    const used = spriteCount || this.drawGhostIcon(ghost, start)
+    const spriteCount = withSprites ? this.drawGhostSprites(ghost, start) : 0
+    const used = spriteCount || (withSprites ? this.drawGhostIcon(ghost, start) : 0)
     if (used === 0) {
       // No picture: a translucent footprint in its category colour, as without game data.
       g.rect(box.left, box.top, box.right - box.left, box.bottom - box.top).fill({
@@ -1213,11 +1285,11 @@ function strokeArrows(g: Graphics, entities: readonly EntityLayout[]): void {
   g.stroke({ color: 0x000000, width: 1, pixelLine: true, alpha: 0.8 })
 }
 
-/** `name@x,y:direction`, plus ` blocked`: the ghost on the canvas element, for tests. */
+/** `name@x,y:direction`, plus ` replaces` or ` kept`: the ghost on the canvas element, for tests. */
 function ghostState(ghost: Ghost): string {
   const { entity } = ghost.layout
   const state = `${entity.name}@${entity.position.x},${entity.position.y}:${entity.direction ?? 0}`
-  return ghost.blocked ? `${state} blocked` : state
+  return ghost.overlap === 'none' ? state : `${state} ${ghost.overlap}`
 }
 
 function shortName(name: string): string {
