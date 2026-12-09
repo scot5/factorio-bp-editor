@@ -94,7 +94,7 @@ interface Props {
   moveStep: number
   onHover(hover: CanvasHover | null): void
   /** With it, hovering a circuit wire off any entity reports the wire (09 § Probe). */
-  onWireHover?: ((hover: WireHover | null) => void) | undefined
+  onWireHover: ((hover: WireHover | null) => void) | undefined
   onCursor(tile: Position | null): void
   onZoom(scale: number): void
   /** Incremented by the toolbar to request "fit to blueprint". */
@@ -512,15 +512,23 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
       clearHover()
       return
     }
+    hoverAt(scene, world, p)
+  }
+
+  /** The entity under the pointer, else (in debug mode) the circuit wire. */
+  const hoverAt = (scene: Scene, world: Position, p: Position): void => {
     const hit = scene.hitTest(world)
     scene.setHover(hit?.index ?? null)
     propsRef.current.onHover(hit ? { entity: hit, screen: p } : null)
     const onWire = propsRef.current.onWireHover
-    if (onWire) {
-      const wire = hit ? undefined : scene.hitWire(world)
-      onWire(wire ? { wire: wire.wire.index, screen: p } : null)
-    }
+    if (!onWire) return
+    const wire = hit ? undefined : scene.hitWire(world)
+    onWire(wire ? { wire: wire.wire.index, screen: p } : null)
   }
+
+  // A wire hover handler that goes away (debug mode ends, a preview starts) clears its hover.
+  const { onWireHover } = props
+  useEffect(() => () => onWireHover?.(null), [onWireHover])
 
   const onPointerUp = (event: React.PointerEvent): void => {
     const scene = sceneRef.current

@@ -357,7 +357,9 @@ export function App(): React.JSX.Element {
         wireTool: null,
         pasteTool: null,
         tileTool: null,
-        onSelect: ignoreSelect
+        onSelect: ignoreSelect,
+        // Preview wires are not the debug session's: their indexes would name other networks.
+        onWireHover: undefined
       }
     : {
         layout,
@@ -371,6 +373,7 @@ export function App(): React.JSX.Element {
         pasteTool,
         tileTool,
         sim: debug.sim,
+        onWireHover: debug.onWireHover,
         outlines,
         showOutlines,
         onDropEntry: (id: string, world: Position) => {
@@ -704,7 +707,6 @@ export function App(): React.JSX.Element {
               }}
               moveStep={moveStep(blueprint, selection)}
               onHover={setHover}
-              onWireHover={debug.onWireHover}
               onCursor={setCursor}
               onZoom={setScale}
               onView={debug.onView}
