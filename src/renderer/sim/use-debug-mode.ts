@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { boxesOverlap, type Box } from '@core/geometry'
 import type { Blueprint, BlueprintLayout } from '@core/model'
 import type { PrototypeDb } from '@core/prototypes'
 import type { SignalId } from '@core/sim'
-import type { CanvasHover, SimSource } from '../canvas/BlueprintCanvas'
+import type { CanvasHover, SimSource, WireHover } from '../canvas/BlueprintCanvas'
 import type { SimView } from '../canvas/sim-overlay'
 import { useAssets } from '../store/assets'
 import { useDebug, type CanvasOverlays } from '../store/debug'
@@ -35,6 +35,10 @@ export interface DebugMode {
   /** A click on the Debug stripe button: enters debug mode when opening it; false when it did nothing. */
   openWindow(open: boolean): boolean
   onView(box: Box): void
+  /** Hovering a circuit wire shows its network (09 § Probe); undefined outside debug mode. */
+  onWireHover: ((hover: WireHover | null) => void) | undefined
+  /** The hovered circuit wire, in debug mode. */
+  wireHover: WireHover | null
 }
 
 export function useDebugMode(
@@ -193,8 +197,27 @@ export function useDebugMode(
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [docId])
 
+  const [wireHover, setWireHover] = useState<WireHover | null>(null)
+  const onWireHover = useCallback(
+    (hover: WireHover | null) => {
+      setWireHover(hover)
+      if (docId) useDebug.getState().setHoverWire(docId, hover?.wire ?? null)
+    },
+    [docId]
+  )
+
   const debugDoc = active && docId ? docId : undefined
-  return { active, debugDoc, sim, start, toggle, openWindow, onView }
+  return {
+    active,
+    debugDoc,
+    sim,
+    start,
+    toggle,
+    openWindow,
+    onView,
+    onWireHover: active ? onWireHover : undefined,
+    wireHover: active ? wireHover : null
+  }
 }
 
 /** F5: starts debug mode, or runs; Ctrl resets, Shift stops. */

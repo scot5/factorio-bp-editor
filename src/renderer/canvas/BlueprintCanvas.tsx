@@ -75,6 +75,12 @@ export interface CanvasHover {
   screen: Position
 }
 
+/** A circuit wire under the pointer (debug mode): its index in the blueprint's `wires`. */
+export interface WireHover {
+  wire: number
+  screen: Position
+}
+
 /** How a click or box changes the selection: replace it, add to it (Shift) or toggle (Ctrl). */
 type SelectMode = 'replace' | 'add' | 'toggle'
 
@@ -90,6 +96,8 @@ interface Props {
   /** Tiles per move step (2 with rail-grid entities selected). */
   moveStep: number
   onHover(hover: CanvasHover | null): void
+  /** With it, hovering a circuit wire off any entity reports the wire (09 § Probe). */
+  onWireHover: ((hover: WireHover | null) => void) | undefined
   onCursor(tile: Position | null): void
   onZoom(scale: number): void
   /** Incremented by the toolbar to request "fit to blueprint". */
@@ -192,6 +200,10 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
   const sceneRef = useRef<Scene | null>(null)
   const cameraRef = useRef<Camera>({ x: 0, y: 0, scale: 32 })
   const propsRef = useRef(props)
+  const clearHover = (): void => {
+    propsRef.current.onHover(null)
+    propsRef.current.onWireHover?.(null)
+  }
   useLayoutEffect(() => {
     propsRef.current = props
   })
@@ -414,7 +426,7 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     const ghost = tool.ghostAt(world)
     scene.setGhost(ghost)
     scene.setHover(null)
-    propsRef.current.onHover(null)
+    clearHover()
     if (!d || ghost?.overlap !== 'none') return
     // Skip spots that would overlap, including this drag's own entities (as the game does).
     const box = ghost.layout.box
@@ -442,7 +454,7 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
   ): void => {
     scene.setTileBrush(tool.brushAt(world), d?.erase ?? shift)
     scene.setHover(null)
-    propsRef.current.onHover(null)
+    clearHover()
     if (!d) return
     const steps = Math.ceil(Math.hypot(world.x - d.last.x, world.y - d.last.y) / BRUSH_STEP)
     const boxes: Box[] = []
@@ -486,7 +498,7 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     const ghost = tool.at(world)
     scene.setPaste(ghost)
     scene.setHover(null)
-    propsRef.current.onHover(null)
+    clearHover()
     if (!d || !tool.step) return
     for (const offset of pasteLine(d.start, ghost.offset, tool.step)) {
       const key = `${offset.x},${offset.y}`
@@ -526,20 +538,33 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
       d.offset = { x: snap(world.x - d.startWorld.x), y: snap(world.y - d.startWorld.y) }
       scene.setMoveOffset(d.offset)
       scene.setHover(null)
-      propsRef.current.onHover(null)
+      clearHover()
       return
     }
     if (d && (d.kind === 'box' || Math.hypot(p.x - d.start.x, p.y - d.start.y) > DRAG_THRESHOLD)) {
       d.kind = 'box'
       scene.setBoxSelect(boxOf(d.startWorld, world))
       scene.setHover(null)
-      propsRef.current.onHover(null)
+      clearHover()
       return
     }
+    hoverAt(scene, world, p)
+  }
+
+  /** The entity under the pointer, else (in debug mode) the circuit wire. */
+  const hoverAt = (scene: Scene, world: Position, p: Position): void => {
     const hit = scene.hitTest(world)
     scene.setHover(hit?.index ?? null)
     propsRef.current.onHover(hit ? { entity: hit, screen: p } : null)
+    const onWire = propsRef.current.onWireHover
+    if (!onWire) return
+    const wire = hit ? undefined : scene.hitWire(world)
+    onWire(wire ? { wire: wire.wire.index, screen: p } : null)
   }
+
+  // A wire hover handler that goes away (debug mode ends, a preview starts) clears its hover.
+  const { onWireHover } = props
+  useEffect(() => () => onWireHover?.(null), [onWireHover])
 
   const onPointerUp = (event: React.PointerEvent): void => {
     const scene = sceneRef.current
@@ -585,7 +610,7 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     sceneRef.current?.setWireDraft(null)
     sceneRef.current?.setTileBrush(null)
     sceneRef.current?.setHover(null)
-    propsRef.current.onHover(null)
+    clearHover()
     propsRef.current.onCursor(null)
   }
 

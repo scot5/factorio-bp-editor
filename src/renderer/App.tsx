@@ -29,6 +29,7 @@ import { AgentPanel } from './panels/AgentPanel'
 import { AnalysisPanel } from './panels/AnalysisPanel'
 import { DebugPanel } from './panels/DebugPanel'
 import { DebugProbe } from './panels/DebugProbe'
+import { DebugWireTooltip } from './panels/DebugWireTooltip'
 import { useDebugMode } from './sim/use-debug-mode'
 import { PanelResizer } from './components/PanelResizer'
 import { Timeline } from './components/Timeline'
@@ -376,7 +377,9 @@ export function App(): React.JSX.Element {
         wireTool: null,
         pasteTool: null,
         tileTool: null,
-        onSelect: ignoreSelect
+        onSelect: ignoreSelect,
+        // Preview wires are not the debug session's: their indexes would name other networks.
+        onWireHover: undefined
       }
     : {
         layout,
@@ -390,6 +393,7 @@ export function App(): React.JSX.Element {
         pasteTool,
         tileTool,
         sim: debug.sim,
+        onWireHover: debug.onWireHover,
         outlines,
         showOutlines,
         onDropEntry: (id: string, world: Position) => {
@@ -753,6 +757,7 @@ export function App(): React.JSX.Element {
               </div>
             )}
             {hover && <HoverTooltip hover={hover} debugDoc={debug.debugDoc} />}
+            <DebugWireTooltip docId={debug.debugDoc} hover={debug.wireHover} />
             {dragging && (
               <div className="pointer-events-none absolute inset-2 grid place-content-center rounded-lg border-2 border-dashed border-accent bg-accent/10 text-[15px]">
                 Drop a blueprint string or .txt file

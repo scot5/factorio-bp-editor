@@ -224,6 +224,32 @@ test('a crossing breakpoint pauses on its tick; a tracepoint logs; step back rew
   await expect(page.getByTestId('breakpoint-hits').nth(1)).toHaveText('0')
 })
 
+test('hovering a circuit wire shows its network', async () => {
+  await page.getByTestId('import-button').click()
+  await page.getByTestId('import-text').fill(clock())
+  await page.getByTestId('import-submit').click()
+  await expect(page.getByTestId('entity-count')).toHaveText('3 entities')
+  await startDebug()
+  await page.getByTestId('debug-step-n').fill('5')
+  await page.getByTestId('debug-step-forward-n').click()
+  await expectTick(5)
+
+  // The red wire from the constant combinator (x 2.5) to the decider (x 4.5) crosses x = 3.5,
+  // between them; its height there depends on the connectors, so scan down that column.
+  const view = (await page.getByTestId('blueprint-canvas').boundingBox())!
+  const scale = Math.min((view.width - 96) / 5, (view.height - 96) / 2, 64)
+  const [x, y] = await tileScreen(3.5)
+  const tooltip = page.getByTestId('wire-tooltip')
+  for (let dy = -1; dy <= 1.5 && (await tooltip.count()) === 0; dy += 0.05)
+    await page.mouse.move(x, y + dy * scale)
+  await expect(tooltip).toContainText('Red network')
+  await expect(page.getByTestId('wire-tooltip-signals')).toContainText(/\d/)
+  await expect(page.getByTestId('hover-tooltip')).toHaveCount(0)
+  await page.mouse.move(view.x + 4, view.y + 4)
+  await expect(tooltip).toHaveCount(0)
+  await page.getByTestId('debug-button').click()
+})
+
 test('a watch follows a signal on the timeline; clicking the timeline seeks', async () => {
   await page.getByTestId('import-button').click()
   await page.getByTestId('import-text').fill(clock())
