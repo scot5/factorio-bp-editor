@@ -85,8 +85,9 @@ async function planConversion(entry: LibraryEntry, io: ConversionIo): Promise<Pl
   try {
     const envelope = decode(await readFile(io.file(entry.id, 'txt'), 'utf8'))
     if (!('blueprint_book' in envelope)) return null
-    const { root } = explodeBook(envelope.blueprint_book)
-    if (!shellsFit(root)) return null
+    const { root, skipped } = explodeBook(envelope.blueprint_book)
+    // A slot the folders cannot hold would be lost: such a book stays a book.
+    if (skipped || !shellsFit(root)) return null
     const [sim, links] = await Promise.all([
       readJson(io.file(entry.id, 'sim.json')).then((v) => {
         const read = readSimFile(v)

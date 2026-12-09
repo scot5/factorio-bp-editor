@@ -1,4 +1,11 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
@@ -207,5 +214,46 @@ describe('converting book entries', () => {
     expect(
       decode(readFileSync(join(dir, 'entries', `${bookEntry.id}.txt`), 'utf8'))
     ).toHaveProperty('blueprint_book')
+    // Told as a failure, not as done.
+    expect(await store.takeConversion()).toMatchObject({
+      converted: [],
+      failed: ['My book', 'Broken']
+    })
+  })
+
+  it('keeps a book with a slot the folders cannot hold as a book', async () => {
+    const store = new LibraryStore(dir)
+    const far = {
+      ...book,
+      blueprints: [{ blueprint: blueprint('Far'), index: 1_000_000 }]
+    }
+    const entry = await store.create({
+      title: 'Far book',
+      kind: 'blueprint_book',
+      folder: null,
+      string: encode({ blueprint_book: far })
+    })
+    const fresh = new LibraryStore(dir)
+    expect((await fresh.list()).entries.map((e) => [e.id, e.kind])).toEqual([
+      [entry.id, 'blueprint_book']
+    ])
+    expect(await fresh.takeConversion()).toMatchObject({ converted: [], failed: ['Far book'] })
+  })
+
+  it('says so when the old files could not be moved', async () => {
+    const { bookEntry } = await seed()
+    // A folder in the backup where the book string would go makes its move fail.
+    const store = new LibraryStore(dir)
+    const io = store as unknown as { write: (file: string, text: string) => Promise<void> }
+    const write = io.write.bind(store)
+    io.write = async (file, text) => {
+      await write(file, text)
+      // Once the backup's index copy is written, block the book string's move.
+      if (file.includes('backup-books-') && file.endsWith('index.json'))
+        mkdirSync(join(file, '..', `${bookEntry.id}.txt`, 'blocked'), { recursive: true })
+    }
+    const index = await store.list()
+    expect(index.entries.some((e) => e.id === bookEntry.id)).toBe(false)
+    expect(await store.takeConversion()).toMatchObject({ converted: ['My book'], movedOld: false })
   })
 })

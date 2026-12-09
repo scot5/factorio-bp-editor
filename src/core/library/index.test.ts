@@ -391,6 +391,12 @@ describe('conversionNotice', () => {
     )
   })
 
+  it('says when the old files could not be moved', () => {
+    expect(conversionNotice({ ...report(['A', 'B']), movedOld: false })).toContain(
+      'Their old files could not be moved to'
+    )
+  })
+
   it('says nothing without a report or anything in it', () => {
     expect(conversionNotice(null)).toBeNull()
     expect(conversionNotice(report([]))).toBeNull()

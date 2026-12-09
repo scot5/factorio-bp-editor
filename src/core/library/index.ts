@@ -476,6 +476,8 @@ export interface BookConversion {
   failed: string[]
   /** The folder the old files were moved to, inside the library folder. */
   backup: string
+  /** False when the old files could not be moved there (they stay in `entries/`). */
+  movedOld?: boolean
 }
 
 const quoted = (titles: readonly string[]): string => titles.map((t) => `“${t}”`).join(', ')
@@ -489,7 +491,9 @@ export function conversionNotice(report: BookConversion | null): string | null {
   else if (done > 1) parts.push(`${done} blueprint books are now folders.`)
   if (done)
     parts.push(
-      `${done === 1 ? 'Its' : 'Their'} old files are in the library folder’s “${report.backup}” folder.`
+      report.movedOld === false
+        ? `${done === 1 ? 'Its' : 'Their'} old files could not be moved to the library folder’s “${report.backup}” folder.`
+        : `${done === 1 ? 'Its' : 'Their'} old files are in the library folder’s “${report.backup}” folder.`
     )
   if (report.failed.length)
     parts.push(

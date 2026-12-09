@@ -505,26 +505,35 @@ export class LibraryStore {
    */
   private async convertBooks(index: LibraryIndex): Promise<LibraryIndex> {
     const draft = structuredClone(index)
-    let written = false
-    try {
-      const io = {
-        dir: this.dir,
-        file: (id: string, ext: string) => this.file(id, ext),
-        write: (file: string, text: string) => this.write(file, text)
-      }
-      const conversion = await convertBookEntries(draft, io)
-      if (!conversion) return index
-      this.conversion = conversion.report
-      if (!conversion.report.converted.length) return index
-      await this.write(join(this.dir, 'index.json'), JSON.stringify(draft, null, 2))
-      written = true
-      await conversion.finish()
-      return draft
-    } catch (error) {
-      // Once the new index is written, it holds: old files left behind are only clutter.
-      console.error('Converting book entries into folders failed:', error)
-      return written ? draft : index
+    const io = {
+      dir: this.dir,
+      file: (id: string, ext: string) => this.file(id, ext),
+      write: (file: string, text: string) => this.write(file, text)
     }
+    let conversion: Awaited<ReturnType<typeof convertBookEntries>>
+    try {
+      conversion = await convertBookEntries(draft, io)
+      if (!conversion) return index
+      if (conversion.report.converted.length)
+        await this.write(join(this.dir, 'index.json'), JSON.stringify(draft, null, 2))
+    } catch (error) {
+      // Nothing changed for the user: every book stays a book.
+      console.error('Converting book entries into folders failed:', error)
+      const books = index.entries.filter((e) => e.kind === 'blueprint_book')
+      this.conversion = { converted: [], failed: books.map((e) => e.title), backup: '' }
+      return index
+    }
+    // The new index holds from here; old files left behind are only clutter.
+    const report = conversion.report
+    this.conversion = report
+    if (!report.converted.length) return index
+    try {
+      await conversion.finish()
+    } catch (error) {
+      console.error('Moving the old book files to the backup failed:', error)
+      report.movedOld = false
+    }
+    return draft
   }
 
   /** What converting book entries did, once; null when nothing was converted or tried. */

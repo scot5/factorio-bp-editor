@@ -73,12 +73,11 @@ export const useLibrary = create<LibraryState>()((set, get) => ({
     const first = !get().loaded
     const result = await window.api.library.list()
     if (!result.ok) return
-    set({ index: result.value, loaded: true })
-    if (first) {
-      const conversion = await window.api.library.takeConversion()
-      const notice = conversion.ok ? conversionNotice(conversion.value) : null
-      if (notice) set({ notice })
-    }
+    // The first time, with the conversion notice in the same update, so the
+    // tree never shows before it is known.
+    const conversion = first ? await window.api.library.takeConversion() : null
+    const notice = conversion?.ok ? conversionNotice(conversion.value) : null
+    set({ index: result.value, loaded: true, ...(notice ? { notice } : {}) })
     // A document whose entry was deleted saves as a new entry again; a
     // variant tab shows its entry's title.
     const entries = new Map(result.value.entries.map((e) => [e.id, e]))

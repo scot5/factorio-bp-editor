@@ -250,11 +250,10 @@ function LibraryNotice(): React.JSX.Element | null {
   if (!notice) return null
   return (
     <div
-      role="status"
       className="mx-2 mb-1.5 flex items-start gap-1.5 rounded border border-accent/50 p-2"
       data-testid="library-notice"
     >
-      <p className="m-0 flex-1">{notice}</p>
+      <output className="m-0 block flex-1">{notice}</output>
       <button
         className="btn shrink-0 px-1.5"
         aria-label="Dismiss"
