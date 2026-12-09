@@ -17,6 +17,7 @@ import {
   type FolderBookChanges,
   type FolderTree,
   type FolderTreeChild,
+  type LibraryChild,
   folderSubtree,
   isLibraryId,
   libraryName,
@@ -363,21 +364,16 @@ export class LibraryStore {
         throw new LibraryError('The library is full.')
       if (index.folders.length + plan.folders > MAX_LIBRARY_FOLDERS)
         throw new LibraryError('There are too many folders.')
-      const written: string[] = []
+      const writes: { id: string; string: string }[] = []
+      const place = { slot: nextFreeSlot(index, target) }
+      const folder = this.addFolder(index, root, target, place, plan.strings, writes)
       try {
-        const folder = await this.addFolder(
-          index,
-          root,
-          target,
-          { slot: nextFreeSlot(index, target) },
-          plan.strings,
-          written
-        )
-        return { folder, folders: plan.folders, entries: plan.entries, skipped, moved }
+        await Promise.all(writes.map((w) => this.write(this.file(w.id, 'txt'), w.string)))
       } catch (error) {
-        await this.removeFiles(written)
+        await this.removeFiles(writes.map((w) => w.id))
         throw error
       }
+      return { folder, folders: plan.folders, entries: plan.entries, skipped, moved }
     })
   }
 
@@ -386,8 +382,7 @@ export class LibraryStore {
     await this.queue
     const index = await this.load()
     this.folder(index, id)
-    const unreadable: string[] = []
-    const tree = await this.treeOf(index, id, unreadable)
+    const { tree, unreadable } = await this.treeOf(index, id)
     return unreadable.length ? { ...tree, unreadable } : tree
   }
 
@@ -430,14 +425,18 @@ export class LibraryStore {
     return true
   }
 
-  private async addFolder(
+  /**
+   * Adds a book's folder tree to the index, and the entry files to write to
+   * `writes` (written by the caller, so they go out together).
+   */
+  private addFolder(
     index: LibraryIndex,
     part: BookFolderPart,
     parent: string | null,
     place: { slot: number; slotShell?: JsonObject },
     strings: Map<object, string>,
-    written: string[]
-  ): Promise<LibraryFolder> {
+    writes: { id: string; string: string }[]
+  ): LibraryFolder {
     if (!isBookShell(part.book)) throw new LibraryError('The book’s description is too long.')
     const folder: LibraryFolder = {
       id: randomUUID(),
@@ -453,7 +452,7 @@ export class LibraryStore {
         ? { slot: child.slot, slotShell: child.slotShell }
         : { slot: child.slot }
       if (child.type === 'folder') {
-        await this.addFolder(index, child, folder.id, at, strings, written)
+        this.addFolder(index, child, folder.id, at, strings, writes)
         continue
       }
       const entry: LibraryEntry = {
@@ -466,44 +465,60 @@ export class LibraryStore {
         updatedAt: now,
         ...describe(child.description)
       }
-      written.push(entry.id)
-      await this.write(this.file(entry.id, 'txt'), strings.get(child)!)
+      writes.push({ id: entry.id, string: strings.get(child)! })
       index.entries.push(entry)
     }
     return folder
   }
 
-  private async treeOf(index: LibraryIndex, id: string, unreadable: string[]): Promise<FolderTree> {
+  /** A folder's tree for export, and the titles of what could not be read. */
+  private async treeOf(
+    index: LibraryIndex,
+    id: string
+  ): Promise<{ tree: FolderTree; unreadable: string[] }> {
     const folder = this.folder(index, id)
-    const children: FolderTreeChild[] = []
-    for (const child of slotChildren(index, id)) {
-      const holder = child.type === 'folder' ? child.folder : child.entry
-      const place = holder.slotShell
-        ? { slot: child.slot, slotShell: holder.slotShell }
-        : { slot: child.slot }
-      if (child.type === 'folder') {
-        const sub = await this.treeOf(index, child.folder.id, unreadable)
-        children.push({ ...place, kind: 'folder', folder: sub })
-        continue
-      }
-      const entry = child.entry
-      if (entry.kind === 'variant' || entry.kind === 'blueprint_book') continue
-      let string: string
-      try {
-        string = await this.readString(entry)
-      } catch {
-        unreadable.push(entry.title)
-        continue
-      }
-      const variants: { title: string; variant: VariantDef }[] = []
-      for (const v of index.entries.filter((e) => e.base === entry.id)) {
-        const variant = await this.readVariantOf(v.id)
-        if (variant?.base === entry.id) variants.push({ title: v.title, variant })
-        else unreadable.push(v.title)
-      }
-      children.push({ ...place, kind: entry.kind, title: entry.title, string, variants })
+    const parts = await Promise.all(
+      slotChildren(index, id).map((child) => this.treeChild(index, child))
+    )
+    return {
+      tree: {
+        name: folder.name,
+        ...(folder.book ? { book: folder.book } : {}),
+        children: parts.flatMap((p) => (p.child ? [p.child] : []))
+      },
+      unreadable: parts.flatMap((p) => p.unreadable)
     }
-    return { name: folder.name, ...(folder.book ? { book: folder.book } : {}), children }
+  }
+
+  private async treeChild(
+    index: LibraryIndex,
+    child: LibraryChild
+  ): Promise<{ child?: FolderTreeChild; unreadable: string[] }> {
+    const holder = child.type === 'folder' ? child.folder : child.entry
+    const place = holder.slotShell
+      ? { slot: child.slot, slotShell: holder.slotShell }
+      : { slot: child.slot }
+    if (child.type === 'folder') {
+      const sub = await this.treeOf(index, child.folder.id)
+      return { child: { ...place, kind: 'folder', folder: sub.tree }, unreadable: sub.unreadable }
+    }
+    const entry = child.entry
+    if (entry.kind === 'variant' || entry.kind === 'blueprint_book') return { unreadable: [] }
+    const ofEntry = index.entries.filter((e) => e.base === entry.id)
+    const [string, defs] = await Promise.all([
+      this.readString(entry).catch(() => null),
+      Promise.all(ofEntry.map((v) => this.readVariantOf(v.id)))
+    ])
+    if (string === null) return { unreadable: [entry.title] }
+    const variants: { title: string; variant: VariantDef }[] = []
+    const unreadable: string[] = []
+    ofEntry.forEach((v, i) => {
+      const variant = defs[i]
+      if (variant?.base === entry.id) variants.push({ title: v.title, variant })
+      else unreadable.push(v.title)
+    })
+    const item = { ...place, kind: entry.kind, title: entry.title, string, variants }
+    return { child: item, unreadable }
   }
 
   private async readVariantOf(id: string): Promise<VariantDef | null> {

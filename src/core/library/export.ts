@@ -90,31 +90,47 @@ function toAssemble(
       children.push({ ...place, kind: 'folder', folder: toAssemble(child.folder, mode, out, db) })
       continue
     }
-    const envelope = read(child.string)
-    const item = envelope?.[child.kind as keyof BlueprintEnvelope] as JsonObject | undefined
-    if (!envelope || !item) {
-      out.broken.push(child.title)
-      continue
-    }
-    if (mode === 'base' || !child.variants.length || child.kind !== 'blueprint') {
-      children.push({ ...place, kind: child.kind, item })
-    } else if (mode === 'nested') {
-      const nested = variantBook(envelope, child.title, child.variants, db)!
-      out.warnings.push(...nested.warnings)
-      const payload = (nested.envelope as { blueprint_book: JsonObject }).blueprint_book
-      children.push({ ...place, kind: 'blueprint_book', item: payload })
-    } else {
-      children.push({ ...place, kind: 'blueprint', item })
-      const sorted = child.variants.toSorted((a, b) => a.title.localeCompare(b.title))
-      for (const v of sorted) {
-        const result = resolveVariant(item, v.variant, db)
-        for (const warning of result.warnings) out.warnings.push({ title: v.title, warning })
-        shift++
-        children.push({ slot: child.slot + shift, kind: 'blueprint', item: result.blueprint })
-      }
-    }
+    const items = itemSlots(child, place, mode, out, db)
+    children.push(...items)
+    // Variants alongside their base take the slots after it.
+    shift += Math.max(0, items.length - 1)
   }
   return { name: tree.name, ...(tree.book ? { book: tree.book } : {}), children }
+}
+
+type TreeItem = Exclude<FolderTreeChild, { kind: 'folder' }>
+
+/** The slots an entry fills: its item, a book of it and its variants, or it and its variants after it. */
+function itemSlots(
+  child: TreeItem,
+  place: SlotPlace,
+  mode: VariantExport,
+  out: FolderExport,
+  db: PrototypeDb | undefined
+): ChildToAssemble[] {
+  const envelope = read(child.string)
+  const item = envelope?.[child.kind as keyof BlueprintEnvelope] as JsonObject | undefined
+  if (!envelope || !item) {
+    out.broken.push(child.title)
+    return []
+  }
+  if (mode === 'base' || !child.variants.length || child.kind !== 'blueprint')
+    return [{ ...place, kind: child.kind, item }]
+  if (mode === 'nested') {
+    const nested = variantBook(envelope, child.title, child.variants, db)!
+    out.warnings.push(...nested.warnings)
+    const payload = (nested.envelope as { blueprint_book: JsonObject }).blueprint_book
+    return [{ ...place, kind: 'blueprint_book', item: payload }]
+  }
+  const sorted = child.variants.toSorted((a, b) => a.title.localeCompare(b.title))
+  return [
+    { ...place, kind: 'blueprint', item },
+    ...sorted.map((v, i): ChildToAssemble => {
+      const result = resolveVariant(item, v.variant, db)
+      for (const warning of result.warnings) out.warnings.push({ title: v.title, warning })
+      return { slot: place.slot + i + 1, kind: 'blueprint', item: result.blueprint }
+    })
+  ]
 }
 
 const placeOf = (child: SlotPlace, shift: number): SlotPlace =>

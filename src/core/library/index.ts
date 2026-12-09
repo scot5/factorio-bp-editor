@@ -384,7 +384,7 @@ export function placeInSlot(
   for (const [holder, next] of shifted) holder.slot = next
   child.slot = slot
   if (book && typeof active === 'number') {
-    const follow = shifted.find(([h]) => h.id !== child.id && (h.slot ?? 0) - 1 === active)
+    const follow = shifted.some(([h]) => h.id !== child.id && (h.slot ?? 0) - 1 === active)
     if (stayed && was === active) book['active_index'] = slot
     else if (follow) book['active_index'] = active + 1
   }
