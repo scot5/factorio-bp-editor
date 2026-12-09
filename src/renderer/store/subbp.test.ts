@@ -99,7 +99,7 @@ describe('placing sub-blueprints', () => {
       index: { ...s.index, entries: s.index.entries.map((e) => ({ ...e, uses: undefined })) }
     }))
     await takeSubBlueprint(SOURCE)
-    expect(pasteAt({ parts: [], offset: { x: 4, y: 2 }, state: '' }).ok).toBe(true)
+    expect(pasteAt({ parts: [], wires: [], offset: { x: 4, y: 2 }, state: '' }).ok).toBe(true)
     const blueprint = (doc().envelope as { blueprint: Blueprint }).blueprint
     const lookup = fallbackPrototypeLookup
     const context = {
@@ -147,9 +147,9 @@ describe('placing sub-blueprints', () => {
     turnPaste('ccw')
     expect(useTool.getState().paste?.instance?.orientation).toEqual({ turns: 0, mirror: false })
 
-    const placed = pasteAt({ parts: [], offset: { x: 4, y: 2 }, state: '' })
+    const placed = pasteAt({ parts: [], wires: [], offset: { x: 4, y: 2 }, state: '' })
     expect(placed.ok).toBe(true)
-    expect(pasteAt({ parts: [], offset: { x: 10, y: 2 }, state: '' }).ok).toBe(true)
+    expect(pasteAt({ parts: [], wires: [], offset: { x: 10, y: 2 }, state: '' }).ok).toBe(true)
     const list = doc().links.instances?.['']
     expect(list?.map((i) => i.placement.offset)).toEqual([
       { x: 4, y: 2 },
@@ -179,7 +179,7 @@ describe('placing sub-blueprints', () => {
       index: { ...s.index, entries: s.index.entries.map((e) => ({ ...e, uses: undefined })) }
     }))
     await takeSubBlueprint(SOURCE)
-    pasteAt({ parts: [], offset: { x: 0, y: 0 }, state: '' })
+    pasteAt({ parts: [], wires: [], offset: { x: 0, y: 0 }, state: '' })
     useTool.getState().setPaste(null)
 
     store().select([0])
@@ -222,7 +222,7 @@ describe('placing sub-blueprints', () => {
     })
     expect((await takeSubBlueprint(PARENT)).ok).toBe(true)
     store().setActiveDocument(gridDoc)
-    expect(pasteAt({ parts: [], offset: { x: 0, y: 0 }, state: '' })).toEqual({
+    expect(pasteAt({ parts: [], wires: [], offset: { x: 0, y: 0 }, state: '' })).toEqual({
       ok: false,
       message: 'Grid cannot go inside itself.'
     })
@@ -265,8 +265,8 @@ describe('instances in the parent', () => {
       }
     }))
     await takeSubBlueprint(SOURCE)
-    pasteAt({ parts: [], offset: { x: 0, y: 0 }, state: '' })
-    pasteAt({ parts: [], offset: { x: 4, y: 0 }, state: '' })
+    pasteAt({ parts: [], wires: [], offset: { x: 0, y: 0 }, state: '' })
+    pasteAt({ parts: [], wires: [], offset: { x: 4, y: 0 }, state: '' })
     useTool.getState().setPaste(null)
     return listed().map((i) => i.id)
   }

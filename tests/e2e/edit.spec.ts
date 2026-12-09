@@ -823,6 +823,11 @@ test('copies, pastes, cuts and extracts the selection, and undoes it all', async
   await expect(status).toContainText('Pasting 3 entities')
   await page.mouse.move(...screen(6.5))
   await expect.poll(pasteState).toBe('3@7,1')
+  // The clipboard's red wire is drawn with its ghost.
+  await expect(page.locator('[data-testid="blueprint-canvas"] canvas')).toHaveAttribute(
+    'data-paste-wires',
+    '1'
+  )
   await page.keyboard.press('r')
   await page.keyboard.press('Shift+r')
   await page.mouse.move(...screen(6.6))

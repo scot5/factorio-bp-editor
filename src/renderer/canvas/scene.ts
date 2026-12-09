@@ -123,6 +123,8 @@ export interface PasteGhost {
   parts: readonly Ghost[]
   /** Whole tiles added to every part. */
   offset: Position
+  /** The clipboard's wires, at its clipboard positions like the parts. */
+  wires: readonly WireSegment[]
   /** For tests: on the canvas as `data-paste` ("n@dx,dy", plus " replaces k" and " kept k"). */
   state: string
 }
@@ -886,6 +888,7 @@ export class Scene {
       if (sprites === 0) arrows.push(ghost.layout)
     }
     if (arrows.length && this.camera.scale >= ARROW_MIN_SCALE) strokeArrows(g, arrows)
+    const wires = this.ghost ? 0 : this.drawPasteWires(g)
     const sprites = this.ghostSprites.children as Sprite[]
     for (let i = used; i < sprites.length; i++) {
       sprites[i]!.visible = false
@@ -894,7 +897,22 @@ export class Scene {
     if (this.ready) {
       this.app.canvas.dataset['ghost'] = this.ghost ? ghostState(this.ghost) : ''
       this.app.canvas.dataset['paste'] = this.paste?.state ?? ''
+      this.app.canvas.dataset['pasteWires'] = this.paste ? String(wires) : ''
     }
+  }
+
+  /**
+   * The clipboard's wires over its ghost, faded, at the zooms where the
+   * blueprint's own wires show. Returns how many were drawn.
+   */
+  private drawPasteWires(g: Graphics): number {
+    const wires = this.paste?.wires ?? []
+    const { scale } = this.camera
+    if (wires.length > MAX_WIRES || scale < WIRE_MIN_SCALE) return 0
+    let drawn = 0
+    for (const color of ['copper', 'red', 'green'] as const)
+      drawn += strokeWires(g, wires, color, scale, GHOST_ALPHA)
+    return drawn
   }
 
   /**

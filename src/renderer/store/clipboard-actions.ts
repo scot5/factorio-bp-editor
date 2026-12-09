@@ -17,6 +17,7 @@ import type { Position, SpatialIndex } from '@core/geometry'
 import { migrate1to2 } from '@core/migrate'
 import { getNode, type Blueprint, type BlueprintLayout, type EntityLayout } from '@core/model'
 import type { PrototypeLookup } from '@core/prototypes'
+import type { WireSegment } from '@core/sprites'
 import type { Ghost, GhostOverlap, PasteGhost, SpriteSource } from '../canvas/scene'
 import { migrateOptions, useAssets } from './assets'
 import { useDocuments, type CommandResult, type OpenDocument } from './documents'
@@ -145,6 +146,8 @@ export interface PasteContext {
   info: ClipInfo
   /** The clipboard's ghosts where its entities are in the clipboard. */
   parts: readonly Ghost[]
+  /** The clipboard's wires, where its entities are in the clipboard. */
+  wires: readonly WireSegment[]
   /** The target's sub-blueprint members (`lockedIn`), which a paste keeps. */
   locked: LockedMembers
 }
@@ -172,7 +175,7 @@ const indexes = new WeakMap<BlueprintLayout, SpatialIndex<EntityLayout>>()
 export function pasteGhostFactory(context: PasteContext): (world: Position) => PasteGhost {
   let last: PasteGhost | null = null
   return (world) => {
-    const { blueprint, layout, lookup, info, parts, locked } = context
+    const { blueprint, layout, lookup, info, parts, wires, locked } = context
     const offset = pasteOffset(blueprint, info, world, lookup)
     if (last?.offset.x === offset.x && last.offset.y === offset.y) return last
     let index = indexes.get(layout)
@@ -195,6 +198,7 @@ export function pasteGhostFactory(context: PasteContext): (world: Position) => P
         return o ? { ...p, overlap: o } : p
       }),
       offset,
+      wires,
       state: `${parts.length}@${offset.x},${offset.y}${counts}`
     }
     return last
