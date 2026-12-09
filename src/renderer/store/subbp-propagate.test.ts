@@ -66,7 +66,16 @@ const readVariant = vi.fn()
 const ok = (): Promise<{ ok: true; value: null }> => Promise.resolve({ ok: true, value: null })
 vi.stubGlobal('window', {
   api: {
-    library: { list, read, readVariant, update, writeChat: ok, writeSim: ok, readChat: ok }
+    library: {
+      list,
+      read,
+      readVariant,
+      update,
+      writeChat: ok,
+      writeSim: ok,
+      readChat: ok,
+      takeConversion: ok
+    }
   }
 })
 

@@ -12,7 +12,7 @@ import {
   isBookShell,
   placeInSlot,
   slotChildren,
-  type BookFolderPart,
+  type BookConversion,
   type BookImport,
   type FolderBookChanges,
   type FolderTree,
@@ -44,19 +44,15 @@ import {
   type VariantDef
 } from '@core/variants'
 import { readChatFile, type ChatFile } from '@core/agent'
-import { encode, type BlueprintEnvelope, type JsonObject } from '@core/codec'
+import type { JsonObject } from '@core/codec'
 import { HISTORY_FILE_VERSION, readHistoryFile } from '@core/edit'
 import { MAX_SIM_FILE_BYTES, readSimFile, type SimFile, type SimRead } from '@core/sim'
 
-/** The largest blueprint string an entry may hold (the decode limit of 02). */
-export const MAX_ENTRY_BYTES = 64 * 1024 * 1024
+import { LibraryError, MAX_ENTRY_BYTES } from './errors'
+import { addBookFolder, planBook } from './books'
+import { convertBookEntries } from './convert'
 
-export class LibraryError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = 'LibraryError'
-  }
-}
+export { LibraryError, MAX_ENTRY_BYTES } from './errors'
 
 /**
  * The blueprint library on disk (docs/spec/08-library.md § Storage):
@@ -65,6 +61,9 @@ export class LibraryError extends Error {
  */
 export class LibraryStore {
   private index: LibraryIndex | null = null
+  private loading: Promise<LibraryIndex> | null = null
+  /** What converting book entries did at load, until the renderer takes it. */
+  private conversion: BookConversion | null = null
   private queue: Promise<unknown> = Promise.resolve()
 
   constructor(private readonly dir: string) {}
@@ -357,7 +356,7 @@ export class LibraryStore {
   async importBook(parent: string | null, book: JsonObject): Promise<BookImport> {
     if (book['item'] !== 'blueprint-book') throw new LibraryError('That is not a blueprint book.')
     const { root, skipped, moved } = explodeBook(book)
-    const plan = planImport(root)
+    const plan = planBook(root)
     return this.change(async (index) => {
       const target = this.folderOf(index, parent)
       if (index.entries.length + plan.entries > MAX_LIBRARY_ENTRIES)
@@ -366,7 +365,7 @@ export class LibraryStore {
         throw new LibraryError('There are too many folders.')
       const writes: { id: string; string: string }[] = []
       const place = { slot: nextFreeSlot(index, target) }
-      const folder = this.addFolder(index, root, target, place, plan.strings, writes)
+      const folder = addBookFolder(index, root, target, place, plan.strings, writes)
       try {
         await Promise.all(writes.map((w) => this.write(this.file(w.id, 'txt'), w.string)))
       } catch (error) {
@@ -423,52 +422,6 @@ export class LibraryStore {
     }
     if (current !== target) delete child.slotShell
     return true
-  }
-
-  /**
-   * Adds a book's folder tree to the index, and the entry files to write to
-   * `writes` (written by the caller, so they go out together).
-   */
-  private addFolder(
-    index: LibraryIndex,
-    part: BookFolderPart,
-    parent: string | null,
-    place: { slot: number; slotShell?: JsonObject },
-    strings: Map<object, string>,
-    writes: { id: string; string: string }[]
-  ): LibraryFolder {
-    if (!isBookShell(part.book)) throw new LibraryError('The book’s description is too long.')
-    const folder: LibraryFolder = {
-      id: randomUUID(),
-      name: part.name,
-      parent,
-      ...place,
-      book: part.book
-    }
-    index.folders.push(folder)
-    const now = new Date().toISOString()
-    for (const child of part.children) {
-      const at = child.slotShell
-        ? { slot: child.slot, slotShell: child.slotShell }
-        : { slot: child.slot }
-      if (child.type === 'folder') {
-        this.addFolder(index, child, folder.id, at, strings, writes)
-        continue
-      }
-      const entry: LibraryEntry = {
-        id: randomUUID(),
-        title: child.title,
-        kind: child.kind,
-        folder: folder.id,
-        ...at,
-        createdAt: now,
-        updatedAt: now,
-        ...describe(child.description)
-      }
-      writes.push({ id: entry.id, string: strings.get(child)! })
-      index.entries.push(entry)
-    }
-    return folder
   }
 
   /** A folder's tree for export, and the titles of what could not be read. */
@@ -529,15 +482,66 @@ export class LibraryStore {
     }
   }
 
-  private async load(): Promise<LibraryIndex> {
-    if (this.index) return this.index
+  private load(): Promise<LibraryIndex> {
+    if (this.index) return Promise.resolve(this.index)
+    this.loading ??= this.readIndex().then((index) => (this.index = index))
+    return this.loading
+  }
+
+  private async readIndex(): Promise<LibraryIndex> {
+    let index: LibraryIndex
     try {
       const raw: unknown = JSON.parse(await readFile(join(this.dir, 'index.json'), 'utf8'))
-      this.index = sanitizeLibraryIndex(raw)
+      index = sanitizeLibraryIndex(raw)
     } catch {
-      this.index = emptyLibrary() // missing or corrupt: an empty library
+      return emptyLibrary() // missing or corrupt: an empty library
     }
-    return this.index
+    return this.convertBooks(index)
+  }
+
+  /**
+   * Book entries become folders, once (08 § Folders and books). Runs on a copy:
+   * when anything fails, the index stays as it was, books included.
+   */
+  private async convertBooks(index: LibraryIndex): Promise<LibraryIndex> {
+    const draft = structuredClone(index)
+    const io = {
+      dir: this.dir,
+      file: (id: string, ext: string) => this.file(id, ext),
+      write: (file: string, text: string) => this.write(file, text)
+    }
+    let conversion: Awaited<ReturnType<typeof convertBookEntries>>
+    try {
+      conversion = await convertBookEntries(draft, io)
+      if (!conversion) return index
+      if (conversion.report.converted.length)
+        await this.write(join(this.dir, 'index.json'), JSON.stringify(draft, null, 2))
+    } catch (error) {
+      // Nothing changed for the user: every book stays a book.
+      console.error('Converting book entries into folders failed:', error)
+      const books = index.entries.filter((e) => e.kind === 'blueprint_book')
+      this.conversion = { converted: [], failed: books.map((e) => e.title), backup: '' }
+      return index
+    }
+    // The new index holds from here; old files left behind are only clutter.
+    const report = conversion.report
+    this.conversion = report
+    if (!report.converted.length) return index
+    try {
+      await conversion.finish()
+    } catch (error) {
+      console.error('Moving the old book files to the backup failed:', error)
+      report.movedOld = false
+    }
+    return draft
+  }
+
+  /** What converting book entries did, once; null when nothing was converted or tried. */
+  async takeConversion(): Promise<BookConversion | null> {
+    await this.load()
+    const report = this.conversion
+    this.conversion = null
+    return report
   }
 
   /** Runs a change on a copy of the index, saves it, and keeps it only when both succeed. */
@@ -660,31 +664,6 @@ export class LibraryStore {
   private folderOf(index: LibraryIndex, id: string | null): string | null {
     return id === null ? null : this.folder(index, id).id
   }
-}
-
-/** The strings an import writes (encoded before it queues), and how many folders and entries it makes. */
-function planImport(root: BookFolderPart): {
-  strings: Map<object, string>
-  folders: number
-  entries: number
-} {
-  const plan = { strings: new Map<object, string>(), folders: 0, entries: 0 }
-  const visit = (part: BookFolderPart): void => {
-    plan.folders++
-    for (const child of part.children) {
-      if (child.type === 'folder') {
-        visit(child)
-        continue
-      }
-      const string = encode({ [child.kind]: child.item } as BlueprintEnvelope)
-      if (string.length > MAX_ENTRY_BYTES)
-        throw new LibraryError(`"${child.title}" is too large to save.`)
-      plan.strings.set(child, string)
-      plan.entries++
-    }
-  }
-  visit(root)
-  return plan
 }
 
 function checkString(text: string): void {

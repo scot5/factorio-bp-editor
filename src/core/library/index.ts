@@ -468,6 +468,49 @@ export interface BookImport {
   moved: number
 }
 
+/** What converting book entries into folders did at load (08 § Folders and books), told once. */
+export interface BookConversion {
+  /** Titles of the book entries that became folders. */
+  converted: string[]
+  /** Titles of the book entries that could not be converted: they stay as they were. */
+  failed: string[]
+  /** The folder the old files were moved to, inside the library folder. */
+  backup: string
+  /** False when the old files could not be moved there (they stay in `entries/`). */
+  movedOld?: boolean
+}
+
+const quoted = (titles: readonly string[]): string => titles.map((t) => `“${t}”`).join(', ')
+
+/** The notice the Library panel shows for a conversion; null when there is nothing to say. */
+export function conversionNotice(report: BookConversion | null): string | null {
+  if (!report) return null
+  const parts = [...convertedNotice(report), ...failedNotice(report.failed)]
+  return parts.length ? parts.join(' ') : null
+}
+
+function convertedNotice(report: BookConversion): string[] {
+  const done = report.converted.length
+  if (!done) return []
+  const one = done === 1
+  const what = one
+    ? `The blueprint book ${quoted(report.converted)} is now a folder.`
+    : `${done} blueprint books are now folders.`
+  const files = one ? 'Its old files' : 'Their old files'
+  const where = `the library folder’s “${report.backup}” folder`
+  const moved =
+    report.movedOld === false
+      ? `${files} could not be moved to ${where}.`
+      : `${files} are in ${where}.`
+  return [what, moved]
+}
+
+function failedNotice(failed: readonly string[]): string[] {
+  if (!failed.length) return []
+  const stay = failed.length === 1 ? 'it stays a book' : 'they stay books'
+  return [`${quoted(failed)} could not be converted, so ${stay}.`]
+}
+
 /** The answer of a library call: a value, or a message for the user. */
 export type LibraryResult<T> = { ok: true; value: T } | { ok: false; message: string }
 

@@ -168,6 +168,8 @@ export function callLibrary(
       return store.importBook(folderId(a), record(b) as JsonObject) // checked by the store
     case 'readFolderTree':
       return store.readFolderTree(id(a))
+    case 'takeConversion':
+      return store.takeConversion()
     case 'removeFolder':
       return store.removeFolder(id(a))
     default:

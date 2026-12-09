@@ -17,6 +17,7 @@ import type {
 } from './agent/types'
 import type {
   LibraryEntry,
+  BookConversion,
   BookImport,
   FolderBookChanges,
   FolderTree,
@@ -239,6 +240,8 @@ export interface BridgeApi {
     importBook(parent: string | null, book: JsonObject): Promise<LibraryResult<BookImport>>
     /** A folder with every entry's string and variants, to export as a book (`exportFolder`). */
     readFolderTree(id: string): Promise<LibraryResult<FolderTree>>
+    /** What converting book entries into folders did at load, once; null after (or when none). */
+    takeConversion(): Promise<LibraryResult<BookConversion | null>>
     /** Deletes the folder, its subfolders and their entries. */
     removeFolder(id: string): Promise<LibraryResult<void>>
   }
