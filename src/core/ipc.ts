@@ -17,6 +17,9 @@ import type {
 } from './agent/types'
 import type {
   LibraryEntry,
+  BookImport,
+  FolderBookChanges,
+  FolderTree,
   LibraryEntryData,
   LibraryEntryUpdate,
   LibraryFolder,
@@ -27,6 +30,7 @@ import type {
   NewLibraryEntry,
   NewLibraryVariant
 } from './library'
+import type { JsonObject } from './codec'
 import type { ResearchBonuses } from './analysis/logistics'
 import type { SavedPanels } from './panels'
 import type { Scenario } from './sim/scenario'
@@ -223,11 +227,18 @@ export interface BridgeApi {
     createShared(scenario: Scenario): Promise<LibraryResult<SharedEntry>>
     removeShared(id: string): Promise<LibraryResult<void>>
     renameEntry(id: string, title: string): Promise<LibraryResult<void>>
-    moveEntry(id: string, folder: string | null): Promise<LibraryResult<void>>
+    /** With `slot`: takes that slot in the folder, moving later ones up to the next gap (08 § Folders and books). */
+    moveEntry(id: string, folder: string | null, slot?: number): Promise<LibraryResult<void>>
     removeEntry(id: string): Promise<LibraryResult<void>>
     createFolder(name: string, parent: string | null): Promise<LibraryResult<LibraryFolder>>
     renameFolder(id: string, name: string): Promise<LibraryResult<void>>
-    moveFolder(id: string, parent: string | null): Promise<LibraryResult<void>>
+    moveFolder(id: string, parent: string | null, slot?: number): Promise<LibraryResult<void>>
+    /** Sets a folder's book description, icons or active slot. */
+    setFolderBook(id: string, changes: FolderBookChanges): Promise<LibraryResult<LibraryFolder>>
+    /** Imports a decoded book (`blueprint_book` payload) as a folder tree at the end of `parent`. */
+    importBook(parent: string | null, book: JsonObject): Promise<LibraryResult<BookImport>>
+    /** A folder with every entry's string and variants, to export as a book (`exportFolder`). */
+    readFolderTree(id: string): Promise<LibraryResult<FolderTree>>
     /** Deletes the folder, its subfolders and their entries. */
     removeFolder(id: string): Promise<LibraryResult<void>>
   }

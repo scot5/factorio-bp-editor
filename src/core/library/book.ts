@@ -1,5 +1,6 @@
 import { isJsonObject, ROOT_KINDS, type JsonObject, type JsonValue, type RootKind } from '../codec'
-import { ITEM_ORDER } from '../edit/book'
+import { ITEM_ORDER, setIcons, setItemKey } from '../edit/book'
+import type { SignalValue } from '../edit/circuit'
 import { insertKey } from '../edit/wires'
 import { MAX_NAME_LENGTH, MAX_SLOT, searchDescription, slotClaimer } from './index'
 
@@ -175,8 +176,9 @@ export interface FolderToAssemble {
   children: ChildToAssemble[]
 }
 
+/** A child: an item (a ready book too, for Export with variants), or a folder to assemble. */
 export type ChildToAssemble = SlotPlace &
-  ({ kind: ItemKind; item: JsonObject } | { kind: 'folder'; folder: FolderToAssemble })
+  ({ kind: RootKind; item: JsonObject } | { kind: 'folder'; folder: FolderToAssemble })
 
 /**
  * Builds a book from a folder tree (`assembleBook`): the folder's `book`, or a
@@ -195,6 +197,9 @@ export function assembleBook(folder: FolderToAssemble, version: number): JsonObj
     const book = structuredJson(folder.book) as JsonObject
     if ('blueprints' in book) book['blueprints'] = slots
     else insertKey(book, 'blueprints', slots, ITEM_ORDER.blueprint_book)
+    // A book the app made for a folder has no version of its own.
+    if (!('version' in book))
+      insertKey(book, 'version', highestVersion(slots) ?? version, ITEM_ORDER.blueprint_book)
     return book
   }
   return {
@@ -225,4 +230,38 @@ function highestVersion(slots: readonly JsonObject[]): number | undefined {
     if (typeof version === 'number' && (best === undefined || version > best)) best = version
   }
   return best
+}
+
+/** What can be set on a folder's book (08 § Folders and books). */
+export interface FolderBookChanges {
+  /** The label; set by renaming the folder. */
+  label?: string
+  /** Rich text; empty removes it. */
+  description?: string
+  /** One signal or nothing per icon slot (4). */
+  icons?: readonly (SignalValue | undefined)[]
+  /** The slot the game opens the book on. */
+  activeSlot?: number
+}
+
+/**
+ * A folder's book with `changes` made, as the game writes them (key order of
+ * 05 § Blueprint and book commands). A folder without a book gets a new one
+ * labelled `name` (no version: export gives it its items' highest).
+ */
+export function editBookShell(
+  shell: JsonObject | undefined,
+  name: string,
+  changes: FolderBookChanges
+): JsonObject {
+  const book = shell
+    ? (structuredJson(shell) as JsonObject)
+    : { blueprints: [], item: 'blueprint-book', label: name, active_index: 0 }
+  const node = { kind: 'blueprint_book' as const, payload: book, path: [] }
+  if (changes.label !== undefined) setItemKey(node, 'label', changes.label)
+  if (changes.description !== undefined)
+    setItemKey(node, 'description', changes.description === '' ? undefined : changes.description)
+  if (changes.icons) setIcons.run({ blueprint_book: book }, { path: [], icons: changes.icons })
+  if (changes.activeSlot !== undefined) setItemKey(node, 'active_index', changes.activeSlot)
+  return book
 }

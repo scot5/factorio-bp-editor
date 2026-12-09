@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { JsonObject } from '../codec'
-import { assembleBook, bookName, explodeBook, type BookChildPart } from './book'
+import { assembleBook, bookName, editBookShell, explodeBook, type BookChildPart } from './book'
 import { MAX_SLOT } from './index'
 
 const blueprint = (label?: string, version = 1): JsonObject => ({
@@ -244,5 +244,56 @@ describe('assembleBook', () => {
       'blueprint',
       'extra'
     ])
+  })
+})
+
+describe('editBookShell', () => {
+  const shell = {
+    blueprints: [],
+    item: 'blueprint-book',
+    label: 'Main',
+    description: 'Old',
+    active_index: 0,
+    version: 3
+  }
+
+  it('sets the description, icons and active slot where the game writes them', () => {
+    const book = editBookShell(
+      { blueprints: [], item: 'blueprint-book', label: 'A', version: 1 },
+      'A',
+      {
+        description: 'Hi',
+        icons: [{ name: 'iron-plate' }, undefined, { type: 'virtual', name: 'signal-A' }],
+        activeSlot: 4
+      }
+    )
+    expect(book).toEqual({
+      blueprints: [],
+      item: 'blueprint-book',
+      label: 'A',
+      description: 'Hi',
+      icons: [
+        { signal: { name: 'iron-plate' }, index: 1 },
+        { signal: { type: 'virtual', name: 'signal-A' }, index: 3 }
+      ],
+      active_index: 4,
+      version: 1
+    })
+  })
+
+  it('removes an empty description and keeps the shell it was given', () => {
+    const book = editBookShell(shell, 'Main', { description: '', label: 'Renamed' })
+    expect(book).toEqual({ ...shell, label: 'Renamed', description: undefined })
+    expect(Object.keys(book)).not.toContain('description')
+    expect(shell.description).toBe('Old')
+  })
+
+  it('makes a book for a folder without one, labelled with its name', () => {
+    expect(editBookShell(undefined, 'Trains', { activeSlot: 2 })).toEqual({
+      blueprints: [],
+      item: 'blueprint-book',
+      label: 'Trains',
+      active_index: 2
+    })
   })
 })

@@ -1,9 +1,12 @@
 import { ipcMain } from 'electron'
-import type { RootKind } from '@core/codec'
+import type { JsonObject, RootKind } from '@core/codec'
+import type { SignalValue } from '@core/edit'
 import { IpcChannel } from '@core/ipc'
 import {
   isLibraryId,
   isRootKind,
+  MAX_SLOT,
+  type FolderBookChanges,
   type LibraryResult,
   type LibraryVariantUpdate,
   type NewLibraryEntry
@@ -35,6 +38,43 @@ function rootKind(value: unknown): RootKind {
   return value
 }
 
+const optionalSlot = (value: unknown): number | undefined => {
+  if (value === undefined) return undefined
+  if (!Number.isInteger(value) || (value as number) < 0 || (value as number) > MAX_SLOT)
+    throw new BadArguments()
+  return value as number
+}
+
+const optionalString = (value: unknown): string | undefined => {
+  if (value === undefined) return undefined
+  if (typeof value !== 'string') throw new BadArguments()
+  return value
+}
+
+function signal(value: unknown): SignalValue | undefined {
+  if (value === null || value === undefined) return undefined
+  const input = record(value)
+  return {
+    name: text(input['name']),
+    ...(input['type'] === undefined ? {} : { type: text(input['type']) }),
+    ...(input['quality'] === undefined ? {} : { quality: text(input['quality']) })
+  }
+}
+
+/** The changes of `setFolderBook`: a description, up to 4 icons, an active slot. */
+function folderBookChanges(value: unknown): FolderBookChanges {
+  const input = record(value)
+  const icons = input['icons']
+  if (icons !== undefined && (!Array.isArray(icons) || icons.length > 4)) throw new BadArguments()
+  const description = optionalString(input['description'])
+  const activeSlot = optionalSlot(input['activeSlot'])
+  return {
+    ...(description === undefined ? {} : { description }),
+    ...(Array.isArray(icons) ? { icons: icons.map(signal) } : {}),
+    ...(activeSlot === undefined ? {} : { activeSlot })
+  }
+}
+
 const sharedId = (value: unknown): string => {
   if (!isSharedId(value)) throw new BadArguments()
   return value
@@ -58,7 +98,7 @@ export function callLibrary(
   args: unknown[],
   scenarios?: ScenarioStore
 ): unknown {
-  const [a, b] = args
+  const [a, b, c] = args
   const shared = callShared(scenarios, op, a)
   if (shared !== undefined) return shared
   switch (op) {
@@ -113,7 +153,7 @@ export function callLibrary(
     case 'renameEntry':
       return store.renameEntry(id(a), text(b))
     case 'moveEntry':
-      return store.moveEntry(id(a), folderId(b))
+      return store.moveEntry(id(a), folderId(b), optionalSlot(c))
     case 'removeEntry':
       return store.removeEntry(id(a))
     case 'createFolder':
@@ -121,7 +161,13 @@ export function callLibrary(
     case 'renameFolder':
       return store.renameFolder(id(a), text(b))
     case 'moveFolder':
-      return store.moveFolder(id(a), folderId(b))
+      return store.moveFolder(id(a), folderId(b), optionalSlot(c))
+    case 'setFolderBook':
+      return store.setFolderBook(id(a), folderBookChanges(b))
+    case 'importBook':
+      return store.importBook(folderId(a), record(b) as JsonObject) // checked by the store
+    case 'readFolderTree':
+      return store.readFolderTree(id(a))
     case 'removeFolder':
       return store.removeFolder(id(a))
     default:
