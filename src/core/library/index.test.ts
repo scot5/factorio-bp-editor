@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   canMoveFolder,
+  conversionNotice,
   entryPath,
   folderEntryCount,
   folderPath,
@@ -15,6 +16,7 @@ import {
   searchLibrary,
   searchDescription,
   variantsOf,
+  type BookConversion,
   type LibraryEntry,
   type LibraryFolder,
   type LibraryIndex
@@ -363,5 +365,34 @@ describe('placeInSlot', () => {
     expect(placeInSlot(l, null, l.entries[1]!, MAX_SLOT)).toBe(false)
     expect(l.entries.map((e) => e.slot)).toEqual([MAX_SLOT, 0])
     expect(placeInSlot(l, null, l.entries[1]!, -1)).toBe(false)
+  })
+})
+
+describe('conversionNotice', () => {
+  const report = (converted: string[], failed: string[] = []): BookConversion => ({
+    converted,
+    failed,
+    backup: 'backup-books-2026-12-09T10-00-00Z'
+  })
+
+  it('names one book, counts several, and says where the old files are', () => {
+    expect(conversionNotice(report(['Trains']))).toBe(
+      'The blueprint book “Trains” is now a folder. Its old files are in the library folder’s “backup-books-2026-12-09T10-00-00Z” folder.'
+    )
+    expect(conversionNotice(report(['A', 'B']))).toMatch(/^2 blueprint books are now folders\. /)
+  })
+
+  it('names the books that stay books', () => {
+    expect(conversionNotice(report([], ['Bad']))).toBe(
+      '“Bad” could not be converted, so it stays a book.'
+    )
+    expect(conversionNotice(report([], ['X', 'Y']))).toBe(
+      '“X”, “Y” could not be converted, so they stay books.'
+    )
+  })
+
+  it('says nothing without a report or anything in it', () => {
+    expect(conversionNotice(null)).toBeNull()
+    expect(conversionNotice(report([]))).toBeNull()
   })
 })

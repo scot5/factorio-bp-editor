@@ -25,6 +25,12 @@ describe('bookName', () => {
     expect(bookName({ label: 'x'.repeat(150) })).toBe('x'.repeat(100))
   })
 
+  it('is plain text, as document titles', () => {
+    expect(bookName({ label: '[item=iron-plate] Smelting [color=red]hot[/color]' })).toBe(
+      'iron-plate Smelting hot'
+    )
+  })
+
   it('is "Blueprint book" without a label', () => {
     expect(bookName({})).toBe('Blueprint book')
     expect(bookName({ label: '   ' })).toBe('Blueprint book')

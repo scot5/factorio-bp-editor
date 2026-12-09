@@ -2,6 +2,7 @@ import { isJsonObject, ROOT_KINDS, type JsonObject, type JsonValue, type RootKin
 import { ITEM_ORDER, setIcons, setItemKey } from '../edit/book'
 import type { SignalValue } from '../edit/circuit'
 import { insertKey } from '../edit/wires'
+import { richTextToPlain } from '../richtext'
 import { MAX_NAME_LENGTH, MAX_SLOT, searchDescription, slotClaimer } from './index'
 
 /**
@@ -57,11 +58,14 @@ export interface ExplodedBook {
   moved: number
 }
 
-/** A label as a name: trimmed and cut to the name limit; undefined when there is none. */
+/**
+ * A label as a name: plain text (rich text tags removed, icons by name, as
+ * document titles), trimmed and cut to the name limit; undefined when there is none.
+ */
 function labelName(item: JsonObject): string | undefined {
   const label = item['label']
   if (typeof label !== 'string') return undefined
-  const name = label.trim().slice(0, MAX_NAME_LENGTH).trim()
+  const name = richTextToPlain(label).trim().slice(0, MAX_NAME_LENGTH).trim()
   return name || undefined
 }
 
@@ -139,7 +143,8 @@ function explodeSlot(
   const place: SlotPlace = shell ? { slot: index, slotShell: shell } : { slot: index }
   if (kind === 'blueprint_book') return { type: 'folder', ...place, ...explodeFolder(item, counts) }
   const description = item['description']
-  const text = typeof description === 'string' ? searchDescription(description) : undefined
+  const text =
+    typeof description === 'string' ? searchDescription(richTextToPlain(description)) : undefined
   return {
     type: 'entry',
     ...place,

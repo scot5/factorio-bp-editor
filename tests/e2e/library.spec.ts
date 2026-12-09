@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
@@ -110,5 +110,51 @@ test('saves to a library folder, overwrites, and reopens after a relaunch', asyn
     await page.keyboard.press('Control+s')
     await expect(page.getByTestId('save-dialog')).toBeVisible()
     await page.keyboard.press('Escape')
+  })
+})
+
+test('turns a book entry of an older library into a folder, and says so once', async () => {
+  const userData = mkdtempSync(join(tmpdir(), 'fbe-e2e-'))
+  const id = '00000000-0000-4000-8000-000000000001'
+  const library = join(userData, 'library')
+  mkdirSync(join(library, 'entries'), { recursive: true })
+  const at = '2026-11-01T00:00:00.000Z'
+  writeFileSync(
+    join(library, 'index.json'),
+    JSON.stringify({
+      version: 1,
+      folders: [],
+      entries: [
+        {
+          id,
+          title: 'Old book',
+          kind: 'blueprint_book',
+          folder: null,
+          createdAt: at,
+          updatedAt: at
+        }
+      ]
+    })
+  )
+  copyFileSync(join(__dirname, '../corpus/upgrade_book.txt'), join(library, 'entries', `${id}.txt`))
+
+  await withApp(userData, async (page) => {
+    await openPanel(page, 'library')
+    await expect(page.getByTestId('library-notice')).toContainText(
+      'The blueprint book “Old book” is now a folder.'
+    )
+    const folder = page.getByTestId('library-folder')
+    await expect(folder).toHaveText(/Old book/)
+    await folder.click()
+    await expect(page.getByTestId('library-entry')).toHaveCount(14)
+    await page.getByTestId('library-notice').getByRole('button', { name: 'Dismiss' }).click()
+    await expect(page.getByTestId('library-notice')).toHaveCount(0)
+  })
+
+  // Told once: the next start has nothing to say.
+  await withApp(userData, async (page) => {
+    await openPanel(page, 'library')
+    await expect(page.getByTestId('library-folder')).toHaveText(/Old book/)
+    await expect(page.getByTestId('library-notice')).toHaveCount(0)
   })
 })

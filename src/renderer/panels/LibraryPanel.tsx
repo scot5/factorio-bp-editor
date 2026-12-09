@@ -177,6 +177,7 @@ export function LibraryPanel(): React.JSX.Element {
           {error}
         </p>
       )}
+      <LibraryNotice />
       {confirm && (
         <div
           className="mx-2 mb-1.5 rounded border border-danger/50 p-2"
@@ -239,6 +240,29 @@ export function LibraryPanel(): React.JSX.Element {
           onClose={() => setUsersOf(null)}
         />
       )}
+    </div>
+  )
+}
+
+/** A one-time notice from the library, e.g. that book entries became folders. */
+function LibraryNotice(): React.JSX.Element | null {
+  const notice = useLibrary((s) => s.notice)
+  if (!notice) return null
+  return (
+    <div
+      role="status"
+      className="mx-2 mb-1.5 flex items-start gap-1.5 rounded border border-accent/50 p-2"
+      data-testid="library-notice"
+    >
+      <p className="m-0 flex-1">{notice}</p>
+      <button
+        className="btn shrink-0 px-1.5"
+        aria-label="Dismiss"
+        title="Dismiss"
+        onClick={() => useLibrary.getState().dismissNotice()}
+      >
+        <span>✕</span>
+      </button>
     </div>
   )
 }

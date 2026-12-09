@@ -468,6 +468,36 @@ export interface BookImport {
   moved: number
 }
 
+/** What converting book entries into folders did at load (08 § Folders and books), told once. */
+export interface BookConversion {
+  /** Titles of the book entries that became folders. */
+  converted: string[]
+  /** Titles of the book entries that could not be converted: they stay as they were. */
+  failed: string[]
+  /** The folder the old files were moved to, inside the library folder. */
+  backup: string
+}
+
+const quoted = (titles: readonly string[]): string => titles.map((t) => `“${t}”`).join(', ')
+
+/** The notice the Library panel shows for a conversion; null when there is nothing to say. */
+export function conversionNotice(report: BookConversion | null): string | null {
+  if (!report) return null
+  const parts: string[] = []
+  const done = report.converted.length
+  if (done === 1) parts.push(`The blueprint book ${quoted(report.converted)} is now a folder.`)
+  else if (done > 1) parts.push(`${done} blueprint books are now folders.`)
+  if (done)
+    parts.push(
+      `${done === 1 ? 'Its' : 'Their'} old files are in the library folder’s “${report.backup}” folder.`
+    )
+  if (report.failed.length)
+    parts.push(
+      `${quoted(report.failed)} could not be converted, so ${report.failed.length === 1 ? 'it stays a book' : 'they stay books'}.`
+    )
+  return parts.length ? parts.join(' ') : null
+}
+
 /** The answer of a library call: a value, or a message for the user. */
 export type LibraryResult<T> = { ok: true; value: T } | { ok: false; message: string }
 

@@ -9,6 +9,7 @@ import {
 } from '@core/codec'
 import { historyFile, type DocumentLinks, type History } from '@core/edit'
 import {
+  conversionNotice,
   emptyLibrary,
   variantsOf,
   type LibraryEntry,
@@ -47,6 +48,9 @@ interface LibraryState {
   folder: string | null
   /** Folders shown open in the tree (this session). */
   expanded: Record<string, boolean>
+  /** Something to tell the user once, e.g. that book entries became folders (08 § Folders and books). */
+  notice: string | null
+  dismissNotice(): void
   refresh(): Promise<void>
   selectFolder(folder: string | null): void
   toggleFolder(folder: string): void
@@ -59,11 +63,22 @@ export const useLibrary = create<LibraryState>()((set, get) => ({
   loaded: false,
   folder: null,
   expanded: {},
+  notice: null,
+
+  dismissNotice() {
+    set({ notice: null })
+  },
 
   async refresh() {
+    const first = !get().loaded
     const result = await window.api.library.list()
     if (!result.ok) return
     set({ index: result.value, loaded: true })
+    if (first) {
+      const conversion = await window.api.library.takeConversion()
+      const notice = conversion.ok ? conversionNotice(conversion.value) : null
+      if (notice) set({ notice })
+    }
     // A document whose entry was deleted saves as a new entry again; a
     // variant tab shows its entry's title.
     const entries = new Map(result.value.entries.map((e) => [e.id, e]))
