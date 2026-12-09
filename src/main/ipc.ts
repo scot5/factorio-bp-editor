@@ -10,6 +10,7 @@ import {
   type SectionState,
   sanitizeSectionState
 } from '@core/ipc'
+import { sanitizeResearch, type ResearchBonuses } from '@core/analysis'
 import { sanitizePanels, type SavedPanels } from '@core/panels'
 import { MAX_SIM_FILE_BYTES, SCENARIO_FILE_EXTENSION } from '@core/sim'
 import type { PrototypeDb } from '@core/prototypes'
@@ -142,6 +143,12 @@ export function registerIpcHandlers(
   )
   ipcMain.handle(IpcChannel.UiSetSections, (_event, state: unknown): void => {
     settings.update({ sections: sanitizeSectionState(state) })
+  })
+  ipcMain.handle(IpcChannel.UiGetResearch, (): ResearchBonuses =>
+    sanitizeResearch(settings.get().research)
+  )
+  ipcMain.handle(IpcChannel.UiSetResearch, (_event, research: unknown): void => {
+    settings.update({ research: sanitizeResearch(research) })
   })
   ipcMain.handle(IpcChannel.UiGetPanels, (): SavedPanels => sanitizePanels(settings.get().panels))
   ipcMain.handle(IpcChannel.UiSetPanels, (_event, panels: unknown): void => {

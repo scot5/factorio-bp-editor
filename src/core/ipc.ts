@@ -27,6 +27,7 @@ import type {
   NewLibraryEntry,
   NewLibraryVariant
 } from './library'
+import type { ResearchBonuses } from './analysis/logistics'
 import type { SavedPanels } from './panels'
 import type { Scenario } from './sim/scenario'
 import type { SharedEntry, SharedIndex } from './sim/shared'
@@ -48,6 +49,8 @@ export const IpcChannel = {
   AssetsGetDb: 'assets:get-db',
   UiGetSections: 'ui:get-sections',
   UiSetSections: 'ui:set-sections',
+  UiGetResearch: 'ui:get-research',
+  UiSetResearch: 'ui:set-research',
   UiGetPanels: 'ui:get-panels',
   UiSetPanels: 'ui:set-panels',
   UpdatesGetStatus: 'updates:get-status',
@@ -177,6 +180,10 @@ export interface BridgeApi {
     getSections(): Promise<SectionState>
     /** Replaces the saved section state. */
     setSections(state: SectionState): Promise<void>
+    /** Saved research levels for the logistics report (06 § 3). */
+    getResearch(): Promise<ResearchBonuses>
+    /** Replaces the saved research levels. */
+    setResearch(research: ResearchBonuses): Promise<void>
     /** Saved side panel widths and open tool windows (04 § Side panels). */
     getPanels(): Promise<SavedPanels>
     /** Replaces the saved side panel layout. */

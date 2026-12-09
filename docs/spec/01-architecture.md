@@ -96,6 +96,8 @@ interface BridgeApi {
   ui: {
     getSections(): Promise<SectionState>;         // collapsible panel sections (04 § Side panel)
     setSections(state: SectionState): Promise<void>;
+    getResearch(): Promise<ResearchBonuses>;      // research levels of the logistics report (06 § 3)
+    setResearch(research: ResearchBonuses): Promise<void>;
     getPanels(): Promise<SavedPanels>;            // side panel widths and open tool windows (04 § Side panels)
     setPanels(widths: PanelWidths): Promise<void>;
   };
@@ -115,7 +117,7 @@ Channel names and payloads live in `src/core/ipc.ts` so both sides share the typ
 
 ## Persistence
 
-- `settings.json`: game path, agent settings (`agent: { command, args }`, a custom ACP agent command, plus the preferences of 07 § Permissions and § Model and reasoning), the open/closed state of panel sections (`sections`: section id → open; main keeps only string ids up to 64 characters with boolean values, at most 200), and the side panels (`panels: { left?, right?, open?, timeline? }`: widths in CSS pixels, which main keeps as finite numbers, rounded and clamped to the panel's minimum and 4,000; `open` is the tool window per side, a known tool id or null for collapsed; 04 § Side panels; `timeline` is the circuit debugger's timeline height, rounded and clamped to 80–2,000; 09 § Watches and the timeline).
+- `settings.json`: game path, agent settings (`agent: { command, args }`, a custom ACP agent command, plus the preferences of 07 § Permissions and § Model and reasoning), the open/closed state of panel sections (`sections`: section id → open; main keeps only string ids up to 64 characters with boolean values, at most 200), the research levels of the logistics report (`research`: `beltStackSize` 1–4, `inserterCapacityBonus` 0–3, `bulkInserterCapacityBonus` 0–11, whole numbers; others are dropped; 06 § 3), and the side panels (`panels: { left?, right?, open?, timeline? }`: widths in CSS pixels, which main keeps as finite numbers, rounded and clamped to the panel's minimum and 4,000; `open` is the tool window per side, a known tool id or null for collapsed; 04 § Side panels; `timeline` is the circuit debugger's timeline height, rounded and clamped to 80–2,000; 09 § Watches and the timeline).
 - `prototype-cache/<factorio-version>-<mods-hash>/`: the processed prototype DB and the extracted icon atlas.
 - `library/`: the blueprint library (index, entry strings, undo histories, agent chats; [08](08-library.md#storage)), the circuit debugger configs (`entries/<id>.sim.json`) and the shared scenario library (`scenarios/`; [09](09-circuit-debugger.md#persistence)).
 
