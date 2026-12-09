@@ -353,6 +353,18 @@ export const connectPoles = defineCommand<ConnectPolesArgs>({
   }
 })
 
+/** The entity as a pole (a wire reach and a copper connector), or null. */
+function asPole(
+  db: PrototypeDb,
+  lookup: PrototypeLookup,
+  entity: BlueprintEntity,
+  index: number
+): Wired | null {
+  if (db.entities[entity.name]?.stats?.maxWireDistance === undefined) return null
+  if (!wireConnectors(db, lookup, entity.name).copper.includes(PoleCopper)) return null
+  return { entity, layout: layoutEntity(entity, index, lookup(entity.name)) }
+}
+
 /** The selected electric poles (entities with a wire reach and a copper connector). */
 function selectedPoles(
   db: PrototypeDb,
@@ -363,11 +375,49 @@ function selectedPoles(
   for (const i of new Set(args.indexes)) {
     const entity = entities[i]
     if (!entity) throw new CommandRejected('A selected entity no longer exists.')
-    if (db.entities[entity.name]?.stats?.maxWireDistance === undefined) continue
-    if (!wireConnectors(db, args.lookup, entity.name).copper.includes(PoleCopper)) continue
-    poles.push({ entity, layout: layoutEntity(entity, i, args.lookup(entity.name)) })
+    const pole = asPole(db, args.lookup, entity, i)
+    if (pole) poles.push(pole)
   }
   return poles
+}
+
+/**
+ * Wires a newly placed pole (docs/spec/05-editing.md § Wire commands): copper
+ * to the nearest pole of each copper network in reach, so it joins every
+ * network it can reach once and makes no triangle (verify against the game's
+ * build-time rule). Returns how many wires it added; none for an entity that
+ * is no pole.
+ */
+export function autoConnectPole(
+  blueprint: JsonObject,
+  entityNumber: number,
+  db: PrototypeDb,
+  lookup: PrototypeLookup
+): number {
+  const entities = entitiesOf(blueprint)
+  const index = entities.findIndex((e) => e.entity_number === entityNumber)
+  const self = index < 0 ? null : asPole(db, lookup, entities[index]!, index)
+  if (!self) return 0
+  const reach = wireReach(db, self.layout)!
+  const near = (e: BlueprintEntity): boolean =>
+    Math.abs(e.position.x - self.entity.position.x) <= reach + 2 &&
+    Math.abs(e.position.y - self.entity.position.y) <= reach + 2
+  const poles = [self]
+  entities.forEach((e, i) => {
+    if (i === index || !near(e)) return
+    const pole = asPole(db, lookup, e, i)
+    if (pole) poles.push(pole)
+  })
+  const networks = copperNetworks(blueprint)
+  const added: WireTuple[] = []
+  for (const edge of edgesInReach(db, poles)) {
+    if (edge.a !== self && edge.b !== self) continue
+    const a = { entity: edge.a.entity.entity_number, connector: PoleCopper }
+    const b = { entity: edge.b.entity.entity_number, connector: PoleCopper }
+    if (networks.union(endKey(a), endKey(b))) added.push(wireTuple(a, b))
+  }
+  if (added.length) addWires(blueprint, added)
+  return added.length
 }
 
 interface Edge {
