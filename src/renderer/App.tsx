@@ -18,6 +18,7 @@ import { startSimPersistence } from './store/sim-persist'
 import type { DiffOverlay, IconSource } from './canvas/scene'
 import { spriteResolverFor, spriteSourceFor } from './canvas/sprite-source'
 import { GameDataStatus } from './components/GameDataStatus'
+import { SettingsButton } from './components/SettingsDialog'
 import { Icon } from './components/Icon'
 import { PX_PER_TILE } from './canvas/camera'
 import { ExportDialog } from './components/ExportDialog'
@@ -68,7 +69,7 @@ import { BookTree } from './panels/BookTree'
 import { Inspector } from './panels/Inspector'
 import { Palette } from './panels/Palette'
 import { useAgent } from './store/agent'
-import { useAnalysis } from './store/analysis'
+import { loadResearch, useAnalysis } from './store/analysis'
 import { useAssets } from './store/assets'
 import { useDiff } from './store/diff'
 import {
@@ -158,6 +159,7 @@ export function App(): React.JSX.Element {
   const spriteResolver = useMemo(() => (db ? spriteResolverFor(db) : null), [db])
   useEffect(() => useAssets.getState().init(), [])
   useEffect(() => void loadSections(), [])
+  useEffect(() => void loadResearch(), [])
   useEffect(() => void loadPanels(), [])
   const panels = usePanelLayout()
   useEffect(() => installToolHost(), [])
@@ -286,8 +288,13 @@ export function App(): React.JSX.Element {
       parts,
       wires: pasteWires
     })
-    return { at, paste: (ghost) => reportRef.current(pasteAt(ghost)) }
-  }, [pasteInfo, parts, pasteWires, payload, layout, lookup])
+    return {
+      at,
+      // A sub-blueprint in hand places one instance per click.
+      step: paste?.instance ? null : pasteInfo.step,
+      paste: (ghost, stroke) => reportRef.current(pasteAt(ghost, stroke))
+    }
+  }, [paste, pasteInfo, parts, pasteWires, payload, layout, lookup])
 
   // Tile brush (05 § Tiles): the square follows the cursor; a press lays or (Shift) removes tiles.
   const tile = useTool((s) => s.tile)
@@ -857,6 +864,7 @@ export function App(): React.JSX.Element {
         </span>
         <span>{Math.round((scale / PX_PER_TILE) * 100)}%</span>
         <GameDataStatus />
+        <SettingsButton />
       </footer>
 
       <ImportDialog open={importOpen} onOpenChange={setImportOpen} />

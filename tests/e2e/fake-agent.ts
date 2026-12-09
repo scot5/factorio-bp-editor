@@ -46,8 +46,17 @@ export async function importCorpus(
   name: string,
   entities: string | RegExp
 ): Promise<void> {
+  await importText(page, corpus(name), entities)
+}
+
+/** Imports a blueprint string through the dialog and waits for its entity count. */
+export async function importText(
+  page: Page,
+  text: string,
+  entities: string | RegExp
+): Promise<void> {
   await page.getByTestId('import-button').click()
-  await page.getByTestId('import-text').fill(corpus(name))
+  await page.getByTestId('import-text').fill(text)
   await page.getByTestId('import-submit').click()
   await expect(page.getByTestId('entity-count')).toHaveText(entities)
 }

@@ -6,6 +6,7 @@ import {
   beltThroughput,
   inserterCycleTicks,
   logistics,
+  sanitizeResearch,
   type InserterRow,
   type LogisticsReport,
   type LogisticsSettings
@@ -356,5 +357,29 @@ describe('analyse', () => {
       db
     )
     expect(r.logistics?.limits).toMatchObject([{ side: 'input', need: 5 }])
+  })
+})
+
+describe('sanitizeResearch', () => {
+  it('keeps whole levels in range and drops the rest', () => {
+    expect(
+      sanitizeResearch({
+        beltStackSize: 4,
+        inserterCapacityBonus: 0,
+        bulkInserterCapacityBonus: 11
+      })
+    ).toEqual({ beltStackSize: 4, inserterCapacityBonus: 0, bulkInserterCapacityBonus: 11 })
+    expect(
+      sanitizeResearch({
+        beltStackSize: 5,
+        inserterCapacityBonus: 1.5,
+        bulkInserterCapacityBonus: '2',
+        other: 1
+      })
+    ).toEqual({})
+    expect(sanitizeResearch({ beltStackSize: 0, bulkInserterCapacityBonus: 3 })).toEqual({
+      bulkInserterCapacityBonus: 3
+    })
+    for (const bad of [null, undefined, 3, 'x', [1]]) expect(sanitizeResearch(bad)).toEqual({})
   })
 })

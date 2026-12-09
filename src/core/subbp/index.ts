@@ -16,6 +16,7 @@ export { fnv1a64, HASHED_KEYS, isOutOfDate, sourceHash, staleInstances } from '.
 export { evaluateFormula, parseFormula, variablesOf, type Formula } from './formula'
 export {
   computeDependents,
+  dropEntries,
   entryKey,
   instanceEntryKeys,
   mergeEntries,

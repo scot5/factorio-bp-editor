@@ -2,7 +2,8 @@ import { create } from 'zustand'
 import {
   DEFAULT_ANALYSIS_SETTINGS,
   type AnalysisResult,
-  type AnalysisSettings
+  type AnalysisSettings,
+  type ResearchBonuses
 } from '@core/analysis'
 import type { Blueprint } from '@core/model'
 import type { PrototypeDb } from '@core/prototypes'
@@ -24,7 +25,12 @@ interface AnalysisState {
   run(blueprint: Blueprint | null, db: PrototypeDb | null): void
   /** Changes the settings and analyses the current blueprint again. */
   setSettings(settings: AnalysisSettings): void
+  /** Changes the research levels, saves them for later sessions, and analyses again. */
+  setResearch(research: ResearchBonuses): void
 }
+
+/** Set once the user picks research levels, so a late load does not undo the choice. */
+let researchChosen = false
 
 let latest = 0
 
@@ -54,8 +60,22 @@ export const useAnalysis = create<AnalysisState>()((set, get) => ({
   setSettings(settings) {
     set({ settings })
     analyseNow(get().blueprint, currentWorkerDb() ?? null)
+  },
+
+  setResearch(research) {
+    researchChosen = true
+    get().setSettings({ ...get().settings, research })
+    void window.api.ui.setResearch(research)
   }
 }))
+
+/** Loads the saved research levels once at startup (06 § 3). */
+export async function loadResearch(): Promise<void> {
+  const saved = await window.api.ui.getResearch()
+  if (researchChosen || Object.keys(saved).length === 0) return
+  const { settings, setSettings } = useAnalysis.getState()
+  setSettings({ ...settings, research: saved })
+}
 
 function analyseNow(blueprint: Blueprint | null, db: PrototypeDb | null): void {
   const set = useAnalysis.setState

@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { iconUrl } from '@core/assets'
-import type { AssetStatus } from '@core/ipc'
+import type { AssetStatus, GamePathChoice } from '@core/ipc'
 import { targetVersionFor, type MigrateOptions } from '@core/migrate'
 import {
   dbPrototypeLookup,
@@ -23,7 +23,9 @@ interface AssetsState {
   icon(kind: string | undefined, name: string): string | null
   init(): () => void
   load(): Promise<void>
-  chooseGamePath(): Promise<boolean>
+  chooseGamePath(): Promise<GamePathChoice>
+  /** Forgets the chosen game folder and detects the install again. */
+  clearGamePath(): Promise<void>
 }
 
 function iconResolver(db: PrototypeDb | null): AssetsState['icon'] {
@@ -73,6 +75,10 @@ export const useAssets = create<AssetsState>()((set, get) => {
       const ok = await window.api.assets.chooseGamePath()
       await applyStatus(await window.api.assets.getStatus())
       return ok
+    },
+
+    async clearGamePath() {
+      await applyStatus(await window.api.assets.clearGamePath())
     }
   }
 })

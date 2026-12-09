@@ -6,6 +6,7 @@ import { useAgent } from '../store/agent'
 import { useAssets } from '../store/assets'
 import { useDocuments } from '../store/documents'
 import { proposalHost } from '../store/proposals'
+import { simToolHost } from './sim-tools'
 
 /**
  * Answers the agent's blueprint tool calls against the live document store
@@ -28,6 +29,7 @@ export function installToolHost(): () => void {
       db,
       analyse: (blueprint) => analyseBlueprint(blueprint, db),
       proposals: proposalHost(doc.id),
+      sim: simToolHost(doc.id, db),
       ...(useAgent.getState().preferences.allowScreenshots
         ? { snapshot: (path: BookPath) => snapshot(call.docId, path) }
         : {})
