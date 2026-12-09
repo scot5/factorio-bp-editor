@@ -3,7 +3,7 @@ import { create } from 'zustand'
 import { proposalDiff, type ProposalDiff } from '@core/agent'
 import type { BlueprintEnvelope } from '@core/codec'
 import type { DocumentLinks } from '@core/edit'
-import { getNode, pathKey, type Blueprint } from '@core/model'
+import { type Blueprint, rootNode } from '@core/model'
 import type { PrototypeDb, PrototypeLookup } from '@core/prototypes'
 import {
   usePreviewLayout,
@@ -49,7 +49,7 @@ export function previewOf(
     preview.docId === doc.id &&
     preview.envelope === doc.envelope &&
     preview.links === doc.links &&
-    preview.path === pathKey(doc.activePath)
+    preview.path === ''
   return same ? preview : null
 }
 
@@ -58,8 +58,8 @@ export async function showUpdateChanges(ids: readonly string[]): Promise<Command
   const result = await previewUpdate(ids)
   if (!result.ok) return result
   const { doc, envelope } = result
-  const before = getNode(doc.envelope, doc.activePath)
-  const after = getNode(envelope, doc.activePath)
+  const before = rootNode(doc.envelope)
+  const after = rootNode(envelope)
   if (before?.kind !== 'blueprint' || after?.kind !== 'blueprint')
     return { ok: false, message: 'Open a blueprint first.' }
   const { lookup } = useAssets.getState()
@@ -69,7 +69,7 @@ export async function showUpdateChanges(ids: readonly string[]): Promise<Command
       docId: doc.id,
       envelope: doc.envelope,
       links: doc.links,
-      path: pathKey(doc.activePath),
+      path: '',
       ids,
       after: afterBlueprint,
       diff: proposalDiff(before.payload as Blueprint, afterBlueprint, lookup)

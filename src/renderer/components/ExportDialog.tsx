@@ -9,33 +9,22 @@ import {
 } from '@core/codec'
 import { prepareExport } from '@core/edit'
 import { richTextToPlain } from '@core/richtext'
-import type { EnvelopeNode } from '@core/model'
 import { resolveEnvelope } from '@core/variants'
 import { useAssets } from '../store/assets'
 import { useDocuments, type OpenDocument } from '../store/documents'
 import { textKeys } from './keys'
 
-/** Export (docs/spec/05-editing.md § Export): the whole document, or the active item only. */
+/** Export (docs/spec/05-editing.md § Export): the document's blueprint or planner. */
 export function ExportDialog({
   doc,
-  node,
   open,
   onOpenChange
 }: {
   doc: OpenDocument
-  node: EnvelopeNode | undefined
   open: boolean
   onOpenChange(open: boolean): void
 }): React.JSX.Element {
-  const canExportActive = node !== undefined && node.path.length > 0
-  const [scope, setScope] = useState<'document' | 'active'>('document')
-  const effectiveScope = canExportActive ? scope : 'document'
   const db = useAssets((s) => s.db)
-
-  const envelope =
-    effectiveScope === 'active' && node
-      ? ({ [node.kind]: node.payload } as BlueprintEnvelope)
-      : doc.envelope
 
   // A variant lists its warnings first (10 § Export); its envelope is already resolved.
   const warnings = useMemo(() => {
@@ -44,15 +33,10 @@ export function ExportDialog({
     return resolved?.result.warnings.map((w) => w.message) ?? []
   }, [open, doc.base, doc.links.variant, db])
 
-  const label =
-    effectiveScope === 'active' && node && typeof node.payload['label'] === 'string'
-      ? node.payload['label']
-      : doc.title
-
-  // Exporting the whole document counts as saving it (05 § Undo history), unless
-  // it belongs to the library, where saving means saving to its entry (08).
+  // Exporting counts as saving (05 § Undo history), unless the document belongs
+  // to the library, where saving means saving to its entry (08).
   const exported = (): void => {
-    if (effectiveScope === 'document' && !doc.libraryId) useDocuments.getState().markSaved(doc.id)
+    if (!doc.libraryId) useDocuments.getState().markSaved(doc.id)
   }
 
   return (
@@ -62,24 +46,13 @@ export function ExportDialog({
       title="Export blueprint string"
       testId="export-dialog"
     >
-      {canExportActive && (
-        <div className="flex gap-4" role="radiogroup">
-          <label className="flex items-center gap-1.5">
-            <input
-              type="radio"
-              checked={scope === 'document'}
-              onChange={() => setScope('document')}
-            />
-            <span>Whole book</span>
-          </label>
-          <label className="flex items-center gap-1.5">
-            <input type="radio" checked={scope === 'active'} onChange={() => setScope('active')} />
-            <span>Selected item only</span>
-          </label>
-        </div>
-      )}
       {open && (
-        <ExportBody envelope={envelope} label={label} warnings={warnings} onExported={exported} />
+        <ExportBody
+          envelope={doc.envelope}
+          label={doc.title}
+          warnings={warnings}
+          onExported={exported}
+        />
       )}
     </ExportShell>
   )

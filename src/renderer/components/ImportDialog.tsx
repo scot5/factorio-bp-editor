@@ -1,6 +1,7 @@
 import * as Dialog from '@radix-ui/react-dialog'
 import { useState } from 'react'
 import { useDocuments } from '../store/documents'
+import { useBookImport } from '../store/book-import'
 
 export function ImportDialog({
   open,
@@ -15,7 +16,9 @@ export function ImportDialog({
 
   const submit = (): void => {
     const result = importString(text)
-    if (result.ok) {
+    if (result.ok || result.book) {
+      // A book goes to the library's "Import a book" dialog (08 § Folders and books).
+      if (!result.ok) useBookImport.getState().ask(text)
       setText('')
       setError(null)
       onOpenChange(false)

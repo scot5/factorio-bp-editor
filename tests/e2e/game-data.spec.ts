@@ -33,7 +33,7 @@ test('loads game data on request and shows real sizes and icons', async () => {
     .getByTestId('import-text')
     .fill(readFileSync(join(__dirname, '..', 'corpus', 'requester_station.txt'), 'utf8'))
   await page.getByTestId('import-submit').click()
-  const labelIcon = page.getByTestId('book-tree').locator('img[alt="requester-chest"]').first()
+  const labelIcon = page.getByTestId('item-summary').locator('img[alt="requester-chest"]').first()
   await expect(labelIcon).toBeVisible()
   const loaded = await labelIcon.evaluate(
     (img: HTMLImageElement) => img.complete && img.naturalWidth

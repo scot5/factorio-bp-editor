@@ -10,12 +10,18 @@ import { importBookString } from '../store/library-books'
  * folder, with an entry for each blueprint and planner.
  */
 export function ImportBookDialog({
+  initial,
   onClose,
   onDone
-}: Readonly<{ onClose(): void; onDone(result: LibraryOutcome): void }>): React.JSX.Element {
+}: Readonly<{
+  /** The string to import, when it came from Import, a paste or a file. */
+  initial: string
+  onClose(): void
+  onDone(result: LibraryOutcome): void
+}>): React.JSX.Element {
   const parent = useLibrary((s) => s.folder)
   const where = useLibrary((s) => folderPath(s.index, s.folder))
-  const [text, setText] = useState('')
+  const [text, setText] = useState(initial)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const pending = useRef(false)
@@ -45,8 +51,9 @@ export function ImportBookDialog({
         >
           <Dialog.Title className="m-0 text-[15px] font-semibold">Import a book</Dialog.Title>
           <Dialog.Description className="m-0 text-ink-muted">
-            The book becomes a folder in {where ? `“${where}”` : 'the library'}, with an entry for
-            each blueprint and planner, in the book’s order.
+            A blueprint book is kept in the library as a folder: it goes into{' '}
+            {where ? `“${where}”` : 'the top of the library'}, with an entry for each blueprint and
+            planner, in the book’s order.
           </Dialog.Description>
           <textarea
             value={text}

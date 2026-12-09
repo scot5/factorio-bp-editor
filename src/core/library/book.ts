@@ -76,8 +76,9 @@ export const bookName = (book: JsonObject): string => labelName(book) ?? BOOK_NA
 const kindOf = (slot: JsonObject): RootKind | undefined =>
   ROOT_KINDS.find((kind) => isJsonObject(slot[kind]))
 
+/** A whole, non-negative index. One past `MAX_SLOT` is kept and moved to a free slot. */
 const isSlotIndex = (value: unknown): value is number =>
-  typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= MAX_SLOT
+  typeof value === 'number' && Number.isInteger(value) && value >= 0
 
 /** The slot object with its item replaced by `null`, when it is not `{ <kind>, index }`. */
 function shellOf(slot: JsonObject, kind: RootKind): JsonObject | undefined {
@@ -110,7 +111,7 @@ function explodeFolder(
     const child = isJsonObject(slot) ? explodeSlot(slot, counts) : undefined
     if (!child) {
       counts.skipped++
-    } else if (used.has(child.slot)) {
+    } else if (child.slot > MAX_SLOT || used.has(child.slot)) {
       late.push(child)
     } else {
       used.add(child.slot)
@@ -251,7 +252,7 @@ export interface FolderBookChanges {
 
 /**
  * A folder's book with `changes` made, as the game writes them (key order of
- * 05 § Blueprint and book commands). A folder without a book gets a new one
+ * 05 § Blueprint commands). A folder without a book gets a new one
  * labelled `name` (no version: export gives it its items' highest).
  */
 export function editBookShell(

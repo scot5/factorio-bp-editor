@@ -1,9 +1,8 @@
 import type { DiffReport, DiffRow } from '@core/analysis'
-import { findAll, type BookPath } from '@core/model'
+import { rootKind } from '@core/codec'
 import { displayName, type PrototypeDb } from '@core/prototypes'
-import { richTextToPlain } from '@core/richtext'
 import { useAssets } from '../store/assets'
-import { useDiff, type DiffTarget } from '../store/diff'
+import { useDiff } from '../store/diff'
 import { useDocuments, type OpenDocument } from '../store/documents'
 import { CountTable, type Row } from './CountTable'
 import { DeltaSections } from './DeltaSections'
@@ -11,30 +10,15 @@ import { ADDED, CHANGED, REMOVED } from './diff-styles'
 import { Section } from './Section'
 
 interface Choice {
-  key: string
-  target: DiffTarget
+  docId: string
   label: string
 }
 
-const targetKey = (docId: string, path: BookPath): string => `${docId}:${path.join('/')}`
-
-/** Every blueprint in the open documents, except the one on the canvas. */
+/** Every open blueprint document, except the one on the canvas. */
 function choicesOf(documents: readonly OpenDocument[], active: string): Choice[] {
-  return documents.flatMap((doc) =>
-    findAll(doc.envelope, 'blueprint')
-      .map((node) => {
-        const label =
-          typeof node.payload['label'] === 'string' ? richTextToPlain(node.payload['label']) : ''
-        const entry = label || '#' + node.path.join('.')
-        const name = node.path.length === 0 ? doc.title : `${doc.title} › ${entry}`
-        return {
-          key: targetKey(doc.id, node.path),
-          target: { docId: doc.id, path: node.path },
-          label: name
-        }
-      })
-      .filter((c) => c.key !== active)
-  )
+  return documents
+    .filter((doc) => doc.id !== active && rootKind(doc.envelope) === 'blueprint')
+    .map((doc) => ({ docId: doc.id, label: doc.title }))
 }
 
 function diffSummary(report: DiffReport | null, comparing: boolean): string {
@@ -66,11 +50,10 @@ export function DiffSection({
   const setTarget = useDiff((s) => s.setTarget)
   const setOverlay = useDiff((s) => s.setOverlay)
 
-  const active = doc ? targetKey(doc.id, doc.activePath) : ''
+  const active = doc?.id ?? ''
   const choices = choicesOf(documents, active)
-  const selected = target ? targetKey(target.docId, target.path) : ''
-  const comparing =
-    target !== null && selected !== active && choices.some((c) => c.key === selected)
+  const selected = target ?? ''
+  const comparing = choices.some((c) => c.docId === selected)
   const shown = comparing && status === 'done' ? report : null
 
   return (
@@ -81,14 +64,12 @@ export function DiffSection({
           <select
             className="min-w-0 flex-1 rounded border border-white/10 bg-transparent px-1 py-0.5 text-ink"
             value={comparing ? selected : ''}
-            onChange={(e) =>
-              setTarget(choices.find((c) => c.key === e.target.value)?.target ?? null)
-            }
+            onChange={(e) => setTarget(e.target.value || null)}
             data-testid="diff-target"
           >
             <option value="">{choices.length ? 'Nothing' : 'No other blueprint open'}</option>
             {choices.map((c) => (
-              <option key={c.key} value={c.key}>
+              <option key={c.docId} value={c.docId}>
                 {c.label}
               </option>
             ))}

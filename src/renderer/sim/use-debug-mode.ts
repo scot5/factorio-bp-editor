@@ -1,3 +1,4 @@
+import { ROOT_PATH } from '@core/model'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { boxesOverlap, type Box } from '@core/geometry'
 import type { Blueprint, BlueprintLayout } from '@core/model'
@@ -56,7 +57,7 @@ export function useDebugMode(
 
   const start = useCallback(() => {
     if (!doc || !blueprint) return
-    useDebug.getState().start(doc.id, doc.activePath, blueprint, db)
+    useDebug.getState().start(doc.id, ROOT_PATH, blueprint, db)
     usePanels.getState().show('right', 'debug')
   }, [doc, blueprint, db])
   const toggle = useCallback(() => {
@@ -72,19 +73,14 @@ export function useDebugMode(
     [active, blueprint, start]
   )
 
-  // Hot reload, or the session follows its blueprint (moved in the book), or ends.
-  const path = doc?.activePath
+  // Hot reload, or the session ends with its blueprint.
   useEffect(() => {
     if (!docId) return
     const store = useDebug.getState()
-    const s = store.sessions[docId]
-    if (!s || !path) return
-    const samePath = s.path.join('/') === path.join('/')
-    if (!blueprint) store.stop(docId)
-    else if (samePath) store.edit(docId, blueprint)
-    else if (blueprint === s.blueprint) store.move(docId, path)
+    if (!store.sessions[docId]) return
+    if (blueprint) store.edit(docId, blueprint)
     else store.stop(docId)
-  }, [docId, path, blueprint, active])
+  }, [docId, blueprint, active])
 
   // The worker compiles with the DB it had at the start: restart on a change.
   useEffect(() => {

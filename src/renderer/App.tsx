@@ -2,7 +2,7 @@ import clsx from 'clsx'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { clipInfo, isDirty, mostUsedTile, tileBrush, tileChoices, type History } from '@core/edit'
 import type { Position } from '@core/geometry'
-import { getNode, layoutBlueprint, pathKey, type Blueprint, type WireColor } from '@core/model'
+import { layoutBlueprint, rootNode, type Blueprint, type WireColor } from '@core/model'
 import { lockedMembers } from '@core/subbp'
 import { displayName } from '@core/prototypes'
 import { wireSegments } from '@core/sprites'
@@ -67,7 +67,9 @@ import { canReplace } from './store/replace-actions'
 import { LibraryPanel } from './panels/LibraryPanel'
 import type { LeftTool, RightTool } from '@core/panels'
 import { loadSections } from './store/sections'
-import { BookTree } from './panels/BookTree'
+import { ItemSummary } from './panels/ItemSummary'
+import { ImportBookDialog } from './components/ImportBookDialog'
+import { useBookImport } from './store/book-import'
 import { Inspector } from './panels/Inspector'
 import { Palette } from './panels/Palette'
 import { useAgent } from './store/agent'
@@ -78,6 +80,7 @@ import {
   useActiveDocument,
   useDocuments,
   type CommandResult,
+  type OpenResult,
   type OpenDocument
 } from './store/documents'
 import {
@@ -146,6 +149,7 @@ export function App(): React.JSX.Element {
   const [propagation, setPropagation] = useState<Propagation | null>(null)
   const [replaceOpen, setReplaceOpen] = useState(false)
   const [toast, setToast] = useState<Toast | null>(null)
+  const bookImport = useBookImport((s) => s.queue[0])
   const [hover, setHover] = useState<CanvasHover | null>(null)
   const [cursor, setCursor] = useState<Position | null>(null)
   const [scale, setScale] = useState(PX_PER_TILE)
@@ -172,7 +176,7 @@ export function App(): React.JSX.Element {
     [hasGameData, icon]
   )
 
-  const node = useMemo(() => (doc ? getNode(doc.envelope, doc.activePath) : undefined), [doc])
+  const node = useMemo(() => (doc ? rootNode(doc.envelope) : undefined), [doc])
   const payload = node?.kind === 'blueprint' ? node.payload : undefined
   const layout = useMemo(
     () => (payload ? layoutBlueprint(payload as Blueprint, lookup) : null),
@@ -235,7 +239,7 @@ export function App(): React.JSX.Element {
 
   // The shown blueprint's sub-blueprint members, which placing and pasting keep
   // (05 § Replacing): rebuilt when its instances change, so ghosts follow a detach.
-  const instances = doc?.links.instances?.[pathKey(doc.activePath)]
+  const instances = doc?.links.instances?.['']
   const locked = useMemo(() => lockedMembers(instances ?? []), [instances])
 
   // Place tool (05 § Tools): the palette pick follows the cursor as a ghost.
@@ -332,10 +336,9 @@ export function App(): React.JSX.Element {
   const analysisSettings = useAnalysis((s) => s.settings)
   const before = useMemo(() => {
     if (!diffTarget || !doc) return null
-    if (diffTarget.docId === doc.id && diffTarget.path.join('/') === doc.activePath.join('/'))
-      return null
-    const other = documents.find((d) => d.id === diffTarget.docId)
-    const target = other ? getNode(other.envelope, diffTarget.path) : undefined
+    if (diffTarget === doc.id) return null
+    const other = documents.find((d) => d.id === diffTarget)
+    const target = other ? rootNode(other.envelope) : undefined
     return target?.kind === 'blueprint' ? (target.payload as Blueprint) : null
   }, [diffTarget, doc, documents])
   useEffect(
@@ -403,8 +406,7 @@ export function App(): React.JSX.Element {
       }
 
   const doImport = (text: string, fileName?: string): void => {
-    const result = useDocuments.getState().importString(text, fileName)
-    setToast(result.ok ? null : { kind: 'error', text: result.message })
+    setToast(importToast(useDocuments.getState().importString(text, fileName), text))
   }
 
   // Paste anywhere (outside text fields): with a blueprint on the canvas, a
@@ -420,8 +422,7 @@ export function App(): React.JSX.Element {
         setToast(null)
         return
       }
-      const result = useDocuments.getState().importString(text)
-      setToast(result.ok ? null : { kind: 'error', text: result.message })
+      setToast(importToast(useDocuments.getState().importString(text), text))
     }
     window.addEventListener('paste', onPaste)
     return () => window.removeEventListener('paste', onPaste)
@@ -513,7 +514,7 @@ export function App(): React.JSX.Element {
     if (text) doImport(text)
   }
 
-  const viewKey = doc ? `${doc.id}:${doc.activePath.join('/')}` : 'none'
+  const viewKey = doc?.id ?? 'none'
   // The wire in hand belongs to the blueprint it started on.
   useEffect(() => useTool.getState().setWireFrom(null), [viewKey])
 
@@ -669,7 +670,7 @@ export function App(): React.JSX.Element {
           open={tools.left}
           onToggle={(tool) => usePanels.getState().toggle('left', tool)}
         />
-        {/* Left: book tree, and the palette while a blueprint is shown */}
+        {/* Left: the library, or the shown item and the palette while a blueprint is shown */}
         {tools.left && (
           <aside
             className="relative z-10 flex shrink-0 flex-col border-r border-edge bg-panel"
@@ -696,7 +697,7 @@ export function App(): React.JSX.Element {
                   <div className="panel-title">Contents</div>
                   {doc ? (
                     <>
-                      <BookTree doc={doc} onResult={report} />
+                      <ItemSummary doc={doc} />
                       <SubbpContents doc={doc} />
                     </>
                   ) : (
@@ -736,9 +737,7 @@ export function App(): React.JSX.Element {
             )}
             {doc && !layout && node && (
               <div className="pointer-events-none absolute inset-0 grid place-content-center text-ink-muted">
-                {node.kind === 'blueprint_book'
-                  ? 'Select a blueprint in the book.'
-                  : 'Planners have no layout to show; see the inspector.'}
+                Planners have no layout to show; see the inspector.
               </div>
             )}
             <VariantBar
@@ -881,6 +880,18 @@ export function App(): React.JSX.Element {
       </footer>
 
       <ImportDialog open={importOpen} onOpenChange={setImportOpen} />
+      {bookImport && (
+        <ImportBookDialog
+          key={bookImport.id}
+          initial={bookImport.text}
+          onClose={() => useBookImport.getState().close()}
+          onDone={(result) => {
+            usePanels.getState().show('left', 'library')
+            const warning = result.ok ? result.warning : undefined
+            setToast({ kind: 'info', text: warning ?? 'The book is now a folder in the library.' })
+          }}
+        />
+      )}
       {saveFor && (
         <SaveDialog
           key={saveFor.key}
@@ -919,7 +930,7 @@ export function App(): React.JSX.Element {
       {replaceOpen && doc && (
         <ReplaceDialog title={doc.title} onResult={report} onClose={() => setReplaceOpen(false)} />
       )}
-      {doc && <ExportDialog doc={doc} node={node} open={exportOpen} onOpenChange={setExportOpen} />}
+      {doc && <ExportDialog doc={doc} open={exportOpen} onOpenChange={setExportOpen} />}
     </div>
   )
 }
@@ -1005,6 +1016,17 @@ function useDropToolsWhen(readOnly: boolean): void {
 }
 
 type Toast = { kind: 'error' | 'info'; text: string }
+
+/**
+ * The toast after opening a string. A book string goes to the library's
+ * "Import a book" dialog instead (08 § Folders and books).
+ */
+function importToast(result: OpenResult, text: string): Toast | null {
+  if (result.ok) return null
+  if (!result.book) return { kind: 'error', text: result.message }
+  useBookImport.getState().ask(text)
+  return null
+}
 
 /** A base save waiting for the user to confirm the variant values it orphans. */
 type OrphanSave = OrphanCheck & { docId: string; title: string }
@@ -1104,7 +1126,7 @@ function takeTileBrush(): boolean {
   const db = useAssets.getState().db
   const { documents, activeId } = useDocuments.getState()
   const doc = documents.find((d) => d.id === activeId)
-  const node = doc ? getNode(doc.envelope, doc.activePath) : undefined
+  const node = doc ? rootNode(doc.envelope) : undefined
   const used = node?.kind === 'blueprint' ? mostUsedTile(node.payload as Blueprint) : undefined
   const name = tool.lastTile ?? used ?? (db ? tileChoices(db)[0]?.name : undefined)
   if (!name) return false

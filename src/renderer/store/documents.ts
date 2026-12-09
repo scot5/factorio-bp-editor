@@ -26,13 +26,7 @@ import {
 } from '@core/edit'
 import { migrateOptions } from './assets'
 import { migrate1to2, type MigrationNote } from '@core/migrate'
-import {
-  defaultPath,
-  getNode,
-  validateEnvelope,
-  type BookPath,
-  type ValidationIssue
-} from '@core/model'
+import { validateEnvelope, type ValidationIssue } from '@core/model'
 import { richTextToPlain } from '@core/richtext'
 import { resolveEnvelope, type VariantDef } from '@core/variants'
 
@@ -54,7 +48,6 @@ export interface OpenDocument {
   envelope: BlueprintEnvelope
   /** What the document links to outside its string (10 § Edit state); changed only by commands. */
   links: DocumentLinks
-  activePath: number[]
   issues: ValidationIssue[]
   migration: MigrationInfo | null
   source: { importedAt: string; fileName?: string; originalString: string }
@@ -78,6 +71,16 @@ export interface VariantBase {
 /** Why an entity edit is refused on a variant document (10 § Editing a variant). */
 export const VARIANT_READ_ONLY = 'This is a variant: change its parameters, or edit the base.'
 
+/**
+ * Opening a string as a document. A book is never a document (08 § Folders and
+ * books): `book` says the string is one, for the caller to import it into the
+ * library instead.
+ */
+export type OpenResult = { ok: true } | { ok: false; message: string; book?: true }
+
+/** Why a book string does not open as a document. */
+export const BOOK_NOT_DOCUMENT = 'A blueprint book opens in the library, as a folder.'
+
 export type CommandResult = { ok: true; warnings: string[] } | { ok: false; message: string }
 
 export type SelectionMode = 'replace' | 'add' | 'toggle'
@@ -89,7 +92,7 @@ interface DocumentState {
   selection: number[]
   /** Wires drawn highlighted (indexes into the blueprint's `wires`): a circuit network picked in the Analysis tab. */
   wireHighlight: number[]
-  importString(text: string, fileName?: string): { ok: true } | { ok: false; message: string }
+  importString(text: string, fileName?: string): OpenResult
   /** Opens an envelope made in the app (a selection extracted to a new blueprint) as a new document. */
   openEnvelope(envelope: BlueprintEnvelope): void
   /**
@@ -101,7 +104,7 @@ interface DocumentState {
     text: string,
     history?: History | null,
     instances?: DocumentLinks['instances'] | null
-  ): { ok: true } | { ok: false; message: string }
+  ): OpenResult
   /**
    * Opens a variant entry as a read-only document resolved from its base
    * (10 § Editing a variant).
@@ -124,7 +127,6 @@ interface DocumentState {
   setTitle(id: string, title: string): void
   closeDocument(id: string): void
   setActiveDocument(id: string): void
-  setActivePath(path: BookPath): void
   select(indexes: number[], mode?: SelectionMode): void
   /** Selects a network's entities and highlights its wires; any other selection change clears the wires. */
   selectNetwork(indexes: number[], wires: number[]): void
@@ -163,6 +165,8 @@ export const useDocuments = create<DocumentState>()(
           message: error instanceof DecodeError ? error.userMessage : String(error)
         }
       }
+      if (rootKind(decoded) === 'blueprint_book')
+        return { ok: false, book: true, message: BOOK_NOT_DOCUMENT }
       const result = migrate1to2(decoded, migrateOptions())
       const migration = result.migrated
         ? {
@@ -189,6 +193,8 @@ export const useDocuments = create<DocumentState>()(
           message: error instanceof DecodeError ? error.userMessage : String(error)
         }
       }
+      if (rootKind(envelope) === 'blueprint_book')
+        return { ok: false, book: true, message: BOOK_NOT_DOCUMENT }
       const doc = newDocument(envelope, text.trim(), undefined, null)
       const links = instances && Object.keys(instances).length ? { instances } : NO_LINKS
       openDocument({ ...doc, libraryId, links, history: history ?? doc.history })
@@ -282,16 +288,6 @@ export const useDocuments = create<DocumentState>()(
       })
     },
 
-    setActivePath(path) {
-      set((state) => {
-        const doc = state.documents.find((d) => d.id === state.activeId)
-        if (!doc) return
-        doc.activePath = [...path]
-        state.selection = []
-        state.wireHighlight = []
-      })
-    },
-
     select(indexes, mode = 'replace') {
       set((state) => {
         if (mode === 'replace') {
@@ -331,10 +327,7 @@ export const useDocuments = create<DocumentState>()(
       const doc = get().documents.find((d) => d.id === docId)
       if (!doc) return { ok: false, message: 'No document is open.' }
       if (doc.base && !isStateCommand(command)) return { ok: false, message: VARIANT_READ_ONLY }
-      const result = execute(doc.envelope, doc.history, command, args, {
-        activePath: doc.activePath,
-        links: doc.links
-      })
+      const result = execute(doc.envelope, doc.history, command, args, { links: doc.links })
       if (!result.ok) return result
       // A variant's envelope is derived: only its links may change (10 § Editing a variant).
       if (doc.base && result.envelope !== doc.envelope)
@@ -343,11 +336,11 @@ export const useDocuments = create<DocumentState>()(
         set((state) => {
           const target = state.documents.find((d) => d.id === doc.id)
           if (!target) return
-          const before = entityCount(target.envelope, target.activePath)
+          const before = entityCount(target.envelope)
           applyEnvelope(target, result.envelope, result.links, result.history)
           // The selection belongs to the shown document.
           if (target.id === state.activeId)
-            keepSelection(state, before, entityCount(result.envelope, target.activePath))
+            keepSelection(state, before, entityCount(result.envelope))
         })
       }
       return { ok: true, warnings: result.warnings }
@@ -384,7 +377,6 @@ function newDocument(
     kind: rootKind(envelope),
     envelope,
     links: NO_LINKS,
-    activePath: [...defaultPath(envelope)],
     issues: validateEnvelope(envelope),
     migration,
     source: {
@@ -406,7 +398,7 @@ function openDocument(doc: OpenDocument): void {
   })
 }
 
-/** Undo or redo on the active document, then show the blueprint the step was made on. */
+/** Undo or redo on the active document. */
 const OK: CommandResult = { ok: true, warnings: [] }
 
 function step(
@@ -437,24 +429,17 @@ function step(
   useDocuments.setState((state) => {
     const target = state.documents.find((d) => d.id === doc.id)
     if (!target) return
-    const before = entityCount(target.envelope, target.activePath)
+    const before = entityCount(target.envelope)
     applyEnvelope(target, result.envelope, result.links, result.history)
-    keepSelection(state, before, entityCount(result.envelope, target.activePath))
-    const path = result.entry.activePath
-    if (path.join('/') !== target.activePath.join('/') && getNode(result.envelope, path)) {
-      target.activePath = [...path]
-      state.selection = []
-      state.wireHighlight = []
-    }
+    keepSelection(state, before, entityCount(result.envelope))
   })
   return OK
 }
 
-/** Entities in the blueprint at `path`, or -1 when it is not a blueprint. */
-function entityCount(envelope: BlueprintEnvelope, path: readonly number[]): number {
-  const node = getNode(envelope, path)
-  if (node?.kind !== 'blueprint') return -1
-  const entities = node.payload['entities']
+/** Entities in the document's blueprint, or -1 when it is a planner. */
+function entityCount(envelope: BlueprintEnvelope): number {
+  if (rootKind(envelope) !== 'blueprint') return -1
+  const entities = rootPayload(envelope)['entities']
   return Array.isArray(entities) ? entities.length : 0
 }
 
@@ -485,7 +470,6 @@ function applyEnvelope(
   doc.envelope = castDraft(envelope)
   doc.issues = validateEnvelope(envelope)
   doc.title = documentTitle(envelope, doc.source.fileName)
-  if (!getNode(envelope, doc.activePath)) doc.activePath = [...defaultPath(envelope)]
 }
 
 /**

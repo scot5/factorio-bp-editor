@@ -13,7 +13,6 @@ import {
 } from '@core/library'
 import { FolderBookDialog } from '../components/FolderBookDialog'
 import { FolderExportDialog } from '../components/FolderExportDialog'
-import { ImportBookDialog } from '../components/ImportBookDialog'
 import { KindBadge } from '../components/KindBadge'
 import { NewVariantDialog } from '../components/NewVariantDialog'
 import { VariantBookDialog } from '../components/VariantBookDialog'
@@ -22,6 +21,7 @@ import { LIBRARY_DRAG_TYPE } from '../library-drag'
 import type { CommandResult } from '../store/documents'
 import { useDocuments } from '../store/documents'
 import { detachVariant, openEntry, useLibrary, type LibraryOutcome } from '../store/library'
+import { useBookImport } from '../store/book-import'
 import { moveTo, setActiveSlot, type LibraryDropTarget } from '../store/library-books'
 import { takeSubBlueprint } from '../store/subbp'
 
@@ -64,7 +64,6 @@ export function LibraryPanel(): React.JSX.Element {
   const [usersOf, setUsersOf] = useState<LibraryEntry | null>(null)
   const [detailsOf, setDetailsOf] = useState<LibraryFolder | null>(null)
   const [exportOf, setExportOf] = useState<LibraryFolder | null>(null)
-  const [importing, setImporting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -187,7 +186,7 @@ export function LibraryPanel(): React.JSX.Element {
           className="btn shrink-0 px-1.5"
           title="Import a blueprint book: it becomes a folder in the selected folder"
           aria-label="Import a blueprint book"
-          onClick={() => setImporting(true)}
+          onClick={() => useBookImport.getState().ask('')}
           data-testid="library-import-book"
         >
           <span>+ Book</span>
@@ -256,7 +255,6 @@ export function LibraryPanel(): React.JSX.Element {
       {bookOf && <VariantBookDialog base={bookOf} onClose={() => setBookOf(null)} />}
       {detailsOf && <FolderBookDialog folder={detailsOf} onClose={() => setDetailsOf(null)} />}
       {exportOf && <FolderExportDialog folder={exportOf} onClose={() => setExportOf(null)} />}
-      {importing && <ImportBookDialog onClose={() => setImporting(false)} onDone={report} />}
       {usersOf && (
         <UsedByBox
           entry={usersOf}
