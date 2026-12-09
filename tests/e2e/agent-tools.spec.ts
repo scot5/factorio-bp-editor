@@ -52,7 +52,7 @@ test('the agent reads the open blueprint through the MCP tools', async () => {
   })
   const [tools, info, query, stale, summary, selection] = messages
   expect(tools).toBe(
-    'tools: get_document_info,get_blueprint_summary,query_entities,get_entity,get_analysis,get_ascii_map,lookup_prototype,get_selection,render_snapshot,export_string,propose_edits,propose_import,discard_proposal'
+    'tools: get_document_info,get_blueprint_summary,query_entities,get_entity,get_analysis,get_ascii_map,lookup_prototype,get_selection,render_snapshot,export_string,propose_edits,propose_import,discard_proposal,sim_get_config,sim_run,sim_get_session'
   )
   const json = (text: string | undefined): Record<string, unknown> =>
     JSON.parse(text!.replace(/^mcp: /, '')) as Record<string, unknown>
