@@ -62,4 +62,11 @@ test('a shared scenario applies to another station through the slot mapping', as
   )
   await expect(page.getByTestId('scenario-from')).toBeVisible()
   await expect(page.getByTestId('scenario-arrival')).not.toContainText('target missing')
+
+  // The Debug window's scenario picker applies shared scenarios too: a second copy.
+  await page.getByTestId('scenario-select').selectOption({ label: 'Provider run', index: 2 })
+  await expect(page.getByTestId('slot-mapping')).toContainText('Provider stop')
+  await page.getByTestId('slot-apply').click()
+  await expect(page.getByTestId('debug-shared-note')).toHaveText('Applied “Provider run”.')
+  await expect(page.getByTestId('scenario-select').locator('option')).toHaveCount(4)
 })

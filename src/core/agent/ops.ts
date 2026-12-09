@@ -18,6 +18,9 @@ import {
   setModules,
   setQuality,
   setRecipe,
+  setTiles,
+  boxCells,
+  MAX_TILES_PER_EDIT,
   type Command,
   type DocumentLinks
 } from '../edit'
@@ -92,6 +95,23 @@ export const AGENT_OP = z.discriminatedUnion('op', [
       .min(1)
       .describe('A top-level entity key, e.g. "bar", "filters", "control_behavior"'),
     value: z.json().nullable().describe('The new value; null removes the key')
+  }),
+  z.object({
+    op: z.literal('set_tiles'),
+    area: z
+      .object({ left: z.int(), top: z.int(), right: z.int(), bottom: z.int() })
+      .optional()
+      .describe('Tile area: left/top inclusive, right/bottom exclusive.'),
+    cells: z
+      .array(z.object({ x: z.int(), y: z.int() }))
+      .max(MAX_TILES_PER_EDIT)
+      .optional()
+      .describe('Cells by their top-left corner, in whole tiles. Give area or cells.'),
+    name: z
+      .string()
+      .min(1)
+      .nullable()
+      .describe('Tile prototype name, e.g. "refined-concrete"; null removes the tiles there')
   }),
   z.object({ op: z.literal('connect_wire'), from: wireEnd, to: wireEnd }),
   z.object({ op: z.literal('disconnect_wire'), from: wireEnd, to: wireEnd })
@@ -230,6 +250,8 @@ function stepsOf(envelope: BlueprintEnvelope, op: AgentOp, ctx: OpContext): Step
           value: (op.value ?? undefined) as JsonValue | undefined
         })
       ]
+    case 'set_tiles':
+      return [step(setTiles, { path, cells: tileCells(op, db), name: op.name })]
     case 'connect_wire':
     case 'disconnect_wire': {
       indexesOf(list, [op.from.entity, op.to.entity])
@@ -239,6 +261,22 @@ function stepsOf(envelope: BlueprintEnvelope, op: AgentOp, ctx: OpContext): Step
         : [step(disconnectWire, ends)]
     }
   }
+}
+
+type SetTilesOp = Extract<AgentOp, { op: 'set_tiles' }>
+
+/** The cells a `set_tiles` op covers; refuses an unknown tile when game data is loaded. */
+function tileCells(op: SetTilesOp, db: PrototypeDb | null): { x: number; y: number }[] {
+  if ((op.area === undefined) === (op.cells === undefined))
+    throw new CommandRejected('Give area or cells (one of them).')
+  if (op.name !== null && db && !db.tiles.includes(op.name))
+    throw new CommandRejected(`Unknown tile ${op.name}.`)
+  if (op.cells) return op.cells
+  const { left, top, right, bottom } = op.area!
+  if (right <= left || bottom <= top) throw new CommandRejected('The area is empty.')
+  if ((right - left) * (bottom - top) > MAX_TILES_PER_EDIT)
+    throw new CommandRejected(`At most ${MAX_TILES_PER_EDIT.toLocaleString('en')} tiles at once.`)
+  return boxCells({ left, top, right, bottom })
 }
 
 export interface ApplyOpsArgs extends OpContext {
@@ -313,6 +351,7 @@ export function opEntities(op: AgentOp, result: OpResult | undefined): number[] 
     case 'place':
       return result.created === undefined ? [] : [result.created]
     case 'delete':
+    case 'set_tiles':
       return []
     case 'connect_wire':
     case 'disconnect_wire':
@@ -349,11 +388,21 @@ export function describeOp(op: AgentOp): string {
       return `Set modules of ${n(op.entities)}`
     case 'set_property':
       return `Set ${op.key} on ${n(op.entities)}`
+    case 'set_tiles':
+      return tilesText(op)
     case 'connect_wire':
       return `Connect entity ${op.from.entity} to ${op.to.entity}`
     case 'disconnect_wire':
       return `Disconnect entity ${op.from.entity} from ${op.to.entity}`
   }
+}
+
+function tilesText(op: SetTilesOp): string {
+  const a = op.area
+  const cells = op.cells?.length ?? 0
+  const cellText = cells === 1 ? '1 cell' : `${cells} cells`
+  const where = a ? `${a.right - a.left}×${a.bottom - a.top} at ${a.left}, ${a.top}` : cellText
+  return op.name === null ? `Remove tiles on ${where}` : `Lay ${op.name} on ${where}`
 }
 
 /**

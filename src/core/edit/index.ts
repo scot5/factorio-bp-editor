@@ -57,6 +57,7 @@ export {
   type Placement,
   type PlacementQuery
 } from './place'
+export { sameSpot, type LockedMembers } from './replace'
 export {
   replaceEntity,
   setEntityProperty,
@@ -181,6 +182,7 @@ export {
   mirrorClip,
   pasteCollisions,
   pasteEntities,
+  pasteLine,
   pasteOffset,
   rotateClip,
   shiftedLayout,

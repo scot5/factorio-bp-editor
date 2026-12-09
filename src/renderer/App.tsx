@@ -2,7 +2,8 @@ import clsx from 'clsx'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { clipInfo, isDirty, mostUsedTile, tileBrush, tileChoices, type History } from '@core/edit'
 import type { Position } from '@core/geometry'
-import { getNode, layoutBlueprint, type Blueprint, type WireColor } from '@core/model'
+import { getNode, layoutBlueprint, pathKey, type Blueprint, type WireColor } from '@core/model'
+import { lockedMembers } from '@core/subbp'
 import { displayName } from '@core/prototypes'
 import { wireSegments } from '@core/sprites'
 import {
@@ -18,6 +19,7 @@ import { startSimPersistence } from './store/sim-persist'
 import type { DiffOverlay, IconSource } from './canvas/scene'
 import { spriteResolverFor, spriteSourceFor } from './canvas/sprite-source'
 import { GameDataStatus } from './components/GameDataStatus'
+import { SettingsButton } from './components/SettingsDialog'
 import { Icon } from './components/Icon'
 import { PX_PER_TILE } from './canvas/camera'
 import { ExportDialog } from './components/ExportDialog'
@@ -68,7 +70,7 @@ import { BookTree } from './panels/BookTree'
 import { Inspector } from './panels/Inspector'
 import { Palette } from './panels/Palette'
 import { useAgent } from './store/agent'
-import { useAnalysis } from './store/analysis'
+import { loadResearch, useAnalysis } from './store/analysis'
 import { useAssets } from './store/assets'
 import { useDiff } from './store/diff'
 import {
@@ -158,6 +160,7 @@ export function App(): React.JSX.Element {
   const spriteResolver = useMemo(() => (db ? spriteResolverFor(db) : null), [db])
   useEffect(() => useAssets.getState().init(), [])
   useEffect(() => void loadSections(), [])
+  useEffect(() => void loadResearch(), [])
   useEffect(() => void loadPanels(), [])
   const panels = usePanelLayout()
   useEffect(() => installToolHost(), [])
@@ -229,6 +232,11 @@ export function App(): React.JSX.Element {
     hoverRef.current = hover
   })
 
+  // The shown blueprint's sub-blueprint members, which placing and pasting keep
+  // (05 § Replacing): rebuilt when its instances change, so ghosts follow a detach.
+  const instances = doc?.links.instances?.[pathKey(doc.activePath)]
+  const locked = useMemo(() => lockedMembers(instances ?? []), [instances])
+
   // Place tool (05 § Tools): the palette pick follows the cursor as a ghost.
   const place = useTool((s) => s.place)
   const placeDirection = useTool((s) => s.direction)
@@ -240,7 +248,8 @@ export function App(): React.JSX.Element {
       layout,
       lookup,
       spriteSource,
-      icon: (name: string) => (hasGameData ? icon('entity', name) : null)
+      icon: (name: string) => (hasGameData ? icon('entity', name) : null),
+      locked
     }
     return {
       ghostAt: (world) => ghostAt(context, place.entity, placeDirection, world),
@@ -251,7 +260,7 @@ export function App(): React.JSX.Element {
       },
       cancel: () => useTool.getState().setPlace(null)
     }
-  }, [place, placeDirection, payload, layout, lookup, spriteSource, hasGameData, icon])
+  }, [place, placeDirection, payload, layout, lookup, spriteSource, hasGameData, icon, locked])
 
   // Wire tool (05 § Tools): click two entities to connect or disconnect them.
   const wire = useTool((s) => s.wire)
@@ -284,10 +293,16 @@ export function App(): React.JSX.Element {
       lookup,
       info: pasteInfo,
       parts,
-      wires: pasteWires
+      wires: pasteWires,
+      locked
     })
-    return { at, paste: (ghost) => reportRef.current(pasteAt(ghost)) }
-  }, [pasteInfo, parts, pasteWires, payload, layout, lookup])
+    return {
+      at,
+      // A sub-blueprint in hand places one instance per click.
+      step: paste?.instance ? null : pasteInfo.step,
+      paste: (ghost, stroke) => reportRef.current(pasteAt(ghost, stroke))
+    }
+  }, [paste, pasteInfo, parts, pasteWires, payload, layout, lookup, locked])
 
   // Tile brush (05 § Tiles): the square follows the cursor; a press lays or (Shift) removes tiles.
   const tile = useTool((s) => s.tile)
@@ -857,6 +872,7 @@ export function App(): React.JSX.Element {
         </span>
         <span>{Math.round((scale / PX_PER_TILE) * 100)}%</span>
         <GameDataStatus />
+        <SettingsButton />
       </footer>
 
       <ImportDialog open={importOpen} onOpenChange={setImportOpen} />

@@ -232,7 +232,7 @@ const RESEARCH: readonly {
 /** Research levels that change belt and inserter throughput. */
 function ResearchPicker(): React.JSX.Element {
   const settings = useAnalysis((s) => s.settings)
-  const setSettings = useAnalysis((s) => s.setSettings)
+  const setResearch = useAnalysis((s) => s.setResearch)
   const research = { ...DEFAULT_RESEARCH, ...settings.research }
   return (
     <div className="flex flex-wrap gap-x-3 gap-y-1 px-3 pb-1 text-[11px] text-ink-muted">
@@ -242,12 +242,7 @@ function ResearchPicker(): React.JSX.Element {
           <select
             className="rounded border border-white/10 bg-transparent px-1 py-0.5 text-ink"
             value={research[r.key]}
-            onChange={(e) =>
-              setSettings({
-                ...settings,
-                research: { ...research, [r.key]: Number(e.target.value) }
-              })
-            }
+            onChange={(e) => setResearch({ ...research, [r.key]: Number(e.target.value) })}
             data-testid={r.testId}
           >
             {r.values.map((v) => (

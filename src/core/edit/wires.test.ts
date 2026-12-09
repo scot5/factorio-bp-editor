@@ -9,6 +9,7 @@ import {
 } from '../prototypes'
 import type { Command } from './command'
 import { emptyHistory, execute, undo, type ExecuteResult } from './history'
+import { placeEntity } from './place'
 
 type ExecuteSuccess = Extract<ExecuteResult, { ok: true }>
 import {
@@ -353,6 +354,26 @@ describe('connectPoles', () => {
     expect(bp(result.envelope)['wires']).toEqual([[2, 5, 3, 5]])
   })
 
+  it('joins a pole exactly at the reach', () => {
+    const reach = db.entities['small-electric-pole']!.stats!.maxWireDistance!
+    const env = envelope([pole(1, 0.5), pole(2, 0.5 + reach)])
+    const result = ok(env, connectPoles, { path: [], indexes: [0, 1], db, lookup })
+    expect(bp(result.envelope)['wires']).toEqual([[1, 5, 2, 5]])
+  })
+
+  it('joins a large grid with one wire per pole but one, between neighbours', () => {
+    const side = 40
+    const poles = Array.from({ length: side * side }, (_, i) =>
+      pole(i + 1, (i % side) * 5 + 0.5, Math.floor(i / side) * 5 + 0.5)
+    )
+    const env = envelope(poles)
+    const indexes = poles.map((_, i) => i)
+    const result = ok(env, connectPoles, { path: [], indexes, db, lookup })
+    const added = bp(result.envelope)['wires'] as [number, number, number, number][]
+    expect(added).toHaveLength(side * side - 1)
+    for (const [a, , b] of added) expect([1, side]).toContain(Math.abs(a - b))
+  })
+
   it('says so when everything is connected already, and rejects without poles or game data', () => {
     const env = envelope([pole(1, 0.5), pole(2, 2.5)], { wires: [[1, 5, 2, 5]] })
     const same = ok(env, connectPoles, { path: [], indexes: [0, 1], db, lookup })
@@ -367,5 +388,46 @@ describe('connectPoles', () => {
         lookup: fallbackPrototypeLookup
       }).ok
     ).toBe(false)
+  })
+})
+
+describe('placing a pole with connect', () => {
+  const place = (env: BlueprintEnvelope, x: number, connect = true): ExecuteSuccess =>
+    ok(env, placeEntity, {
+      path: [],
+      name: 'small-electric-pole',
+      point: { x, y: 0.5 },
+      direction: 0,
+      lookup,
+      db,
+      connect
+    })
+
+  it('wires the new pole to the nearest pole of each network in reach, in the same step', () => {
+    // 1 and 2 are joined; 3 is a network of its own. The new pole at 4.5 reaches all three.
+    const env = envelope([pole(1, 0.5), pole(2, 2.5), pole(3, 7.5)], { wires: [[1, 5, 2, 5]] })
+    const result = place(env, 4.5)
+    expect(bp(result.envelope)['wires']).toEqual([
+      [1, 5, 2, 5],
+      [2, 5, 4, 5],
+      [3, 5, 4, 5]
+    ])
+    expect(result.history.undo).toHaveLength(1)
+  })
+
+  it('adds nothing out of reach, for other entities, or without connect', () => {
+    const env = envelope([pole(1, 0.5)])
+    expect(bp(place(env, 20.5).envelope)['wires']).toBeUndefined()
+    expect(bp(place(env, 2.5, false).envelope)['wires']).toBeUndefined()
+    const chest = ok(env, placeEntity, {
+      path: [],
+      name: 'iron-chest',
+      point: { x: 1.5, y: 0.5 },
+      direction: 0,
+      lookup,
+      db,
+      connect: true
+    })
+    expect(bp(chest.envelope)['wires']).toBeUndefined()
   })
 })
