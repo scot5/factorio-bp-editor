@@ -111,7 +111,10 @@ function fromVersion1(history: History): History {
   return { ...history, undo: history.undo.map(entry), redo: history.redo.map(entry) }
 }
 
-/** Thrown inside `fromVersion2` when a step touched another book item's links. */
+/**
+ * Thrown inside `fromVersion2` when a step cannot be converted: it touched
+ * another book item's links, or replaced the whole state with a non-object.
+ */
 class OtherItem extends Error {}
 
 const LINKS_KEY = 'links'
@@ -139,9 +142,12 @@ function toVersion3<T extends { path: Path; value?: unknown }>(item: T): T {
   const [first, second, third, ...rest] = item.path
   const has = 'value' in item
   if (item.path.length === 0) {
-    const state = item.value as Record<string, unknown> | undefined
-    if (!has || !state || !(LINKS_KEY in state)) return item
-    return { ...item, value: { ...state, [LINKS_KEY]: linksValue(state[LINKS_KEY]) } }
+    if (!has) return item
+    const state = item.value
+    if (typeof state !== 'object' || state === null || Array.isArray(state)) throw new OtherItem()
+    if (!(LINKS_KEY in state)) return item
+    const links = (state as Record<string, unknown>)[LINKS_KEY]
+    return { ...item, value: { ...state, [LINKS_KEY]: linksValue(links) } }
   }
   if (first !== LINKS_KEY) return item
   if (item.path.length === 1) return has ? { ...item, value: linksValue(item.value) } : item
@@ -153,7 +159,7 @@ function toVersion3<T extends { path: Path; value?: unknown }>(item: T): T {
 
 /**
  * A version 2 history with each document's instances as one list, or null
- * when a step changed the links of another book item (they cannot be kept).
+ * when a step cannot be converted (another book item's links cannot be kept).
  */
 function fromVersion2(history: History): History | null {
   const entry = (e: HistoryEntry): HistoryEntry => ({

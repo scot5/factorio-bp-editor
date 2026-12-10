@@ -130,6 +130,14 @@ describe('history files', () => {
       expect(readHistoryFile(step(other, []))).toBeNull()
       const record = [{ op: 'add', path: ['links', 'instances'], value: { '0/1': [] } }]
       expect(readHistoryFile(step(record, []))).toBeNull()
+      // A whole-state value that is no object cannot be converted either.
+      expect(readHistoryFile(step([{ op: 'replace', path: [], value: 1 }], []))).toBeNull()
+      const state = { envelope: start, links: { instances: { '': [instance] } } }
+      const whole = readHistoryFile(step([{ op: 'replace', path: [], value: state }], []))
+      expect(whole?.undo[0]!.patches[0]!.value).toEqual({
+        ...state,
+        links: { instances: [instance] }
+      })
     })
   })
 
