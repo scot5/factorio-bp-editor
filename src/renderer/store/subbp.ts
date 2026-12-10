@@ -14,7 +14,7 @@ import {
 } from '@core/edit'
 import type { BlueprintEnvelope } from '@core/codec'
 import type { Position } from '@core/geometry'
-import { getNode, pathKey, type Blueprint, type BookPath, ROOT_PATH, rootNode } from '@core/model'
+import { type Blueprint, rootNode } from '@core/model'
 import { variantsOf, type LibraryEntry, type LibraryIndex } from '@core/library'
 import type { PrototypeLookup } from '@core/prototypes'
 import {
@@ -134,7 +134,6 @@ export function placeHeldInstance(offset: Position): CommandResult {
   const cycle = cycleFor(doc, instance.source)
   if (cycle) return fail(cycle)
   return useDocuments.getState().runCommand(placeInstance, {
-    path: ROOT_PATH,
     id: crypto.randomUUID(),
     source: instance.source,
     title: instance.title,
@@ -160,20 +159,16 @@ export async function dropSubBlueprint(entryId: string, world: Position): Promis
 }
 
 /** The members of a blueprint's instances, which placing and pasting keep (05 § Replacing). */
-export function lockedIn(doc: OpenDocument, path: BookPath): ReturnType<typeof lockedMembers> {
-  return lockedMembers(doc.links.instances?.[pathKey(path)] ?? [])
+export function lockedIn(doc: OpenDocument): ReturnType<typeof lockedMembers> {
+  return lockedMembers(shownInstances(doc))
 }
 
 /** Whether the selection holds a member of an instance, so it must move as whole instances. */
-export function selectionHasMembers(
-  doc: OpenDocument,
-  path: BookPath,
-  selection: readonly number[]
-): boolean {
-  const list = doc.links.instances?.[pathKey(path)]
-  if (!list?.length) return false
-  const node = getNode(doc.envelope, path)
-  const entities = node?.kind === 'blueprint' ? (node.payload as Blueprint).entities : undefined
+export function selectionHasMembers(doc: OpenDocument, selection: readonly number[]): boolean {
+  const list = shownInstances(doc)
+  if (!list.length) return false
+  const node = rootNode(doc.envelope)
+  const entities = node.kind === 'blueprint' ? (node.payload as Blueprint).entities : undefined
   const members = lockedMembers(list)
   return selection.some((i) => {
     const e = entities?.[i]
@@ -460,7 +455,7 @@ async function planSync(ids: readonly string[], target?: string): Promise<SyncPl
   const now = activeDocument()
   if (now?.id !== doc.id) return fail('The document changed; try again.')
   const { lookup, db } = useAssets.getState()
-  const args: SyncInstancesArgs = { path: ROOT_PATH, updates, sources, lookup, db }
+  const args: SyncInstancesArgs = { updates, sources, lookup, db }
   return { ok: true, doc: now, args: target === undefined ? args : { ...args, swap: true } }
 }
 
@@ -505,7 +500,6 @@ export function detachShownInstances(ids: readonly string[]): CommandResult {
   const picked = targetInstances(ids)
   if (!picked.ok) return picked
   return useDocuments.getState().runCommand(detachInstances, {
-    path: ROOT_PATH,
     ids: picked.list.map((i) => i.id)
   })
 }

@@ -32,7 +32,7 @@ export function IconsEditor({ node, onResult }: Readonly<Props>): React.JSX.Elem
   return (
     <IconSlots
       icons={iconsOf(node)}
-      onChange={(icons) => onResult(runCommand(setIcons, { path: node.path, icons }))}
+      onChange={(icons) => onResult(runCommand(setIcons, { icons }))}
       testId="item-icons"
       slotTestId="item-icon"
     />
@@ -108,7 +108,7 @@ export function SnappingEditor({ node, onResult }: Readonly<Props>): React.JSX.E
   const runCommand = useDocuments((s) => s.runCommand)
   const snap = snappingOf(node.payload)
   const set = (patch: Partial<Snapping>): void =>
-    onResult(runCommand(setSnapping, { path: node.path, ...snap, ...patch }))
+    onResult(runCommand(setSnapping, { ...snap, ...patch }))
   const size = (axis: 'x' | 'y', value: number | undefined): void => {
     if (value === undefined) return set({ grid: null })
     const grid = snap.grid ?? { x: value, y: value }

@@ -1,19 +1,18 @@
 import { wireLength, wireReach } from '../analysis/validation'
-import type { BlueprintEnvelope, JsonObject, JsonValue } from '../codec'
+import type { JsonObject, JsonValue } from '../codec'
 import { SpatialIndex, type Position } from '../geometry'
 import {
-  getNode,
   layoutEntity,
   wireColor,
   WireConnectorId,
   type BlueprintEntity,
-  type BookPath,
   type EntityLayout,
   type WireColor,
   type WireEnd
 } from '../model'
 import type { PrototypeDb, PrototypeLookup } from '../prototypes'
 import { wireEndpoint, type WirePointContext } from '../sprites/wires'
+import { rootBlueprint } from './item'
 import { CommandRejected, defineCommand } from './command'
 
 /**
@@ -140,8 +139,6 @@ export function hasWire(
 // Commands
 
 export interface WireArgs {
-  /** Book path of the blueprint. */
-  path: BookPath
   a: WireEnd
   b: WireEnd
   /** Reach and connectors; null without game data (no reach check). */
@@ -150,7 +147,6 @@ export interface WireArgs {
 }
 
 export interface RemoveWiresArgs {
-  path: BookPath
   /** entity_numbers whose wires go. */
   entities: readonly number[]
   /** Only wires of this colour; all colours when absent. */
@@ -158,17 +154,10 @@ export interface RemoveWiresArgs {
 }
 
 export interface ConnectPolesArgs {
-  path: BookPath
   /** Indexes into the blueprint's `entities` (the canvas selection); only electric poles count. */
   indexes: readonly number[]
   db: PrototypeDb | null
   lookup: PrototypeLookup
-}
-
-function blueprintOf(draft: BlueprintEnvelope, path: BookPath): JsonObject {
-  const node = getNode(draft, path)
-  if (node?.kind !== 'blueprint') throw new CommandRejected('That blueprint no longer exists.')
-  return node.payload
 }
 
 const entitiesOf = (blueprint: JsonObject): BlueprintEntity[] =>
@@ -279,7 +268,7 @@ export const connectWire = defineCommand<WireArgs>({
   label: (args) => `Connect ${wireColor(args.a.connector) ?? 'circuit'} wire`,
   run(draft, args) {
     const { a, b } = args
-    const blueprint = blueprintOf(draft, args.path)
+    const blueprint = rootBlueprint(draft)
     const color = colorOf(a, b)
     const ea = wiredEntity(blueprint, args, a)
     const eb = wiredEntity(blueprint, args, b)
@@ -304,7 +293,7 @@ export const disconnectWire = defineCommand<Omit<WireArgs, 'db' | 'lookup'>>({
   name: 'disconnectWire',
   label: (args) => `Disconnect ${wireColor(args.a.connector) ?? 'circuit'} wire`,
   run(draft, args) {
-    removeWiresWhere(blueprintOf(draft, args.path), (w) => joins(w, args.a, args.b))
+    removeWiresWhere(rootBlueprint(draft), (w) => joins(w, args.a, args.b))
   }
 })
 
@@ -314,7 +303,7 @@ export const removeWires = defineCommand<RemoveWiresArgs>({
   label: (args) => (args.color ? `Remove ${args.color} wires` : 'Remove wires'),
   run(draft, args) {
     const entities = new Set(args.entities)
-    removeWiresWhere(blueprintOf(draft, args.path), (w) => {
+    removeWiresWhere(rootBlueprint(draft), (w) => {
       if (!Array.isArray(w)) return false
       const [ea, ca, eb, cb] = w as number[]
       if (!entities.has(ea!) && !entities.has(eb!)) return false
@@ -336,7 +325,7 @@ export const connectPoles = defineCommand<ConnectPolesArgs>({
   run(draft, args) {
     const { db } = args
     if (!db) throw new CommandRejected('Connecting poles needs game data for the wire reach.')
-    const blueprint = blueprintOf(draft, args.path)
+    const blueprint = rootBlueprint(draft)
     const poles = selectedPoles(db, entitiesOf(blueprint), args)
     if (poles.length < 2) throw new CommandRejected('Select at least two electric poles.')
     const networks = copperNetworks(blueprint)

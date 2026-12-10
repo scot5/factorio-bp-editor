@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { BlueprintEnvelope, JsonObject } from '../codec'
-import { getNode } from '../model'
+import { getNode, rootNode } from '../model'
 import {
   emptyHistory,
   execute,
@@ -61,7 +61,7 @@ function run<A>(
   args: A,
   links?: DocumentLinks
 ): ExecuteResult {
-  return execute(envelope, emptyHistory(), command, args, { activePath: [], links })
+  return execute(envelope, emptyHistory(), command, args, { links })
 }
 
 function rootBook(envelope: BlueprintEnvelope): JsonObject {
@@ -71,14 +71,14 @@ function rootBook(envelope: BlueprintEnvelope): JsonObject {
 describe('label and description key order', () => {
   it('puts a new label where the game writes it, per kind', () => {
     const env: BlueprintEnvelope = { blueprint: { icons: [], item: 'blueprint', version: V } }
-    const out = ok(run(env, setLabel, { path: [], text: 'X' })).envelope
+    const out = ok(run(env, setLabel, { text: 'X' })).envelope
     expect(Object.keys(out['blueprint'] as JsonObject)).toEqual([
       'icons',
       'item',
       'label',
       'version'
     ])
-    const desc = ok(run(out, setDescription, { path: [], text: 'D' })).envelope
+    const desc = ok(run(out, setDescription, { text: 'D' })).envelope
     expect(Object.keys(desc['blueprint'] as JsonObject)).toEqual([
       'description',
       'icons',
@@ -86,7 +86,7 @@ describe('label and description key order', () => {
       'label',
       'version'
     ])
-    const b = ok(run(book(), setDescription, { path: [], text: 'D' })).envelope
+    const b = ok(run(book(), setDescription, { text: 'D' })).envelope
     expect(Object.keys(rootBook(b))).toEqual([
       'blueprints',
       'item',
@@ -103,7 +103,6 @@ describe('setIcons', () => {
     const env = book()
     const out = ok(
       run(env, setIcons, {
-        path: [],
         icons: [undefined, { name: 'rail' }, { type: 'virtual', name: 'signal-A' }]
       })
     ).envelope
@@ -119,13 +118,12 @@ describe('setIcons', () => {
       'active_index',
       'version'
     ])
-    const a = getNode(env, [0])!
-    const kept = ok(
-      run(env, setIcons, { path: [0], icons: [{ name: 'iron-chest' }, { name: 'rail' }] })
-    )
-    const icons = getNode(kept.envelope, [0])!.payload['icons'] as JsonObject[]
+    const doc: BlueprintEnvelope = { blueprint: bp('A') }
+    const a = rootNode(doc)
+    const kept = ok(run(doc, setIcons, { icons: [{ name: 'iron-chest' }, { name: 'rail' }] }))
+    const icons = rootNode(kept.envelope).payload['icons'] as JsonObject[]
     expect(icons[0]).toBe((a.payload['icons'] as JsonObject[])[0])
-    expect(iconsOf(getNode(kept.envelope, [0])!).map((s) => s?.name)).toEqual([
+    expect(iconsOf(rootNode(kept.envelope)).map((s) => s?.name)).toEqual([
       'iron-chest',
       'rail',
       undefined,
@@ -134,18 +132,17 @@ describe('setIcons', () => {
   })
 
   it('removes the key when no icon is left, and undo restores it in place', () => {
-    const env = book()
-    const r = ok(run(env, setIcons, { path: [0], icons: [] }))
-    expect(getNode(r.envelope, [0])!.payload).not.toHaveProperty('icons')
+    const r = ok(run({ blueprint: bp('A') }, setIcons, { icons: [] }))
+    expect(rootNode(r.envelope).payload).not.toHaveProperty('icons')
     const back = undo(r.envelope, r.history)!
-    expect(Object.keys(getNode(back.envelope, [0])!.payload)).toEqual(Object.keys(bp('A')))
+    expect(Object.keys(rootNode(back.envelope).payload)).toEqual(Object.keys(bp('A')))
   })
 
   it('writes planner icons into settings', () => {
     const env: BlueprintEnvelope = {
       upgrade_planner: { settings: { mappers: [] }, item: 'upgrade-planner', version: V }
     }
-    const out = ok(run(env, setIcons, { path: [], icons: [{ name: 'rail' }] })).envelope
+    const out = ok(run(env, setIcons, { icons: [{ name: 'rail' }] })).envelope
     expect(out['upgrade_planner']).toEqual({
       settings: { mappers: [], icons: [{ signal: { name: 'rail' }, index: 1 }] },
       item: 'upgrade-planner',
@@ -160,7 +157,6 @@ describe('setSnapping', () => {
   it('writes grid keys before icons and removes them again', () => {
     const on = ok(
       run(plain(), setSnapping, {
-        path: [],
         grid: { x: 4, y: 2 },
         absolute: true,
         offset: { x: 1, y: 0 }
@@ -177,7 +173,6 @@ describe('setSnapping', () => {
 
     const relative = ok(
       run(on, setSnapping, {
-        path: [],
         grid: { x: 4, y: 2 },
         absolute: false,
         offset: { x: 1, y: 0 }
@@ -186,7 +181,7 @@ describe('setSnapping', () => {
     expect(Object.keys(relative['blueprint'] as JsonObject)[1]).toBe('icons')
 
     const off = ok(
-      run(on, setSnapping, { path: [], grid: null, absolute: true, offset: { x: 1, y: 0 } })
+      run(on, setSnapping, { grid: null, absolute: true, offset: { x: 1, y: 0 } })
     ).envelope
     expect(off).toEqual(plain())
   })
@@ -194,7 +189,6 @@ describe('setSnapping', () => {
   it('drops a zero offset and changes nothing when the settings match', () => {
     const on = ok(
       run(plain(), setSnapping, {
-        path: [],
         grid: { x: 2, y: 2 },
         absolute: true,
         offset: { x: 0, y: 0 }
@@ -203,7 +197,6 @@ describe('setSnapping', () => {
     expect(on['blueprint']).not.toHaveProperty('position-relative-to-grid')
     const same = ok(
       run(on, setSnapping, {
-        path: [],
         grid: { x: 2, y: 2 },
         absolute: true,
         offset: { x: 0, y: 0 }
@@ -214,7 +207,7 @@ describe('setSnapping', () => {
 
   it('rejects non-blueprints', () => {
     expect(
-      run(book(), setSnapping, { path: [], grid: null, absolute: false, offset: { x: 0, y: 0 } }).ok
+      run(book(), setSnapping, { grid: null, absolute: false, offset: { x: 0, y: 0 } }).ok
     ).toBe(false)
   })
 })

@@ -70,7 +70,6 @@ function placed(
   let result: PlaceResult | undefined
   const envelope = produce(into, (draft) => {
     result = place(draft, {
-      path: [],
       materialised: m,
       placement,
       lookup,
@@ -269,7 +268,6 @@ describe('parameters in the parent', () => {
         emptyHistory(),
         placeInstance,
         {
-          path: [],
           id: `i${k}`,
           source: `s${k}`,
           title: k ? 'Requester' : 'Provider',
@@ -304,7 +302,6 @@ describe('parameters in the parent', () => {
       emptyHistory(),
       placeInstance,
       {
-        path: [],
         id: 'i2',
         source: 's0',
         title: 'Provider',
@@ -343,7 +340,6 @@ describe('sync every corpus blueprint', () => {
       emptyHistory(),
       syncInstances,
       {
-        path: [],
         updates: [{ id: 'i', source: 's' }],
         sources: { s: { title: 'T', materialised: m } },
         lookup
@@ -359,7 +355,7 @@ describe('sync every corpus blueprint', () => {
       doc.envelope,
       emptyHistory(),
       transformInstances,
-      { path: [], indexes, lookup, transform },
+      { indexes, lookup, transform },
       { links: doc.links }
     )
     if (!result.ok) throw new Error(result.message)
@@ -375,7 +371,6 @@ describe('sync every corpus blueprint', () => {
       const turned = { turns: 1 as const, mirror: true }
       const offset = offsetFor(m, turned, parent['blueprint'] as Blueprint)
       const first = execute(parent, emptyHistory(), placeInstance, {
-        path: [],
         id: 'i',
         source: 's',
         title: 'T',
@@ -420,7 +415,6 @@ describe('instances of a base and its variants', () => {
         emptyHistory(),
         placeInstance,
         {
-          path: [],
           id: `i${k}`,
           source: `s${k}`,
           title: 'P',
@@ -445,7 +439,6 @@ describe('instances of a base and its variants', () => {
       emptyHistory(),
       syncInstances,
       {
-        path: [],
         updates: [0, 1, 2].map((k) => ({ id: `i${k}`, source: `s${k}` })),
         sources: Object.fromEntries(next.map((m, k) => [`s${k}`, { title: 'P', materialised: m }])),
         lookup

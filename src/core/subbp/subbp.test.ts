@@ -125,7 +125,6 @@ function placeIn(
   let result: PlaceResult | undefined
   const next = produce(envelope, (draft) => {
     result = place(draft, {
-      path: [],
       materialised,
       placement,
       lookup,

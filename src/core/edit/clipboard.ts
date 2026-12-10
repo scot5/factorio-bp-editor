@@ -12,14 +12,13 @@ import {
 } from '../geometry'
 import {
   entityFootprint,
-  getNode,
   layoutBlueprint,
+  rootNode,
   layoutEntity,
   type Blueprint,
   type BlueprintEntity,
   type BlueprintLayout,
   type BlueprintTile,
-  type BookPath,
   type EntityLayout
 } from '../model'
 import type { PrototypeDb, PrototypeLookup } from '../prototypes'
@@ -145,7 +144,7 @@ export function rotateClip(clip: Blueprint, turn: Turn, lookup: PrototypeLookup)
   return transformClip(clip, lookup, (box, rail) => {
     const pivot = rotationPivot(box, turn, rail)
     return [
-      (draft, indexes) => rotateEntities.run(draft, { path: [], indexes, lookup, turn }),
+      (draft, indexes) => rotateEntities.run(draft, { indexes, lookup, turn }),
       (p) => rotatePosition(p, pivot, turn === 'cw' ? 1 : -1)
     ]
   })
@@ -156,7 +155,7 @@ export function mirrorClip(clip: Blueprint, axis: MirrorAxis, lookup: PrototypeL
   return transformClip(clip, lookup, (box, rail) => {
     const pivot = mirrorPivot(box, rail)
     return [
-      (draft, indexes) => mirrorEntities.run(draft, { path: [], indexes, lookup, axis }),
+      (draft, indexes) => mirrorEntities.run(draft, { indexes, lookup, axis }),
       (p) => mirrorPosition(p, pivot, axis)
     ]
   })
@@ -329,8 +328,6 @@ export function pasteCollisions(
 }
 
 export interface PasteArgs {
-  /** Book path of the blueprint. */
-  path: BookPath
   /** The clipboard, a blueprint (`copySelection`, or a pasted string). */
   clip: Blueprint
   /** Whole tiles added to every clipboard position (`pasteOffset`). */
@@ -365,7 +362,7 @@ export const pasteEntities = defineCommand<PasteArgs>({
       throw new CommandRejected('Pasting moves by whole tiles.')
     if (!clip.entities?.length && !clip.tiles?.length)
       throw new CommandRejected('Nothing to paste.')
-    const node = getNode(draft, args.path)
+    const node = rootNode(draft)
     if (node?.kind !== 'blueprint') throw new CommandRejected('That blueprint no longer exists.')
     const { warnings } = pasteInto(node.payload, args)
     return { warnings: [...warnings, ...unknownWarnings(clip, args.lookup)] }

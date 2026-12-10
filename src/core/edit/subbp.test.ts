@@ -25,7 +25,6 @@ import { connectWire } from './wires'
 /** Sub-blueprint commands and locking (docs/spec/11-sub-blueprints.md § Updating, § Locking). */
 
 const lookup = fallbackPrototypeLookup
-const path: number[] = []
 
 interface Doc {
   envelope: BlueprintEnvelope
@@ -96,7 +95,6 @@ function start(): Doc {
 
 function placed(doc = start(), materialised = made(source()), offset = { x: 10, y: 0 }): Doc {
   return run(doc, placeInstance, {
-    path,
     id: 'i1',
     source: 'src-a',
     title: 'Unloader',
@@ -123,7 +121,6 @@ const memberIndexes = (doc: Doc, id = 'i1'): number[] =>
 
 function sync(doc: Doc, materialised: Materialised, sourceId = 'src-a', title = 'Unloader'): Doc {
   return run(doc, syncInstances, {
-    path,
     updates: [{ id: 'i1', source: sourceId }],
     sources: { [sourceId]: { title, materialised } },
     lookup,
@@ -149,7 +146,6 @@ function edge(extra: (string | number)[][] = [], wired = true): JsonObject {
 /** Unloader (i1) at x 10, and Edge (i2) at x 11 with its pole on Unloader's pole (9). */
 function edged(): Doc {
   return run(placed(), placeInstance, {
-    path,
     id: 'i2',
     source: 'src-b',
     title: 'Edge',
@@ -160,7 +156,6 @@ function edged(): Doc {
 }
 
 const syncArgs = (materialised: Materialised, id = 'i2'): SyncInstancesArgs => ({
-  path,
   updates: [{ id, source: 'src-b' }],
   sources: { 'src-b': { title: 'Edge', materialised } },
   lookup
@@ -199,7 +194,6 @@ describe('placeInstance', () => {
   it('refuses an id that is already placed', () => {
     const doc = placed()
     const message = refused(doc, placeInstance, {
-      path,
       id: 'i1',
       source: 'src-a',
       title: 'Unloader',
@@ -217,29 +211,28 @@ describe('locking', () => {
   it('refuses property edits, moves and deletes of members', () => {
     const doc = placed()
     const member = [indexOf(doc, 9)]
-    expect(
-      refused(doc, setEntityProperty, { path, indexes: member, lookup, key: 'x', value: 1 })
-    ).toBe(lock)
-    expect(refused(doc, moveEntities, { path, indexes: member, lookup, dx: 1, dy: 0 })).toBe(lock)
-    expect(refused(doc, deleteEntities, { path, indexes: member, lookup })).toBe(lock)
+    expect(refused(doc, setEntityProperty, { indexes: member, lookup, key: 'x', value: 1 })).toBe(
+      lock
+    )
+    expect(refused(doc, moveEntities, { indexes: member, lookup, dx: 1, dy: 0 })).toBe(lock)
+    expect(refused(doc, deleteEntities, { indexes: member, lookup })).toBe(lock)
     // Even every member: whole instances go through transformInstances.
-    expect(
-      refused(doc, moveEntities, { path, indexes: memberIndexes(doc), lookup, dx: 1, dy: 0 })
-    ).toBe(lock)
+    expect(refused(doc, moveEntities, { indexes: memberIndexes(doc), lookup, dx: 1, dy: 0 })).toBe(
+      lock
+    )
   })
 
   it('allows edits to the parent’s own entities', () => {
     const doc = placed()
-    const next = run(doc, moveEntities, { path, indexes: [indexOf(doc, 7)], lookup, dx: 0, dy: 2 })
+    const next = run(doc, moveEntities, { indexes: [indexOf(doc, 7)], lookup, dx: 0, dy: 2 })
     expect(entity(next, 7).position).toEqual({ x: 8.5, y: 2.5 })
-    const deleted = run(next, deleteEntities, { path, indexes: [indexOf(next, 7)], lookup })
+    const deleted = run(next, deleteEntities, { indexes: [indexOf(next, 7)], lookup })
     expect(entities(deleted)).toHaveLength(3)
   })
 
   it('refuses a wire between two members, and allows one to an outside entity', () => {
     const doc = placed()
     const inner = {
-      path,
       a: { entity: 8, connector: 2 },
       b: { entity: 9, connector: 2 },
       db: null,
@@ -252,18 +245,15 @@ describe('locking', () => {
 
   it('refuses tile edits on the instance’s cells', () => {
     const doc = placed()
-    expect(refused(doc, setTiles, { path, cells: [{ x: 10, y: 0 }], name: 'concrete' })).toBe(lock)
-    expect(refused(doc, setTiles, { path, cells: [{ x: 10, y: 0 }], name: null })).toBe(lock)
-    expect(
-      tiles(run(doc, setTiles, { path, cells: [{ x: 3, y: 3 }], name: 'concrete' }))
-    ).toHaveLength(2)
+    expect(refused(doc, setTiles, { cells: [{ x: 10, y: 0 }], name: 'concrete' })).toBe(lock)
+    expect(refused(doc, setTiles, { cells: [{ x: 10, y: 0 }], name: null })).toBe(lock)
+    expect(tiles(run(doc, setTiles, { cells: [{ x: 3, y: 3 }], name: 'concrete' }))).toHaveLength(2)
   })
 
   it('refuses a Raw JSON edit of a member', () => {
     const doc = placed()
     const index = indexOf(doc, 9)
     const message = refused(doc, replaceEntity, {
-      path,
       index,
       entity: { ...entity(doc, 9), name: 'medium-electric-pole' }
     })
@@ -276,7 +266,7 @@ describe('locking', () => {
       entities: [{ entity_number: 1, name: 'iron-chest', position: { x: 0.5, y: 0.5 } }],
       item: 'blueprint'
     } as unknown as Blueprint
-    const args = { path, clip, offset: { x: 10, y: 0 }, lookup }
+    const args = { clip, offset: { x: 10, y: 0 }, lookup }
     expect(refused(doc, pasteEntities, args)).toBe(lock)
     const locked = lockedMembers(doc.links.instances![''] ?? [])
     const result = execute(
@@ -357,7 +347,7 @@ describe('locking', () => {
         { op: 'set_property', entities: [9], key: 'x', value: 1 },
         { op: 'move', entities: [7], dx: 0, dy: 1 }
       ],
-      { path, db: null, lookup },
+      { db: null, lookup },
       doc.links
     )
     expect(results.map((r) => r.ok)).toEqual([false, true])
@@ -365,9 +355,9 @@ describe('locking', () => {
   })
 
   it('lets everything through once the instance is detached', () => {
-    const doc = run(placed(), detachInstances, { path, ids: ['i1'] })
+    const doc = run(placed(), detachInstances, { ids: ['i1'] })
     expect(doc.links).toEqual({})
-    const next = run(doc, deleteEntities, { path, indexes: [indexOf(doc, 9)], lookup })
+    const next = run(doc, deleteEntities, { indexes: [indexOf(doc, 9)], lookup })
     expect(entities(next)).toHaveLength(3)
     expect(doc.history.undo.at(-1)!.label).toBe('Detach sub-blueprint')
     const back = undo(doc.envelope, doc.history, doc.links)!
@@ -383,7 +373,6 @@ describe('syncInstances', () => {
       doc.history,
       syncInstances,
       {
-        path,
         updates: [{ id: 'i1', source: 'src-a' }],
         sources: { 'src-a': { title: 'Unloader', materialised: made(source()) } },
         lookup
@@ -452,14 +441,12 @@ describe('syncInstances', () => {
   it('keeps wires to outside entities on matched members, and drops the others with a warning', () => {
     let doc = placed()
     doc = run(doc, connectWire, {
-      path,
       a: { entity: 7, connector: 1 },
       b: { entity: 9, connector: 1 },
       db: null,
       lookup
     })
     doc = run(doc, connectWire, {
-      path,
       a: { entity: 7, connector: 2 },
       b: { entity: 8, connector: 2 },
       db: null,
@@ -476,7 +463,6 @@ describe('syncInstances', () => {
   it('swaps to another source, keeping the placement and outside wires', () => {
     let doc = placed()
     doc = run(doc, connectWire, {
-      path,
       a: { entity: 7, connector: 1 },
       b: { entity: 9, connector: 1 },
       db: null,
@@ -550,7 +536,6 @@ describe('syncInstances', () => {
     })
     const one = placed(start(), made(withLimit('3')))
     const two = run(one, placeInstance, {
-      path,
       id: 'i2',
       source: 'src-a',
       title: 'Unloader',
@@ -614,7 +599,7 @@ describe('syncInstances', () => {
 
 describe('transformInstances', () => {
   const transform = (doc: Doc, t: InstanceTransform, indexes = memberIndexes(doc)): Doc =>
-    run(doc, transformInstances, { path, indexes, lookup, transform: t })
+    run(doc, transformInstances, { indexes, lookup, transform: t })
 
   const cases: [string, InstanceTransform[]][] = [
     ['move', [{ kind: 'move', dx: 3, dy: -2 }]],
@@ -649,7 +634,6 @@ describe('transformInstances', () => {
       doc.history,
       syncInstances,
       {
-        path,
         updates: [{ id: 'i1', source: 'src-a' }],
         sources: { 'src-a': { title: 'Unloader', materialised: made(source()) } },
         lookup
@@ -672,7 +656,6 @@ describe('transformInstances', () => {
   it('refuses a selection with only some members', () => {
     const doc = placed()
     const message = refused(doc, transformInstances, {
-      path,
       indexes: memberIndexes(doc).slice(1),
       lookup,
       transform: { kind: 'move', dx: 1, dy: 0 }
@@ -727,7 +710,6 @@ describe('transformInstances', () => {
   it('keeps entries another instance holds', () => {
     const one = placed(start(), made(withEntries([provide, stack])))
     const two = run(one, placeInstance, {
-      path,
       id: 'i2',
       source: 'src-a',
       title: 'Unloader',
@@ -747,7 +729,7 @@ describe('transformInstances', () => {
       entities: [{ ...copy(member as unknown as JsonObject), entity_number: 1 }],
       item: 'blueprint'
     } as unknown as Blueprint
-    const pasted = run(doc, pasteEntities, { path, clip, offset: { x: 0, y: 5 }, lookup })
+    const pasted = run(doc, pasteEntities, { clip, offset: { x: 0, y: 5 }, lookup })
     const after = transform(pasted, { kind: 'delete' }, memberIndexes(pasted))
     expect(blueprint(after)['parameters']).toEqual([provide])
   })
@@ -799,7 +781,6 @@ describe('transformInstances', () => {
   it('makes detached entries the parent’s, so deleting another instance keeps them', () => {
     const one = placed(start(), made(withEntries([provide, stack])))
     const two = run(one, placeInstance, {
-      path,
       id: 'i2',
       source: 'src-a',
       title: 'Unloader',
@@ -808,7 +789,7 @@ describe('transformInstances', () => {
       lookup
     })
     expect(instance(two, 'i2').entries).toEqual(['id:parameter-0', 'variable:ts'])
-    const detached = run(two, detachInstances, { path, ids: ['i1'] })
+    const detached = run(two, detachInstances, { ids: ['i1'] })
     expect(instance(detached, 'i2').entries).toEqual([])
     const after = transform(detached, { kind: 'delete' }, memberIndexes(detached, 'i2'))
     expect(blueprint(after)['parameters']).toEqual([provide, stack])
@@ -816,7 +797,7 @@ describe('transformInstances', () => {
 
   it('keeps the entries when the instance is detached', () => {
     const doc = placed(start(), made(withEntries([provide, stack])))
-    const after = run(doc, detachInstances, { path, ids: ['i1'] })
+    const after = run(doc, detachInstances, { ids: ['i1'] })
     expect(blueprint(after)['parameters']).toEqual([provide, stack])
   })
 
@@ -831,7 +812,6 @@ describe('transformInstances', () => {
 describe('review fixes', () => {
   const update = (doc: Doc, args: Partial<Parameters<typeof syncInstances.run>[1]>): string =>
     refused(doc, syncInstances, {
-      path,
       updates: [{ id: 'i1', source: 'src-a' }],
       sources: { 'src-a': { title: 'Unloader', materialised: made(source()) } },
       lookup,
@@ -850,9 +830,8 @@ describe('review fixes', () => {
     )
   })
 
-  it('locks instances whose id holds a |, and in deep book paths', () => {
+  it('locks instances whose id holds a |', () => {
     const doc = run(start(), placeInstance, {
-      path,
       id: 'a|b',
       source: 'src-a',
       title: 'Unloader',
@@ -861,40 +840,12 @@ describe('review fixes', () => {
       lookup
     })
     const inner = {
-      path,
       a: { entity: 8, connector: 2 },
       b: { entity: 9, connector: 2 },
       db: null,
       lookup
     }
     expect(refused(doc, connectWire, inner)).toMatch(/Part of sub-blueprint/)
-
-    const book: BlueprintEnvelope = {
-      blueprint_book: {
-        item: 'blueprint-book',
-        blueprints: [{ index: 1_000_000, blueprint: blueprint(start()) }],
-        version: 562954250027018
-      }
-    }
-    const deep = run({ ...start(), envelope: book }, placeInstance, {
-      path: [1_000_000],
-      id: 'i1',
-      source: 'src-a',
-      title: 'Unloader',
-      materialised: made(source()),
-      placement: { turns: 0, mirror: false, offset: { x: 10, y: 0 } },
-      lookup
-    })
-    expect(Object.keys(deep.links.instances!)).toEqual(['1000000'])
-    expect(
-      refused(deep, setEntityProperty, {
-        path: [1_000_000],
-        indexes: [1],
-        lookup,
-        key: 'x',
-        value: 1
-      })
-    ).toMatch(/Part of sub-blueprint/)
   })
 
   it('moves by zero without a change, and refuses moving tiles onto another instance', () => {
@@ -903,12 +854,11 @@ describe('review fixes', () => {
       doc.envelope,
       doc.history,
       transformInstances,
-      { path, indexes: memberIndexes(doc), lookup, transform: { kind: 'move', dx: 0, dy: 0 } },
+      { indexes: memberIndexes(doc), lookup, transform: { kind: 'move', dx: 0, dy: 0 } },
       { links: doc.links }
     )
     expect(zero).toMatchObject({ ok: true, changed: false })
     doc = run(doc, placeInstance, {
-      path,
       id: 'i2',
       source: 'src-a',
       title: 'Second',
@@ -917,7 +867,6 @@ describe('review fixes', () => {
       lookup
     })
     const message = refused(doc, transformInstances, {
-      path,
       indexes: memberIndexes(doc),
       lookup,
       transform: { kind: 'move', dx: 10, dy: 0 }
@@ -929,7 +878,6 @@ describe('review fixes', () => {
     const floor = { tiles: [{ name: 'concrete', position: { x: 0, y: 0 } }], item: 'blueprint' }
     let doc = placed(start(), made(floor))
     doc = run(doc, transformInstances, {
-      path,
       indexes: [],
       ids: ['i1'],
       lookup,
@@ -939,7 +887,6 @@ describe('review fixes', () => {
     expect(instance(doc).placement.offset).toEqual({ x: 12, y: 3 })
     expect(doc.history.undo.at(-1)!.label).toBe('Move sub-blueprint')
     doc = run(doc, transformInstances, {
-      path,
       indexes: [],
       ids: ['i1'],
       lookup,
@@ -995,7 +942,7 @@ describe('updating over other instances', () => {
 
   it('replaces an entity of the parent that a new entity lands on, moving its wires', () => {
     // Detached, Unloader's entities are the parent's own: Edge's pole now replaces pole 9.
-    const doc = run(run(edged(), detachInstances, { path, ids: ['i1'] }), syncInstances, {
+    const doc = run(run(edged(), detachInstances, { ids: ['i1'] }), syncInstances, {
       ...syncArgs(made(edge(), 'Edge')),
       updates: [{ id: 'i2', source: 'src-b' }]
     })
@@ -1061,7 +1008,7 @@ describe('replaceItem keeps sub-blueprint links (11 § Replacing the parent)', (
     return out
   }
   const replace = (doc: Doc, item: JsonObject, choices?: RelinkChoices): Doc =>
-    run(doc, replaceItem, { path, item, label: 'Replace from string', ...choices })
+    run(doc, replaceItem, { item, label: 'Replace from string', ...choices })
   const restore: RelinkChoices = {
     choices: { i1: 'restore' },
     sources: { 'src-a': { title: 'Unloader', materialised: made(source()) } },
@@ -1095,7 +1042,6 @@ describe('replaceItem keeps sub-blueprint links (11 § Replacing the parent)', (
     expectPlaced(after)
     // An update from the unchanged source finds nothing to do.
     const synced = run(after, syncInstances, {
-      path,
       updates: [{ id: 'i1', source: 'src-a' }],
       sources: { 'src-a': { title: 'Unloader', materialised: made(source()) } },
       lookup
@@ -1157,7 +1103,7 @@ describe('replaceItem keeps sub-blueprint links (11 § Replacing the parent)', (
     const item = edited(before)
     const list = item['entities'] as unknown as BlueprintEntity[]
     list.push({ entity_number: 200, name: 'wooden-chest', position: { x: 12.5, y: 0.5 } })
-    expect(refused(before, replaceItem, { path, item, label: 'Replace', ...restore })).toBe(
+    expect(refused(before, replaceItem, { item, label: 'Replace', ...restore })).toBe(
       'wooden-chest at 12.5, 0.5 stands where Unloader builds inserter.'
     )
     // Unmarking it is still possible.

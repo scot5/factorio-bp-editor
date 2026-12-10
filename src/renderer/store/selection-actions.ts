@@ -11,7 +11,7 @@ import {
   type MirrorAxis,
   type Turn
 } from '@core/edit'
-import { type Blueprint, ROOT_PATH, rootNode } from '@core/model'
+import { type Blueprint, rootNode } from '@core/model'
 import { useAssets } from './assets'
 import { useDocuments, type CommandResult } from './documents'
 import { selectedIds, selectionHasMembers } from './subbp'
@@ -27,7 +27,7 @@ function selectionArgs(): EntitiesArgs | null {
   // Instances of tiles only are selected by id, with no entity index.
   if (!doc || (selection.length === 0 && selectedIds().length === 0)) return null
   if (rootNode(doc.envelope).kind !== 'blueprint') return null
-  return { path: ROOT_PATH, indexes: selection, lookup: useAssets.getState().lookup }
+  return { indexes: selection, lookup: useAssets.getState().lookup }
 }
 
 /**
@@ -45,7 +45,7 @@ function run<A extends EntitiesArgs>(
   const { documents, activeId } = useDocuments.getState()
   const doc = documents.find((d) => d.id === activeId)
   const ids = selectedIds()
-  if (doc && (ids.length > 0 || selectionHasMembers(doc, args.path, args.indexes)))
+  if (doc && (ids.length > 0 || selectionHasMembers(doc, args.indexes)))
     return useDocuments.getState().runCommand(transformInstances, {
       ...args,
       ...(ids.length ? { ids } : {}),

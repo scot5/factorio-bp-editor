@@ -9,10 +9,8 @@ import {
 } from '@core/edit'
 import type { Position } from '@core/geometry'
 import {
-  ROOT_PATH,
   type Blueprint,
   type BlueprintLayout,
-  type BookPath,
   type EntityLayout,
   type WireColor,
   type WireEnd
@@ -145,10 +143,10 @@ function draftState(from: WireEnd | null, target: WireEnd | null, color: WireCol
   return `${color} ${endText(from)}>${endText(target)}`
 }
 
-/** The shown document's item, or null when none is open. */
-function activePath(): BookPath | null {
+/** Whether a document is open. */
+function hasDocument(): boolean {
   const { documents, activeId } = useDocuments.getState()
-  return documents.some((d) => d.id === activeId) ? ROOT_PATH : null
+  return documents.some((d) => d.id === activeId)
 }
 
 const OK: CommandResult = { ok: true, warnings: [] }
@@ -168,8 +166,7 @@ export function wireClick(
 ): CommandResult {
   const tool = useTool.getState()
   const wire = tool.wire
-  const path = activePath()
-  if (!wire || !path) return OK
+  if (!wire || !hasDocument()) return OK
   if (!hit) {
     tool.setWireFrom(null)
     return OK
@@ -178,7 +175,7 @@ export function wireClick(
   const { color } = wire
   if (shift) {
     tool.setWireFrom(null)
-    return run(removeWires, { path, entities: [hit.entity.entity_number], color })
+    return run(removeWires, { entities: [hit.entity.entity_number], color })
   }
   const end = endAt(context, hit, color, world)
   if (!end) return { ok: false, message: `${hit.entity.name} takes no ${color} wire.` }
@@ -192,8 +189,8 @@ export function wireClick(
     return OK
   }
   const result = hasWire(context.blueprint, from, end)
-    ? run(disconnectWire, { path, a: from, b: end })
-    : run(connectWire, { path, a: from, b: end, db: context.db, lookup: context.lookup })
+    ? run(disconnectWire, { a: from, b: end })
+    : run(connectWire, { a: from, b: end, db: context.db, lookup: context.lookup })
   if (result.ok) tool.setWireFrom(end)
   return result
 }
@@ -204,7 +201,6 @@ export function connectSelectedPoles(
   lookup: PrototypeLookup
 ): CommandResult {
   const { selection } = useDocuments.getState()
-  const path = activePath()
-  if (!path || selection.length === 0) return OK
-  return useDocuments.getState().runCommand(connectPoles, { path, indexes: selection, db, lookup })
+  if (!hasDocument() || selection.length === 0) return OK
+  return useDocuments.getState().runCommand(connectPoles, { indexes: selection, db, lookup })
 }

@@ -178,8 +178,8 @@ describe('request filters', () => {
       doc,
       emptyHistory(),
       setEntityProperty,
-      { path: [], indexes: [0], lookup, key: 'request_filters', value, label: 'Set request' },
-      { activePath: [], now: 0 }
+      { indexes: [0], lookup, key: 'request_filters', value, label: 'Set request' },
+      { now: 0 }
     )
     if (!result.ok) throw new Error(result.message)
     const entity = ((result.envelope['blueprint'] as JsonObject)['entities'] as JsonObject[])[0]!

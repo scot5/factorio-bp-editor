@@ -96,7 +96,6 @@ export const useProposals = create<ProposalState>()((set, get) => ({
     const { db, lookup } = useAssets.getState()
     if (p.kind === 'import') {
       const result = useDocuments.getState().runCommand(replaceItem, {
-        path: p.path,
         item: p.item!,
         label: 'Agent: replace blueprint',
         lookup,
@@ -106,14 +105,13 @@ export const useProposals = create<ProposalState>()((set, get) => ({
       return result
     }
     const chosen = p.ops.filter((_, i) => !onlySelected || p.selected[i])
-    const { results } = runOps(doc.envelope, chosen, { path: p.path, db, lookup }, doc.links)
+    const { results } = runOps(doc.envelope, chosen, { db, lookup }, doc.links)
     const ops = chosen.filter((_, i) => results[i]?.ok)
     if (ops.length === 0) return { ok: false, message: 'None of the chosen edits can be applied.' }
     const result = useDocuments.getState().runCommand(applyAgentOps, {
-      path: p.path,
       db,
       lookup,
-      locked: lockedIn(doc, p.path),
+      locked: lockedIn(doc),
       ops,
       label: `Agent: ${ops.length} edit${ops.length === 1 ? '' : 's'}`
     })
@@ -205,7 +203,7 @@ export function draftOf(
   if (p.kind === 'import') {
     envelope = withItem(doc.envelope, p.path, p.item!)
   } else {
-    ;({ envelope, results } = runOps(doc.envelope, p.ops, { path: p.path, db, lookup }, doc.links))
+    ;({ envelope, results } = runOps(doc.envelope, p.ops, { db, lookup }, doc.links))
   }
   const after = getNode(envelope, p.path)!.payload as Blueprint
   const before = beforeNode.payload as Blueprint

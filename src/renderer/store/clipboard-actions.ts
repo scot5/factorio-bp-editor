@@ -15,14 +15,7 @@ import {
 } from '@core/edit'
 import type { Position, SpatialIndex } from '@core/geometry'
 import { migrate1to2 } from '@core/migrate'
-import {
-  ROOT_PATH,
-  rootNode,
-  type Blueprint,
-  type BlueprintLayout,
-  type BookPath,
-  type EntityLayout
-} from '@core/model'
+import { rootNode, type Blueprint, type BlueprintLayout, type EntityLayout } from '@core/model'
 import type { PrototypeLookup } from '@core/prototypes'
 import type { WireSegment } from '@core/sprites'
 import type { Ghost, GhostOverlap, PasteGhost, SpriteSource } from '../canvas/scene'
@@ -41,18 +34,17 @@ import { useTool } from './tool'
 
 const plural = (n: number): string => (n === 1 ? '1 entity' : `${n} entities`)
 
-/** The active blueprint, its book path and the selection, or null when none is shown. */
+/** The active blueprint and the selection, or null when none is shown. */
 function activeSelection(): {
   doc: OpenDocument
   blueprint: Blueprint
-  path: BookPath
   selection: number[]
 } | null {
   const { documents, activeId, selection } = useDocuments.getState()
   const doc = documents.find((d) => d.id === activeId)
   const node = doc && rootNode(doc.envelope)
   if (node?.kind !== 'blueprint') return null
-  return { doc: doc!, blueprint: node.payload as Blueprint, path: ROOT_PATH, selection }
+  return { doc: doc!, blueprint: node.payload as Blueprint, selection }
 }
 
 /** The selection as a clipboard blueprint, or null when nothing is selected. */
@@ -83,7 +75,6 @@ export async function cutToClipboard(): Promise<CommandResult> {
   const copied = await copyToClipboard()
   if (!copied.ok || !active) return copied
   const result = useDocuments.getState().runCommand(cutEntities, {
-    path: active.path,
     indexes: active.selection,
     lookup: useAssets.getState().lookup
   })
@@ -239,12 +230,11 @@ export function pasteAt(ghost: PasteGhost, stroke?: number): CommandResult {
   if (paste.instance) return placeHeldInstance(ghost.offset)
   const { lookup, db } = useAssets.getState()
   return useDocuments.getState().runCommand(pasteEntities, {
-    path: active.path,
     clip: paste.clip,
     offset: ghost.offset,
     lookup,
     db,
-    locked: lockedIn(active.doc, active.path),
+    locked: lockedIn(active.doc),
     ...(stroke === undefined ? {} : { stroke })
   })
 }

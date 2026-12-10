@@ -15,7 +15,7 @@ import {
   type ModuleRef
 } from '@core/edit'
 import type { JsonValue } from '@core/codec'
-import type { BookPath, EntityLayout } from '@core/model'
+import type { EntityLayout } from '@core/model'
 import { EditableText } from '../components/EditableText'
 import { NumberField } from '../components/NumberField'
 import { Picker } from '../components/Picker'
@@ -36,7 +36,6 @@ import { RequestSection } from './RequestSection'
 
 interface Props {
   entities: readonly EntityLayout[]
-  path: BookPath
   onResult(result: CommandResult): void
 }
 
@@ -49,7 +48,7 @@ const CHEST_TYPES: ReadonlySet<string> = new Set([
 const WAGON_TYPES: ReadonlySet<string> = new Set(['cargo-wagon', 'infinity-cargo-wagon'])
 const INFINITY_TYPES: ReadonlySet<string> = new Set(['infinity-container', 'infinity-cargo-wagon'])
 
-export function EntityForms({ entities, path, onResult }: Readonly<Props>): React.JSX.Element {
+export function EntityForms({ entities, onResult }: Readonly<Props>): React.JSX.Element {
   const db = useAssets((s) => s.db)
   const lookup = useAssets((s) => s.lookup)
   const runCommand = useDocuments((s) => s.runCommand)
@@ -57,7 +56,7 @@ export function EntityForms({ entities, path, onResult }: Readonly<Props>): Reac
   const indexes = entities.map((e) => e.index)
   const run: FormContext['run'] = (command, extra) =>
     onResult(
-      runCommand(command, { path, indexes, lookup, ...extra } as unknown as Parameters<
+      runCommand(command, { indexes, lookup, ...extra } as unknown as Parameters<
         typeof command.run
       >[1])
     )

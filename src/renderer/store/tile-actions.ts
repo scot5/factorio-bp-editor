@@ -1,4 +1,3 @@
-import { ROOT_PATH } from '@core/model'
 import { setTiles } from '@core/edit'
 import type { Position } from '@core/geometry'
 import { useDocuments, type CommandResult } from './documents'
@@ -25,7 +24,6 @@ export function paintTiles(
   const note = free.skipped ? [`Skipped ${tiles} of sub-blueprints.`] : []
   if (!free.cells.length) return { ok: true, warnings: note }
   const result = useDocuments.getState().runCommand(setTiles, {
-    path: ROOT_PATH,
     cells: free.cells,
     name: erase ? null : tile,
     stroke

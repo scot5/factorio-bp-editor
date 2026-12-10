@@ -99,7 +99,6 @@ function holding(source: string, title: string, content: BlueprintEnvelope): Par
     emptyHistory(),
     placeInstance,
     {
-      path: [],
       id: `in-${title}`,
       source,
       title,

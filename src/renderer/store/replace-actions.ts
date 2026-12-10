@@ -2,7 +2,7 @@ import { decode, DecodeError, type BlueprintEnvelope, type JsonObject } from '@c
 import { replaceItem } from '@core/agent'
 import { emptyHistory, execute, type DocumentLinks, type ReplaceChoice } from '@core/edit'
 import { migrate1to2 } from '@core/migrate'
-import { rootNode, ROOT_PATH, type Blueprint, type BookPath } from '@core/model'
+import { rootNode, type Blueprint } from '@core/model'
 import { relinkInstances, type Instance, type RelinkDiffers, type SyncSource } from '@core/subbp'
 import { migrateOptions, useAssets } from './assets'
 import { useDocuments, VARIANT_READ_ONLY, type CommandResult, type OpenDocument } from './documents'
@@ -31,7 +31,6 @@ export const REPLACE_LABEL = 'Replace from string'
 /** A pasted string ready to replace the shown blueprint, with the sub-blueprints that need a choice. */
 export interface PreparedReplace {
   docId: string
-  path: BookPath
   item: JsonObject
   /** Sub-blueprints whose parts were removed or changed in the game. */
   differs: RelinkDiffers[]
@@ -64,7 +63,7 @@ export function prepareReplace(text: string): Prepared {
   const item = envelope.blueprint
   const before = rootNode(doc.envelope).payload as Blueprint
   const differs = replaceDiffers(before, item, shownInstances(doc))
-  return { ok: true, value: { docId: doc.id, path: ROOT_PATH, item, differs } }
+  return { ok: true, value: { docId: doc.id, item, differs } }
 }
 
 /** One sub-blueprint to choose for, and why it cannot be re-added, if it cannot. */
@@ -143,7 +142,7 @@ export function replaceArgs(
   sources: Readonly<Record<string, SyncSource>>
 ): Parameters<typeof replaceItem.run>[1] {
   const { lookup, db } = useAssets.getState()
-  return { path: ROOT_PATH, item, label: REPLACE_LABEL, choices, sources, lookup, db }
+  return { item, label: REPLACE_LABEL, choices, sources, lookup, db }
 }
 
 /** Replaces the shown blueprint as prepared, with a choice for each sub-blueprint that needs one. */
@@ -153,7 +152,7 @@ export function applyReplace(
   sources: Readonly<Record<string, SyncSource>> = {}
 ): CommandResult {
   const doc = activeDoc()
-  if (doc?.id !== prepared.docId || prepared.path.length > 0)
+  if (doc?.id !== prepared.docId)
     return { ok: false, message: 'The document changed; paste the string again.' }
   return useDocuments
     .getState()

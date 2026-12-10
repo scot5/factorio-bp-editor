@@ -47,8 +47,8 @@ function setCb(
     doc,
     emptyHistory(),
     setControlBehavior,
-    { path: [], indexes, lookup, values, label: 'Set' },
-    { activePath: [], now: 0 }
+    { indexes, lookup, values, label: 'Set' },
+    { now: 0 }
   )
   if (!result.ok) throw new Error(result.message)
   expect(encode(undo(result.envelope, result.history)!.envelope)).toBe(encode(doc))
@@ -90,16 +90,16 @@ describe('setControlBehavior', () => {
       doc,
       emptyHistory(),
       setControlBehavior,
-      { path: [], indexes: [0], lookup, values: { circuit_enabled: undefined }, label: 'Set' },
-      { activePath: [], now: 0 }
+      { indexes: [0], lookup, values: { circuit_enabled: undefined }, label: 'Set' },
+      { now: 0 }
     )
     expect(result.ok && result.changed).toBe(false)
   })
 
   it('merges repeated edits of the same keys', () => {
     const doc = blueprint([lamp()])
-    const args = { path: [], indexes: [0], lookup, label: 'Set' }
-    const opts = { activePath: [], now: 0 }
+    const args = { indexes: [0], lookup, label: 'Set' }
+    const opts = { now: 0 }
     const first = execute(
       doc,
       emptyHistory(),
@@ -113,7 +113,7 @@ describe('setControlBehavior', () => {
       first.history,
       setControlBehavior,
       { ...args, values: { circuit_condition: { constant: 12 } } },
-      { activePath: [], now: 10 }
+      { now: 10 }
     )
     if (!second.ok) throw new Error(second.message)
     expect(second.history.undo).toHaveLength(1)

@@ -36,7 +36,7 @@ function envelope(extra: JsonObject = {}): BlueprintEnvelope {
 const bp = (env: BlueprintEnvelope): JsonObject => env['blueprint'] as JsonObject
 
 function run(env: BlueprintEnvelope, args: Omit<SetTilesArgs, 'path'>): ExecuteResult {
-  return execute(env, emptyHistory(), setTiles, { path: [], ...args })
+  return execute(env, emptyHistory(), setTiles, { ...args })
 }
 
 function applied(result: ExecuteResult): Extract<ExecuteResult, { ok: true }> {
@@ -122,7 +122,6 @@ describe('setTiles', () => {
     let history = emptyHistory()
     for (const x of [0, 1, 2]) {
       const r = execute(env, history, setTiles, {
-        path: [],
         cells: [{ x, y: 0 }],
         name: 'concrete',
         stroke: 4
@@ -135,18 +134,20 @@ describe('setTiles', () => {
     expect(bp(undo(env, history)!.envelope)['tiles']).toBeUndefined()
   })
 
-  it('refuses fractional cells, an empty name, too many cells and a missing blueprint', () => {
+  it('refuses fractional cells, an empty name, too many cells and a planner', () => {
     const fail = (result: ExecuteResult): string => (result.ok ? '' : result.message)
     expect(fail(run(envelope(), { cells: [{ x: 0.5, y: 0 }], name: 'concrete' }))).toMatch(/whole/)
     expect(fail(run(envelope(), { cells: [{ x: 0, y: 0 }], name: '' }))).toMatch(/Pick a tile/)
     const many = Array.from({ length: MAX_TILES_PER_EDIT + 1 }, (_, x) => ({ x, y: 0 }))
     expect(fail(run(envelope(), { cells: many, name: 'concrete' }))).toMatch(/At most/)
-    const missing = execute(envelope(), emptyHistory(), setTiles, {
-      path: [3],
+    const planner: BlueprintEnvelope = {
+      deconstruction_planner: { item: 'deconstruction-planner', version: 0 }
+    }
+    const missing = execute(planner, emptyHistory(), setTiles, {
       cells: [{ x: 0, y: 0 }],
       name: 'concrete'
     })
-    expect(fail(missing)).toMatch(/no longer exists/)
+    expect(fail(missing)).toMatch(/not a blueprint/)
   })
 })
 

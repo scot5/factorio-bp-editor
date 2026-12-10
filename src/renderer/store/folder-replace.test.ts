@@ -100,7 +100,7 @@ beforeEach(async () => {
   expect(docs().openLibraryEntry(CLEAN, strings.get(CLEAN)!)).toEqual({ ok: true })
   expect(docs().openLibraryEntry(DIRTY, strings.get(DIRTY)!)).toEqual({ ok: true })
   docs().setActiveDocument(docOf(DIRTY).id)
-  docs().runCommand((await import('@core/edit')).setDescription, { path: [], text: 'edited' })
+  docs().runCommand((await import('@core/edit')).setDescription, { text: 'edited' })
 })
 
 describe('prepareFolderReplace', () => {

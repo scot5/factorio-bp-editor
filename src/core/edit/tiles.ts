@@ -1,6 +1,7 @@
 import type { JsonObject, JsonValue } from '../codec/json'
 import type { Box, Position } from '../geometry'
-import { getNode, type Blueprint, type BlueprintTile, type BookPath } from '../model'
+import type { Blueprint, BlueprintTile } from '../model'
+import { rootBlueprint } from './item'
 import { CommandRejected, defineCommand } from './command'
 import { BLUEPRINT_ORDER, insertKey } from './wires'
 
@@ -14,7 +15,6 @@ import { BLUEPRINT_ORDER, insertKey } from './wires'
 export const MAX_TILES_PER_EDIT = 100_000
 
 export interface SetTilesArgs {
-  path: BookPath
   /** Top-left corners of the cells, in whole tiles. Duplicates are ignored. */
   cells: readonly Position[]
   /** The tile to lay, or null to remove the tiles there. */
@@ -41,17 +41,16 @@ export const setTiles = defineCommand<SetTilesArgs>({
   },
   mergeKey: (args) =>
     args.stroke === undefined ? undefined : `tiles:${args.name ?? ''}:${args.stroke}`,
-  run(draft, { path, cells, name }) {
+  run(draft, { cells, name }) {
     if (cells.length > MAX_TILES_PER_EDIT)
       throw new CommandRejected(`At most ${MAX_TILES_PER_EDIT.toLocaleString('en')} tiles at once.`)
     if (cells.some((c) => !Number.isInteger(c.x) || !Number.isInteger(c.y)))
       throw new CommandRejected('Tiles sit on whole-tile positions.')
     if (name === '') throw new CommandRejected('Pick a tile first.')
-    const node = getNode(draft, path)
-    if (node?.kind !== 'blueprint') throw new CommandRejected('That blueprint no longer exists.')
+    const blueprint = rootBlueprint(draft)
     const wanted = new Map(cells.map((c) => [cellKey(c), c]))
-    if (name === null) removeTiles(node.payload, wanted)
-    else layTiles(node.payload, wanted, name)
+    if (name === null) removeTiles(blueprint, wanted)
+    else layTiles(blueprint, wanted, name)
   }
 })
 

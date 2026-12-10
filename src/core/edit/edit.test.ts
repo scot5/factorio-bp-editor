@@ -15,9 +15,11 @@ import {
   setDescription,
   setLabel,
   undo,
+  type Command,
   type ExecuteResult,
   type History
 } from '.'
+import { setItemKey } from './book'
 
 const book = (): BlueprintEnvelope => ({
   blueprint_book: {
@@ -72,6 +74,25 @@ const setNumber = defineCommand<{ path: BookPath; entity: number; value: unknown
   }
 })
 
+/**
+ * Test commands: set the label or description of a book's item. The history
+ * is the same for any envelope; a book shows that unchanged slots are shared.
+ */
+function slotText(key: 'label' | 'description'): Command<{ path: BookPath; text: string }> {
+  return defineCommand<{ path: BookPath; text: string }>({
+    name: `slot-${key}`,
+    label: () => `Set ${key}`,
+    mergeKey: (args) => `${key}:${args.path.join('/')}`,
+    run(draft, { path, text }) {
+      const node = getNode(draft, path)
+      if (!node) throw new CommandRejected('That book slot no longer exists.')
+      if (node.payload[key] !== (text || undefined)) setItemKey(node, key, text || undefined)
+    }
+  })
+}
+const slotLabel = slotText('label')
+const slotDescription = slotText('description')
+
 /** Test command: remove a book slot by array position. */
 const removeSlot = defineCommand<number>({
   name: 'removeSlot',
@@ -87,7 +108,7 @@ const removeSlot = defineCommand<number>({
 describe('execute, undo and redo', () => {
   it('applies a command, records it, and undoes and redoes it', () => {
     const start = book()
-    const result = ok(execute(start, emptyHistory(), setLabel, { path: [0], text: 'Renamed' }))
+    const result = ok(execute(start, emptyHistory(), slotLabel, { path: [0], text: 'Renamed' }))
     expect(result.changed).toBe(true)
     expect(payload(result.envelope, [0])['label']).toBe('Renamed')
     expect(payload(start, [0])['label']).toBe('First')
@@ -119,7 +140,7 @@ describe('execute, undo and redo', () => {
 
   it('shares unchanged parts and keeps the result frozen', () => {
     const start = book()
-    const result = ok(execute(start, emptyHistory(), setLabel, { path: [0], text: 'X' }))
+    const result = ok(execute(start, emptyHistory(), slotLabel, { path: [0], text: 'X' }))
     const slots = (e: BlueprintEnvelope): JsonObject[] =>
       (e as { blueprint_book: JsonObject }).blueprint_book['blueprints'] as JsonObject[]
     expect(slots(result.envelope)[1]).toBe(slots(start)[1])
@@ -130,25 +151,20 @@ describe('execute, undo and redo', () => {
 
   it('adds no step for a command that changes nothing', () => {
     const start = book()
-    const result = ok(execute(start, emptyHistory(), setLabel, { path: [0], text: 'First' }))
+    const result = ok(execute(start, emptyHistory(), slotLabel, { path: [0], text: 'First' }))
     expect(result.changed).toBe(false)
     expect(result.envelope).toBe(start)
     expect(result.history.undo).toHaveLength(0)
   })
 
   it('clears the redo stack on a new edit', () => {
-    const a = ok(execute(book(), emptyHistory(), setLabel, { path: [0], text: 'A' }))
+    const a = ok(execute(book(), emptyHistory(), slotLabel, { path: [0], text: 'A' }))
     const undone = undo(a.envelope, a.history)!
-    const b = ok(execute(undone.envelope, undone.history, setDescription, { path: [0], text: 'B' }))
+    const b = ok(
+      execute(undone.envelope, undone.history, slotDescription, { path: [0], text: 'B' })
+    )
     expect(b.history.redo).toHaveLength(0)
     expect(b.history.undo.map((e) => e.label)).toEqual(['Set description'])
-  })
-
-  it('stores the active path with each step', () => {
-    const result = ok(
-      execute(book(), emptyHistory(), setLabel, { path: [], text: 'B' }, { activePath: [1] })
-    )
-    expect(result.history.undo[0]!.activePath).toEqual([1])
   })
 
   it('passes command warnings through', () => {
@@ -223,7 +239,7 @@ describe('edit state: commands that change links', () => {
       execute(
         first.envelope,
         first.history,
-        setLabel,
+        slotLabel,
         { path: [0], text: 'X' },
         { links: first.links }
       )
@@ -241,7 +257,7 @@ describe('edit state: commands that change links', () => {
 describe('rejection', () => {
   it('rejects when the command throws CommandRejected, leaving everything as it was', () => {
     const start = book()
-    const result = execute(start, emptyHistory(), setLabel, { path: [7], text: 'X' })
+    const result = execute(start, emptyHistory(), slotLabel, { path: [7], text: 'X' })
     expect(result).toEqual({ ok: false, message: 'That book slot no longer exists.' })
   })
 
@@ -275,7 +291,7 @@ describe('rejection', () => {
     expect(execute(start, emptyHistory(), setNumber, { path: [1], entity: 1, value: 2 }).ok).toBe(
       true
     )
-    expect(execute(start, emptyHistory(), setLabel, { path: [1], text: 'Still broken' }).ok).toBe(
+    expect(execute(start, emptyHistory(), slotLabel, { path: [1], text: 'Still broken' }).ok).toBe(
       true
     )
   })
@@ -289,7 +305,7 @@ describe('rejection', () => {
 describe('merging', () => {
   type Done = ReturnType<typeof ok>
   const type = (history: History, envelope: BlueprintEnvelope, text: string, now: number): Done =>
-    ok(execute(envelope, history, setLabel, { path: [0], text }, { now }))
+    ok(execute(envelope, history, slotLabel, { path: [0], text }, { now }))
 
   it('merges consecutive edits with the same key inside the window', () => {
     const a = type(emptyHistory(), book(), 'F', 0)
@@ -309,7 +325,7 @@ describe('merging', () => {
     expect(late.history.undo).toHaveLength(2)
 
     const other = ok(
-      execute(a.envelope, a.history, setLabel, { path: [1], text: 'Other' }, { now: 10 })
+      execute(a.envelope, a.history, slotLabel, { path: [1], text: 'Other' }, { now: 10 })
     )
     expect(other.history.undo).toHaveLength(2)
 
@@ -323,13 +339,13 @@ describe('merging', () => {
 describe('dirty state and limits', () => {
   it('is clean as imported, dirty after an edit, clean again after undo', () => {
     expect(isDirty(emptyHistory())).toBe(false)
-    const a = ok(execute(book(), emptyHistory(), setLabel, { path: [0], text: 'A' }))
+    const a = ok(execute(book(), emptyHistory(), slotLabel, { path: [0], text: 'A' }))
     expect(isDirty(a.history)).toBe(true)
     expect(isDirty(undo(a.envelope, a.history)!.history)).toBe(false)
   })
 
   it('tracks the saved point through undo and redo', () => {
-    const a = ok(execute(book(), emptyHistory(), setLabel, { path: [0], text: 'A' }, { now: 0 }))
+    const a = ok(execute(book(), emptyHistory(), slotLabel, { path: [0], text: 'A' }, { now: 0 }))
     const saved = markClean(a.history)
     expect(isDirty(saved)).toBe(false)
     const undone = undo(a.envelope, saved)!
@@ -342,7 +358,7 @@ describe('dirty state and limits', () => {
     let history = emptyHistory()
     for (let i = 0; i < HISTORY_LIMIT + 5; i++) {
       const now = i * (MERGE_WINDOW_MS + 1)
-      const r = ok(execute(envelope, history, setLabel, { path: [0], text: `L${i}` }, { now }))
+      const r = ok(execute(envelope, history, slotLabel, { path: [0], text: `L${i}` }, { now }))
       envelope = r.envelope
       history = r.history
     }
@@ -353,47 +369,45 @@ describe('dirty state and limits', () => {
 })
 
 describe('setLabel and setDescription', () => {
+  /** The book's first blueprint, as a document. */
+  const blueprint = (): BlueprintEnvelope => ({
+    blueprint: payload(book(), [0])
+  })
+  const root = (envelope: BlueprintEnvelope): JsonObject => payload(envelope, [])
+  const keys = ['item', 'label', 'entities', 'unknown_future_field', 'version']
+
   it('replaces a label in place, keeping key order and unknown fields', () => {
-    const r = ok(execute(book(), emptyHistory(), setLabel, { path: [0], text: 'New' }))
-    const bp = payload(r.envelope, [0])
-    expect(Object.keys(bp)).toEqual([
-      'item',
-      'label',
-      'entities',
-      'unknown_future_field',
-      'version'
-    ])
-    expect(bp['unknown_future_field']).toEqual({ kept: true })
+    const r = ok(execute(blueprint(), emptyHistory(), setLabel, { text: 'New' }))
+    expect(Object.keys(root(r.envelope))).toEqual(keys)
+    expect(root(r.envelope)['label']).toBe('New')
+    expect(root(r.envelope)['unknown_future_field']).toEqual({ kept: true })
   })
 
   it('removes the key for empty text and adds it where the game writes it when missing', () => {
-    const removed = ok(execute(book(), emptyHistory(), setLabel, { path: [0], text: '' }))
-    expect('label' in payload(removed.envelope, [0])).toBe(false)
-    const added = ok(execute(book(), emptyHistory(), setDescription, { path: [1], text: 'Hi' }))
-    expect(Object.keys(payload(added.envelope, [1]))[0]).toBe('description')
+    const removed = ok(execute(blueprint(), emptyHistory(), setLabel, { text: '' }))
+    expect('label' in root(removed.envelope)).toBe(false)
+    const added = ok(execute(blueprint(), emptyHistory(), setDescription, { text: 'Hi' }))
+    expect(Object.keys(root(added.envelope))[0]).toBe('description')
   })
 
   it('puts a removed key back in its place on undo, and keeps redo order too', () => {
-    const keys = ['item', 'label', 'entities', 'unknown_future_field', 'version']
-    const removed = ok(execute(book(), emptyHistory(), setLabel, { path: [0], text: '' }))
+    const removed = ok(execute(blueprint(), emptyHistory(), setLabel, { text: '' }))
     const undone = undo(removed.envelope, removed.history)!
-    expect(Object.keys(payload(undone.envelope, [0]))).toEqual(keys)
-    expect(Object.isFrozen(payload(undone.envelope, [0]))).toBe(true)
+    expect(Object.keys(root(undone.envelope))).toEqual(keys)
+    expect(Object.isFrozen(root(undone.envelope))).toBe(true)
     // Unchanged siblings are still shared after the reorder.
-    expect(payload(undone.envelope, [0])['entities']).toBe(
-      payload(removed.envelope, [0])['entities']
-    )
+    expect(root(undone.envelope)['entities']).toBe(root(removed.envelope)['entities'])
 
-    const added = ok(execute(book(), emptyHistory(), setDescription, { path: [0], text: 'D' }))
+    const added = ok(execute(blueprint(), emptyHistory(), setDescription, { text: 'D' }))
     const back = undo(added.envelope, added.history)!
     const again = redo(back.envelope, back.history)!
-    expect(Object.keys(payload(again.envelope, [0]))).toEqual(['description', ...keys])
+    expect(Object.keys(root(again.envelope))).toEqual(['description', ...keys])
   })
 
   it('keeps key order when a merged step removes and re-adds a key', () => {
-    const start = book()
-    const a = ok(execute(start, emptyHistory(), setLabel, { path: [0], text: '' }, { now: 0 }))
-    const b = ok(execute(a.envelope, a.history, setLabel, { path: [0], text: 'Z' }, { now: 1 }))
+    const start = blueprint()
+    const a = ok(execute(start, emptyHistory(), setLabel, { text: '' }, { now: 0 }))
+    const b = ok(execute(a.envelope, a.history, setLabel, { text: 'Z' }, { now: 1 }))
     expect(b.history.undo).toHaveLength(1)
     const undone = undo(b.envelope, b.history)!
     expect(JSON.stringify(undone.envelope)).toBe(JSON.stringify(start))
@@ -401,26 +415,17 @@ describe('setLabel and setDescription', () => {
     expect(JSON.stringify(redone.envelope)).toBe(JSON.stringify(b.envelope))
   })
 
-  it('edits the root of a plain blueprint and of a planner', () => {
+  it('edits a planner too', () => {
     const planner: BlueprintEnvelope = {
       upgrade_planner: { item: 'upgrade-planner', settings: {}, version: 1 }
     }
-    const r = ok(execute(planner, emptyHistory(), setDescription, { path: [], text: 'Hi' }))
-    expect(payload(r.envelope, [])['description']).toBe('Hi')
+    const r = ok(execute(planner, emptyHistory(), setDescription, { text: 'Hi' }))
+    expect(root(r.envelope)['description']).toBe('Hi')
   })
 
-  it('names its steps and merges per item', () => {
-    expect(setLabel.label({ path: [], text: '' })).toBe('Set label')
-    expect(setLabel.mergeKey!({ path: [2, 1], text: '' })).toBe('setLabel:2/1')
-    expect(setDescription.mergeKey!({ path: [], text: '' })).toBe('setDescription:')
-  })
-
-  it('rejects a missing path', () => {
-    expect(() => {
-      throw new CommandRejected('x')
-    }).toThrow(CommandRejected)
-    expect(execute(book(), emptyHistory(), setDescription, { path: [0, 1], text: 'x' }).ok).toBe(
-      false
-    )
+  it('names its steps and merges by command', () => {
+    expect(setLabel.label({ text: '' })).toBe('Set label')
+    expect(setLabel.mergeKey!({ text: 'a' })).toBe('setLabel')
+    expect(setDescription.mergeKey!({ text: '' })).toBe('setDescription')
   })
 })

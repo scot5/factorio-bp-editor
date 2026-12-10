@@ -27,7 +27,7 @@ import {
   type Command,
   type ExecuteResult
 } from '.'
-import { getNode } from '../model'
+import { getNode, rootNode } from '../model'
 
 const V = 562954250027018
 
@@ -37,7 +37,7 @@ function ok(result: ExecuteResult): Extract<ExecuteResult, { ok: true }> {
 }
 
 function run<A>(envelope: BlueprintEnvelope, command: Command<A>, args: A): ExecuteResult {
-  return execute(envelope, emptyHistory(), command, args, { activePath: [] })
+  return execute(envelope, emptyHistory(), command, args, {})
 }
 
 const decon = (settings: JsonObject): BlueprintEnvelope => ({
@@ -55,7 +55,6 @@ describe('setPlannerSettings', () => {
     })
     const out = ok(
       run(env, setPlannerSettings, {
-        path: [],
         values: { tile_filters: [{ name: 'landfill', index: 0 }], entity_filter_mode: 1 },
         label: 'Set filters'
       })
@@ -69,7 +68,6 @@ describe('setPlannerSettings', () => {
     ])
     const back = ok(
       run(out, setPlannerSettings, {
-        path: [],
         values: { tile_selection_mode: 0, entity_filter_mode: undefined },
         label: 'Set mode'
       })
@@ -80,13 +78,10 @@ describe('setPlannerSettings', () => {
 
   it('creates settings when missing, but not for removals only', () => {
     const env: BlueprintEnvelope = { upgrade_planner: { item: 'upgrade-planner', version: V } }
-    const none = ok(
-      run(env, setPlannerSettings, { path: [], values: { mappers: undefined }, label: 'x' })
-    )
+    const none = ok(run(env, setPlannerSettings, { values: { mappers: undefined }, label: 'x' }))
     expect(none.changed).toBe(false)
     const out = ok(
       run(env, setPlannerSettings, {
-        path: [],
         values: { mappers: [{ from: { type: 'entity', name: 'inserter' }, index: 0 }] },
         label: 'x'
       })
@@ -98,29 +93,21 @@ describe('setPlannerSettings', () => {
     ])
   })
 
-  it('works inside a book and undoes', () => {
-    const env: BlueprintEnvelope = {
-      blueprint_book: {
-        blueprints: [{ ...decon({}), index: 2 }],
-        item: 'blueprint-book',
-        active_index: 2,
-        version: V
-      }
-    }
+  it('undoes', () => {
+    const env: BlueprintEnvelope = decon({})
     const result = ok(
       run(env, setPlannerSettings, {
-        path: [2],
         values: { trees_and_rocks_only: true },
         label: 'Trees and rocks only'
       })
     )
-    expect(settingsOf(getNode(result.envelope, [2])!)).toEqual({ trees_and_rocks_only: true })
+    expect(settingsOf(rootNode(result.envelope))).toEqual({ trees_and_rocks_only: true })
     expect(undo(result.envelope, result.history)!.envelope).toEqual(env)
   })
 
   it('rejects other items', () => {
     const env: BlueprintEnvelope = { blueprint: { item: 'blueprint', version: V } }
-    const result = run(env, setPlannerSettings, { path: [], values: { x: 1 }, label: 'x' })
+    const result = run(env, setPlannerSettings, { values: { x: 1 }, label: 'x' })
     expect(result.ok).toBe(false)
   })
 

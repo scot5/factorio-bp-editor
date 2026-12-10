@@ -26,7 +26,7 @@ import { checkSources, freshSource, staleIds, useSourceChecks } from './subbp-so
 import { previewOf, showUpdateChanges, updateAll, useUpdatePreview } from './subbp-changes'
 import { flipPaste, pasteAt, turnPaste } from './clipboard-actions'
 import { ghostAt } from './place-actions'
-import { layoutBlueprint, type Blueprint, ROOT_PATH } from '@core/model'
+import { layoutBlueprint, type Blueprint } from '@core/model'
 import { fallbackPrototypeLookup } from '@core/prototypes'
 
 /** Placing sub-blueprints from the library (docs/spec/11-sub-blueprints.md § Canvas and UI). */
@@ -108,7 +108,7 @@ describe('placing sub-blueprints', () => {
       lookup,
       spriteSource: null,
       icon: () => null,
-      locked: lockedIn(doc(), ROOT_PATH)
+      locked: lockedIn(doc())
     }
     const at = (x: number, y: number, name = 'wooden-chest', locked = context.locked): string =>
       ghostAt({ ...context, locked }, name, 0, { x, y }).overlap

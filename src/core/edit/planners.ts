@@ -1,5 +1,5 @@
 import { isJsonObject, type JsonObject, type JsonValue } from '../codec/json'
-import { getNode, type BookPath, type EnvelopeNode } from '../model'
+import { rootNode, type EnvelopeNode } from '../model'
 import { comparatorOf, withKey } from './circuit'
 import { CommandRejected, defineCommand } from './command'
 import { setItemKey } from './book'
@@ -38,7 +38,6 @@ export function settingsOf(node: EnvelopeNode): JsonObject {
 }
 
 export interface SetPlannerSettingsArgs {
-  path: BookPath
   /** `settings` keys to set; `undefined` removes one. */
   values: Readonly<Record<string, JsonValue | undefined>>
   /** Undo label. */
@@ -53,8 +52,7 @@ export const setPlannerSettings = defineCommand<SetPlannerSettingsArgs>({
   name: 'setPlannerSettings',
   label: (args) => args.label,
   run(draft, args) {
-    const node = getNode(draft, args.path)
-    if (!node) throw new CommandRejected('That book slot no longer exists.')
+    const node = rootNode(draft)
     if (!isPlanner(node)) throw new CommandRejected('That item is not a planner.')
     let settings = node.payload['settings']
     if (!isJsonObject(settings)) {

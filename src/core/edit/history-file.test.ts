@@ -34,9 +34,9 @@ function edited(): { envelope: BlueprintEnvelope; history: History } {
     if (!result.ok) throw new Error(result.message)
     ;({ envelope, history } = result)
   }
-  run(setLabel, { path: [], text: 'Chests' })
-  run(deleteEntities, { path: [], indexes: [0], lookup: fallbackPrototypeLookup })
-  run(setLabel, { path: [], text: '' })
+  run(setLabel, { text: 'Chests' })
+  run(deleteEntities, { indexes: [0], lookup: fallbackPrototypeLookup })
+  run(setLabel, { text: '' })
   return { envelope, history }
 }
 

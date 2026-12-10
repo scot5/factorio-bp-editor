@@ -47,7 +47,7 @@ describe('variant documents', () => {
 
   it('refuse entity edits, and resolve again after a state command', () => {
     open()
-    expect(store().runCommand(setLabel, { path: [], text: 'X' })).toEqual({
+    expect(store().runCommand(setLabel, { text: 'X' })).toEqual({
       ok: false,
       message: VARIANT_READ_ONLY
     })
@@ -95,7 +95,7 @@ describe('variant documents', () => {
     expect(after.base).toBeUndefined()
     expect(after.links).toEqual({})
     expect(after.history).toEqual(emptyHistory())
-    expect(store().runCommand(setLabel, { path: [], text: 'X' })).toMatchObject({ ok: true })
+    expect(store().runCommand(setLabel, { text: 'X' })).toMatchObject({ ok: true })
   })
 
   it('refuse a base that is not a blueprint', () => {

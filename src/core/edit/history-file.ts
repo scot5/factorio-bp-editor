@@ -29,7 +29,7 @@ const EntrySchema = z.object({
   label: z.string().max(200),
   patches: z.array(PatchSchema),
   inverse: z.array(PatchSchema),
-  activePath: z.array(z.int().nonnegative()),
+  // `activePath` (the book item shown, from when documents were books) is read and dropped.
   mergeKey: z.string().optional(),
   time: z.number(),
   orderBefore: z.array(OrderSchema),

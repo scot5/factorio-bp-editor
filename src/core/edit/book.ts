@@ -1,6 +1,6 @@
-import type { BlueprintEnvelope, RootKind } from '../codec'
+import type { RootKind } from '../codec'
 import { isJsonObject, type JsonObject, type JsonValue } from '../codec/json'
-import { getNode, type BookPath, type EnvelopeNode } from '../model'
+import { rootNode, type EnvelopeNode } from '../model'
 import { CommandRejected, defineCommand } from './command'
 import { signalId, signalValue, type SignalValue } from './circuit'
 import { signalKey } from './choices'
@@ -57,12 +57,6 @@ export function setItemKey(node: EnvelopeNode, key: string, value: JsonValue | u
   }
 }
 
-function nodeAt(draft: BlueprintEnvelope, path: BookPath): EnvelopeNode {
-  const node = getNode(draft, path)
-  if (!node) throw new CommandRejected('That book slot no longer exists.')
-  return node
-}
-
 // ---------------------------------------------------------------------------
 // Icons
 
@@ -89,7 +83,6 @@ function iconHolder(node: EnvelopeNode): JsonObject | undefined {
 }
 
 export interface SetIconsArgs {
-  path: BookPath
   /** One entry per icon slot (1–4); `undefined` leaves the slot empty. */
   icons: readonly (SignalValue | undefined)[]
 }
@@ -111,7 +104,7 @@ export const setIcons = defineCommand<SetIconsArgs>({
   name: 'setIcons',
   label: () => 'Set icons',
   run: (draft, args) => {
-    const node = nodeAt(draft, args.path)
+    const node = rootNode(draft)
     const before = iconsOf(node)
     const raw = iconHolder(node)?.['icons']
     const old = Array.isArray(raw) ? raw : []
@@ -166,9 +159,7 @@ export function snappingOf(blueprint: JsonObject): Snapping {
   }
 }
 
-export interface SetSnappingArgs extends Snapping {
-  path: BookPath
-}
+export interface SetSnappingArgs extends Snapping {}
 
 /**
  * Writes `snap-to-grid`, `absolute-snapping` and `position-relative-to-grid`
@@ -179,7 +170,7 @@ export const setSnapping = defineCommand<SetSnappingArgs>({
   name: 'setSnapping',
   label: () => 'Set grid snapping',
   run: (draft, args) => {
-    const node = nodeAt(draft, args.path)
+    const node = rootNode(draft)
     if (node.kind !== 'blueprint') throw new CommandRejected('Only blueprints snap to a grid.')
     const before = snappingOf(node.payload)
     const grid = args.grid && { x: Math.max(1, args.grid.x), y: Math.max(1, args.grid.y) }
