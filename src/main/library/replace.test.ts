@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
@@ -173,5 +173,48 @@ describe('replaceFolder', () => {
     await expect(
       store.replaceFolder(folder.id, { book: { item: 'blueprint' }, matches: {}, remove: [] })
     ).rejects.toThrow('That is not a blueprint book.')
+  })
+
+  it('puts every file back when a write fails, and deletes nothing', async () => {
+    const old = book('Trains', [bp('A', 0), bp('B', 1), bp('Gone', 2)])
+    const { folder } = await store.importBook(null, old)
+    const index = await store.list()
+    const idOf = (title: string): string => index.entries.find((e) => e.title === title)!.id
+    const file = (id: string): string => join(dir, 'entries', `${id}.txt`)
+    const before = readFileSync(file(idOf('A')), 'utf8')
+    const files = readdirSync(join(dir, 'entries')).length
+    // B's links file cannot be written: a folder stands in its place.
+    mkdirSync(join(dir, 'entries', `${idOf('B')}.links.json`))
+    const links = {
+      '': [
+        {
+          id: 'i',
+          source: idOf('A'),
+          title: 'A',
+          placement: { turns: 0, mirror: false, offset: { x: 0, y: 0 } },
+          members: [],
+          tiles: [],
+          parameters: [],
+          hash: 'h'
+        }
+      ]
+    }
+    const pasted = book('Trains', [bp('A', 0, { description: 'x' }), bp('B', 1), bp('New', 3)])
+    const match = matchFolder(index, folder, explodeBook(pasted).root)
+    const input = replaceInput(
+      pasted,
+      match,
+      (pair) =>
+        pair.entry.title === 'B'
+          ? { update: { ...asReplace(pair).update, links: links as LibraryEntryUpdate['links'] } }
+          : asReplace(pair),
+      [idOf('Gone')]
+    )
+    await expect(store.replaceFolder(folder.id, input)).rejects.toThrow()
+    expect(readFileSync(file(idOf('A')), 'utf8')).toBe(before)
+    expect(existsSync(file(idOf('Gone')))).toBe(true)
+    // Only the folder that blocked B's links was added.
+    expect(readdirSync(join(dir, 'entries'))).toHaveLength(files + 1)
+    expect(await new LibraryStore(dir).list()).toEqual(index)
   })
 })

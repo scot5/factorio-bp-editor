@@ -106,8 +106,10 @@ function pairChildren(
       pairs.set(b, { child, by })
     }
   }
+  // Each label is parsed once, not once per candidate.
+  const labels = new Map(book.map((b) => [b, partLabel(b)]))
   pair('label', (b, c) => {
-    const label = partLabel(b)
+    const label = labels.get(b)
     return label !== undefined && label === childName(c)
   })
   pair('slot', (b, c) => b.slot === c.slot)

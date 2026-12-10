@@ -19,7 +19,7 @@ import { migrate1to2 } from '@core/migrate'
 import { pathKey, rootNode, type Blueprint } from '@core/model'
 import type { SyncSource } from '@core/subbp'
 import { migrateOptions } from './assets'
-import { useDocuments } from './documents'
+import { useDocuments, type OpenDocument } from './documents'
 import {
   entryUpdate,
   readEntryState,
@@ -28,6 +28,7 @@ import {
   variantOrphans,
   type EntryState
 } from './library'
+import { slotNotes } from './library-books'
 import { replaceArgs, replaceDiffers, reviewChoices, type ReplaceRow } from './replace-actions'
 
 /**
@@ -69,8 +70,10 @@ export interface PreparedFolderReplace {
 
 type Fail = { ok: false; message: string }
 const fail = (message: string): Fail => ({ ok: false, message })
-const message = (error: unknown): string =>
-  error instanceof DecodeError ? error.userMessage : String(error)
+function message(error: unknown): string {
+  if (error instanceof DecodeError) return error.userMessage
+  return error instanceof Error ? error.message : 'The string could not be read.'
+}
 
 export const NOT_A_BOOK =
   'That string is no blueprint book. To replace one blueprint, open it and use Replace from string.'
@@ -181,7 +184,8 @@ export async function applyFolderReplace(
       )
       continue
     }
-    if (state.doc) {
+    // By the tabs open now: one opened since the review holds the entry too.
+    if (state.doc || openTab(pair.entry.id)) {
       inTabs.push(review)
       continue
     }
@@ -201,15 +205,21 @@ export async function applyFolderReplace(
   const result = await window.api.library.replaceFolder(prepared.folder, input)
   await useLibrary.getState().refresh()
   if (!result.ok) return result
-  for (const review of inTabs) notes.push(...(await replaceInTab(review, choices)))
+  notes.unshift(...slotNotes(result.value))
+  const tabNotes = await Promise.all(inTabs.map((review) => replaceInTab(review, choices)))
+  notes.push(...tabNotes.flat())
   rebaseClosedVariants(saved)
   return { ok: true, value: { result: result.value, notes } }
 }
 
+/** The tab an entry is open in (not a variant's), if any. */
+const openTab = (id: string): OpenDocument | undefined =>
+  useDocuments.getState().documents.find((d) => d.libraryId === id && !d.base)
+
 /** Replaces an entry open in a tab, there, and saves it when the tab had no unsaved changes. */
 async function replaceInTab(review: PairReview, choices: FolderChoices): Promise<string[]> {
   const title = review.pair.entry.title
-  const doc = useDocuments.getState().documents.find((d) => d.id === review.state?.doc?.id)
+  const doc = openTab(review.pair.entry.id)
   if (!doc) return [`${title}: its tab was closed, so it was not replaced.`]
   const unsaved = isDirty(doc.history)
   const args = replaceArgs(review.pair.part.item, choices[review.key] ?? {}, review.sources)

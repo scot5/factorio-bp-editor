@@ -144,30 +144,32 @@ test('replaces a folder from a book string: matched in place, new ones added, le
     })
   await withApp(mkdtempSync(join(tmpdir(), 'fbe-e2e-')), async (page) => {
     await page.getByTestId('library-import-book').click()
-    await page.getByTestId('import-book-text').fill(book([bp('A', 0), bp('B', 1), bp('C', 2)]))
+    await page
+      .getByTestId('import-book-text')
+      .fill(book([bp('Iron', 0), bp('Copper', 1), bp('Steel', 2)]))
     await page.getByTestId('import-book-submit').click()
     const folder = page.getByTestId('library-folder')
     await folder.click()
     await expect(page.getByTestId('library-entry')).toHaveCount(3)
     const idOf = (title: string): Promise<string | null> =>
       page.getByTestId('library-entry').filter({ hasText: title }).getAttribute('data-id')
-    const a = await idOf('A')
-    const c = await idOf('C')
+    const iron = await idOf('Iron')
+    const steel = await idOf('Steel')
 
-    // In the game: A changed and moved to slot 1, B gone, D added in slot 0.
+    // In the game: Iron changed and moved to slot 1, Copper gone, Depot added in slot 0.
     await folder.hover()
     await folder.getByTestId('library-replace-folder').click()
     const dialog = page.getByTestId('folder-replace-dialog')
     await dialog
       .getByTestId('folder-replace-text')
-      .fill(book([bp('D', 0), bp('A', 1, { description: 'changed' }), bp('C', 2)]))
+      .fill(book([bp('Depot', 0), bp('Iron', 1, { description: 'changed' }), bp('Steel', 2)]))
     await dialog.getByTestId('folder-replace-submit').click()
     await expect(dialog.getByTestId('folder-replace-summary')).toHaveText(
       '2 entries are replaced, and 1 entry added.'
     )
     await expect(dialog.getByTestId('folder-replace-pair')).toHaveCount(2)
     const left = dialog.getByTestId('folder-replace-leftover')
-    await expect(left).toHaveText(/^B/)
+    await expect(left).toHaveText(/^Copper/)
     await expect(left.getByTestId('folder-replace-keep')).toBeChecked()
     await left.getByTestId('folder-replace-delete').check()
     await dialog.getByTestId('folder-replace-apply').click()
@@ -179,14 +181,14 @@ test('replaces a folder from a book string: matched in place, new ones added, le
     await expect
       .poll(() => titles(page))
       .toEqual([
-        expect.stringContaining('D'),
-        expect.stringContaining('A'),
-        expect.stringContaining('C')
+        expect.stringContaining('Depot'),
+        expect.stringContaining('Iron'),
+        expect.stringContaining('Steel')
       ])
-    // Same entries as before: A keeps its id and gets the step in its history.
-    expect(await idOf('A')).toBe(a)
-    expect(await idOf('C')).toBe(c)
-    await page.getByTestId('library-entry').filter({ hasText: 'A' }).dblclick()
+    // Same entries as before: Iron keeps its id and gets the step in its history.
+    expect(await idOf('Iron')).toBe(iron)
+    expect(await idOf('Steel')).toBe(steel)
+    await page.getByTestId('library-entry').filter({ hasText: 'Iron' }).dblclick()
     await expect(page.getByTestId('undo-button')).toHaveAttribute(
       'title',
       'Undo replace from string (Ctrl+Z)'

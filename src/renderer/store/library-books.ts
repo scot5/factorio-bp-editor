@@ -76,13 +76,18 @@ export async function importBookString(
   const library = useLibrary.getState()
   if (parent && !library.expanded[parent]) library.toggleFolder(parent)
   library.selectFolder(result.value.folder.id)
-  const { skipped, moved } = result.value
+  const notes = slotNotes(result.value)
+  return notes.length ? { ok: true, warning: notes.join(' ') } : { ok: true }
+}
+
+/** What exploding a book left out or moved (08 § Import), as sentences. */
+export function slotNotes({ skipped, moved }: { skipped: number; moved: number }): string[] {
   const notes: string[] = []
   if (skipped === 1) notes.push('1 slot held nothing readable and was left out.')
   else if (skipped) notes.push(`${skipped} slots held nothing readable and were left out.`)
   if (moved === 1) notes.push('1 slot shared its index with another and moved to a free one.')
   else if (moved) notes.push(`${moved} slots shared an index with another and moved to free ones.`)
-  return notes.length ? { ok: true, warning: notes.join(' ') } : { ok: true }
+  return notes
 }
 
 /** A folder's tree from main, to export (`exportFolderAs`). */

@@ -39,6 +39,12 @@ export function FolderReplaceDialog({
     setBusy(true)
     try {
       await step()
+    } catch (e) {
+      // A failure main did not answer with a message (a file error): it put its files back,
+      // but the library is read again and the book must be reviewed again.
+      setError(e instanceof Error ? e.message : 'The folder could not be replaced.')
+      setPrepared(null)
+      await useLibrary.getState().refresh()
     } finally {
       pending.current = false
       setBusy(false)
@@ -65,10 +71,13 @@ export function FolderReplaceDialog({
     prepared?.pairs.every((p) => p.rows.every((r) => choices[p.key]?.[r.id] !== undefined)) ?? false
 
   return (
-    <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
+    <Dialog.Root open onOpenChange={(open) => !open && !pending.current && onClose()}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 bg-black/60" />
         <Dialog.Content
+          // While the replace runs, the dialog stays: its outcome is shown when it is done.
+          onEscapeKeyDown={(e) => busy && e.preventDefault()}
+          onInteractOutside={(e) => busy && e.preventDefault()}
           className="fixed top-1/2 left-1/2 flex max-h-[85vh] w-[min(640px,92vw)] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-md border border-edge bg-panel p-4 shadow-2xl"
           data-testid="folder-replace-dialog"
         >
@@ -107,7 +116,9 @@ export function FolderReplaceDialog({
               </Dialog.Close>
             ) : (
               <>
-                <Dialog.Close className="btn">Cancel</Dialog.Close>
+                <Dialog.Close className="btn" disabled={busy}>
+                  Cancel
+                </Dialog.Close>
                 <button
                   className="btn btn-primary"
                   onClick={() => void (prepared ? apply(prepared) : review())}

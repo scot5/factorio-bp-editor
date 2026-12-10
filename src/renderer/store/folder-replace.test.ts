@@ -168,4 +168,21 @@ describe('applyFolderReplace', () => {
     expect(docOf(CLEAN).envelope).toEqual(blueprint('Clean'))
     expect(update).not.toHaveBeenCalled()
   })
+
+  it('replaces in its tab an entry opened after the review, and tells of moved slots', async () => {
+    const prepared = await prepareFolderReplace(FOLDER, pasted)
+    if (!prepared.ok) throw new Error(prepared.message)
+    expect(docs().openLibraryEntry(CLOSED, strings.get(CLOSED)!)).toEqual({ ok: true })
+    replaceFolder.mockResolvedValueOnce({
+      ok: true,
+      value: { replaced: 3, added: 1, folders: 0, removed: 0, kept: 1, skipped: 0, moved: 2 }
+    })
+    const done = await applyFolderReplace(prepared.value, {}, new Set())
+    if (!done.ok) throw new Error(done.message)
+    // Main gets no string for it, so the tab cannot save the old one over the new.
+    expect(replaceFolder.mock.calls[0]![1].matches['0']).toEqual({ type: 'entry', id: CLOSED })
+    expect(docOf(CLOSED).envelope).toEqual(blueprint('Closed', { description: 'new' }))
+    expect(update.mock.calls.map((c) => c[0]).toSorted()).toEqual([CLOSED, CLEAN].toSorted())
+    expect(done.value.notes[0]).toBe('2 slots shared an index with another and moved to free ones.')
+  })
 })

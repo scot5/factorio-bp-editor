@@ -373,18 +373,33 @@ export class LibraryStore {
    * leftovers asked for are deleted, all in one change.
    */
   replaceFolder(id: string, input: FolderReplaceInput): Promise<FolderReplaceResult> {
-    return this.change(async (index) => {
-      const plan = planReplace(index, this.folder(index, id), input)
-      try {
-        await Promise.all(plan.writes.map((w) => this.write(this.file(w.id, 'txt'), w.string)))
-      } catch (error) {
-        await this.removeFiles(plan.writes.map((w) => w.id))
-        throw error
+    let removed: string[] = []
+    const undo: (() => Promise<void>)[] = []
+    const result = this.change(
+      async (index) => {
+        const plan = planReplace(index, this.folder(index, id), input)
+        // Anything written before a failure (or a failed index write) is put back.
+        undo.push(() => this.removeFiles(plan.writes.map((w) => w.id)))
+        const saved = await Promise.all(plan.updates.map((u) => this.entryFiles(u.id)))
+        undo.push(async () => {
+          await Promise.allSettled(saved.map((files) => this.restoreFiles(files)))
+        })
+        // Every write settles before a failure is thrown, so none lands after the undo.
+        await settled([
+          ...plan.writes.map((w) => this.write(this.file(w.id, 'txt'), w.string)),
+          ...plan.updates.map((u) => this.writeEntry(u.id, u.input, u.links))
+        ])
+        removed = plan.removed
+        return plan.result
+      },
+      async () => {
+        await Promise.allSettled(undo.map((step) => step()))
       }
-      for (const update of plan.updates)
-        await this.writeEntry(update.id, update.input, update.links)
-      await this.removeFiles(plan.removed)
-      return plan.result
+    )
+    // Deleted entries' files go only once the index no longer lists them.
+    return result.then(async (value) => {
+      await this.removeFiles(removed).catch(() => undefined)
+      return value
     })
   }
 
@@ -549,13 +564,21 @@ export class LibraryStore {
   }
 
   /** Runs a change on a copy of the index, saves it, and keeps it only when both succeed. */
-  private change<T>(run: (index: LibraryIndex) => T | Promise<T>): Promise<T> {
+  private change<T>(
+    run: (index: LibraryIndex) => T | Promise<T>,
+    undo?: () => Promise<void>
+  ): Promise<T> {
     const next = this.queue.then(async () => {
       const draft = structuredClone(await this.load())
-      const result = await run(draft)
-      await this.write(join(this.dir, 'index.json'), JSON.stringify(draft, null, 2))
-      this.index = draft
-      return result
+      try {
+        const result = await run(draft)
+        await this.write(join(this.dir, 'index.json'), JSON.stringify(draft, null, 2))
+        this.index = draft
+        return result
+      } catch (error) {
+        await undo?.()
+        throw error
+      }
     })
     this.queue = next.catch(() => undefined)
     return next
@@ -564,8 +587,13 @@ export class LibraryStore {
   private async write(file: string, text: string): Promise<void> {
     await mkdir(join(this.dir, 'entries'), { recursive: true })
     const temp = `${file}.${randomUUID()}.tmp`
-    await writeFile(temp, text, 'utf8')
-    await rename(temp, file)
+    try {
+      await writeFile(temp, text, 'utf8')
+      await rename(temp, file)
+    } catch (error) {
+      await rm(temp, { force: true }).catch(() => undefined)
+      throw error
+    }
   }
 
   /** Writes an updated entry's string, history and links. */
@@ -577,6 +605,29 @@ export class LibraryStore {
     await this.write(this.file(id, 'txt'), input.string)
     await this.writeHistory(id, input.history)
     await this.writeLinks(id, links)
+  }
+
+  /** The files `writeEntry` overwrites, as they are now (null: none), to put back on a failure. */
+  private async entryFiles(id: string): Promise<[string, string | null][]> {
+    const files = ['txt', 'history.json', 'links.json'].map((ext) => this.file(id, ext))
+    return Promise.all(
+      files.map(async (file): Promise<[string, string | null]> => {
+        try {
+          return [file, await readFile(file, 'utf8')]
+        } catch {
+          return [file, null]
+        }
+      })
+    )
+  }
+
+  /** Puts files back as they were; each is tried, and the first failure thrown. */
+  private async restoreFiles(files: readonly [string, string | null][]): Promise<void> {
+    await settled(
+      files.map(([file, text]) =>
+        text === null ? rm(file, { force: true }) : this.write(file, text)
+      )
+    )
   }
 
   /** Writes the history next to the string; none (or a malformed one) removes the old file. */
@@ -679,4 +730,10 @@ export class LibraryStore {
   private folderOf(index: LibraryIndex, id: string | null): string | null {
     return id === null ? null : this.folder(index, id).id
   }
+}
+
+/** Waits for every promise to settle, then throws the first failure, if any. */
+async function settled(promises: readonly Promise<unknown>[]): Promise<void> {
+  const failed = (await Promise.allSettled(promises)).find((r) => r.status === 'rejected')
+  if (failed) throw failed.reason
 }
