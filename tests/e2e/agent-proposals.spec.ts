@@ -65,7 +65,7 @@ const send = (text: string): Promise<void> => sendMessage(page, text)
 test('the agent proposes edits; the user previews and accepts some as one undo step', async () => {
   await send('Improve it')
   const result = page.getByTestId('agent-message').first()
-  await expect(result).toContainText('mcp: {"proposal":{"path":[],"kind":"edits","ops":3}')
+  await expect(result).toContainText('mcp: {"proposal":{"kind":"edits","ops":3}')
   await expect(result).toContainText('"created":10')
   await expect(result).toContainText('Nothing is applied until the user accepts')
 

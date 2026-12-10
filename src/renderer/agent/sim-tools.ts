@@ -1,4 +1,5 @@
 import type { SimToolHost } from '@core/agent'
+import { ROOT_PATH } from '@core/model'
 import type { PrototypeDb } from '@core/prototypes'
 import { runHeadlessInWorker } from '../sim/headless-run'
 import { proposeBreakpoints, proposeScenario } from '../store/config-proposals'
@@ -12,21 +13,21 @@ import { breakpointsOf, scenariosOf, useDebug, watchesOf } from '../store/debug'
  */
 export function simToolHost(docId: string, db: PrototypeDb | null): SimToolHost {
   return {
-    config(path) {
+    config() {
       const state = useDebug.getState()
-      const { list, active } = scenariosOf(state, docId, path)
+      const { list, active } = scenariosOf(state, docId, ROOT_PATH)
       return {
         scenarios: list,
         active,
-        breakpoints: breakpointsOf(state, docId, path),
-        watches: watchesOf(state, docId, path)
+        breakpoints: breakpointsOf(state, docId, ROOT_PATH),
+        watches: watchesOf(state, docId, ROOT_PATH)
       }
     },
     run: (blueprint, request) => runHeadlessInWorker(blueprint, db, request),
     session: () => sessionView(docId),
-    proposeScenario: (path, scenario, summary) => proposeScenario(docId, path, scenario, summary),
-    proposeBreakpoints: (path, breakpoints, watches, summary) =>
-      proposeBreakpoints(docId, path, breakpoints, watches, summary)
+    proposeScenario: (scenario, summary) => proposeScenario(docId, scenario, summary),
+    proposeBreakpoints: (breakpoints, watches, summary) =>
+      proposeBreakpoints(docId, breakpoints, watches, summary)
   }
 }
 
@@ -40,7 +41,6 @@ function sessionView(docId: string): unknown {
   const label = new Map(watches.map((w) => [w.id, w.label]))
   const probed = probe === null ? undefined : session.entities.get(probe)
   return {
-    path: session.path,
     error: session.error ?? undefined,
     tick: frame?.tick ?? 0,
     head: frame?.head ?? 0,

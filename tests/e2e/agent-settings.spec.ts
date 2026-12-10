@@ -73,6 +73,6 @@ test('allowing screenshots sends a PNG of the canvas', async () => {
     })
   await send('Look again')
   await expect(page.getByTestId('agent-message').last()).toHaveText(
-    'mcp: {"path":[],"note":"The canvas as the user sees it now (view, zoom and overlays included)."}[image]'
+    'mcp: {"note":"The canvas as the user sees it now (view, zoom and overlays included)."}[image]'
   )
 })

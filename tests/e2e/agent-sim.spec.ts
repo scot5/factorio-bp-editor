@@ -113,7 +113,7 @@ test('the agent runs the simulation headless and reads the config', async () => 
   await importText(page, clock(), '2 entities')
   const [run, config, session, unknown] = await prompt('run it')
   const result = json(run)
-  expect(result).toMatchObject({ path: [], final_tick: 120, train_events: [], not_simulated: [] })
+  expect(result).toMatchObject({ final_tick: 120, train_events: [], not_simulated: [] })
   const [watch] = result['watches'] as { id: string; points: [number, number][] }[]
   expect(watch!.id).toBe('clock')
   expect(watch!.points.slice(0, 3)).toEqual([
@@ -124,7 +124,6 @@ test('the agent runs the simulation headless and reads the config', async () => 
   const hits = result['hits'] as { id: string; tick: number }[]
   expect(hits.map((h) => h.tick)).toEqual([60, 120])
   expect(json(config)).toEqual({
-    path: [],
     scenarios: [],
     active: null,
     breakpoints: [],
@@ -137,7 +136,7 @@ test('the agent runs the simulation headless and reads the config', async () => 
 test('a breakpoint proposal changes the debug config only once accepted', async () => {
   await openPanel(page, 'agent')
   const [proposed] = await prompt('watch it')
-  expect(json(proposed)).toMatchObject({ proposal: { kind: 'breakpoints', path: [] } })
+  expect(json(proposed)).toEqual(expect.objectContaining({ proposal: { kind: 'breakpoints' } }))
   const card = page.getByTestId('config-proposal')
   await expect(card).toContainText('Debug config: 1 breakpoint(s), 1 watch(es)')
   await expect(card.getByTestId('config-proposal-item')).toHaveCount(2)

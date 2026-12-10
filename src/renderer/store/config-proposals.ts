@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { ToolError } from '@core/agent'
-import type { BookPath } from '@core/model'
+import { ROOT_PATH } from '@core/model'
 import {
   mergeBreakpoints,
   mergeScenario,
@@ -15,12 +15,12 @@ import { noteOutcome } from './proposals'
 /**
  * The agent's circuit debugger config proposals
  * (docs/spec/09-circuit-debugger.md § Agent access): a scenario, or
- * breakpoints and watches, for one blueprint of a document. Accept changes
+ * breakpoints and watches, for a document's blueprint. Accept changes
  * the debug config, never the blueprint, and adds no undo step. One per
  * document; a new one replaces it.
  */
 
-export type ConfigProposal = { path: BookPath; summary: string } & (
+export type ConfigProposal = { summary: string } & (
   | { kind: 'scenario'; scenario: Scenario; replaces: boolean }
   | { kind: 'breakpoints'; breakpoints: Breakpoint[]; watches: WatchProposal[] }
 )
@@ -56,18 +56,18 @@ export const useConfigProposals = create<ConfigProposalState>()((_, get) => ({
     if (!p) return { ok: false, message: 'There is no proposal to accept.' }
     const debug = useDebug.getState()
     if (p.kind === 'scenario') {
-      const config = scenariosOf(debug, docId, p.path)
+      const config = scenariosOf(debug, docId, ROOT_PATH)
       const { list } = mergeScenario(config.list, p.scenario)
-      debug.setScenarios(docId, p.path, { list, active: config.active })
+      debug.setScenarios(docId, ROOT_PATH, { list, active: config.active })
     } else {
-      const watches = mergeWatches(watchesOf(debug, docId, p.path), p.watches)
+      const watches = mergeWatches(watchesOf(debug, docId, ROOT_PATH), p.watches)
       if (!watches.ok) return watches
       debug.setBreakpoints(
         docId,
-        p.path,
-        mergeBreakpoints(breakpointsOf(debug, docId, p.path), p.breakpoints)
+        ROOT_PATH,
+        mergeBreakpoints(breakpointsOf(debug, docId, ROOT_PATH), p.breakpoints)
       )
-      debug.setWatches(docId, p.path, watches.watches)
+      debug.setWatches(docId, ROOT_PATH, watches.watches)
     }
     close(docId, `The user accepted the proposed ${what(p)}. The proposal is closed.`)
     return { ok: true }
@@ -84,24 +84,19 @@ function store(docId: string, p: ConfigProposal, note: string): unknown {
   const replaced = docId in useConfigProposals.getState().proposals
   useConfigProposals.setState((s) => ({ proposals: { ...s.proposals, [docId]: p } }))
   return {
-    proposal: { kind: p.kind, path: p.path },
+    proposal: { kind: p.kind },
     ...(replaced ? { replaced: 'The earlier config proposal was replaced.' } : {}),
     note
   }
 }
 
 /** `propose_scenario` for one document. */
-export function proposeScenario(
-  docId: string,
-  path: BookPath,
-  scenario: Scenario,
-  summary: string
-): unknown {
-  const config = scenariosOf(useDebug.getState(), docId, path)
+export function proposeScenario(docId: string, scenario: Scenario, summary: string): unknown {
+  const config = scenariosOf(useDebug.getState(), docId, ROOT_PATH)
   const { replaces } = mergeScenario(config.list, scenario)
   return store(
     docId,
-    { kind: 'scenario', path, summary, scenario, replaces },
+    { kind: 'scenario', summary, scenario, replaces },
     `${replaces ? 'Replaces' : 'Adds'} scenario “${scenario.name}” once the user accepts. Nothing changes until then.`
   )
 }
@@ -109,16 +104,15 @@ export function proposeScenario(
 /** `propose_breakpoints` for one document; refuses more watches than a blueprint may have. */
 export function proposeBreakpoints(
   docId: string,
-  path: BookPath,
   breakpoints: readonly Breakpoint[],
   watches: readonly WatchProposal[],
   summary: string
 ): unknown {
-  const merged = mergeWatches(watchesOf(useDebug.getState(), docId, path), watches)
+  const merged = mergeWatches(watchesOf(useDebug.getState(), docId, ROOT_PATH), watches)
   if (!merged.ok) throw new ToolError('invalid-input', merged.message)
   return store(
     docId,
-    { kind: 'breakpoints', path, summary, breakpoints: [...breakpoints], watches: [...watches] },
+    { kind: 'breakpoints', summary, breakpoints: [...breakpoints], watches: [...watches] },
     `Adds ${breakpoints.length} breakpoints and ${watches.length} watches once the user accepts. Nothing changes until then.`
   )
 }

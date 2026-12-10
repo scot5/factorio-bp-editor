@@ -12,7 +12,7 @@ import {
 } from '@core/agent'
 import type { AnalysisResult } from '@core/analysis'
 import { decode, rootKind, rootPayload, type BlueprintEnvelope, type JsonObject } from '@core/codec'
-import { getNode, type Blueprint, type BookPath, ROOT_PATH } from '@core/model'
+import { rootNode, type Blueprint } from '@core/model'
 import type { PrototypeDb, PrototypeLookup } from '@core/prototypes'
 import { analyseBlueprint } from '../analysis/analyse'
 import { useAssets } from './assets'
@@ -21,13 +21,12 @@ import { lockedIn } from './subbp'
 
 /**
  * Agent proposals (docs/spec/07-agent-acp.md § Write tools, § Proposal review).
- * A proposal is a list of ops (or a whole replacement item) for one blueprint
- * of a document. The draft is always the document as it is now plus the ops,
+ * A proposal is a list of ops (or a whole replacement blueprint) for a
+ * document's blueprint. The draft is always the document as it is now plus the ops,
  * so the user can keep editing meanwhile; only Accept changes the document.
  */
 export interface Proposal {
   id: number
-  path: BookPath
   kind: 'edits' | 'import'
   ops: AgentOp[]
   /** Which ops Accept selected applies. */
@@ -196,33 +195,25 @@ export function draftOf(
   const cached = byLookup.get(lookup)
   if (cached?.links === doc.links) return cached.draft
 
-  const beforeNode = getNode(doc.envelope, p.path)
-  if (beforeNode?.kind !== 'blueprint') return null
+  const beforeNode = rootNode(doc.envelope)
+  if (beforeNode.kind !== 'blueprint') return null
   let envelope: BlueprintEnvelope
   let results: OpResult[] = []
   if (p.kind === 'import') {
-    envelope = withItem(doc.envelope, p.path, p.item!)
+    envelope = withItem(doc.envelope, p.item!)
   } else {
     ;({ envelope, results } = runOps(doc.envelope, p.ops, { db, lookup }, doc.links))
   }
-  const after = getNode(envelope, p.path)!.payload as Blueprint
+  const after = rootNode(envelope).payload as Blueprint
   const before = beforeNode.payload as Blueprint
   const draft = { envelope, results, before, after, diff: proposalDiff(before, after, lookup) }
   byLookup.set(lookup, { links: doc.links, draft })
   return draft
 }
 
-/** A copy of `envelope` with the item at `path` replaced (preview only; not a command). */
-function withItem(
-  envelope: BlueprintEnvelope,
-  path: BookPath,
-  item: JsonObject
-): BlueprintEnvelope {
-  const copy = structuredClone(envelope)
-  const node = getNode(copy, path)!
-  for (const key of Object.keys(node.payload)) delete node.payload[key]
-  Object.assign(node.payload, item)
-  return copy
+/** A copy of `envelope` with its item replaced (preview only; not a command). */
+function withItem(envelope: BlueprintEnvelope, item: JsonObject): BlueprintEnvelope {
+  return { ...envelope, [rootKind(envelope)]: item }
 }
 
 function byCode(result: AnalysisResult): Record<string, number> {
@@ -247,7 +238,7 @@ async function report(
     analyseBlueprint(draft.after, db)
   ])
   return {
-    proposal: { path: p.path, kind: p.kind, ops: p.ops.length },
+    proposal: { kind: p.kind, ops: p.ops.length },
     ...extra,
     diff: draft.diff.counts,
     warnings_before: byCode(before),
@@ -262,14 +253,12 @@ function documentOf(docId: string): OpenDocument {
   return doc
 }
 
-function blueprintPath(doc: OpenDocument, path: BookPath | undefined): BookPath {
-  const at = path ?? ROOT_PATH
-  const node = getNode(doc.envelope, at)
-  if (!node) throw new ToolError('bad-path', `No book slot at path [${at.join(', ')}]`)
+/** Refuses a document that is not a blueprint. */
+function checkBlueprint(doc: OpenDocument): void {
+  const node = rootNode(doc.envelope)
   if (node.kind !== 'blueprint') {
-    throw new ToolError('not-a-blueprint', `The item at [${at.join(', ')}] is a ${node.kind}`)
+    throw new ToolError('not-a-blueprint', `The document is a ${node.kind}, not a blueprint.`)
   }
-  return at
 }
 
 function store(docId: string, p: Proposal): void {
@@ -283,14 +272,13 @@ function store(docId: string, p: Proposal): void {
 /** The write tools of one document (07 § Write tools). */
 export function proposalHost(docId: string): ProposalHost {
   return {
-    async edits(ops, summary, path) {
+    async edits(ops, summary) {
       const doc = documentOf(docId)
-      const at = blueprintPath(doc, path)
+      checkBlueprint(doc)
       const old = useProposals.getState().proposals[docId]
-      const keep = old?.kind === 'edits' && old.path.join('/') === at.join('/') ? old : undefined
+      const keep = old?.kind === 'edits' ? old : undefined
       const p: Proposal = {
         id: nextProposal++,
-        path: at,
         kind: 'edits',
         ops: [...(keep?.ops ?? []), ...ops],
         selected: [...(keep?.selected ?? []), ...ops.map(() => true)],
@@ -303,14 +291,14 @@ export function proposalHost(docId: string): ProposalHost {
       return report(doc, p, {
         results: results.map((r, i) => ({ op: first + i, ...r })),
         ...(old && !keep
-          ? { replaced: 'The earlier proposal was for another item and was replaced.' }
+          ? { replaced: 'The earlier proposal, a replacement blueprint, was replaced.' }
           : {})
       })
     },
 
-    async importString(text, summary, path) {
+    async importString(text, summary) {
       const doc = documentOf(docId)
-      const at = blueprintPath(doc, path)
+      checkBlueprint(doc)
       let envelope: BlueprintEnvelope
       try {
         envelope = decode(text)
@@ -325,7 +313,6 @@ export function proposalHost(docId: string): ProposalHost {
       }
       const p: Proposal = {
         id: nextProposal++,
-        path: at,
         kind: 'import',
         ops: [],
         selected: [],
