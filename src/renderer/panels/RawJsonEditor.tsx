@@ -1,11 +1,10 @@
 import { useState } from 'react'
 import { replaceEntity } from '@core/edit'
-import type { BookPath, EntityLayout } from '@core/model'
+import type { EntityLayout } from '@core/model'
 import { useDocuments, type CommandResult } from '../store/documents'
 
 interface Props {
   entity: EntityLayout
-  path: BookPath
   onResult(result: CommandResult): void
 }
 
@@ -14,7 +13,7 @@ interface Props {
  * Edit opens the JSON as text; Apply checks it against the entity schema and
  * replaces the entity in one undo step, keeping every key as written.
  */
-export function RawJsonEditor({ entity, path, onResult }: Readonly<Props>): React.JSX.Element {
+export function RawJsonEditor({ entity, onResult }: Readonly<Props>): React.JSX.Element {
   const runCommand = useDocuments((s) => s.runCommand)
   const [draft, setDraft] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -56,7 +55,7 @@ export function RawJsonEditor({ entity, path, onResult }: Readonly<Props>): Reac
       setError(e instanceof Error ? e.message : String(e))
       return
     }
-    const result = runCommand(replaceEntity, { path, index: entity.index, entity: parsed })
+    const result = runCommand(replaceEntity, { index: entity.index, entity: parsed })
     if (!result.ok) {
       setError(result.message)
       return

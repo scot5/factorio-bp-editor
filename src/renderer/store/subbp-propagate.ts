@@ -1,8 +1,8 @@
 import { diffBlueprints } from '@core/analysis'
 import type { BlueprintEnvelope } from '@core/codec'
-import { execute, isDirty, syncInstances, type SyncInstancesArgs } from '@core/edit'
+import { execute, isDirty, ROOT_KEY, syncInstances, type SyncInstancesArgs } from '@core/edit'
 import type { LibraryEntry } from '@core/library'
-import { getNode, pathKey, pathOfKey, type Blueprint, type BookPath } from '@core/model'
+import type { Blueprint } from '@core/model'
 import { staleInstances, usersInOrder, type Instance, type SyncSource } from '@core/subbp'
 import { useAssets } from './assets'
 import { useDocuments, type OpenDocument } from './documents'
@@ -105,7 +105,7 @@ class Changed {
 
 type LoadSource = (entry: LibraryEntry) => Promise<Loaded>
 
-/** One `syncInstances` per blueprint of the entry that has out-of-date instances. */
+/** The `syncInstances` of the entry's out-of-date instances, if it has any. */
 interface Plan {
   jobs: SyncInstancesArgs[]
   count: number
@@ -136,21 +136,14 @@ async function planUpdate(
   load: LoadSource
 ): Promise<({ ok: true } & Plan) | Fail> {
   const { lookup, db } = useAssets.getState()
-  const jobs: SyncInstancesArgs[] = []
-  let count = 0
-  for (const [key, list] of Object.entries(state.links.instances ?? {})) {
-    const path = pathOfKey(key)
-    if (!path) continue
-    const read = await changedSources(list, changed, load)
-    if (!read.ok) return read
-    const hashes = new Map(Object.entries(read.sources).map(([id, s]) => [id, s.materialised.hash]))
-    const stale = staleInstances(list, hashes)
-    if (!stale.size) continue
-    count += stale.size
-    const updates = list.filter((i) => stale.has(i.id)).map((i) => ({ id: i.id, source: i.source }))
-    jobs.push({ path, updates, sources: read.sources, lookup, db })
-  }
-  return { ok: true, jobs, count }
+  const list = state.links.instances?.[ROOT_KEY] ?? []
+  const read = await changedSources(list, changed, load)
+  if (!read.ok) return read
+  const hashes = new Map(Object.entries(read.sources).map(([id, s]) => [id, s.materialised.hash]))
+  const stale = staleInstances(list, hashes)
+  if (!stale.size) return { ok: true, jobs: [], count: 0 }
+  const updates = list.filter((i) => stale.has(i.id)).map((i) => ({ id: i.id, source: i.source }))
+  return { ok: true, jobs: [{ updates, sources: read.sources, lookup, db }], count: stale.size }
 }
 
 /** Runs the updates on an entry's state outside any tab: each one undo step in its history. */
@@ -161,7 +154,7 @@ function applyPlan(
   let { envelope, links, history } = state
   const warnings: string[] = []
   for (const job of jobs) {
-    const result = execute(envelope, history, syncInstances, job, { links, activePath: job.path })
+    const result = execute(envelope, history, syncInstances, job, { links })
     if (!result.ok) return result
     envelope = result.envelope
     links = result.links
@@ -171,31 +164,23 @@ function applyPlan(
   return { ok: true, envelope, links, history, warnings }
 }
 
-const blueprintAt = (envelope: BlueprintEnvelope, path: BookPath): Blueprint | undefined => {
-  const node = getNode(envelope, path)
-  return node?.kind === 'blueprint' ? (node.payload as Blueprint) : undefined
-}
+const blueprintOf = (envelope: BlueprintEnvelope): Blueprint | undefined =>
+  'blueprint' in envelope ? (envelope.blueprint as Blueprint) : undefined
 
-/** What the updates change in each blueprint they touch, added up. */
-function changeCounts(
-  before: BlueprintEnvelope,
-  after: BlueprintEnvelope,
-  paths: readonly BookPath[]
-): ChangeCounts {
-  const { lookup } = useAssets.getState()
+/** What the updates change in the entry's blueprint. */
+function changeCounts(before: BlueprintEnvelope, after: BlueprintEnvelope): ChangeCounts {
   const counts: ChangeCounts = { added: 0, changed: 0, removed: 0, wires: 0, tiles: 0 }
-  for (const path of new Map(paths.map((p) => [pathKey(p), p])).values()) {
-    const was = blueprintAt(before, path)
-    const now = blueprintAt(after, path)
-    if (!was || !now) continue
-    const diff = diffBlueprints(was, now, lookup)
-    counts.added += diff.added.length
-    counts.changed += diff.changed.length
-    counts.removed += diff.removed.length
-    counts.wires += diff.wires.added.length + diff.wires.removed.length
-    counts.tiles += diff.tiles.added + diff.tiles.removed + diff.tiles.changed
+  const was = blueprintOf(before)
+  const now = blueprintOf(after)
+  if (!was || !now) return counts
+  const diff = diffBlueprints(was, now, useAssets.getState().lookup)
+  return {
+    added: diff.added.length,
+    changed: diff.changed.length,
+    removed: diff.removed.length,
+    wires: diff.wires.added.length + diff.wires.removed.length,
+    tiles: diff.tiles.added + diff.tiles.removed + diff.tiles.changed
   }
-  return counts
 }
 
 // ---------------------------------------------------------------------------
@@ -272,11 +257,10 @@ async function checkRow(
   if (!after.ok) return { kind: 'error', message: after.message }
   worked.set(row.id, after.envelope)
   changed.add(row.id)
-  const paths = plan.jobs.map((j) => j.path)
   return {
     kind: 'ready',
     count: plan.count,
-    changes: changeCounts(state.envelope, after.envelope, paths),
+    changes: changeCounts(state.envelope, after.envelope),
     warnings: after.warnings,
     unsaved: state.doc !== undefined && isDirty(state.doc.history)
   }

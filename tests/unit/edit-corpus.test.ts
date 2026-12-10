@@ -32,7 +32,7 @@ import {
   type StateCommand,
   type History
 } from '@core/edit'
-import { defaultPath, findAll, getNode, type Blueprint } from '@core/model'
+import { defaultPath, findAll, getNode, rootNode, type Blueprint } from '@core/model'
 import { fallbackPrototypeLookup as lookup, railGridOffset } from '@core/prototypes'
 import { CORPUS_DIR, loadCorpus } from './corpus'
 
@@ -43,25 +43,25 @@ import { CORPUS_DIR, loadCorpus } from './corpus'
 
 describe.each(loadCorpus())('$name', ({ text }) => {
   it('encodes to the original string again after edits are undone', () => {
-    const start = decode(text)
+    // A document is one item (08 § Folders and books): a book's default item stands in for it.
+    const decoded = decode(text)
+    const item = getNode(decoded, defaultPath(decoded))!
+    const start = { [item.kind]: item.payload } as BlueprintEnvelope
     let envelope = start
     let history = emptyHistory()
-    const paths = [[], [...defaultPath(start)]]
-    for (const path of paths) {
-      for (const command of [setLabel, setDescription]) {
-        for (const value of ['Edited [item=iron-plate]', '']) {
-          const result = execute(envelope, history, command, { path, text: value })
-          if (!result.ok) throw new Error(result.message)
-          envelope = result.envelope
-          history = result.history
-        }
+    for (const command of [setLabel, setDescription]) {
+      for (const value of ['Edited [item=iron-plate]', '']) {
+        const result = execute(envelope, history, command, { text: value })
+        if (!result.ok) throw new Error(result.message)
+        envelope = result.envelope
+        history = result.history
       }
     }
-    const bp = getNode(envelope, defaultPath(envelope))
-    const count = bp?.kind === 'blueprint' ? ((bp.payload as Blueprint).entities?.length ?? 0) : 0
-    const start0 = (): Blueprint => getNode(start, defaultPath(start))!.payload as Blueprint
+    const bp = rootNode(envelope)
+    const count = bp.kind === 'blueprint' ? ((bp.payload as Blueprint).entities?.length ?? 0) : 0
+    const start0 = (): Blueprint => rootNode(start).payload as Blueprint
     if (count > 0) {
-      const sel = { path: [...defaultPath(start)], indexes: [...Array(count).keys()], lookup }
+      const sel = { indexes: [...Array(count).keys()], lookup }
       const entities = (bp!.payload as Blueprint).entities!
       const first = entities[0]!
       const at = (types: string[]): number[] => {
@@ -79,7 +79,7 @@ describe.each(loadCorpus())('$name', ({ text }) => {
           setControlBehavior as Command<never>,
           { ...sel, values: { circuit_enabled: true, read_contents: undefined }, label: 'Edit' }
         ],
-        [replaceEntity as Command<never>, { path: sel.path, index: 0, entity: { ...first, x: 1 } }]
+        [replaceEntity as Command<never>, { index: 0, entity: { ...first, x: 1 } }]
       ]
       if (middleKey)
         inspector.push([
@@ -106,7 +106,6 @@ describe.each(loadCorpus())('$name', ({ text }) => {
         wiring.push([
           connectWire as Command<never>,
           {
-            path: sel.path,
             a: { entity: numbers[count - 1], connector: 1 },
             b: { entity: numbers[0], connector: 1 },
             db: null,
@@ -119,12 +118,11 @@ describe.each(loadCorpus())('$name', ({ text }) => {
           [
             disconnectWire as Command<never>,
             {
-              path: sel.path,
               a: { entity: w[0], connector: w[1] },
               b: { entity: w[2], connector: w[3] }
             }
           ],
-          [removeWires as Command<never>, { path: sel.path, entities: [w[2]] }]
+          [removeWires as Command<never>, { entities: [w[2]] }]
         )
       const edits: [Command<never>, object][] = [
         ...inspector,
@@ -156,19 +154,17 @@ describe.each(loadCorpus())('$name', ({ text }) => {
         history = result.history
       }
     }
-    // Item and book edits: icons, snapping, adding, moving and removing slots, the active slot.
+    // Item edits: icons and snapping.
     const items: [Command<never> | StateCommand<never>, object][] = []
-    for (const path of paths) {
-      items.push(
-        [setIcons as Command<never>, { path, icons: [undefined, { name: 'rail' }] }],
-        [setIcons as Command<never>, { path, icons: [] }]
-      )
-      if (getNode(envelope, path)?.kind === 'blueprint')
-        items.push([
-          setSnapping as Command<never>,
-          { path, grid: { x: 3, y: 5 }, absolute: true, offset: { x: 1, y: 2 } }
-        ])
-    }
+    items.push(
+      [setIcons as Command<never>, { icons: [undefined, { name: 'rail' }] }],
+      [setIcons as Command<never>, { icons: [] }]
+    )
+    if (rootNode(envelope).kind === 'blueprint')
+      items.push([
+        setSnapping as Command<never>,
+        { grid: { x: 3, y: 5 }, absolute: true, offset: { x: 1, y: 2 } }
+      ])
     for (const [command, args] of items) {
       const result = execute(envelope, history, command, args as never)
       if (!result.ok) throw new Error(result.message)
@@ -198,7 +194,7 @@ describe('elevated_rail_intersection.txt', () => {
       .map((e) => `${e.name}@${e.position.x},${e.position.y}:${e.direction ?? 0}`)
       .sort((a, b) => a.localeCompare(b))
   const apply = (command: Command<never>, args: object): BlueprintEnvelope => {
-    const sel = { path: [], indexes: [...entities(start).keys()], lookup }
+    const sel = { indexes: [...entities(start).keys()], lookup }
     const result = execute(start, emptyHistory() as History, command, { ...sel, ...args } as never)
     if (!result.ok) throw new Error(result.message)
     return result.envelope
@@ -269,7 +265,6 @@ describe.each(loadCorpus())('copy and paste: $name', ({ text }) => {
       }
       const empty = { blueprint: { item: 'blueprint', version: 562954250027018 } }
       const result = execute(empty, emptyHistory(), pasteEntities, {
-        path: [],
         clip,
         offset: back,
         lookup

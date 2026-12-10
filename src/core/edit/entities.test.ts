@@ -64,10 +64,7 @@ function run(
 }
 
 const all = (envelope: BlueprintEnvelope): number[] => entitiesOf(envelope).map((_, i) => i)
-const sel = (
-  envelope: BlueprintEnvelope
-): { path: number[]; indexes: number[]; lookup: PrototypeLookup } => ({
-  path: [],
+const sel = (envelope: BlueprintEnvelope): { indexes: number[]; lookup: PrototypeLookup } => ({
   indexes: all(envelope),
   lookup
 })
@@ -80,7 +77,6 @@ describe('moveEntities', () => {
     ])
     const result = ok(
       execute(start, emptyHistory(), moveEntities, {
-        path: [],
         indexes: [1],
         lookup,
         dx: 2,
@@ -96,7 +92,7 @@ describe('moveEntities', () => {
 
   it('rejects fractions, odd rail steps and missing entities', () => {
     const start = blueprint([{ name: 'straight-rail', position: { x: 1, y: 1 } }])
-    const args = { path: [], indexes: [0], lookup }
+    const args = { indexes: [0], lookup }
     expect(execute(start, emptyHistory(), moveEntities, { ...args, dx: 0.5, dy: 0 }).ok).toBe(false)
     expect(execute(start, emptyHistory(), moveEntities, { ...args, dx: 1, dy: 0 }).ok).toBe(false)
     expect(execute(start, emptyHistory(), moveEntities, { ...args, dx: 2, dy: -4 }).ok).toBe(true)
@@ -335,7 +331,7 @@ describe('deleteEntities', () => {
 
   it('removes the entities and the wires, schedules and couplings that name them', () => {
     const { envelope, history } = run(start, [
-      [deleteEntities as Command<never>, { path: [], indexes: [0, 2], lookup }]
+      [deleteEntities as Command<never>, { indexes: [0, 2], lookup }]
     ])
     const bp = envelope['blueprint'] as JsonObject
     expect(entitiesOf(envelope).map((e) => e.entity_number)).toEqual([2, 4])

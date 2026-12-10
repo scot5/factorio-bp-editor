@@ -52,10 +52,9 @@ interface Props {
 
 type SetSettings = (values: Readonly<Record<string, JsonValue | undefined>>, label: string) => void
 
-function useSet(node: EnvelopeNode, onResult: Props['onResult']): SetSettings {
+function useSet(onResult: Props['onResult']): SetSettings {
   const runCommand = useDocuments((s) => s.runCommand)
-  return (values, label) =>
-    onResult(runCommand(setPlannerSettings, { path: node.path, values, label }))
+  return (values, label) => onResult(runCommand(setPlannerSettings, { values, label }))
 }
 
 const choiceCache = new WeakMap<PrototypeDb, Map<string, Choice[]>>()
@@ -219,7 +218,7 @@ function AddPicker({
 
 function DeconstructionForm({ node, onResult }: Readonly<Props>): React.JSX.Element {
   const db = useAssets((s) => s.db)
-  const set = useSet(node, onResult)
+  const set = useSet(onResult)
   const settings = settingsOf(node)
   const entityList = settings['entity_filters']
   const tileList = settings['tile_filters']
@@ -367,7 +366,7 @@ function DeconstructionForm({ node, onResult }: Readonly<Props>): React.JSX.Elem
 
 function UpgradeForm({ node, onResult }: Readonly<Props>): React.JSX.Element {
   const db = useAssets((s) => s.db)
-  const set = useSet(node, onResult)
+  const set = useSet(onResult)
   const list = settingsOf(node)['mappers']
   const sources = cachedChoices(db, 'upgrade-sources', upgradeSourceChoices)
   const setMapper = (index: number, mapper: JsonObject | undefined, label: string): void =>

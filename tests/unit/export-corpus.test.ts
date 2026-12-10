@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { decode, type BlueprintEnvelope, type JsonObject } from '@core/codec'
 import { deleteEntities, emptyHistory, execute, needsRenumber, prepareExport } from '@core/edit'
 import { migrate1to2 } from '@core/migrate'
-import { findAll, type Blueprint } from '@core/model'
+import { findAll, rootNode, type Blueprint } from '@core/model'
 import { fallbackPrototypeLookup as lookup } from '@core/prototypes'
 import { loadCorpus } from './corpus'
 
@@ -40,23 +40,19 @@ describe('export renumbering over the corpus', () => {
       findAll(imported(file.text), 'blueprint')
         .filter((node) => ((node.payload as Blueprint).entities?.length ?? 0) >= 3)
         .slice(0, 3)
-        .map((node) => [`${file.name} ${node.path.join('/')}`, file, node.path] as const)
+        .map((node) => [`${file.name} ${node.path.join('/')}`, node.payload] as const)
     )
-  )('%s is dense after a delete', (_, file, path) => {
-    let envelope = imported(file.text)
-    const result = execute(envelope, emptyHistory(), deleteEntities, {
-      path,
+  )('%s is dense after a delete', (_, payload) => {
+    // A document is one blueprint (08 § Folders and books).
+    const result = execute({ blueprint: payload }, emptyHistory(), deleteEntities, {
       indexes: [0],
       lookup
     })
     if (!result.ok) throw new Error(result.message)
-    envelope = result.envelope
-    const before = findAll(envelope, 'blueprint').find((n) => n.path.join('/') === path.join('/'))!
-      .payload as Blueprint
+    const envelope = result.envelope
+    const before = rootNode(envelope).payload as Blueprint
     expect(needsRenumber(before)).toBe(true)
-    const after = findAll(prepareExport(envelope), 'blueprint').find(
-      (n) => n.path.join('/') === path.join('/')
-    )!.payload as Blueprint
+    const after = rootNode(prepareExport(envelope)).payload as Blueprint
     expect(needsRenumber(after)).toBe(false)
     expect(Object.keys(after)).toEqual(Object.keys(before))
     // Delete leaves no dangling references, so nothing is dropped.

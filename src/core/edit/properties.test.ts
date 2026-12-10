@@ -38,7 +38,7 @@ const entitiesOf = (envelope: BlueprintEnvelope): JsonObject[] =>
   (envelope['blueprint'] as JsonObject)['entities'] as JsonObject[]
 
 function run<A>(envelope: BlueprintEnvelope, command: Command<A>, args: A): ExecuteResult {
-  return execute(envelope, emptyHistory(), command, args, { activePath: [], now: 0 })
+  return execute(envelope, emptyHistory(), command, args, { now: 0 })
 }
 
 function ok(result: ExecuteResult): Extract<ExecuteResult, { ok: true }> {
@@ -67,7 +67,6 @@ describe('setEntityProperty', () => {
   it('sets, replaces and removes a key, keeping its position', () => {
     const doc = blueprint([{ name: 'iron-chest', position: { x: 0.5, y: 0.5 }, bar: 4, x: 1 }])
     const set = runAndUndo(doc, setEntityProperty, {
-      path: [],
       indexes: [0],
       lookup,
       key: 'bar',
@@ -82,7 +81,6 @@ describe('setEntityProperty', () => {
     ])
     expect(entitiesOf(set.envelope)[0]!['bar']).toBe(10)
     const removed = runAndUndo(doc, setEntityProperty, {
-      path: [],
       indexes: [0],
       lookup,
       key: 'bar',
@@ -98,7 +96,6 @@ describe('setEntityProperty', () => {
     ])
     const filter = { name: 'iron-plate', quality: 'normal', comparator: '=' }
     const result = runAndUndo(doc, setEntityProperty, {
-      path: [],
       indexes: [0, 1],
       lookup,
       key: 'filter',
@@ -111,22 +108,20 @@ describe('setEntityProperty', () => {
 
   it('adds no step when nothing changes', () => {
     const doc = blueprint([{ name: 'iron-chest', position: { x: 0.5, y: 0.5 }, bar: 4 }])
-    const result = ok(
-      run(doc, setEntityProperty, { path: [], indexes: [0], lookup, key: 'bar', value: 4 })
-    )
+    const result = ok(run(doc, setEntityProperty, { indexes: [0], lookup, key: 'bar', value: 4 }))
     expect(result.changed).toBe(false)
   })
 
   it('merges typing into the same field into one step', () => {
     const doc = blueprint([{ name: 'train-stop', position: { x: 1, y: 1 } }])
-    const args = { path: [], indexes: [0], lookup, key: 'station' }
+    const args = { indexes: [0], lookup, key: 'station' }
     const first = ok(run(doc, setEntityProperty, { ...args, value: 'A' }))
     const second = execute(
       first.envelope,
       first.history,
       setEntityProperty,
       { ...args, value: 'AB' },
-      { activePath: [], now: 500 }
+      { now: 500 }
     )
     expect(ok(second).history.undo).toHaveLength(1)
   })
@@ -134,7 +129,6 @@ describe('setEntityProperty', () => {
   it('rejects keys other commands own and missing entities', () => {
     const doc = blueprint([{ name: 'iron-chest', position: { x: 0.5, y: 0.5 } }])
     const owned = run(doc, setEntityProperty, {
-      path: [],
       indexes: [0],
       lookup,
       key: 'position',
@@ -142,7 +136,6 @@ describe('setEntityProperty', () => {
     })
     expect(owned).toMatchObject({ ok: false, message: expect.stringContaining('position') })
     const missing = run(doc, setEntityProperty, {
-      path: [],
       indexes: [3],
       lookup,
       key: 'bar',
@@ -156,7 +149,6 @@ describe('setQuality', () => {
   it('sets a quality and removes the key for normal', () => {
     const doc = blueprint([assembler()])
     const rare = runAndUndo(doc, setQuality, {
-      path: [],
       indexes: [0],
       lookup,
       quality: 'legendary',
@@ -165,7 +157,7 @@ describe('setQuality', () => {
     expect(entitiesOf(rare.envelope)[0]!['quality']).toBe('legendary')
     expect(rare.warnings).toEqual([])
     const normal = ok(
-      run(rare.envelope, setQuality, { path: [], indexes: [0], lookup, quality: 'normal', db })
+      run(rare.envelope, setQuality, { indexes: [0], lookup, quality: 'normal', db })
     )
     expect(entitiesOf(normal.envelope)[0]).not.toHaveProperty('quality')
   })
@@ -173,7 +165,6 @@ describe('setQuality', () => {
   it('warns about a quality the game data lacks', () => {
     const result = ok(
       run(blueprint([assembler()]), setQuality, {
-        path: [],
         indexes: [0],
         lookup,
         quality: 'mythic',
@@ -187,7 +178,6 @@ describe('setQuality', () => {
 describe('setRecipe', () => {
   it('sets the recipe with normal quality, as the game writes it', () => {
     const result = runAndUndo(blueprint([assembler()]), setRecipe, {
-      path: [],
       indexes: [0],
       lookup,
       recipe: 'iron-gear-wheel',
@@ -202,7 +192,6 @@ describe('setRecipe', () => {
   it('keeps the recipe quality unless given, and clears both keys', () => {
     const doc = blueprint([assembler({ recipe: 'copper-cable', recipe_quality: 'uncommon' })])
     const kept = runAndUndo(doc, setRecipe, {
-      path: [],
       indexes: [0],
       lookup,
       recipe: 'iron-gear-wheel',
@@ -210,7 +199,6 @@ describe('setRecipe', () => {
     })
     expect(entitiesOf(kept.envelope)[0]!['recipe_quality']).toBe('uncommon')
     const quality = runAndUndo(doc, setRecipe, {
-      path: [],
       indexes: [0],
       lookup,
       recipe: 'copper-cable',
@@ -219,7 +207,6 @@ describe('setRecipe', () => {
     })
     expect(entitiesOf(quality.envelope)[0]!['recipe_quality']).toBe('legendary')
     const cleared = runAndUndo(doc, setRecipe, {
-      path: [],
       indexes: [0],
       lookup,
       recipe: undefined,
@@ -233,7 +220,6 @@ describe('setRecipe', () => {
   it('warns about a recipe the machine cannot craft, but applies it', () => {
     const result = ok(
       run(blueprint([assembler()]), setRecipe, {
-        path: [],
         indexes: [0],
         lookup,
         recipe: 'iron-plate',
@@ -249,7 +235,7 @@ describe('setRecipe', () => {
       { name: 'electric-mining-drill', position: { x: 1.5, y: 1.5 } },
       { name: 'rocket-silo', position: { x: 10.5, y: 10.5 } }
     ])
-    const args = { path: [], lookup, recipe: 'iron-gear-wheel', db }
+    const args = { lookup, recipe: 'iron-gear-wheel', db }
     expect(run(doc, setRecipe, { ...args, indexes: [0] })).toMatchObject({
       ok: false,
       message: 'electric-mining-drill has no recipe.'
@@ -264,7 +250,6 @@ describe('setRecipe', () => {
     const doc = blueprint([assembler(), { name: 'modded-machine', position: { x: 9, y: 9 } }])
     const result = ok(
       run(doc, setRecipe, {
-        path: [],
         indexes: [0, 1],
         lookup: fallbackPrototypeLookup,
         recipe: 'iron-gear-wheel',
@@ -284,7 +269,6 @@ describe('setModules', () => {
 
   it('writes one insert plan per module and quality, by slot', () => {
     const result = runAndUndo(blueprint([assembler()]), setModules, {
-      path: [],
       indexes: [0],
       lookup,
       modules: [speed, prod, null, speed],
@@ -310,9 +294,7 @@ describe('setModules', () => {
 
   it('uses the module inventory of the entity type', () => {
     const doc = blueprint([{ name: 'beacon', position: { x: 1.5, y: 1.5 } }])
-    const result = ok(
-      run(doc, setModules, { path: [], indexes: [0], lookup, modules: [speed], db })
-    )
+    const result = ok(run(doc, setModules, { indexes: [0], lookup, modules: [speed], db }))
     const items = entitiesOf(result.envelope)[0]!['items'] as unknown as InsertPlan[]
     expect(items[0]!.items.in_inventory).toEqual([{ inventory: 1, stack: 0 }])
   })
@@ -326,7 +308,6 @@ describe('setModules', () => {
       })
     ])
     const result = runAndUndo(doc, setModules, {
-      path: [],
       indexes: [0],
       lookup,
       modules: [null, null],
@@ -338,7 +319,7 @@ describe('setModules', () => {
   it('warns about too many modules and disallowed effects', () => {
     const doc = blueprint([{ name: 'beacon', position: { x: 1.5, y: 1.5 } }])
     const result = ok(
-      run(doc, setModules, { path: [], indexes: [0], lookup, modules: [prod, prod, prod], db })
+      run(doc, setModules, { indexes: [0], lookup, modules: [prod, prod, prod], db })
     )
     expect(result.warnings).toEqual([
       'beacon has 2 module slots, not 3.',
@@ -348,7 +329,7 @@ describe('setModules', () => {
 
   it('warns when the recipe forbids an effect', () => {
     const doc = blueprint([assembler({ recipe: 'casting-pipe' })])
-    const result = ok(run(doc, setModules, { path: [], indexes: [0], lookup, modules: [prod], db }))
+    const result = ok(run(doc, setModules, { indexes: [0], lookup, modules: [prod], db }))
     expect(result.warnings).toEqual([
       'casting-pipe does not allow productivity (productivity-module).'
     ])
@@ -356,13 +337,12 @@ describe('setModules', () => {
 
   it('rejects entities without module slots and 1.1 item maps', () => {
     const chest = blueprint([{ name: 'iron-chest', position: { x: 0.5, y: 0.5 } }])
-    expect(
-      run(chest, setModules, { path: [], indexes: [0], lookup, modules: [speed], db })
-    ).toMatchObject({ ok: false, message: 'iron-chest has no module slots.' })
+    expect(run(chest, setModules, { indexes: [0], lookup, modules: [speed], db })).toMatchObject({
+      ok: false,
+      message: 'iron-chest has no module slots.'
+    })
     const legacy = blueprint([assembler({ items: { 'speed-module': 2 } })])
-    expect(
-      run(legacy, setModules, { path: [], indexes: [0], lookup, modules: [speed], db }).ok
-    ).toBe(false)
+    expect(run(legacy, setModules, { indexes: [0], lookup, modules: [speed], db }).ok).toBe(false)
   })
 })
 
@@ -411,17 +391,16 @@ describe('replaceEntity', () => {
 
   it('replaces the entity, keeping unknown keys', () => {
     const entity = { entity_number: 2, name: 'steel-chest', position: { x: 1.5, y: 0.5 }, z: [1] }
-    const result = runAndUndo(doc, replaceEntity, { path: [], index: 1, entity })
+    const result = runAndUndo(doc, replaceEntity, { index: 1, entity })
     expect(entitiesOf(result.envelope)[1]).toEqual(entity)
   })
 
   it('rejects JSON that is not a valid entity', () => {
-    expect(run(doc, replaceEntity, { path: [], index: 0, entity: [1] })).toMatchObject({
+    expect(run(doc, replaceEntity, { index: 0, entity: [1] })).toMatchObject({
       ok: false,
       message: 'An entity must be a JSON object.'
     })
     const bad = run(doc, replaceEntity, {
-      path: [],
       index: 0,
       entity: { entity_number: 1, name: 'iron-chest', position: { x: 'a', y: 0 } }
     })
@@ -430,7 +409,6 @@ describe('replaceEntity', () => {
 
   it('rejects a changed entity number', () => {
     const result = run(doc, replaceEntity, {
-      path: [],
       index: 0,
       entity: { entity_number: 9, name: 'iron-chest', position: { x: 0.5, y: 0.5 } }
     })

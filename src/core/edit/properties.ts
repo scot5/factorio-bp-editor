@@ -1,14 +1,8 @@
 import { isJsonObject, type BlueprintEnvelope, type JsonObject, type JsonValue } from '../codec'
 import { MODULE_INVENTORY, moduleLimits } from '../analysis/effects'
-import {
-  EntitySchema,
-  formatIssuePath,
-  getNode,
-  type BlueprintEntity,
-  type BookPath,
-  type InsertPlan
-} from '../model'
+import { EntitySchema, formatIssuePath, type BlueprintEntity, type InsertPlan } from '../model'
 import { displayName, type PrototypeDb } from '../prototypes'
+import { rootBlueprint } from './item'
 import { CommandRejected, defineCommand } from './command'
 import type { EntitiesArgs } from './entities'
 
@@ -58,7 +52,6 @@ export interface SetModulesArgs extends EntitiesArgs {
 }
 
 export interface ReplaceEntityArgs {
-  path: BookPath
   index: number
   /** The edited entity JSON (the inspector's Raw JSON tab). */
   entity: unknown
@@ -82,14 +75,12 @@ export function setKey(obj: JsonObject, key: string, value: JsonValue | undefine
   }
 }
 
-function entitiesOf(draft: BlueprintEnvelope, path: BookPath): BlueprintEntity[] {
-  const node = getNode(draft, path)
-  if (node?.kind !== 'blueprint') throw new CommandRejected('That blueprint no longer exists.')
-  return (node.payload['entities'] ?? []) as BlueprintEntity[]
+function entitiesOf(draft: BlueprintEnvelope): BlueprintEntity[] {
+  return (rootBlueprint(draft)['entities'] ?? []) as BlueprintEntity[]
 }
 
 export function selected(draft: BlueprintEnvelope, args: EntitiesArgs): BlueprintEntity[] {
-  const entities = entitiesOf(draft, args.path)
+  const entities = entitiesOf(draft)
   return [...new Set(args.indexes)].map((i) => {
     const entity = entities[i]
     if (!entity) throw new CommandRejected('A selected entity no longer exists.')
@@ -98,7 +89,7 @@ export function selected(draft: BlueprintEnvelope, args: EntitiesArgs): Blueprin
 }
 
 export const indexKey = (args: EntitiesArgs): string =>
-  `${args.path.join('/')}:${[...new Set(args.indexes)].sort((a, b) => a - b).join(',')}`
+  [...new Set(args.indexes)].sort((a, b) => a - b).join(',')
 
 const entityName = (db: PrototypeDb | null, name: string): string => displayName(db, 'entity', name)
 
@@ -286,7 +277,7 @@ export const replaceEntity = defineCommand<ReplaceEntityArgs>({
   name: 'replaceEntity',
   label: () => 'Edit entity',
   run(draft, args) {
-    const entities = entitiesOf(draft, args.path)
+    const entities = entitiesOf(draft)
     const current = entities[args.index]
     if (!current) throw new CommandRejected('That entity no longer exists.')
     if (!isJsonObject(args.entity)) throw new CommandRejected('An entity must be a JSON object.')

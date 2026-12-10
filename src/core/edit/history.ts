@@ -1,6 +1,5 @@
 import { applyPatches, enablePatches, produce, produceWithPatches, type Patch } from 'immer'
 import type { BlueprintEnvelope } from '../codec'
-import type { BookPath } from '../model'
 import { CommandRejected, type Command } from './command'
 import { lockProblem } from '../subbp/lock'
 import { newInvariantProblem } from './invariants'
@@ -38,8 +37,6 @@ export interface HistoryEntry {
   /** Patches over the edit state: paths start with `'envelope'` or `'links'`. */
   readonly patches: readonly Patch[]
   readonly inverse: readonly Patch[]
-  /** The blueprint shown when the edit was made; undo and redo go back to it. */
-  readonly activePath: readonly number[]
   readonly mergeKey?: string
   /** When the edit was made (ms), for merging. */
   readonly time: number
@@ -83,8 +80,6 @@ export function markClean(history: History): History {
 }
 
 export interface ExecuteOptions {
-  /** The blueprint shown in the editor; stored with the step. */
-  activePath?: BookPath
   /** Current time in ms (tests pass it); defaults to `Date.now()`. */
   now?: number
   /** The document's links before the edit; defaults to none. */
@@ -160,7 +155,6 @@ export function execute<A>(
     label: command.label(args),
     patches: merge ? [...top.patches, ...patches] : patches,
     inverse: merge ? [...inverse, ...top.inverse] : inverse,
-    activePath: [...(options.activePath ?? [])],
     time: now,
     // A merged step goes from the state before `top` to the state after this edit.
     orderBefore: merge ? unionOrders(top.orderBefore, orderBefore) : orderBefore,

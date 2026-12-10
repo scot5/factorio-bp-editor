@@ -11,7 +11,7 @@ import {
   type Direction,
   type Position
 } from '../geometry'
-import { entityFootprint, getNode, type BlueprintEntity, type BookPath } from '../model'
+import { entityFootprint, type BlueprintEntity } from '../model'
 import {
   canMirror,
   canRotate,
@@ -21,6 +21,7 @@ import {
   type EntityPrototypeInfo,
   type PrototypeLookup
 } from '../prototypes'
+import { rootBlueprint } from './item'
 import { CommandRejected, defineCommand } from './command'
 
 /**
@@ -31,8 +32,6 @@ import { CommandRejected, defineCommand } from './command'
  */
 
 export interface EntitiesArgs {
-  /** Book path of the blueprint. */
-  path: BookPath
   /** Indexes into the blueprint's `entities`. */
   indexes: readonly number[]
   /** Sizes and types (the PrototypeDb or the fallback table). */
@@ -61,14 +60,8 @@ interface Target {
   info: EntityPrototypeInfo | undefined
 }
 
-function blueprintOf(draft: BlueprintEnvelope, path: BookPath): JsonObject {
-  const node = getNode(draft, path)
-  if (node?.kind !== 'blueprint') throw new CommandRejected('That blueprint no longer exists.')
-  return node.payload
-}
-
 function targets(draft: BlueprintEnvelope, args: EntitiesArgs): Target[] {
-  const entities = (blueprintOf(draft, args.path)['entities'] ?? []) as BlueprintEntity[]
+  const entities = (rootBlueprint(draft)['entities'] ?? []) as BlueprintEntity[]
   return [...new Set(args.indexes)].map((i) => {
     const entity = entities[i]
     if (!entity) throw new CommandRejected('A selected entity no longer exists.')
@@ -166,7 +159,7 @@ export const deleteEntities = defineCommand<EntitiesArgs>({
   name: 'deleteEntities',
   label: (args) => `Delete ${count(new Set(args.indexes).size)}`,
   run(draft, args) {
-    const blueprint = blueprintOf(draft, args.path)
+    const blueprint = rootBlueprint(draft)
     const list = targets(draft, args)
     if (!list.length) return
     const doomed = new Set(list.map((t) => t.entity))

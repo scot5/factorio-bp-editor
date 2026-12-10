@@ -120,7 +120,10 @@ describe('LibraryStore', () => {
     } as HistoryFile['history']
     const file: HistoryFile = { version: HISTORY_FILE_VERSION, history }
     const entry = await store.create({ ...blueprint, title: 'Mall', folder: null, history: file })
-    expect((await store.read(entry.id)).history).toEqual(history)
+    // Old files record the book path of each step; it is read and dropped.
+    const kept: Record<string, unknown> = { ...step }
+    delete kept['activePath']
+    expect((await store.read(entry.id)).history).toEqual({ ...history, undo: [kept] })
     expect(files()).toEqual([`${entry.id}.history.json`, `${entry.id}.txt`])
 
     const bad = { version: HISTORY_FILE_VERSION, history: { ...history, nextId: 0 } }

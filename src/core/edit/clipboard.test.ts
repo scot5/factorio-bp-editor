@@ -44,7 +44,7 @@ function ok(result: ExecuteResult): Extract<ExecuteResult, { ok: true }> {
 }
 
 function paste(target: Blueprint, clip: Blueprint, x: number, y: number): ExecuteResult {
-  const args: PasteArgs = { path: [], clip, offset: { x, y }, lookup }
+  const args: PasteArgs = { clip, offset: { x, y }, lookup }
   return execute(envelope(target), emptyHistory(), pasteEntities, args)
 }
 
@@ -239,7 +239,7 @@ describe('pasteEntities', () => {
 
   it('keeps locked sub-blueprint members and wires the pasted entities to them', () => {
     const locked = new Map([[1, { id: 'a', title: 'Unloader' }]])
-    const args: PasteArgs = { path: [], clip, offset: { x: 12, y: 21 }, lookup, locked }
+    const args: PasteArgs = { clip, offset: { x: 12, y: 21 }, lookup, locked }
     const result = ok(execute(envelope(chests), emptyHistory(), pasteEntities, args))
     const bp = payload(result.envelope)
     expect(bp.entities!.map((e) => [e.entity_number, e.name])).toEqual([
@@ -380,7 +380,7 @@ describe('pasteLine', () => {
     let env = envelope(blueprint([]))
     let history = emptyHistory()
     for (const x of [0, 3, 6]) {
-      const args: PasteArgs = { path: [], clip, offset: { x, y: 0 }, lookup, stroke: 7 }
+      const args: PasteArgs = { clip, offset: { x, y: 0 }, lookup, stroke: 7 }
       const r = ok(execute(env, history, pasteEntities, args, { now: x }))
       env = r.envelope
       history = r.history
@@ -459,7 +459,7 @@ describe('rotateClip and mirrorClip', () => {
 describe('cutEntities', () => {
   it('deletes the selection as a cut', () => {
     const result = ok(
-      execute(envelope(chests), emptyHistory(), cutEntities, { path: [], indexes: [0, 2], lookup })
+      execute(envelope(chests), emptyHistory(), cutEntities, { indexes: [0, 2], lookup })
     )
     const bp = payload(result.envelope)
     expect(bp.entities?.map((e) => e.entity_number)).toEqual([2, 4])

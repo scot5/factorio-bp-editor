@@ -1,16 +1,8 @@
 import { current, isDraft, original } from 'immer'
 import type { BlueprintEnvelope, JsonObject } from '../codec'
 import { mirrorPosition, rotatePosition, unionBoxes, type Box, type Position } from '../geometry'
-import {
-  entityFootprint,
-  getNode,
-  type Blueprint,
-  type BlueprintEntity,
-  type BlueprintTile,
-  type BookPath
-} from '../model'
+import { entityFootprint, type Blueprint, type BlueprintEntity, type BlueprintTile } from '../model'
 import type { PrototypeDb, PrototypeLookup } from '../prototypes'
-import { pathKey } from '../model'
 import { lockedCells, lockedMembers, lockMessage } from '../subbp/lock'
 import type { Materialised } from '../subbp/materialise'
 import { dropEntries, instanceEntryKeys } from '../subbp/parameters'
@@ -20,6 +12,7 @@ import { syncInstancesIn, syncOverlaps, type SyncSource } from '../subbp/sync'
 import type { Instance, Placement } from '../subbp/types'
 import { settingSignals } from '../variants'
 import { CommandRejected, type Command } from './command'
+import { rootBlueprint, ROOT_KEY } from './item'
 import {
   deleteEntities,
   mirrorEntities,
@@ -50,32 +43,24 @@ function instancesOf(draft: EditState): Instances {
   return links.instances
 }
 
-/** The instances of the blueprint at `path` (a draft list; empty when there are none). */
-function listAt(draft: EditState, path: BookPath): Instance[] {
-  return draft.links.instances?.[pathKey(path)] ?? []
+/** The instances of the document's blueprint (a draft list; empty when there are none). */
+function listAt(draft: EditState): Instance[] {
+  return draft.links.instances?.[ROOT_KEY] ?? []
 }
 
 /** Drops an emptied list, and `instances` when no list is left, so links go back to `{}`. */
-function tidy(draft: EditState, path: BookPath): void {
+function tidy(draft: EditState): void {
   const links = draft.links as Mutable<DocumentLinks>
   const all = links.instances
   if (!all) return
-  const key = pathKey(path)
-  if (all[key]?.length === 0) delete all[key]
+  if (all[ROOT_KEY]?.length === 0) delete all[ROOT_KEY]
   if (Object.keys(all).length === 0) delete links.instances
-}
-
-function blueprintAt(envelope: BlueprintEnvelope, path: BookPath): JsonObject {
-  const node = getNode(envelope, path)
-  if (node?.kind !== 'blueprint') throw new CommandRejected('That blueprint no longer exists.')
-  return node.payload
 }
 
 // ---------------------------------------------------------------------------
 // Place
 
 export interface PlaceInstanceArgs {
-  path: BookPath
   /** The new instance's id, unique in the parent. */
   id: string
   /** The library entry id of the source. */
@@ -94,7 +79,7 @@ export const placeInstance = defineStateCommand<PlaceInstanceArgs>({
   ownsInstances: true,
   run(draft, args) {
     const all = instancesOf(draft)
-    const key = pathKey(args.path)
+    const key = ROOT_KEY
     if (all[key]?.some((i) => i.id === args.id))
       throw new CommandRejected('That sub-blueprint is already placed.')
     const otherEntries = new Set((all[key] ?? []).flatMap((i) => instanceEntryKeys(i)))
@@ -113,7 +98,6 @@ export const placeInstance = defineStateCommand<PlaceInstanceArgs>({
 // Update, swap, relink
 
 export interface SyncInstancesArgs {
-  path: BookPath
   /** The instances to update, each with the source it gets: its own, or another (swap, relink). */
   updates: readonly { id: string; source: string }[]
   /** Materialised sources by library entry id, each materialised once. */
@@ -141,8 +125,8 @@ export const syncInstances = defineStateCommand<SyncInstancesArgs>({
   label: syncLabel,
   ownsInstances: true,
   run(draft, args) {
-    const list = listAt(draft, args.path)
-    const parent = blueprintAt(draft.envelope as BlueprintEnvelope, args.path)
+    const list = listAt(draft)
+    const parent = rootBlueprint(draft.envelope as BlueprintEnvelope)
     const ids = new Set(args.updates.map((u) => u.id))
     if (ids.size !== args.updates.length)
       throw new CommandRejected('A sub-blueprint is listed twice in one update.')
@@ -203,7 +187,7 @@ export interface RelinkChoices {
 }
 
 /**
- * Keeps the instances of the blueprint at `path` after it was replaced (it
+ * Keeps the instances of the document's blueprint after it was replaced (it
  * was `before`, with `instances`): those still in it are relinked; one whose
  * parts were removed or changed is unmarked (detached) or re-added in full
  * from its source at its placement, refused when something stands where it
@@ -211,26 +195,24 @@ export interface RelinkChoices {
  */
 export function relinkReplaced(
   draft: EditState,
-  path: BookPath,
   before: Blueprint,
   instances: readonly Instance[],
   opts: RelinkChoices
 ): { dropped: number; warnings: string[] } {
-  const parent = blueprintAt(draft.envelope as BlueprintEnvelope, path)
+  const parent = rootBlueprint(draft.envelope as BlueprintEnvelope)
   const after = (isDraft(parent) ? current(parent) : parent) as unknown as Blueprint
   const relinked = relinkInstances(before, after, instances, opts.lookup)
-  instancesOf(draft)[pathKey(path)] = relinked.instances
+  instancesOf(draft)[ROOT_KEY] = relinked.instances
   const choice = (d: RelinkDiffers): ReplaceChoice | undefined => opts.choices?.[d.id]
   const unmark = relinked.differs.filter((d) => choice(d) !== 'restore')
   const restore = relinked.differs.filter((d) => choice(d) === 'restore')
   const warnings: string[] = []
-  if (unmark.length) detachInstances.run(draft, { path, ids: unmark.map((d) => d.id) })
+  if (unmark.length) detachInstances.run(draft, { ids: unmark.map((d) => d.id) })
   for (const d of unmark)
     if (!choice(d)) warnings.push(`Unmarked ${d.title}: ${differsText(d)} in the game.`)
   if (restore.length) {
     if (!opts.lookup) throw new CommandRejected('Load the sub-blueprints before re-adding them.')
     const outcome = syncInstances.run(draft, {
-      path,
       updates: restore.map((d) => ({ id: d.id, source: d.source })),
       sources: opts.sources ?? {},
       lookup: opts.lookup,
@@ -240,7 +222,7 @@ export function relinkReplaced(
     })
     warnings.push(...(outcome?.warnings ?? []))
   }
-  tidy(draft, path)
+  tidy(draft)
   return { dropped: relinked.dropped, warnings }
 }
 
@@ -248,7 +230,6 @@ export function relinkReplaced(
 // Detach
 
 export interface DetachInstancesArgs {
-  path: BookPath
   ids: readonly string[]
 }
 
@@ -257,7 +238,7 @@ export const detachInstances = defineStateCommand<DetachInstancesArgs>({
   label: (args) => (args.ids.length === 1 ? 'Detach sub-blueprint' : 'Detach sub-blueprints'),
   ownsInstances: true,
   run(draft, args) {
-    const list = listAt(draft, args.path)
+    const list = listAt(draft)
     const ids = new Set(args.ids)
     if (!list.some((i) => ids.has(i.id)))
       throw new CommandRejected('That sub-blueprint no longer exists.')
@@ -266,8 +247,8 @@ export const detachInstances = defineStateCommand<DetachInstancesArgs>({
       list.filter((i) => ids.has(i.id)),
       kept
     )
-    instancesOf(draft)[pathKey(args.path)] = kept
-    tidy(draft, args.path)
+    instancesOf(draft)[ROOT_KEY] = kept
+    tidy(draft)
   }
 })
 
@@ -281,7 +262,6 @@ export type InstanceTransform =
   | { kind: 'delete' }
 
 export interface TransformInstancesArgs {
-  path: BookPath
   /** Indexes into the blueprint's `entities`: whole instances and any of the parent's own entities. */
   indexes: readonly number[]
   /** Instances taken along by id, for those without entities (tiles only). */
@@ -294,8 +274,8 @@ type PointMap = (p: Position) => Position
 
 /** The entity command a transform runs, with its arguments. */
 function entityStep(args: TransformInstancesArgs): [Command<never>, unknown] {
-  const { path, indexes, lookup, transform: t } = args
-  const base = { path, indexes, lookup }
+  const { indexes, lookup, transform: t } = args
+  const base = { indexes, lookup }
   switch (t.kind) {
     case 'move':
       return [moveEntities as Command<never>, { ...base, dx: t.dx, dy: t.dy }]
@@ -324,8 +304,8 @@ export const transformInstances = defineStateCommand<TransformInstancesArgs>({
   ownsInstances: true,
   run(draft, args) {
     const envelope = draft.envelope as BlueprintEnvelope
-    const parent = blueprintAt(envelope, args.path)
-    const list = listAt(draft, args.path)
+    const parent = rootBlueprint(envelope)
+    const list = listAt(draft)
     const selected = selectedEntities(parent, args.indexes)
     const touched = wholeInstances(list, selected, args.ids ?? [])
     const { pointMap, shift } = transformPoint(args, selected, touched)
@@ -343,8 +323,8 @@ export const transformInstances = defineStateCommand<TransformInstancesArgs>({
       clearTiles(parent, touched)
       const kept = list.filter((i) => !gone.has(i))
       dropInstanceEntries(parent, touched, kept)
-      instancesOf(draft)[pathKey(args.path)] = kept
-      tidy(draft, args.path)
+      instancesOf(draft)[ROOT_KEY] = kept
+      tidy(draft)
       return outcome
     }
     checkTileTargets(list, touched, pointMap)

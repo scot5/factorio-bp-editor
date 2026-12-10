@@ -34,9 +34,9 @@ function edited(): { envelope: BlueprintEnvelope; history: History } {
     if (!result.ok) throw new Error(result.message)
     ;({ envelope, history } = result)
   }
-  run(setLabel, { path: [], text: 'Chests' })
-  run(deleteEntities, { path: [], indexes: [0], lookup: fallbackPrototypeLookup })
-  run(setLabel, { path: [], text: '' })
+  run(setLabel, { text: 'Chests' })
+  run(deleteEntities, { indexes: [0], lookup: fallbackPrototypeLookup })
+  run(setLabel, { text: '' })
   return { envelope, history }
 }
 
@@ -126,7 +126,7 @@ describe('history files', () => {
     const dup = { ...good.history, undo: [good.history.undo[0], good.history.undo[0]] }
     expect(readHistoryFile({ version: HISTORY_FILE_VERSION, history: dup })).toBeNull()
     const badPatch = structuredClone(good)
-    ;(badPatch.history.undo[0]!.patches as unknown[])[0] = { op: 'evil', path: [] }
+    ;(badPatch.history.undo[0]!.patches as unknown[])[0] = { op: 'evil' }
     expect(readHistoryFile(badPatch)).toBeNull()
     expect(readHistoryFile('nope')).toBeNull()
   })

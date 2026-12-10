@@ -271,7 +271,7 @@ export function editBookShell(
   if (changes.label !== undefined) setItemKey(node, 'label', changes.label)
   if (changes.description !== undefined)
     setItemKey(node, 'description', changes.description === '' ? undefined : changes.description)
-  if (changes.icons) setIcons.run({ blueprint_book: book }, { path: [], icons: changes.icons })
+  if (changes.icons) setIcons.run({ blueprint_book: book }, { icons: changes.icons })
   if (changes.activeSlot !== undefined) setItemKey(node, 'active_index', changes.activeSlot)
   return book
 }

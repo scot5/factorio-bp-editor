@@ -103,7 +103,7 @@ function run<A>(
   command: Command<A>,
   args: A
 ): ReturnType<typeof execute<A>> {
-  return execute(env, emptyHistory(), command, args, { activePath: [] })
+  return execute(env, emptyHistory(), command, args, {})
 }
 
 function ok<A>(env: BlueprintEnvelope, command: Command<A>, args: A): ExecuteSuccess {
@@ -191,7 +191,7 @@ describe('connectWire', () => {
 
   it('adds a wire after entities, in order, and undo removes the key again', () => {
     const env = envelope([pole(1, 0.5), pole(2, 5.5)])
-    const result = ok(env, connectWire, { path: [], a: end(2, 5), b: end(1, 5), db, lookup })
+    const result = ok(env, connectWire, { a: end(2, 5), b: end(1, 5), db, lookup })
     expect(bp(result.envelope)['wires']).toEqual([[1, 5, 2, 5]])
     expect(Object.keys(bp(result.envelope))).toEqual([
       'icons',
@@ -216,7 +216,7 @@ describe('connectWire', () => {
         version: 1
       }
     } as unknown as BlueprintEnvelope
-    const result = ok(env, connectWire, { path: [], a: end(1, 5), b: end(2, 5), db, lookup })
+    const result = ok(env, connectWire, { a: end(1, 5), b: end(2, 5), db, lookup })
     expect(Object.keys(bp(result.envelope))).toEqual([
       'item',
       'entities',
@@ -229,9 +229,9 @@ describe('connectWire', () => {
 
   it('appends to an existing list and ignores a wire that exists either way round', () => {
     const env = envelope([pole(1, 0.5), pole(2, 2.5), chest(3, 3.5)], { wires: [[1, 5, 2, 5]] })
-    const again = ok(env, connectWire, { path: [], a: end(2, 5), b: end(1, 5), db, lookup })
+    const again = ok(env, connectWire, { a: end(2, 5), b: end(1, 5), db, lookup })
     expect(again.changed).toBe(false)
-    const red = ok(env, connectWire, { path: [], a: end(3, 1), b: end(2, 1), db, lookup })
+    const red = ok(env, connectWire, { a: end(3, 1), b: end(2, 1), db, lookup })
     expect(bp(red.envelope)['wires']).toEqual([
       [1, 5, 2, 5],
       [2, 1, 3, 1]
@@ -242,20 +242,19 @@ describe('connectWire', () => {
     const env = envelope([
       { entity_number: 1, name: 'decider-combinator', position: { x: 0.5, y: 1 } }
     ])
-    const result = ok(env, connectWire, { path: [], a: end(1, 4), b: end(1, 2), db, lookup })
+    const result = ok(env, connectWire, { a: end(1, 4), b: end(1, 2), db, lookup })
     expect(bp(result.envelope)['wires']).toEqual([[1, 2, 1, 4]])
   })
 
   it('warns when the wire is longer than the shorter reach, and still connects', () => {
     const env = envelope([pole(1, 0.5), pole(2, 9.5)])
-    const result = ok(env, connectWire, { path: [], a: end(1, 5), b: end(2, 5), db, lookup })
+    const result = ok(env, connectWire, { a: end(1, 5), b: end(2, 5), db, lookup })
     expect(bp(result.envelope)['wires']).toEqual([[1, 5, 2, 5]])
     expect(result.warnings).toEqual([
       'Wire small-electric-pole – small-electric-pole is 9 tiles long; reach is 7.5.'
     ])
     // Without game data there is no reach check.
     const blind = ok(env, connectWire, {
-      path: [],
       a: end(1, 5),
       b: end(2, 5),
       db: null,
@@ -267,7 +266,7 @@ describe('connectWire', () => {
   it('rejects mixed colours, missing connectors, missing entities and self wires', () => {
     const env = envelope([pole(1, 0.5), chest(2, 1.5), pole(3, 2.5)])
     const message = (a: WireEnd, b: WireEnd): string | null => {
-      const result = run(env, connectWire, { path: [], a, b, db, lookup })
+      const result = run(env, connectWire, { a, b, db, lookup })
       return result.ok ? null : result.message
     }
     expect(message(end(1, 1), end(3, 2))).toMatch(/same colour/)
@@ -278,7 +277,7 @@ describe('connectWire', () => {
     expect(message(end(1, 1), end(9, 1))).toMatch(/no longer exists/)
     expect(message(end(1, 1), end(1, 1))).toMatch(/two different ends/)
     const ps = envelope([{ entity_number: 1, name: 'power-switch', position: { x: 1, y: 1 } }])
-    const self = run(ps, connectWire, { path: [], a: end(1, 5), b: end(1, 6), db, lookup })
+    const self = run(ps, connectWire, { a: end(1, 5), b: end(1, 6), db, lookup })
     expect(self.ok).toBe(false)
   })
 })
@@ -293,17 +292,17 @@ describe('disconnectWire and removeWires', () => {
   const env = envelope([pole(1, 0.5), pole(2, 2.5), pole(3, 4.5)], { wires })
 
   it('removes one wire, given either way round', () => {
-    const result = ok(env, disconnectWire, { path: [], a: end(2, 1), b: end(1, 1) })
+    const result = ok(env, disconnectWire, { a: end(2, 1), b: end(1, 1) })
     expect(bp(result.envelope)['wires']).toEqual([wires[0], wires[2], wires[3]])
     expect(result.history.undo.at(-1)?.label).toBe('Disconnect red wire')
-    expect(ok(env, disconnectWire, { path: [], a: end(1, 2), b: end(2, 2) }).changed).toBe(false)
+    expect(ok(env, disconnectWire, { a: end(1, 2), b: end(2, 2) }).changed).toBe(false)
   })
 
   it('removes the wires of an entity, by colour', () => {
-    const copper = ok(env, removeWires, { path: [], entities: [2], color: 'copper' })
+    const copper = ok(env, removeWires, { entities: [2], color: 'copper' })
     expect(bp(copper.envelope)['wires']).toEqual([wires[1], wires[3]])
     expect(copper.history.undo.at(-1)?.label).toBe('Remove copper wires')
-    const all = ok(env, removeWires, { path: [], entities: [1, 3] })
+    const all = ok(env, removeWires, { entities: [1, 3] })
     expect(bp(all.envelope)['wires']).toBeUndefined()
     const back = undo(all.envelope, all.history)
     expect(back?.envelope).toEqual(env)
@@ -320,7 +319,7 @@ describe('connectPoles', () => {
   it('joins the poles with the fewest, shortest wires in reach', () => {
     // A row 5 apart: each pole reaches its neighbours (5) but not the next one (10).
     const env = envelope([pole(1, 0.5), pole(2, 5.5), pole(3, 10.5), pole(4, 15.5)])
-    const result = ok(env, connectPoles, { path: [], indexes: [0, 1, 2, 3], db, lookup })
+    const result = ok(env, connectPoles, { indexes: [0, 1, 2, 3], db, lookup })
     expect(bp(result.envelope)['wires']).toEqual([
       [1, 5, 2, 5],
       [2, 5, 3, 5],
@@ -337,7 +336,7 @@ describe('connectPoles', () => {
         [3, 5, 4, 5]
       ]
     })
-    const result = ok(env, connectPoles, { path: [], indexes: [0, 1, 2], db, lookup })
+    const result = ok(env, connectPoles, { indexes: [0, 1, 2], db, lookup })
     const added = (bp(result.envelope)['wires'] as unknown[]).slice(2)
     expect(added).toHaveLength(1)
     expect(added[0]).toEqual([1, 5, 2, 5])
@@ -350,14 +349,14 @@ describe('connectPoles', () => {
       pole(3, 25.5),
       { entity_number: 4, name: 'iron-chest', position: { x: 1.5, y: 0.5 } }
     ])
-    const result = ok(env, connectPoles, { path: [], indexes: [0, 1, 2, 3], db, lookup })
+    const result = ok(env, connectPoles, { indexes: [0, 1, 2, 3], db, lookup })
     expect(bp(result.envelope)['wires']).toEqual([[2, 5, 3, 5]])
   })
 
   it('joins a pole exactly at the reach', () => {
     const reach = db.entities['small-electric-pole']!.stats!.maxWireDistance!
     const env = envelope([pole(1, 0.5), pole(2, 0.5 + reach)])
-    const result = ok(env, connectPoles, { path: [], indexes: [0, 1], db, lookup })
+    const result = ok(env, connectPoles, { indexes: [0, 1], db, lookup })
     expect(bp(result.envelope)['wires']).toEqual([[1, 5, 2, 5]])
   })
 
@@ -368,7 +367,7 @@ describe('connectPoles', () => {
     )
     const env = envelope(poles)
     const indexes = poles.map((_, i) => i)
-    const result = ok(env, connectPoles, { path: [], indexes, db, lookup })
+    const result = ok(env, connectPoles, { indexes, db, lookup })
     const added = bp(result.envelope)['wires'] as [number, number, number, number][]
     expect(added).toHaveLength(side * side - 1)
     for (const [a, , b] of added) expect([1, side]).toContain(Math.abs(a - b))
@@ -376,13 +375,12 @@ describe('connectPoles', () => {
 
   it('says so when everything is connected already, and rejects without poles or game data', () => {
     const env = envelope([pole(1, 0.5), pole(2, 2.5)], { wires: [[1, 5, 2, 5]] })
-    const same = ok(env, connectPoles, { path: [], indexes: [0, 1], db, lookup })
+    const same = ok(env, connectPoles, { indexes: [0, 1], db, lookup })
     expect(same.changed).toBe(false)
     expect(same.warnings).toEqual(['The selected poles are already connected.'])
-    expect(run(env, connectPoles, { path: [], indexes: [0], db, lookup }).ok).toBe(false)
+    expect(run(env, connectPoles, { indexes: [0], db, lookup }).ok).toBe(false)
     expect(
       run(env, connectPoles, {
-        path: [],
         indexes: [0, 1],
         db: null,
         lookup: fallbackPrototypeLookup
@@ -394,7 +392,6 @@ describe('connectPoles', () => {
 describe('placing a pole with connect', () => {
   const place = (env: BlueprintEnvelope, x: number, connect = true): ExecuteSuccess =>
     ok(env, placeEntity, {
-      path: [],
       name: 'small-electric-pole',
       point: { x, y: 0.5 },
       direction: 0,
@@ -420,7 +417,6 @@ describe('placing a pole with connect', () => {
     expect(bp(place(env, 20.5).envelope)['wires']).toBeUndefined()
     expect(bp(place(env, 2.5, false).envelope)['wires']).toBeUndefined()
     const chest = ok(env, placeEntity, {
-      path: [],
       name: 'iron-chest',
       point: { x: 1.5, y: 0.5 },
       direction: 0,

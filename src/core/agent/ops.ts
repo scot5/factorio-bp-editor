@@ -29,7 +29,8 @@ import { dropInstancesWithin } from '../edit/links'
 import { relinkReplaced, type RelinkChoices } from '../edit/subbp'
 import { copy } from '../edit/properties'
 import { sameSpot, type LockedMembers } from '../edit/replace'
-import { getNode, pathKey, type Blueprint, type BlueprintEntity, type BookPath } from '../model'
+import { ROOT_PATH, rootNode, type Blueprint, type BlueprintEntity } from '../model'
+import { rootBlueprint, ROOT_KEY } from '../edit/item'
 import { lockedMembers } from '../subbp/lock'
 import type { PrototypeDb, PrototypeLookup } from '../prototypes'
 
@@ -122,8 +123,6 @@ export const AGENT_OP = z.discriminatedUnion('op', [
 export type AgentOp = z.infer<typeof AGENT_OP>
 
 export interface OpContext {
-  /** Book path of the blueprint the ops change. */
-  path: BookPath
   db: PrototypeDb | null
   lookup: PrototypeLookup
   /** Members of the blueprint's sub-blueprint instances, which a place keeps (05 § Replacing). */
@@ -134,16 +133,16 @@ type PlaceOp = Extract<AgentOp, { op: 'place' }>
 
 /** Where a place op puts its entity in the blueprint as it is now. */
 function placed(envelope: BlueprintEnvelope, op: PlaceOp, ctx: OpContext): BlueprintEntity {
-  const node = getNode(envelope, ctx.path)
-  const blueprint = (node?.kind === 'blueprint' ? node.payload : {}) as Blueprint
+  const node = rootNode(envelope)
+  const blueprint = (node.kind === 'blueprint' ? node.payload : {}) as Blueprint
   const query = { name: op.name, point: op.position, direction: op.direction ?? 0 }
   const spot = placement(blueprint, { ...query, lookup: ctx.lookup })
   return { entity_number: 0, ...spot } as BlueprintEntity
 }
 
 /** The index of the entity a place op put (or found) at its spot, or −1. */
-function placedIndex(envelope: BlueprintEnvelope, spot: BlueprintEntity, path: BookPath): number {
-  return blueprintEntities(envelope, path).findIndex((e) => sameSpot(e, spot))
+function placedIndex(envelope: BlueprintEnvelope, spot: BlueprintEntity): number {
+  return blueprintEntities(envelope).findIndex((e) => sameSpot(e, spot))
 }
 
 /**
@@ -154,11 +153,10 @@ const placeOp = defineCommand<{ ctx: OpContext; op: PlaceOp }>({
   name: 'placeOp',
   label: ({ op }) => `Place ${op.name}`,
   run(draft, { ctx, op }) {
-    const { path, db, lookup } = ctx
+    const { db, lookup } = ctx
     const spot = placed(draft, op, ctx)
     const warnings = [
       ...(placeEntity.run(draft, {
-        path,
         lookup,
         db,
         name: op.name,
@@ -167,9 +165,9 @@ const placeOp = defineCommand<{ ctx: OpContext; op: PlaceOp }>({
         ...(ctx.locked ? { locked: ctx.locked } : {})
       })?.warnings ?? [])
     ]
-    const index = placedIndex(draft, spot, path)
+    const index = placedIndex(draft, spot)
     if (index < 0) return { warnings }
-    const target = { path, lookup, indexes: [index], db }
+    const target = { lookup, indexes: [index], db }
     if (op.quality)
       warnings.push(...(setQuality.run(draft, { ...target, quality: op.quality })?.warnings ?? []))
     if (op.recipe)
@@ -181,10 +179,8 @@ const placeOp = defineCommand<{ ctx: OpContext; op: PlaceOp }>({
 /** One op as command calls; `place` with a recipe or quality is a place plus setters. */
 type Step = [Command<never>, unknown]
 
-function blueprintEntities(envelope: BlueprintEnvelope, path: BookPath): BlueprintEntity[] {
-  const node = getNode(envelope, path)
-  if (node?.kind !== 'blueprint') throw new CommandRejected('That blueprint no longer exists.')
-  const list = node.payload['entities']
+function blueprintEntities(envelope: BlueprintEnvelope): BlueprintEntity[] {
+  const list = rootBlueprint(envelope)['entities']
   return Array.isArray(list) ? (list as unknown as BlueprintEntity[]) : []
 }
 
@@ -202,13 +198,10 @@ function indexesOf(list: BlueprintEntity[], numbers: readonly number[]): number[
 }
 
 function stepsOf(envelope: BlueprintEnvelope, op: AgentOp, ctx: OpContext): Step[] {
-  const list = blueprintEntities(envelope, ctx.path)
-  const { path, db, lookup } = ctx
+  const list = blueprintEntities(envelope)
+  const { db, lookup } = ctx
   const step = <A>(command: Command<A>, args: A): Step => [command as Command<never>, args]
-  const targets = (
-    numbers: readonly number[]
-  ): { path: BookPath; lookup: PrototypeLookup; indexes: number[] } => ({
-    path,
+  const targets = (numbers: readonly number[]): { lookup: PrototypeLookup; indexes: number[] } => ({
     lookup,
     indexes: indexesOf(list, numbers)
   })
@@ -253,11 +246,11 @@ function stepsOf(envelope: BlueprintEnvelope, op: AgentOp, ctx: OpContext): Step
         })
       ]
     case 'set_tiles':
-      return [step(setTiles, { path, cells: tileCells(op, db), name: op.name })]
+      return [step(setTiles, { cells: tileCells(op, db), name: op.name })]
     case 'connect_wire':
     case 'disconnect_wire': {
       indexesOf(list, [op.from.entity, op.to.entity])
-      const ends = { path, a: op.from, b: op.to }
+      const ends = { a: op.from, b: op.to }
       return op.op === 'connect_wire'
         ? [step(connectWire, { ...ends, db, lookup })]
         : [step(disconnectWire, ends)]
@@ -323,7 +316,7 @@ export function runOps(
   links?: DocumentLinks
 ): { envelope: BlueprintEnvelope; results: OpResult[] } {
   let current = envelope
-  const locked = ctx.locked ?? lockedMembers(links?.instances?.[pathKey(ctx.path)] ?? [])
+  const locked = ctx.locked ?? lockedMembers(links?.instances?.[ROOT_KEY] ?? [])
   const results = ops.map((op): OpResult => {
     const spot = op.op === 'place' ? placed(current, op, ctx) : undefined
     const args = { ...ctx, locked, ops: [op], label: '' }
@@ -333,7 +326,7 @@ export function runOps(
     const out: OpResult = { ok: true }
     if (result.warnings.length > 0) out.warnings = result.warnings
     if (spot) {
-      const created = blueprintEntities(current, ctx.path)[placedIndex(current, spot, ctx.path)]
+      const created = blueprintEntities(current)[placedIndex(current, spot)]
       if (created) out.created = created.entity_number
     }
     return out
@@ -411,23 +404,19 @@ function tilesText(op: SetTilesOp): string {
 const plain = <T>(value: T): T => (isDraft(value) ? current(value as Draft<T>) : value)
 
 /**
- * Replaces the item at `path` with another of the same kind (`propose_import`,
+ * Replaces the document's item with another of the same kind (`propose_import`,
  * Replace from string). A blueprint replaced with a blueprint keeps the
  * sub-blueprint links whose entities or tiles are still in the new one, and
  * unmarks or re-adds those changed in the game as `choices` say
  * (`relinkReplaced`); the others go (11 § Replacing the parent).
  */
-export const replaceItem = defineStateCommand<
-  { path: BookPath; item: JsonObject; label: string } & RelinkChoices
->({
+export const replaceItem = defineStateCommand<{ item: JsonObject; label: string } & RelinkChoices>({
   name: 'replaceItem',
   label: (args) => args.label,
   ownsInstances: true,
   run(draft, args) {
-    const node = getNode(draft.envelope as BlueprintEnvelope, args.path)
-    if (!node) throw new CommandRejected('That book slot no longer exists.')
-    const key = pathKey(args.path)
-    const instances = draft.links.instances?.[key]
+    const node = rootNode(draft.envelope as BlueprintEnvelope)
+    const instances = draft.links.instances?.[ROOT_KEY]
     const old = instances?.length ? plain(instances) : undefined
     const before =
       old && node.kind === 'blueprint' && args.item.item === 'blueprint'
@@ -435,10 +424,10 @@ export const replaceItem = defineStateCommand<
         : undefined
     for (const k of Object.keys(node.payload)) delete node.payload[k]
     Object.assign(node.payload, copy(args.item))
-    let dropped = dropInstancesWithin(draft, args.path)
+    let dropped = dropInstancesWithin(draft, ROOT_PATH)
     const warnings: string[] = []
     if (before && old) {
-      const relinked = relinkReplaced(draft, args.path, before, old, args)
+      const relinked = relinkReplaced(draft, before, old, args)
       dropped += relinked.dropped - old.length
       warnings.push(...relinked.warnings)
     }

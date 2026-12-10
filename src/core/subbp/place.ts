@@ -7,7 +7,7 @@ import { copy } from '../edit/properties'
 import type { LockedMembers } from '../edit/replace'
 import { BLUEPRINT_ORDER, insertKey } from '../edit/wires'
 import { mirrorPosition, rotatePosition, type Position } from '../geometry'
-import { getNode, type Blueprint, type BookPath } from '../model'
+import { rootNode, type Blueprint } from '../model'
 import type { PrototypeDb, PrototypeLookup } from '../prototypes'
 import type { Materialised } from './materialise'
 import { entryKey, mergeEntries, type MergedEntries } from './parameters'
@@ -96,7 +96,6 @@ function commonShift(
 }
 
 export interface PlaceArgs {
-  path: BookPath
   materialised: Materialised
   placement: Placement
   lookup: PrototypeLookup
@@ -119,13 +118,13 @@ export interface PlaceResult {
 }
 
 /**
- * Adds a materialised source to the blueprint at `path` of an envelope draft,
+ * Adds a materialised source to the blueprint of an envelope draft,
  * and returns the instance record. It replaces the entities it lands on,
  * except members of other instances, which are kept (05 § Replacing).
  */
 export function place(draft: BlueprintEnvelope, args: PlaceArgs): PlaceResult {
   const { materialised, placement, lookup } = args
-  const node = getNode(draft, args.path)
+  const node = rootNode(draft)
   if (node?.kind !== 'blueprint') throw new CommandRejected('That blueprint no longer exists.')
   const parent = node.payload
 

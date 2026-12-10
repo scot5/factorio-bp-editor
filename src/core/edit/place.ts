@@ -1,12 +1,9 @@
-import type { BlueprintEnvelope, JsonObject } from '../codec'
 import { snapCenter, type Position } from '../geometry'
 import {
   entityFootprint,
-  getNode,
   layoutEntity,
   type Blueprint,
   type BlueprintEntity,
-  type BookPath,
   type EntityLayout
 } from '../model'
 import {
@@ -19,7 +16,8 @@ import {
   type PrototypeLookup
 } from '../prototypes'
 import { pasteInto } from './clipboard'
-import { CommandRejected, defineCommand } from './command'
+import { rootBlueprint } from './item'
+import { defineCommand } from './command'
 import { railGridOrigin } from './grid'
 import { sameSpot, type LockedMembers } from './replace'
 import { autoConnectPole } from './wires'
@@ -43,8 +41,6 @@ export interface PlacementQuery {
 }
 
 export interface PlaceArgs extends PlacementQuery {
-  /** Book path of the blueprint. */
-  path: BookPath
   /**
    * Placements made in one drag share a stroke id and merge into one undo
    * step (05 § Undo history). Omitted for a single click.
@@ -118,7 +114,7 @@ export const placeEntity = defineCommand<PlaceArgs>({
   label: (args) => `Place ${args.name}`,
   mergeKey: (args) => (args.stroke === undefined ? undefined : `place:${args.stroke}`),
   run(draft, args) {
-    const blueprint = blueprintOf(draft, args.path)
+    const blueprint = rootBlueprint(draft)
     const entity = {
       entity_number: 1,
       ...placement(blueprint as Blueprint, args)
@@ -143,9 +139,3 @@ export const placeEntity = defineCommand<PlaceArgs>({
     return { warnings }
   }
 })
-
-function blueprintOf(draft: BlueprintEnvelope, path: BookPath): JsonObject {
-  const node = getNode(draft, path)
-  if (node?.kind !== 'blueprint') throw new CommandRejected('That blueprint no longer exists.')
-  return node.payload
-}

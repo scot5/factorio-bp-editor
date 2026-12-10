@@ -74,7 +74,6 @@ it(`updates ${COUNT} instances of a ${SIZE}-entity source quickly`, () => {
     emptyHistory(),
     syncInstances,
     {
-      path: [],
       updates: instances.map((i) => ({ id: i.id, source: 's' })),
       sources: { s: { title: 'S', materialised: changed } },
       lookup

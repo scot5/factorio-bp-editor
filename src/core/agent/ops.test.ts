@@ -16,7 +16,7 @@ import {
 } from './ops'
 
 const lookup = dbPrototypeLookup(powerDb)
-const ctx: OpContext = { path: [], db: powerDb, lookup }
+const ctx: OpContext = { db: powerDb, lookup }
 
 function envelope(): BlueprintEnvelope {
   return {
@@ -239,7 +239,6 @@ describe('replaceItem', () => {
     const before = envelope()
     const item = { item: 'blueprint', label: 'New', version: 1 }
     const result = execute(before, emptyHistory(), replaceItem, {
-      path: [],
       item,
       label: 'Replace'
     })
@@ -265,7 +264,7 @@ describe('replaceItem', () => {
       envelope(),
       emptyHistory(),
       replaceItem,
-      { path: [], item, label: 'Replace' },
+      { item, label: 'Replace' },
       { links }
     )
     if (!result.ok) throw new Error(result.message)
@@ -274,15 +273,6 @@ describe('replaceItem', () => {
       'Removed 2 sub-blueprint links; the new blueprint has no link to them.'
     ])
     expect(undo(result.envelope, result.history, result.links)?.links).toEqual(links)
-  })
-
-  it('rejects a missing path', () => {
-    const result = execute(envelope(), emptyHistory(), replaceItem, {
-      path: [3],
-      item: {},
-      label: 'x'
-    })
-    expect(result.ok).toBe(false)
   })
 })
 

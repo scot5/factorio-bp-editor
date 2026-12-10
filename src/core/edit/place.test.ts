@@ -40,7 +40,6 @@ function ok(result: ExecuteResult): Extract<ExecuteResult, { ok: true }> {
 }
 
 const args = (name: string, x: number, y: number, extra: Partial<PlaceArgs> = {}): PlaceArgs => ({
-  path: [],
   name,
   point: { x, y },
   direction: 0,
@@ -230,13 +229,11 @@ describe('placeEntity', () => {
     expect(single.history.undo).toHaveLength(2)
   })
 
-  it('rejects a path that is not a blueprint', () => {
-    const result = execute(
-      blueprint([]),
-      emptyHistory(),
-      placeEntity,
-      args('steel-chest', 0, 0, { path: [3] })
-    )
+  it('rejects a document that is not a blueprint', () => {
+    const planner: BlueprintEnvelope = {
+      deconstruction_planner: { item: 'deconstruction-planner', version: 0 }
+    }
+    const result = execute(planner, emptyHistory(), placeEntity, args('steel-chest', 0, 0))
     expect(result.ok).toBe(false)
   })
 })

@@ -3,10 +3,8 @@ import { formatVersion, unpackVersion } from '@core/codec'
 import {
   formatIssuePath,
   type BlueprintLayout,
-  type BookPath,
   type EntityLayout,
-  type EnvelopeNode,
-  ROOT_PATH
+  type EnvelopeNode
 } from '@core/model'
 import { setDescription, setLabel } from '@core/edit'
 import { displayName } from '@core/prototypes'
@@ -73,7 +71,6 @@ export function Inspector({
   const note = noteFor(rawNote, selection)
   const parts = useMemo(() => selectionParts(doc, selection, note.ids), [doc, selection, note.ids])
 
-  const path = ROOT_PATH
   // Whole sub-blueprint instances get their own inspector (11 § Canvas and UI).
   // An Alt+click member is inspected as an entity (read-only), even when it is the whole instance.
   if (!note.member && parts.whole.length > 0 && parts.partial.length === 0 && parts.loose === 0)
@@ -83,18 +80,10 @@ export function Inspector({
   const readOnly = readOnlyReason(doc, parts.whole.length + parts.partial.length > 0)
   if (selected.length === 1)
     return (
-      <EntityDetails
-        entity={selected[0]!}
-        docId={doc.id}
-        path={path}
-        readOnly={readOnly}
-        onResult={onResult}
-      />
+      <EntityDetails entity={selected[0]!} docId={doc.id} readOnly={readOnly} onResult={onResult} />
     )
   if (selected.length > 1)
-    return (
-      <SelectionSummary entities={selected} path={path} readOnly={readOnly} onResult={onResult} />
-    )
+    return <SelectionSummary entities={selected} readOnly={readOnly} onResult={onResult} />
   if (!node) return <p className="p-3 text-ink-muted">Nothing selected.</p>
   return <NodeDetails doc={doc} node={node} layout={layout} onResult={onResult} />
 }
@@ -129,7 +118,6 @@ function readOnlyReason(doc: OpenDocument, members: boolean): ReadOnly {
 }
 
 interface EditProps {
-  path: BookPath
   readOnly: ReadOnly
   onResult(result: CommandResult): void
 }
@@ -137,7 +125,6 @@ interface EditProps {
 function EntityDetails({
   entity: e,
   docId,
-  path,
   readOnly,
   onResult
 }: Readonly<{ entity: EntityLayout; docId: string } & EditProps>): React.JSX.Element {
@@ -214,8 +201,8 @@ function EntityDetails({
       )}
       <div className="panel-title mt-2">Settings</div>
       <Editable readOnly={readOnly}>
-        <EntityForms entities={[e]} path={path} onResult={onResult} />
-        <RawJsonEditor key={e.index} entity={e} path={path} onResult={onResult} />
+        <EntityForms entities={[e]} onResult={onResult} />
+        <RawJsonEditor key={e.index} entity={e} onResult={onResult} />
       </Editable>
     </div>
   )
@@ -223,7 +210,6 @@ function EntityDetails({
 
 function SelectionSummary({
   entities,
-  path,
   readOnly,
   onResult
 }: Readonly<{ entities: EntityLayout[] } & EditProps>): React.JSX.Element {
@@ -236,7 +222,7 @@ function SelectionSummary({
         <>
           <div className="panel-title mt-2">Settings (all {entities.length})</div>
           <Editable readOnly={readOnly}>
-            <EntityForms entities={entities} path={path} onResult={onResult} />
+            <EntityForms entities={entities} onResult={onResult} />
           </Editable>
         </>
       )}
@@ -268,7 +254,6 @@ function NodeDetails({
   const wires = Array.isArray(p['wires']) ? p['wires'].length : 0
   const bounds = layout?.bounds
   const runCommand = useDocuments((s) => s.runCommand)
-  const path = node.path
   const readOnly = readOnlyReason(doc, false)
 
   return (
@@ -280,7 +265,7 @@ function NodeDetails({
           <dd>
             <EditableText
               value={label}
-              onCommit={(text) => runCommand(setLabel, { path, text })}
+              onCommit={(text) => runCommand(setLabel, { text })}
               testId="node-label"
             />
           </dd>
@@ -312,16 +297,16 @@ function NodeDetails({
             value={description}
             multiline
             placeholder="No description. Click to add one."
-            onCommit={(text) => runCommand(setDescription, { path, text })}
+            onCommit={(text) => runCommand(setDescription, { text })}
             testId="node-description"
           />
         </div>
         <div className="panel-title mt-2">Icons</div>
-        <IconsEditor key={`icons:${path.join('/')}`} node={node} onResult={onResult} />
+        <IconsEditor key="icons" node={node} onResult={onResult} />
         {node.kind === 'blueprint' && (
           <>
             <div className="panel-title mt-2">Grid</div>
-            <SnappingEditor key={`snap:${path.join('/')}`} node={node} onResult={onResult} />
+            <SnappingEditor key="snap" node={node} onResult={onResult} />
           </>
         )}
         {(node.kind === 'upgrade_planner' || node.kind === 'deconstruction_planner') && (
@@ -329,7 +314,7 @@ function NodeDetails({
             <div className="panel-title mt-2">
               {node.kind === 'upgrade_planner' ? 'Upgrades' : 'Filters'}
             </div>
-            <PlannerSettings key={`planner:${path.join('/')}`} node={node} onResult={onResult} />
+            <PlannerSettings key="planner" node={node} onResult={onResult} />
           </>
         )}
       </Editable>
