@@ -13,6 +13,7 @@ import {
 } from '@core/library'
 import { FolderBookDialog } from '../components/FolderBookDialog'
 import { FolderExportDialog } from '../components/FolderExportDialog'
+import { FolderReplaceDialog } from '../components/FolderReplaceDialog'
 import { KindBadge } from '../components/KindBadge'
 import { NewVariantDialog } from '../components/NewVariantDialog'
 import { VariantBookDialog } from '../components/VariantBookDialog'
@@ -46,6 +47,7 @@ interface PanelActions {
   makeActive(folder: string, slot: number): void
   bookDetails(folder: LibraryFolder): void
   exportFolder(folder: LibraryFolder): void
+  replaceFolder(folder: LibraryFolder): void
   newVariant(base: LibraryEntry): void
   exportVariants(base: string): void
   detach(id: string): void
@@ -64,6 +66,7 @@ export function LibraryPanel(): React.JSX.Element {
   const [usersOf, setUsersOf] = useState<LibraryEntry | null>(null)
   const [detailsOf, setDetailsOf] = useState<LibraryFolder | null>(null)
   const [exportOf, setExportOf] = useState<LibraryFolder | null>(null)
+  const [replaceOf, setReplaceOf] = useState<LibraryFolder | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -109,6 +112,7 @@ export function LibraryPanel(): React.JSX.Element {
     },
     bookDetails: setDetailsOf,
     exportFolder: setExportOf,
+    replaceFolder: setReplaceOf,
     newVariant: setVariantOf,
     exportVariants: setBookOf,
     detach(id) {
@@ -255,6 +259,7 @@ export function LibraryPanel(): React.JSX.Element {
       {bookOf && <VariantBookDialog base={bookOf} onClose={() => setBookOf(null)} />}
       {detailsOf && <FolderBookDialog folder={detailsOf} onClose={() => setDetailsOf(null)} />}
       {exportOf && <FolderExportDialog folder={exportOf} onClose={() => setExportOf(null)} />}
+      {replaceOf && <FolderReplaceDialog folder={replaceOf} onClose={() => setReplaceOf(null)} />}
       {usersOf && (
         <UsedByBox
           entry={usersOf}
@@ -444,7 +449,7 @@ function EntryRow({
   )
 }
 
-/** Hover buttons of a folder: its book details, and Export as book. */
+/** Hover buttons of a folder: its book details, Export as book, and Replace from book string. */
 function FolderButtons({
   folder,
   actions
@@ -474,6 +479,18 @@ function FolderButtons({
         data-testid="library-export-folder"
       >
         <span aria-hidden>⇪</span>
+      </button>
+      <button
+        className="px-0.5 text-ink-muted hover:text-ink"
+        title="Replace from book string: the book's items replace the entries they match"
+        aria-label={`Replace ${folder.name} from a book string`}
+        onClick={(e) => {
+          e.stopPropagation()
+          actions.replaceFolder(folder)
+        }}
+        data-testid="library-replace-folder"
+      >
+        <span aria-hidden>⟲</span>
       </button>
     </>
   )

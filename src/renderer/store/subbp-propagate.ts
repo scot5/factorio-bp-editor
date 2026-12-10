@@ -1,21 +1,18 @@
 import { diffBlueprints } from '@core/analysis'
-import { decode, DecodeError, type BlueprintEnvelope } from '@core/codec'
-import {
-  emptyHistory,
-  execute,
-  isDirty,
-  NO_LINKS,
-  syncInstances,
-  type DocumentLinks,
-  type History,
-  type SyncInstancesArgs
-} from '@core/edit'
+import type { BlueprintEnvelope } from '@core/codec'
+import { execute, isDirty, syncInstances, type SyncInstancesArgs } from '@core/edit'
 import type { LibraryEntry } from '@core/library'
 import { getNode, pathKey, pathOfKey, type Blueprint, type BookPath } from '@core/model'
 import { staleInstances, usersInOrder, type Instance, type SyncSource } from '@core/subbp'
 import { useAssets } from './assets'
 import { useDocuments, type OpenDocument } from './documents'
-import { saveClosedEntry, saveDocument, useLibrary } from './library'
+import {
+  readEntryState,
+  saveClosedEntry,
+  saveDocument,
+  useLibrary,
+  type EntryState
+} from './library'
 import { asSource, freshSource, type Loaded } from './subbp-sources'
 
 /**
@@ -81,37 +78,6 @@ export function propagationRows(savedId: string): PropagateRow[] {
     title: entry.title,
     after
   }))
-}
-
-// ---------------------------------------------------------------------------
-// Reading an entry
-
-/** An entry's document state: from its open tab, or read from the library. */
-interface EntryState {
-  envelope: BlueprintEnvelope
-  links: DocumentLinks
-  history: History
-  /** The tab it is open in. */
-  doc?: OpenDocument
-}
-
-async function entryState(row: PropagateRow): Promise<({ ok: true } & EntryState) | Fail> {
-  const doc = useDocuments.getState().documents.find((d) => d.libraryId === row.id && !d.base)
-  if (doc) return { ok: true, envelope: doc.envelope, links: doc.links, history: doc.history, doc }
-  const read = await window.api.library.read(row.id)
-  if (!read.ok) return read
-  const { string, history, links, linksBroken } = read.value
-  if (linksBroken) return fail(linksBroken)
-  try {
-    return {
-      ok: true,
-      envelope: decode(string),
-      links: links && Object.keys(links).length ? { instances: links } : NO_LINKS,
-      history: history ?? emptyHistory()
-    }
-  } catch (error) {
-    return fail(error instanceof DecodeError ? error.userMessage : String(error))
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -297,7 +263,7 @@ async function checkRow(
   changed: Changed,
   worked: Map<string, BlueprintEnvelope>
 ): Promise<RowCheck> {
-  const state = await entryState(row)
+  const state = await readEntryState(row.id)
   if (!state.ok) return { kind: 'error', message: state.message }
   const plan = await planUpdate(state, changed, checkLoader(worked))
   if (!plan.ok) return { kind: 'error', message: plan.message }
@@ -379,7 +345,7 @@ async function updateClosed(id: string, state: EntryState, plan: Plan): Promise<
 }
 
 async function updateRow(row: PropagateRow, changed: Changed): Promise<RowOutcome> {
-  const state = await entryState(row)
+  const state = await readEntryState(row.id)
   if (!state.ok) return { kind: 'failed', message: state.message }
   const plan = await planUpdate(state, changed, freshSource)
   if (!plan.ok) return { kind: 'failed', message: plan.message }

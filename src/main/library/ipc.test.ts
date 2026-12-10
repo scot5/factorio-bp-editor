@@ -91,6 +91,39 @@ describe('library calls', () => {
     })
   })
 
+  it('checks replaceFolder (08 § Replacing a folder)', async () => {
+    const s = store()
+    const folder = await call(s, 'createFolder', 'Trains', null)
+    if (!folder.ok) throw new Error(folder.message)
+    const id = (folder.value as { id: string }).id
+    const book = { item: 'blueprint-book', blueprints: [] }
+    const other = '00000000-0000-4000-8000-000000000009'
+    for (const bad of [
+      'nope',
+      { book, matches: {} },
+      { book, matches: {}, remove: ['../x'] },
+      { book, matches: { '': { type: 'entry', id: other } }, remove: [] },
+      { book, matches: { 'a/b': { type: 'entry', id: other } }, remove: [] },
+      { book, matches: { '0': { type: 'stone', id: other } }, remove: [] },
+      { book, matches: { '0': { type: 'entry', id: other, update: { kind: 'x' } } }, remove: [] }
+    ])
+      await expect(call(s, 'replaceFolder', id, bad)).rejects.toThrow('Invalid arguments')
+    expect(await call(s, 'replaceFolder', id, { book, matches: {}, remove: [] })).toMatchObject({
+      ok: true,
+      value: { replaced: 0, added: 0, kept: 0 }
+    })
+    expect(
+      await call(s, 'replaceFolder', id, {
+        book,
+        matches: { '0': { type: 'entry', id: other } },
+        remove: []
+      })
+    ).toEqual({
+      ok: false,
+      message: 'The folder changed since the book was pasted. Paste it again.'
+    })
+  })
+
   it('creates, saves and reads a variant', async () => {
     const s = store()
     const base = await call(s, 'create', {

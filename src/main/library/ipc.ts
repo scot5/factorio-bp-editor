@@ -7,10 +7,13 @@ import {
   isRootKind,
   MAX_SLOT,
   type FolderBookChanges,
+  type FolderReplaceInput,
+  type LibraryEntryUpdate,
   type LibraryResult,
   type LibraryVariantUpdate,
   type NewLibraryEntry
 } from '@core/library'
+import { pathOfKey } from '@core/model'
 import { isSharedId } from '@core/sim'
 import type { ScenarioStore } from './scenarios'
 import { LibraryError, type LibraryStore } from './store'
@@ -75,6 +78,53 @@ function folderBookChanges(value: unknown): FolderBookChanges {
   }
 }
 
+/** A new string for an entry (`update`, and a replaced entry of `replaceFolder`). */
+function entryUpdate(value: unknown): LibraryEntryUpdate {
+  const input = record(value)
+  return {
+    kind: rootKind(input['kind']),
+    string: text(input['string']),
+    description: optionalText(input['description']),
+    history: input['history'] as LibraryEntryUpdate['history'], // checked by the store
+    links: input['links'] as LibraryEntryUpdate['links'] // checked by the store
+  }
+}
+
+/** A matched child of `replaceFolder`: an entry (a new title, a new string) or a subfolder (a new name). */
+function replaceMatch(value: unknown): FolderReplaceInput['matches'][string] {
+  const input = record(value)
+  const title = optionalText(input['title'])
+  const name = optionalText(input['name'])
+  if (input['type'] === 'folder')
+    return { type: 'folder', id: id(input['id']), ...(name === undefined ? {} : { name }) }
+  if (input['type'] !== 'entry') throw new BadArguments()
+  return {
+    type: 'entry',
+    id: id(input['id']),
+    ...(title === undefined ? {} : { title }),
+    ...(input['update'] === undefined ? {} : { update: entryUpdate(input['update']) })
+  }
+}
+
+/** The input of `replaceFolder`; the book itself is checked by the store as it explodes it. */
+function folderReplace(value: unknown): FolderReplaceInput {
+  const input = record(value)
+  const remove = input['remove']
+  if (!Array.isArray(remove)) throw new BadArguments()
+  const matches: FolderReplaceInput['matches'] = {}
+  for (const [key, match] of Object.entries(record(input['matches']))) {
+    if (pathOfKey(key) === undefined || key === '') throw new BadArguments()
+    matches[key] = replaceMatch(match)
+  }
+  const name = optionalText(input['name'])
+  return {
+    book: record(input['book']) as JsonObject,
+    ...(name === undefined ? {} : { name }),
+    matches,
+    remove: remove.map(id)
+  }
+}
+
 const sharedId = (value: unknown): string => {
   if (!isSharedId(value)) throw new BadArguments()
   return value
@@ -118,16 +168,8 @@ export function callLibrary(
         links: input['links'] as NewLibraryEntry['links'] // checked by the store
       })
     }
-    case 'update': {
-      const input = record(b)
-      return store.update(id(a), {
-        kind: rootKind(input['kind']),
-        string: text(input['string']),
-        description: optionalText(input['description']),
-        history: input['history'] as NewLibraryEntry['history'], // checked by the store
-        links: input['links'] as NewLibraryEntry['links'] // checked by the store
-      })
-    }
+    case 'update':
+      return store.update(id(a), entryUpdate(b))
     case 'readVariant':
       return store.readVariant(id(a))
     case 'createVariant': {
@@ -166,6 +208,8 @@ export function callLibrary(
       return store.setFolderBook(id(a), folderBookChanges(b))
     case 'importBook':
       return store.importBook(folderId(a), record(b) as JsonObject) // checked by the store
+    case 'replaceFolder':
+      return store.replaceFolder(id(a), folderReplace(b))
     case 'readFolderTree':
       return store.readFolderTree(id(a))
     case 'takeConversion':

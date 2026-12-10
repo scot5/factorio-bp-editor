@@ -62,7 +62,7 @@ export interface ExplodedBook {
  * A label as a name: plain text (rich text tags removed, icons by name, as
  * document titles), trimmed and cut to the name limit; undefined when there is none.
  */
-function labelName(item: JsonObject): string | undefined {
+export function labelName(item: JsonObject): string | undefined {
   const label = item['label']
   if (typeof label !== 'string') return undefined
   const name = richTextToPlain(label).trim().slice(0, MAX_NAME_LENGTH).trim()
@@ -71,6 +71,10 @@ function labelName(item: JsonObject): string | undefined {
 
 /** A folder's name from its book: the label, or "Blueprint book". */
 export const bookName = (book: JsonObject): string => labelName(book) ?? BOOK_NAME
+
+/** An entry's title from its item: the label, or the kind's name. */
+export const itemTitle = (kind: ItemKind, item: JsonObject): string =>
+  labelName(item) ?? ITEM_NAMES[kind]
 
 /** The kind a slot holds, if any. */
 const kindOf = (slot: JsonObject): RootKind | undefined =>
@@ -151,7 +155,7 @@ function explodeSlot(
     ...place,
     kind,
     item: structuredJson(item) as JsonObject,
-    title: labelName(item) ?? ITEM_NAMES[kind],
+    title: itemTitle(kind, item),
     ...(text === undefined ? {} : { description: text })
   }
 }
