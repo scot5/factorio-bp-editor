@@ -137,18 +137,19 @@ function linksValue(value: unknown): unknown {
   return { ...links, [INSTANCES_KEY]: rootList(links[INSTANCES_KEY]) }
 }
 
+/** A version 2 whole edit state with its instances as one list; it must be an object. */
+function stateValue(state: unknown): unknown {
+  if (typeof state !== 'object' || state === null || Array.isArray(state)) throw new OtherItem()
+  if (!(LINKS_KEY in state)) return state
+  const links = (state as Record<string, unknown>)[LINKS_KEY]
+  return { ...state, [LINKS_KEY]: linksValue(links) }
+}
+
 /** A version 2 path (and the value written there) with `instances` as one list. */
 function toVersion3<T extends { path: Path; value?: unknown }>(item: T): T {
   const [first, second, third, ...rest] = item.path
   const has = 'value' in item
-  if (item.path.length === 0) {
-    if (!has) return item
-    const state = item.value
-    if (typeof state !== 'object' || state === null || Array.isArray(state)) throw new OtherItem()
-    if (!(LINKS_KEY in state)) return item
-    const links = (state as Record<string, unknown>)[LINKS_KEY]
-    return { ...item, value: { ...state, [LINKS_KEY]: linksValue(links) } }
-  }
+  if (item.path.length === 0) return has ? { ...item, value: stateValue(item.value) } : item
   if (first !== LINKS_KEY) return item
   if (item.path.length === 1) return has ? { ...item, value: linksValue(item.value) } : item
   if (second !== INSTANCES_KEY) return item
