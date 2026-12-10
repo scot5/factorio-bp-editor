@@ -126,7 +126,7 @@ describe('history files', () => {
     const dup = { ...good.history, undo: [good.history.undo[0], good.history.undo[0]] }
     expect(readHistoryFile({ version: HISTORY_FILE_VERSION, history: dup })).toBeNull()
     const badPatch = structuredClone(good)
-    ;(badPatch.history.undo[0]!.patches as unknown[])[0] = { op: 'evil' }
+    ;(badPatch.history.undo[0]!.patches as unknown[])[0] = { op: 'evil', path: [] }
     expect(readHistoryFile(badPatch)).toBeNull()
     expect(readHistoryFile('nope')).toBeNull()
   })
