@@ -66,7 +66,8 @@ export function EntityForms({ entities, onResult }: Readonly<Props>): React.JSX.
     db,
     run,
     set: (key, value, label) => run(setEntityProperty, { key, value, label }),
-    setCb: (values, label) => run(setControlBehavior, { values, label })
+    setCb: (values, label, fill) =>
+      run(setControlBehavior, { values, label, ...(fill ? { fill } : {}) })
   }
   const type = ctx.type ?? ''
 

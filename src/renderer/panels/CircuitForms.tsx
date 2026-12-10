@@ -173,12 +173,16 @@ function ToggleRows({
     const values: Record<string, JsonValue | undefined> = {
       [spec.flag]: checked === fallback ? undefined : checked
     }
-    if (checked) {
-      fillSignals(ctx, cb, spec.signals ?? [], values)
-      const mode = spec.mode
-      if (mode) fillSignals(ctx, cb, optionOf(mode, cb[mode.key])?.signals ?? [], values)
-    }
-    ctx.setCb(values, `Set ${spec.label.toLowerCase()}`)
+    const mode = spec.mode
+    const signals = [
+      ...(spec.signals ?? []),
+      ...(mode ? (optionOf(mode, cb[mode.key])?.signals ?? []) : [])
+    ]
+    ctx.setCb(
+      values,
+      `Set ${spec.label.toLowerCase()}`,
+      checked ? defaultSignals(ctx, signals) : undefined
+    )
   }
   return (
     <>
@@ -205,18 +209,21 @@ function optionOf(spec: ModeSpec, value: unknown): ModeOption | undefined {
   return spec.options.find((o) => o.value === chosen)
 }
 
-/** Sets each signal that is not set yet to the prototype's default (`default_<key>`). */
-function fillSignals(
+/**
+ * The prototype's default (`default_<key>`) for each signal, for `setCb`'s
+ * `fill`: set on each selected entity that has no signal there yet.
+ */
+function defaultSignals(
   ctx: FormContext,
-  cb: Settings,
-  signals: readonly SignalSpec[],
-  values: Record<string, JsonValue | undefined>
-): void {
+  signals: readonly SignalSpec[]
+): Record<string, JsonValue> {
   const defaults = ctx.db?.entities[ctx.entity.name]?.stats?.defaultSignals
+  const fill: Record<string, JsonValue> = {}
   for (const s of signals) {
     const signal = defaults?.[s.default ?? s.key]
-    if (signal && signalValue(cb[s.key]) === undefined) values[s.key] = signalId(signal)
+    if (signal) fill[s.key] = signalId(signal)
   }
+  return fill
 }
 
 /** An enum setting (a read mode) and the signals its value uses. */
@@ -234,9 +241,11 @@ function ModeRows({
   const value = modeValue(spec, cb[spec.key])
   const chosen = optionOf(spec, value)
   const choose = (next: number): void => {
-    const values: Record<string, JsonValue | undefined> = { [spec.key]: modeKeyValue(spec, next) }
-    fillSignals(ctx, cb, optionOf(spec, next)?.signals ?? [], values)
-    ctx.setCb(values, `Set ${spec.label.toLowerCase()}`)
+    ctx.setCb(
+      { [spec.key]: modeKeyValue(spec, next) },
+      `Set ${spec.label.toLowerCase()}`,
+      defaultSignals(ctx, optionOf(spec, next)?.signals ?? [])
+    )
   }
   return (
     <>
@@ -246,6 +255,7 @@ function ModeRows({
           className={SELECT}
           value={value}
           onChange={(event) => choose(Number(event.target.value))}
+          aria-label={spec.label}
           data-testid={`form-cb-${testKey(spec.key)}`}
         >
           {spec.options.map((o) => (
