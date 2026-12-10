@@ -56,9 +56,9 @@ test('the agent reads the open blueprint through the MCP tools', async () => {
   )
   const json = (text: string | undefined): Record<string, unknown> =>
     JSON.parse(text!.replace(/^mcp: /, '')) as Record<string, unknown>
-  expect(json(info)).toMatchObject({ kind: 'blueprint', active_path: [], game_data: null })
+  expect(json(info)).toMatchObject({ kind: 'blueprint', game_data: null })
   expect(json(query)).toMatchObject({ entities: [{ name: 'roboport' }] })
   expect(stale).toMatch(/^mcp error: stale-entity: /)
   expect(json(summary)).toMatchObject({ entity_count: 9, has_game_data: false })
-  expect(json(selection)).toEqual({ path: [], entity_numbers: [] })
+  expect(json(selection)).toEqual({ entity_numbers: [] })
 })

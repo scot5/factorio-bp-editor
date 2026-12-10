@@ -1,6 +1,4 @@
-import { ROOT_PATH } from '@core/model'
 import { ToolError, runTool, type ToolImage, type ToolResult } from '@core/agent'
-import type { BookPath } from '@core/model'
 import { analyseBlueprint } from '../analysis/analyse'
 import { captureCanvas } from '../canvas/capture'
 import { useAgent } from '../store/agent'
@@ -25,26 +23,25 @@ export function installToolHost(): () => void {
     return runTool(call.tool, call.args, {
       title: doc.title,
       envelope: doc.envelope,
-      activePath: ROOT_PATH,
       selection: state.activeId === doc.id ? state.selection : [],
       db,
       analyse: (blueprint) => analyseBlueprint(blueprint, db),
       proposals: proposalHost(doc.id),
       sim: simToolHost(doc.id, db),
       ...(useAgent.getState().preferences.allowScreenshots
-        ? { snapshot: (path: BookPath) => snapshot(call.docId, path) }
+        ? { snapshot: () => snapshot(call.docId) }
         : {})
     })
   })
 }
 
-/** The canvas as a PNG, when it shows the document's item at `path` (07 § Blueprint tools). */
-function snapshot(docId: string, path: BookPath): Promise<ToolImage> {
+/** The canvas as a PNG, when it shows the document (07 § Blueprint tools). */
+function snapshot(docId: string): Promise<ToolImage> {
   const docs = useDocuments.getState()
-  if (docs.activeId !== docId || path.length > 0) {
+  if (docs.activeId !== docId) {
     throw new ToolError(
       'disabled',
-      'Only the item the user has on screen can be captured. Ask the user to open it, or use get_ascii_map.'
+      'Only the document the user has on screen can be captured. Ask the user to open it, or use get_ascii_map.'
     )
   }
   const url = captureCanvas()

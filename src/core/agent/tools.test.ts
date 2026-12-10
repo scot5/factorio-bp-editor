@@ -34,24 +34,21 @@ const factory = blueprintOf(
   { label: '[item=iron-gear-wheel] Gears', tiles: [{ name: 'concrete', position: { x: 0, y: 4 } }] }
 )
 
-const book: BlueprintEnvelope = {
-  blueprint_book: {
-    item: 'blueprint-book',
-    label: 'Book',
-    active_index: 1,
-    version: 562954250027018,
-    blueprints: [
-      { index: 0, deconstruction_planner: { item: 'deconstruction-planner', settings: {} } },
-      { index: 1, blueprint: factory as unknown as JsonObject }
-    ]
+const document: BlueprintEnvelope = { blueprint: factory as unknown as JsonObject }
+
+const planner: BlueprintEnvelope = {
+  deconstruction_planner: {
+    item: 'deconstruction-planner',
+    label: 'Trees',
+    settings: {},
+    version: 562954250027018
   }
 }
 
 function context(overrides: Partial<ToolContext> = {}): ToolContext {
   return {
-    title: 'Book',
-    envelope: book,
-    activePath: [1],
+    title: 'Gears',
+    envelope: document,
     selection: [0, 3],
     db: powerDb,
     analyse: (blueprint: Blueprint) => Promise.resolve(analyse(blueprint, powerDb)),
@@ -105,19 +102,23 @@ describe('tool definitions', () => {
 })
 
 describe('get_document_info', () => {
-  it('lists the book tree, the open item and the game data', async () => {
-    expect(await ok('get_document_info')).toEqual({
-      title: 'Book',
-      kind: 'blueprint_book',
-      label: 'Book',
+  it('describes the blueprint and the game data', async () => {
+    expect(await ok('get_document_info')).toMatchObject({
+      title: 'Gears',
+      kind: 'blueprint',
+      label: 'iron-gear-wheel Gears',
+      entity_count: 5,
+      game_data: { version: '2.1.25', mods: [] }
+    })
+  })
+
+  it('describes a planner, without an entity count', async () => {
+    expect(await ok('get_document_info', {}, context({ title: 'T', envelope: planner }))).toEqual({
+      title: 'T',
+      kind: 'deconstruction_planner',
+      label: 'Trees',
       game_version: '2.1.25',
-      game_data: { version: '2.1.25', mods: [] },
-      active_path: [1],
-      tree: [
-        { path: [], kind: 'blueprint_book', label: 'Book' },
-        { path: [0], kind: 'deconstruction_planner' },
-        { path: [1], kind: 'blueprint', label: 'iron-gear-wheel Gears', entity_count: 5 }
-      ]
+      game_data: { version: '2.1.25', mods: [] }
     })
   })
 
@@ -132,7 +133,6 @@ describe('get_blueprint_summary', () => {
   it('counts entities, tiles and wires and reports the bounding box', async () => {
     const data = await ok('get_blueprint_summary')
     expect(data).toMatchObject({
-      path: [1],
       label: 'iron-gear-wheel Gears', // rich text as plain text
       entity_count: 5,
       tile_count: 1,
@@ -152,18 +152,16 @@ describe('get_blueprint_summary', () => {
     expect(data['warnings']).toMatchObject({ error: 3, by_code: { 'unknown-prototype': 3 } })
   })
 
-  it('takes a path and rejects paths to non-blueprints', async () => {
-    expect(await fail('get_blueprint_summary', { path: [0] })).toMatchObject({
+  it('refuses a planner', async () => {
+    expect(await fail('get_blueprint_summary', {}, context({ envelope: planner }))).toMatchObject({
       code: 'not-a-blueprint'
     })
-    expect(await fail('get_blueprint_summary', { path: [7] })).toMatchObject({ code: 'bad-path' })
   })
 })
 
 describe('query_entities', () => {
   it('filters by name, type, recipe and area', async () => {
     expect(await ok('query_entities', { name: 'inserter' })).toEqual({
-      path: [1],
       total: 2,
       offset: 0,
       entities: [
@@ -216,7 +214,6 @@ describe('get_entity', () => {
   it('returns the full entity, its footprint and prototype facts', async () => {
     const data = await ok('get_entity', { entity_number: 1 })
     expect(data).toMatchObject({
-      path: [1],
       entity: { entity_number: 1, name: 'assembling-machine-3', recipe: 'iron-gear-wheel' },
       footprint: { left: 0, top: 0, right: 3, bottom: 3 },
       prototype: { type: 'assembling-machine', size: { width: 3, height: 3 } }
@@ -239,7 +236,7 @@ describe('get_entity', () => {
 describe('get_analysis', () => {
   it('returns one report', async () => {
     const data = await ok('get_analysis', { report: 'inventory' })
-    expect(data).toMatchObject({ path: [1], report: 'inventory', data: { entityCount: 5 } })
+    expect(data).toMatchObject({ report: 'inventory', data: { entityCount: 5 } })
     expect(data['truncated']).toBeUndefined()
   })
 
@@ -266,7 +263,6 @@ describe('get_ascii_map', () => {
   it('draws one character per tile with a legend', async () => {
     const data = await ok('get_ascii_map', { area: { left: 0, top: 0, right: 6, bottom: 5 } })
     expect(data).toEqual({
-      path: [1],
       origin: { x: 0, y: 0 },
       width: 6,
       height: 5,
@@ -320,12 +316,12 @@ describe('lookup_prototype', () => {
 
 describe('get_selection, export_string and render_snapshot', () => {
   it('maps selected indexes to entity_numbers', async () => {
-    expect(await ok('get_selection')).toEqual({ path: [1], entity_numbers: [1, 4] })
+    expect(await ok('get_selection')).toEqual({ entity_numbers: [1, 4] })
   })
 
   it('exports the whole document as a string that decodes back', async () => {
     const { string } = (await ok('export_string')) as { string: string }
-    expect(decode(string)).toEqual(book)
+    expect(decode(string)).toEqual(document)
   })
 
   it('refuses snapshots unless the app provides them', async () => {
@@ -333,20 +329,15 @@ describe('get_selection, export_string and render_snapshot', () => {
   })
 
   it('returns the snapshot as an image next to the data', async () => {
-    const paths: unknown[] = []
     const ctx = context({
-      snapshot: (p) => {
-        paths.push(p)
-        return Promise.resolve({ data: 'iVBOR', mimeType: 'image/png' })
-      }
+      snapshot: () => Promise.resolve({ data: 'iVBOR', mimeType: 'image/png' })
     })
     const result = await runTool('render_snapshot', {}, ctx)
     expect(result).toMatchObject({
       ok: true,
-      data: { path: [1] },
+      data: { note: expect.any(String) },
       image: { data: 'iVBOR', mimeType: 'image/png' }
     })
-    expect(paths).toEqual([[1]])
   })
 })
 
@@ -372,9 +363,8 @@ describe('sim tools', () => {
         return Promise.resolve(result)
       },
       session: () => null,
-      proposeScenario: (path, s, summary) => ({ path, name: s.name, summary }),
-      proposeBreakpoints: (path, breakpoints, watches, summary) => ({
-        path,
+      proposeScenario: (s, summary) => ({ name: s.name, summary }),
+      proposeBreakpoints: (breakpoints, watches, summary) => ({
         breakpoints: breakpoints.length,
         watches: watches.length,
         summary
@@ -386,9 +376,14 @@ describe('sim tools', () => {
     expect(await fail('sim_get_session')).toMatchObject({ code: 'disabled' })
   })
 
-  it('sim_get_config returns the blueprint’s config with its path', async () => {
+  it('sim_get_config returns the blueprint’s config', async () => {
     const data = await ok('sim_get_config', {}, context({ sim: host() }))
-    expect(data).toMatchObject({ path: [1], active: 's1', breakpoints: [], watches: [] })
+    expect(data).toEqual({
+      scenarios: [expect.objectContaining({ id: 's1' })],
+      active: 's1',
+      breakpoints: [],
+      watches: []
+    })
     expect(data['scenarios']).toHaveLength(1)
   })
 
@@ -404,7 +399,6 @@ describe('sim tools', () => {
       context({ sim: host(runs) })
     )
     expect(data).toEqual({
-      path: [1],
       final_tick: 60,
       watches: [{ id: 'w', points: [[0, 1]] }],
       hits: [],
@@ -450,7 +444,6 @@ describe('sim tools', () => {
   it('propose_scenario checks the scenario and hands it to the host', async () => {
     const ctx = context({ sim: host() })
     expect(await ok('propose_scenario', { scenario, summary: 'Busy station' }, ctx)).toEqual({
-      path: [1],
       name: 'Busy',
       summary: 'Busy station'
     })

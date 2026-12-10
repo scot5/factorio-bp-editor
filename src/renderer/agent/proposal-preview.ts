@@ -38,7 +38,7 @@ export function useProposalPreview(
     () => (doc && proposal ? draftOf(doc, proposal, db, lookup) : null),
     [doc, proposal, db, lookup]
   )
-  const onScreen = doc !== undefined && proposal !== undefined && proposal.path.join('/') === ''
+  const onScreen = doc !== undefined && proposal !== undefined
   const shown = previewOn && onScreen ? draft : null
 
   const view = usePreviewLayout(shown?.after ?? null, db, lookup, spriteResolver)

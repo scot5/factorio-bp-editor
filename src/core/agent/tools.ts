@@ -10,14 +10,11 @@ import {
   type JsonObject
 } from '../codec'
 import {
-  bookSlots,
-  getNode,
   layoutBlueprint,
   rootNode,
   type Blueprint,
   type BlueprintEntity,
   type BlueprintLayout,
-  type BookPath,
   type EnvelopeNode
 } from '../model'
 import {
@@ -50,12 +47,14 @@ import { AGENT_OP, type AgentOp } from './ops'
  * Results are small, plain JSON with snake_case keys, as the model sees them.
  */
 
-/** What a tool can see of one open document. */
+/**
+ * What a tool can see of one open document. A document is one blueprint or
+ * planner (08 § Folders and books), so the tools take no book path.
+ */
 export interface ToolContext {
   title: string
   envelope: BlueprintEnvelope
-  activePath: BookPath
-  /** Selected entity indexes in the blueprint at `activePath` (empty when the document is not shown). */
+  /** Selected entity indexes in the blueprint (empty when the document is not shown). */
   selection: readonly number[]
   db: PrototypeDb | null
   /** Runs the analysis (in the renderer: the Web Worker). */
@@ -63,10 +62,10 @@ export interface ToolContext {
   /** The document's proposal (write tools); absent where proposals are not supported. */
   proposals?: ProposalHost
   /**
-   * A PNG of the canvas, when the user allows screenshots and the item is on
-   * screen; absent otherwise (`render_snapshot` then fails with `disabled`).
+   * A PNG of the canvas, when the user allows screenshots and the document is
+   * on screen; absent otherwise (`render_snapshot` then fails with `disabled`).
    */
-  snapshot?: (path: BookPath) => Promise<ToolImage>
+  snapshot?: () => Promise<ToolImage>
   /** The circuit debugger (09 § Agent access); absent where it is not available. */
   sim?: SimToolHost
 }
@@ -74,7 +73,7 @@ export interface ToolContext {
 /** What the `sim_*` tools see of the circuit debugger. */
 export interface SimToolHost {
   /** The blueprint's saved debug config. */
-  config(path: BookPath): {
+  config(): {
     scenarios: readonly Scenario[]
     active: string | null
     breakpoints: readonly Breakpoint[]
@@ -89,9 +88,8 @@ export interface SimToolHost {
    * proposal; nothing changes until the user accepts. Resolve to the tool
    * result; a ToolError refuses.
    */
-  proposeScenario(path: BookPath, scenario: Scenario, summary: string): unknown
+  proposeScenario(scenario: Scenario, summary: string): unknown
   proposeBreakpoints(
-    path: BookPath,
     breakpoints: readonly Breakpoint[],
     watches: readonly WatchProposal[],
     summary: string
@@ -101,9 +99,9 @@ export interface SimToolHost {
 /** Builds the proposal the user reviews (07 § Write tools); nothing changes the document. */
 export interface ProposalHost {
   /** Adds ops to the proposal; resolves to the tool result (per-op results, diff, warnings). */
-  edits(ops: AgentOp[], summary: string, path: BookPath | undefined): Promise<unknown>
-  /** Replaces the proposal with a whole new item from a blueprint string. */
-  importString(text: string, summary: string, path: BookPath | undefined): Promise<unknown>
+  edits(ops: AgentOp[], summary: string): Promise<unknown>
+  /** Replaces the proposal with a whole new blueprint from a blueprint string. */
+  importString(text: string, summary: string): Promise<unknown>
   discard(): unknown
 }
 
@@ -111,7 +109,6 @@ export type ToolErrorCode =
   | 'invalid-input'
   | 'unknown-tool'
   | 'no-document'
-  | 'bad-path'
   | 'not-a-blueprint'
   | 'stale-entity'
   | 'unknown-prototype'
@@ -148,16 +145,8 @@ export const MAX_QUERY_LIMIT = 500
 export const MAX_REPORT_LIST = 200
 /** Largest `get_ascii_map` area, in tiles per side. */
 export const MAX_MAP_SIDE = 150
-/** Most book nodes `get_document_info` lists. */
-export const MAX_TREE_NODES = 500
 /** Longest blueprint string `propose_import` takes. */
 export const MAX_IMPORT_LENGTH = 8 * 1024 * 1024
-
-const path = z
-  .array(z.int().nonnegative())
-  .max(16)
-  .optional()
-  .describe('Book path: slot indexes from the root book. Omit for the item the user has open.')
 
 const area = z
   .object({ left: z.number(), top: z.number(), right: z.number(), bottom: z.number() })
@@ -176,9 +165,8 @@ const REPORTS = ['inventory', 'production', 'logistics', 'power', 'circuits', 'v
 
 export const TOOL_INPUTS = {
   get_document_info: z.object({}),
-  get_blueprint_summary: z.object({ path }),
+  get_blueprint_summary: z.object({}),
   query_entities: z.object({
-    path,
     name: z.string().optional().describe('Exact prototype name, e.g. "assembling-machine-2".'),
     type: z.string().optional().describe('Prototype type, e.g. "inserter" (needs game data).'),
     area: area.optional(),
@@ -190,27 +178,24 @@ export const TOOL_INPUTS = {
     offset: z.int().nonnegative().optional(),
     limit: z.int().positive().max(MAX_QUERY_LIMIT).optional()
   }),
-  get_entity: z.object({ path, entity_number: z.int().positive() }),
-  get_analysis: z.object({ path, report: z.enum(REPORTS) }),
-  get_ascii_map: z.object({ path, area: area.optional(), legend: z.boolean().optional() }),
+  get_entity: z.object({ entity_number: z.int().positive() }),
+  get_analysis: z.object({ report: z.enum(REPORTS) }),
+  get_ascii_map: z.object({ area: area.optional(), legend: z.boolean().optional() }),
   lookup_prototype: z.object({ name: z.string().min(1) }),
   get_selection: z.object({}),
-  render_snapshot: z.object({ path }),
+  render_snapshot: z.object({}),
   export_string: z.object({}),
   propose_edits: z.object({
-    path,
     ops: z.array(AGENT_OP).min(1).max(1000),
     summary: z.string().min(1).max(4000).describe('What the edits do and why, for the user')
   }),
   propose_import: z.object({
-    path,
     string: z.string().min(1).max(MAX_IMPORT_LENGTH).describe('A blueprint string (0eN…)'),
     summary: z.string().min(1).max(4000)
   }),
   discard_proposal: z.object({}),
-  sim_get_config: z.object({ path }),
+  sim_get_config: z.object({}),
   sim_run: z.object({
-    path,
     scenario: z
       .unknown()
       .optional()
@@ -223,12 +208,10 @@ export const TOOL_INPUTS = {
   }),
   sim_get_session: z.object({}),
   propose_scenario: z.object({
-    path,
     scenario: z.unknown().describe('A whole scenario; one with an existing id replaces it.'),
     summary
   }),
   propose_breakpoints: z.object({
-    path,
     breakpoints: z.array(BreakpointSchema).max(32),
     watches: z.array(watchInput).max(MAX_WATCHES).optional(),
     summary
@@ -249,9 +232,9 @@ export const TOOL_NAMES = Object.keys(TOOL_INPUTS) as ToolName[]
 
 export const TOOL_DESCRIPTIONS: Readonly<Record<ToolName, string>> = {
   get_document_info:
-    'The open document: kind (blueprint, book or planner), label, description, game version, loaded game data and mods, the book tree and which item the user has open.',
+    'The open document, one blueprint or planner: kind, label, description, entity count, game version, and the loaded game data and mods.',
   get_blueprint_summary:
-    'Bounding box, entity and tile counts by name, wire count and validation warning counts of one blueprint.',
+    'Bounding box, entity and tile counts by name, wire count and validation warning counts of the blueprint.',
   query_entities:
     'Entities matching all given filters (name, type, area, recipe, warning), in compact form, paged with offset and limit.',
   get_entity:
@@ -264,23 +247,23 @@ export const TOOL_DESCRIPTIONS: Readonly<Record<ToolName, string>> = {
     'Prototype facts from the loaded game data: entity size and stats, item, recipe ingredients and results.',
   get_selection: 'entity_numbers the user has selected right now.',
   render_snapshot:
-    'A PNG of the canvas as the user sees it (the open blueprint, current view). Only available when the user allows screenshots.',
+    'A PNG of the canvas as the user sees it (the blueprint, current view). Only available when the user allows screenshots.',
   export_string: 'The blueprint string of the whole document.',
   propose_edits:
-    'Propose edits to one blueprint as a list of ops (place, delete, move, rotate, mirror, set_recipe, set_quality, set_modules, set_property, set_tiles, connect_wire, disconnect_wire). Entities are named by entity_number. Nothing changes until the user accepts. Calls add to the open proposal; each op is checked and the result lists refused ops, created entity_numbers, the diff and warnings before and after.',
+    'Propose edits to the blueprint as a list of ops (place, delete, move, rotate, mirror, set_recipe, set_quality, set_modules, set_property, set_tiles, connect_wire, disconnect_wire). Entities are named by entity_number. Nothing changes until the user accepts. Calls add to the open proposal; each op is checked and the result lists refused ops, created entity_numbers, the diff and warnings before and after.',
   propose_import:
-    'Propose replacing one blueprint with a whole new one from a blueprint string (for redesigns). Replaces any open proposal. Nothing changes until the user accepts.',
+    'Propose replacing the blueprint with a whole new one from a blueprint string (for redesigns). Replaces any open proposal. Nothing changes until the user accepts.',
   discard_proposal: 'Withdraw the open proposal.',
   sim_get_config:
-    'The circuit debugger config of one blueprint: its scenarios (with the active one), breakpoints and watches.',
+    'The circuit debugger config of the blueprint: its scenarios (with the active one), breakpoints and watches.',
   sim_run:
     'Runs the circuit simulation headless from tick 0 (never the user’s session), at most 36,000 ticks, with a scenario (scenario or scenario_id), watches, breakpoints and extra overrides. Returns watch change points [tick, value], breakpoint hits (pausing ones do not stop the run; tracepoints carry their log line), train events, entities not simulated, unbound scenario parts and the final tick. Lists are cut at 2,000 and flagged truncated.',
   sim_get_session:
-    'The user’s circuit debug session of this document, if one is running: its blueprint path, tick, why it paused, the breakpoint hits that paused it, the watch values and the probed entity’s signals. null when none runs.',
+    'The user’s circuit debug session of this document, if one is running: its tick, why it paused, the breakpoint hits that paused it, the watch values and the probed entity’s signals. null when none runs.',
   propose_scenario:
-    'Propose adding a scenario to one blueprint’s circuit debugger config (or replacing the one with its id). Replaces any open config proposal. Nothing changes until the user accepts; it changes the config, not the blueprint.',
+    'Propose adding a scenario to the blueprint’s circuit debugger config (or replacing the one with its id). Replaces any open config proposal. Nothing changes until the user accepts; it changes the config, not the blueprint.',
   propose_breakpoints:
-    'Propose adding breakpoints and watches (at most 8 watches per blueprint) to one blueprint’s circuit debugger config; an existing id is replaced. Replaces any open config proposal. Nothing changes until the user accepts.'
+    'Propose adding breakpoints and watches (at most 8 watches per blueprint) to the blueprint’s circuit debugger config; an existing id is replaced. Replaces any open config proposal. Nothing changes until the user accepts.'
 }
 
 /** Validates `args` and runs the tool; never throws. */
@@ -322,28 +305,26 @@ const RUNNERS: { [N in ToolName]: Runner<N> } = {
   get_selection: getSelection,
   render_snapshot: renderSnapshot,
   export_string: (ctx) => ({ string: encode(ctx.envelope) }),
-  propose_edits: (ctx, args) => proposalHost(ctx).edits(args.ops, args.summary, args.path),
-  propose_import: (ctx, args) =>
-    proposalHost(ctx).importString(args.string, args.summary, args.path),
+  propose_edits: (ctx, args) => proposalHost(ctx).edits(args.ops, args.summary),
+  propose_import: (ctx, args) => proposalHost(ctx).importString(args.string, args.summary),
   discard_proposal: (ctx) => proposalHost(ctx).discard(),
-  sim_get_config: (ctx, args) => {
-    const { path } = blueprintAt(ctx, args.path)
-    const config = simHost(ctx).config(path)
-    return { path, ...config }
+  sim_get_config: (ctx) => {
+    blueprintOf(ctx)
+    return simHost(ctx).config()
   },
   sim_run: simRun,
   sim_get_session: (ctx) => simHost(ctx).session() ?? null,
   propose_scenario: (ctx, args) => {
-    const { path } = blueprintAt(ctx, args.path)
+    blueprintOf(ctx)
     const parsed = parseScenario(args.scenario)
     if (!parsed.ok) throw new ToolError('invalid-input', parsed.message)
-    return simHost(ctx).proposeScenario(path, parsed.scenario, args.summary)
+    return simHost(ctx).proposeScenario(parsed.scenario, args.summary)
   },
   propose_breakpoints: (ctx, args) => {
-    const { path } = blueprintAt(ctx, args.path)
+    blueprintOf(ctx)
     if (!args.breakpoints.length && !args.watches?.length)
       throw new ToolError('invalid-input', 'Give at least one breakpoint or watch.')
-    return simHost(ctx).proposeBreakpoints(path, args.breakpoints, args.watches ?? [], args.summary)
+    return simHost(ctx).proposeBreakpoints(args.breakpoints, args.watches ?? [], args.summary)
   }
 }
 
@@ -353,15 +334,11 @@ function simHost(ctx: ToolContext): SimToolHost {
 }
 
 /** The scenario a `sim_run` names: a whole one, one of the blueprint's by id, or none. */
-function runScenario(
-  host: SimToolHost,
-  path: BookPath,
-  args: Input<'sim_run'>
-): Scenario | undefined {
+function runScenario(host: SimToolHost, args: Input<'sim_run'>): Scenario | undefined {
   if (args.scenario !== undefined && args.scenario_id !== undefined)
     throw new ToolError('invalid-input', 'Give scenario or scenario_id, not both.')
   if (args.scenario_id !== undefined) {
-    const found = host.config(path).scenarios.find((s) => s.id === args.scenario_id)
+    const found = host.config().scenarios.find((s) => s.id === args.scenario_id)
     if (!found)
       throw new ToolError('invalid-input', `No scenario ${args.scenario_id} in this blueprint.`)
     return found
@@ -374,8 +351,8 @@ function runScenario(
 
 async function simRun(ctx: ToolContext, args: Input<'sim_run'>): Promise<unknown> {
   const host = simHost(ctx)
-  const { path, blueprint } = blueprintAt(ctx, args.path)
-  const scenario = runScenario(host, path, args)
+  const { blueprint } = blueprintOf(ctx)
+  const scenario = runScenario(host, args)
   const result = await host.run(blueprint, {
     ticks: args.ticks,
     ...(scenario ? { scenario } : {}),
@@ -384,7 +361,6 @@ async function simRun(ctx: ToolContext, args: Input<'sim_run'>): Promise<unknown
     overrides: args.overrides ?? []
   })
   return compact({
-    path,
     final_tick: result.finalTick,
     watches: result.watches,
     hits: result.hits,
@@ -403,17 +379,16 @@ class Snapshot {
   ) {}
 }
 
-async function renderSnapshot(ctx: ToolContext, args: Input<'render_snapshot'>): Promise<Snapshot> {
+async function renderSnapshot(ctx: ToolContext): Promise<Snapshot> {
   if (!ctx.snapshot) {
     throw new ToolError(
       'disabled',
       'Screenshots to the agent are turned off in the app (the user can allow them in the Agent tab). Use get_ascii_map instead.'
     )
   }
-  const path = args.path ?? ctx.activePath
-  const image = await ctx.snapshot(path)
+  const image = await ctx.snapshot()
   return new Snapshot(
-    { path, note: 'The canvas as the user sees it now (view, zoom and overlays included).' },
+    { note: 'The canvas as the user sees it now (view, zoom and overlays included).' },
     image
   )
 }
@@ -436,46 +411,20 @@ function versionOf(payload: JsonObject): string | undefined {
 
 function documentInfo(ctx: ToolContext): unknown {
   const root = rootNode(ctx.envelope)
-  const tree: unknown[] = []
-  let truncated = false
-  const visit = (node: EnvelopeNode): void => {
-    if (tree.length >= MAX_TREE_NODES) {
-      truncated = true
-      return
-    }
-    const entities = node.payload['entities']
-    const entityCount = Array.isArray(entities) ? entities.length : 0
-    tree.push(
-      compact({
-        path: node.path,
-        kind: node.kind,
-        label: plain(node.payload['label']),
-        entity_count: node.kind === 'blueprint' ? entityCount : undefined
-      })
-    )
-    if (node.kind !== 'blueprint_book') return
-    for (const slot of bookSlots(node.payload)) {
-      visit({ kind: slot.kind, payload: slot.payload, path: [...node.path, slot.index] })
-    }
-  }
-  visit(root)
+  const entities = root.payload['entities']
+  const count = Array.isArray(entities) ? entities.length : 0
   return compact({
     title: ctx.title,
     kind: rootKind(ctx.envelope),
     label: plain(root.payload['label']),
     description: plain(root.payload['description']),
+    entity_count: root.kind === 'blueprint' ? count : undefined,
     game_version: versionOf(root.payload),
-    game_data: ctx.db
-      ? { version: ctx.db.gameVersion, mods: ctx.db.mods.map((m) => m.name) }
-      : null,
-    active_path: ctx.activePath,
-    tree,
-    tree_truncated: truncated || undefined
+    game_data: ctx.db ? { version: ctx.db.gameVersion, mods: ctx.db.mods.map((m) => m.name) } : null
   })
 }
 
 interface Target {
-  path: BookPath
   node: EnvelopeNode
   blueprint: Blueprint
   layout: BlueprintLayout
@@ -487,13 +436,11 @@ function lookupOf(db: PrototypeDb | null): PrototypeLookup {
   return db ? dbPrototypeLookup(db) : fallbackPrototypeLookup
 }
 
-/** The blueprint at `path` (default: the open item) with its layout. */
-function blueprintAt(ctx: ToolContext, path: BookPath | undefined): Target {
-  const at = path ?? ctx.activePath
-  const node = getNode(ctx.envelope, at)
-  if (!node) throw new ToolError('bad-path', `No book slot at path [${at.join(', ')}]`)
+/** The document's blueprint with its layout; a planner is refused. */
+function blueprintOf(ctx: ToolContext): Target {
+  const node = rootNode(ctx.envelope)
   if (node.kind !== 'blueprint') {
-    throw new ToolError('not-a-blueprint', `The item at [${at.join(', ')}] is a ${node.kind}`)
+    throw new ToolError('not-a-blueprint', `The document is a ${node.kind}, not a blueprint.`)
   }
   const blueprint = node.payload as Blueprint
   let layout = layoutCache.get(node.payload)
@@ -501,7 +448,7 @@ function blueprintAt(ctx: ToolContext, path: BookPath | undefined): Target {
     layout = layoutBlueprint(blueprint, lookupOf(ctx.db))
     layoutCache.set(node.payload, layout)
   }
-  return { path: at, node, blueprint, layout }
+  return { node, blueprint, layout }
 }
 
 function counts(names: Iterable<string>): { name: string; count: number }[] {
@@ -512,15 +459,11 @@ function counts(names: Iterable<string>): { name: string; count: number }[] {
     .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
 }
 
-async function blueprintSummary(
-  ctx: ToolContext,
-  args: Input<'get_blueprint_summary'>
-): Promise<unknown> {
-  const { path, node, blueprint, layout } = blueprintAt(ctx, args.path)
+async function blueprintSummary(ctx: ToolContext): Promise<unknown> {
+  const { node, blueprint, layout } = blueprintOf(ctx)
   const analysis = await ctx.analyse(blueprint)
   const { bounds } = layout
   return compact({
-    path,
     label: plain(node.payload['label']),
     entity_count: layout.entities.length,
     tile_count: layout.tiles.length,
@@ -576,7 +519,7 @@ async function warnedIndexes(
 }
 
 async function queryEntities(ctx: ToolContext, args: Input<'query_entities'>): Promise<unknown> {
-  const { path, blueprint, layout } = blueprintAt(ctx, args.path)
+  const { blueprint, layout } = blueprintOf(ctx)
   if (args.type && !ctx.db) {
     throw new ToolError(
       'no-game-data',
@@ -600,7 +543,6 @@ async function queryEntities(ctx: ToolContext, args: Input<'query_entities'>): P
   const limit = args.limit ?? 100
   const page = matches.slice(offset, offset + limit)
   return compact({
-    path,
     total: matches.length,
     offset,
     entities: page.map((e) => compactEntity(e.entity)),
@@ -627,7 +569,7 @@ function entityFacts(db: PrototypeDb | null, name: string): unknown {
 }
 
 async function getEntity(ctx: ToolContext, args: Input<'get_entity'>): Promise<unknown> {
-  const { path, blueprint, layout } = blueprintAt(ctx, args.path)
+  const { blueprint, layout } = blueprintOf(ctx)
   const found = layout.entities.find((e) => e.entity.entity_number === args.entity_number)
   if (!found) {
     throw new ToolError(
@@ -640,7 +582,6 @@ async function getEntity(ctx: ToolContext, args: Input<'get_entity'>): Promise<u
     .filter((w) => w.indexes.includes(found.index))
     .map((w) => compact({ code: w.code, severity: w.severity, detail: w.detail }))
   return compact({
-    path,
     entity: found.entity,
     footprint: found.box,
     prototype: entityFacts(ctx.db, found.entity.name),
@@ -649,7 +590,7 @@ async function getEntity(ctx: ToolContext, args: Input<'get_entity'>): Promise<u
 }
 
 async function getAnalysis(ctx: ToolContext, args: Input<'get_analysis'>): Promise<unknown> {
-  const { path, blueprint } = blueprintAt(ctx, args.path)
+  const { blueprint } = blueprintOf(ctx)
   const analysis = await ctx.analyse(blueprint)
   const report = analysis[args.report]
   if (report === null) {
@@ -660,7 +601,6 @@ async function getAnalysis(ctx: ToolContext, args: Input<'get_analysis'>): Promi
   }
   const state = { truncated: false }
   return compact({
-    path,
     report: args.report,
     data: trimLists(report, state),
     truncated: state.truncated || undefined
@@ -686,9 +626,9 @@ const MAP_TILE = ','
 const MAP_OVERFLOW = '#'
 
 function asciiMap(ctx: ToolContext, args: Input<'get_ascii_map'>): unknown {
-  const { path, layout } = blueprintAt(ctx, args.path)
+  const { layout } = blueprintOf(ctx)
   const bounds = args.area ?? layout.bounds
-  if (!bounds) return { path, width: 0, height: 0, rows: [], legend: {} }
+  if (!bounds) return { width: 0, height: 0, rows: [], legend: {} }
   const left = Math.floor(bounds.left)
   const top = Math.floor(bounds.top)
   const width = Math.ceil(bounds.right) - left
@@ -725,7 +665,6 @@ function asciiMap(ctx: ToolContext, args: Input<'get_ascii_map'>): unknown {
   }
   const showLegend = args.legend ?? true
   return compact({
-    path,
     origin: { x: left, y: top },
     width,
     height,
@@ -765,8 +704,8 @@ function lookupPrototype(ctx: ToolContext, args: Input<'lookup_prototype'>): unk
 }
 
 function getSelection(ctx: ToolContext): unknown {
-  const node = getNode(ctx.envelope, ctx.activePath)
-  const entities = node?.kind === 'blueprint' ? node.payload['entities'] : undefined
+  const node = rootNode(ctx.envelope)
+  const entities = node.kind === 'blueprint' ? node.payload['entities'] : undefined
   const list = Array.isArray(entities) ? entities : []
   const numbers = ctx.selection.flatMap((i) => {
     const entity = list[i]
@@ -774,7 +713,7 @@ function getSelection(ctx: ToolContext): unknown {
       ? [entity['entity_number']]
       : []
   })
-  return { path: ctx.activePath, entity_numbers: numbers }
+  return { entity_numbers: numbers }
 }
 
 /** Drops `undefined` fields so results stay small. */
