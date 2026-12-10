@@ -241,7 +241,21 @@ With no entity selected, the inspector shows the document's item (blueprint or p
 - **Defaults:** a switch at its default value removes its key (`read_contents` defaults to true on chests, `send_to_train` on train stops, `read_charge` on accumulators, `is_on` on constant combinators, `active` on sections). Switching on a reading fills each of its signals that is not set with the prototype's `default_<key>` signal (DB format 15), as the game does: `signal-T` for a train stop's stopped train, `signal-E` for empty slots.
 - **Shapes as the game writes them** (checked against the corpus): signals have no `type` for items and no `quality` for normal; conditions are `first_signal`, `second_signal` or `constant`, `comparator`, with the Unicode comparators `≥ ≤ ≠` (ASCII ones in imported strings are shown as those). Choosing a second signal drops the constant; going back to a constant writes 0. New decider conditions are `{ constant: 0, comparator: '<' }`, later ones with an explicit `compare_type: 'and'` (an absent `compare_type` reads as `or`). Outputs switched to a constant write `copy_count_from_input: false` (and `constant`, default 1). New section filters are `{ index, type, name, quality: 'normal', comparator: '=', count: 1 }` with the next free index; new sections get the next free section index. New keys go where the game puts them; existing keys keep their place.
 - **Signal pickers** list items, fluids and virtual signals in the game's menu order (fluids in their item group's tab, virtual signals under Signals), without hidden ones. Without game data, signals are shown read-only; switches, comparators, constants, operations and sections still work.
-- **Left to the Raw JSON tab for now:** enum settings (belt and inserter read modes, roboport and rocket silo read modes, storage tank mode, lamp colour mode and colour signals, radar), wire network selections (`*_networks`), speaker parameters and lab research conditions.
+- **Enum settings** (read modes) are selects (`ModeSpec` in `circuit-forms.ts`), shown under the switch they belong to while it is on, or on their own. Their numbers are the `defines.control_behavior.*` values; `runtime-api.json` names them but gives no numbers, so they follow its `order` field, which matches the values checked so far (lamp colour modes, checked in the game for 09; roboport none = 0, 02 § Migration) and those the debugger already used (09 § Readings). The default removes the key, except for the two keys the API marks as always written (belt and drill modes). Choosing a value that uses signals fills each that is not set with the prototype's `default_<key>` signal, as a switch does.
+
+| Type | Setting | Key: values (default in bold) |
+| --- | --- | --- |
+| `inserter` | Read hand contents: Mode | `circuit_hand_read_mode`: 0 hold, **1 pulse** |
+| `transport-belt` | Read belt contents: Mode | `circuit_contents_read_mode`: **0 pulse**, 1 hold, 2 hold the entire belt (always written) |
+| `lamp` | Use colours: Colour mode | `color_mode`: **0 colour mapping**, 1 components (`red_signal`, `green_signal`, `blue_signal`), 2 packed RGB (`rgb_signal`) |
+| `mining-drill` | Read resources: Mode | `circuit_resource_read_mode`: **0 this miner**, 1 entire patch (always written) |
+| `roboport` | Read items | `read_items_mode`: 0 none, **1 logistic network contents**, 2 missing requests |
+| `rocket-silo` | Read items | `read_items_mode`: 0 none, **1 logistic inventory**, 2 orbital requests |
+| `storage-tank` | Read contents | `circuit_mode_of_operation`: 0 none, **1 this tank**, 2 the whole fluid segment |
+| `radar` | Share signals | `mode`: **0 this surface**, 1 all surfaces on the `universe_channel` signal |
+
+- **Not yet confirmed in the game** (ask for an export): every enum number but the lamp ones and roboport 0; the roboport and rocket silo defaults (the API gives none for the roboport, whose 1.1 `read_logistics` was on by default); whether the game writes the belt and drill modes always.
+- **Left to the Raw JSON tab for now:** wire network selections (`*_networks`), speaker parameters and lab research conditions.
 
 **Implemented (M5 plan step 4c):** logistic requests, display panels, the selector combinator, and wagon and infinity settings. Shapes come from `runtime-api.json` (`BlueprintLogisticSections`, `LogisticSection`, `BlueprintLogisticFilter`, `DisplayPanelMessageDefinition`, `SelectorCombinatorParameters`, `BlueprintInventoryWithFilters`, `BlueprintInfinityInventorySettings`, `InfinityPipeFilter`) and, where the corpus has them, from real exports.
 

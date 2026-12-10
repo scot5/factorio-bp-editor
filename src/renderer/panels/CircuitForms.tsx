@@ -2,6 +2,8 @@ import { isJsonObject, type JsonObject, type JsonValue } from '@core/codec'
 import {
   circuitForm,
   deciderParameters,
+  modeKeyValue,
+  modeValue,
   newDeciderCondition,
   newSection,
   OPERATIONS,
@@ -15,6 +17,9 @@ import {
   withOutput,
   withSections,
   type ConditionSpec,
+  type ModeOption,
+  type ModeSpec,
+  type SignalSpec,
   type ToggleSpec
 } from '@core/edit'
 import { NumberField } from '../components/NumberField'
@@ -53,7 +58,15 @@ export function CircuitSection({ ctx }: Readonly<{ ctx: FormContext }>): React.J
   let body: React.JSX.Element | null = null
   if (Own) body = <Own ctx={ctx} cb={cb} />
   else if (spec)
-    body = <SpecRows ctx={ctx} cb={cb} conditions={spec.conditions} toggles={spec.toggles} />
+    body = (
+      <SpecRows
+        ctx={ctx}
+        cb={cb}
+        conditions={spec.conditions}
+        modes={spec.modes ?? []}
+        toggles={spec.toggles}
+      />
+    )
   if (!body) return null
   return (
     <>
@@ -72,17 +85,22 @@ function SpecRows({
   ctx,
   cb,
   conditions,
+  modes,
   toggles
 }: Readonly<{
   ctx: FormContext
   cb: Settings
   conditions: readonly ConditionSpec[]
+  modes: readonly ModeSpec[]
   toggles: readonly ToggleSpec[]
 }>): React.JSX.Element {
   return (
     <>
       {conditions.map((spec) => (
         <ConditionRows key={spec.flag ?? spec.label} ctx={ctx} cb={cb} spec={spec} />
+      ))}
+      {modes.map((spec) => (
+        <ModeRows key={spec.key} ctx={ctx} cb={cb} spec={spec} indent={false} />
       ))}
       {toggles.map((spec) => (
         <ToggleRows key={spec.flag} ctx={ctx} cb={cb} spec={spec} />
@@ -155,10 +173,10 @@ function ToggleRows({
     const values: Record<string, JsonValue | undefined> = {
       [spec.flag]: checked === fallback ? undefined : checked
     }
-    const defaults = ctx.db?.entities[ctx.entity.name]?.stats?.defaultSignals
-    for (const s of checked ? (spec.signals ?? []) : []) {
-      const signal = defaults?.[s.default ?? s.key]
-      if (signal && signalValue(cb[s.key]) === undefined) values[s.key] = signalId(signal)
+    if (checked) {
+      fillSignals(ctx, cb, spec.signals ?? [], values)
+      const mode = spec.mode
+      if (mode) fillSignals(ctx, cb, optionOf(mode, cb[mode.key])?.signals ?? [], values)
     }
     ctx.setCb(values, `Set ${spec.label.toLowerCase()}`)
   }
@@ -176,6 +194,70 @@ function ToggleRows({
         spec.signals?.map((s) => (
           <SignalRow key={s.key} ctx={ctx} cb={cb} keyName={s.key} label={s.label} />
         ))}
+      {on && spec.mode && <ModeRows ctx={ctx} cb={cb} spec={spec.mode} indent />}
+    </>
+  )
+}
+
+/** The option an enum setting's value picks (its default when the value is none of them). */
+function optionOf(spec: ModeSpec, value: unknown): ModeOption | undefined {
+  const chosen = modeValue(spec, value)
+  return spec.options.find((o) => o.value === chosen)
+}
+
+/** Sets each signal that is not set yet to the prototype's default (`default_<key>`). */
+function fillSignals(
+  ctx: FormContext,
+  cb: Settings,
+  signals: readonly SignalSpec[],
+  values: Record<string, JsonValue | undefined>
+): void {
+  const defaults = ctx.db?.entities[ctx.entity.name]?.stats?.defaultSignals
+  for (const s of signals) {
+    const signal = defaults?.[s.default ?? s.key]
+    if (signal && signalValue(cb[s.key]) === undefined) values[s.key] = signalId(signal)
+  }
+}
+
+/** An enum setting (a read mode) and the signals its value uses. */
+function ModeRows({
+  ctx,
+  cb,
+  spec,
+  indent
+}: Readonly<{
+  ctx: FormContext
+  cb: Settings
+  spec: ModeSpec
+  indent: boolean
+}>): React.JSX.Element {
+  const value = modeValue(spec, cb[spec.key])
+  const chosen = optionOf(spec, value)
+  const choose = (next: number): void => {
+    const values: Record<string, JsonValue | undefined> = { [spec.key]: modeKeyValue(spec, next) }
+    fillSignals(ctx, cb, optionOf(spec, next)?.signals ?? [], values)
+    ctx.setCb(values, `Set ${spec.label.toLowerCase()}`)
+  }
+  return (
+    <>
+      <dt className={indent ? 'pl-5' : undefined}>{spec.label}</dt>
+      <dd>
+        <select
+          className={SELECT}
+          value={value}
+          onChange={(event) => choose(Number(event.target.value))}
+          data-testid={`form-cb-${testKey(spec.key)}`}
+        >
+          {spec.options.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+      </dd>
+      {chosen?.signals?.map((s) => (
+        <SignalRow key={s.key} ctx={ctx} cb={cb} keyName={s.key} label={s.label} />
+      ))}
     </>
   )
 }

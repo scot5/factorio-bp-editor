@@ -305,6 +305,13 @@ describe('entity settings', () => {
       linesOf(wired({ name: 'accumulator', control_behavior: { output_signal: A } }), 'accumulator')
     ).toEqual(['outputs charge as [virtual-signal=signal-A]'])
     expect(linesOf(wired({ name: 'storage-tank' }), 'storage-tank')).toEqual(['outputs contents'])
+    const tank = (mode: number): string[] =>
+      linesOf(
+        wired({ name: 'storage-tank', control_behavior: { circuit_mode_of_operation: mode } }),
+        'storage-tank'
+      )
+    expect(tank(2)).toEqual(['outputs contents'])
+    expect(tank(0)).toEqual([])
   })
 
   it('describes train stops, rail signals, speakers, splitters and display panels', () => {

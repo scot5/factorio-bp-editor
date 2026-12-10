@@ -320,24 +320,33 @@ describe('readings', () => {
     expect(run(0)).toEqual([0, 0, 1, 1, 1])
   })
 
-  it('reads a storage tank in its default mode', () => {
-    const b = new CircuitBuilder()
-    const tank = b.add('storage-tank')
-    const pole = b.add('small-electric-pole')
-    b.wire('red', tank, 'in', pole, 'in')
-    const water = { type: 'fluid', name: 'water' }
-    const sim = simulate(b.blueprint(), 1, {
-      scenario: scenario({
-        sources: [
-          {
-            target: { entity: tank },
-            reading: 'contents',
-            track: { kind: 'constant', signals: [v(water, 2500)] }
-          }
-        ]
+  it('reads a storage tank unless its mode is none', () => {
+    const run = (mode: number | undefined): Record<string, number> => {
+      const b = new CircuitBuilder()
+      const tank = b.add(
+        'storage-tank',
+        mode === undefined ? {} : { control_behavior: { circuit_mode_of_operation: mode } }
+      )
+      const pole = b.add('small-electric-pole')
+      b.wire('red', tank, 'in', pole, 'in')
+      const water = { type: 'fluid', name: 'water' }
+      const sim = simulate(b.blueprint(), 1, {
+        scenario: scenario({
+          sources: [
+            {
+              target: { entity: tank },
+              reading: 'contents',
+              track: { kind: 'constant', signals: [v(water, 2500)] }
+            }
+          ]
+        })
       })
-    })
-    expect(outputAt(sim, tank, 1)).toEqual({ water: 2500 })
+      // Without a reading the tank is not simulated at all.
+      return sim.graph.modelOf.has(tank) ? outputAt(sim, tank, 1) : {}
+    }
+    expect(run(undefined)).toEqual({ water: 2500 }) // send contents is the default
+    expect(run(2)).toEqual({ water: 2500 }) // the whole fluid segment
+    expect(run(0)).toEqual({}) // none
   })
 
   it('adds up several sources for one reading', () => {
