@@ -91,6 +91,7 @@ const api: BridgeApi = {
     moveFolder: (id, parent, slot) => libraryCall('moveFolder', id, parent, slot),
     setFolderBook: (id, changes) => libraryCall('setFolderBook', id, changes),
     importBook: (parent, book) => libraryCall('importBook', parent, book),
+    replaceFolder: (id, input) => libraryCall('replaceFolder', id, input),
     readFolderTree: (id) => libraryCall('readFolderTree', id),
     takeConversion: () => libraryCall('takeConversion'),
     removeFolder: (id) => libraryCall('removeFolder', id)

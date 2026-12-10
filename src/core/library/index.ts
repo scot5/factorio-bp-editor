@@ -524,3 +524,4 @@ export const searchDescription = (text: string): string | undefined =>
 
 export * from './book'
 export * from './export'
+export * from './replace'

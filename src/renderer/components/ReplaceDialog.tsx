@@ -150,13 +150,16 @@ export function ReplaceDialog({
 }
 
 /** One sub-blueprint changed in the game, with its Unmark / Re-add choice. */
-function ChoiceRow({
+export function ChoiceRow({
   row,
+  group = row.id,
   checking,
   choice,
   onChoose
 }: Readonly<{
   row: ReplaceRow
+  /** The radio group's name: unique in the dialog. */
+  group?: string
   checking: boolean
   choice: ReplaceChoice | undefined
   onChoose(choice: ReplaceChoice): void
@@ -165,7 +168,7 @@ function ChoiceRow({
     <label className={`flex items-center gap-1 ${disabled ? 'opacity-50' : ''}`}>
       <input
         type="radio"
-        name={`replace-${row.id}`}
+        name={`replace-${group}`}
         checked={choice === value}
         disabled={disabled}
         onChange={() => onChoose(value)}

@@ -15,27 +15,26 @@ import {
   type BookConversion,
   type BookImport,
   type FolderBookChanges,
+  type FolderReplaceInput,
+  type FolderReplaceResult,
   type FolderTree,
   type FolderTreeChild,
   type LibraryChild,
-  folderSubtree,
   isLibraryId,
   libraryName,
   nextFreeSlot,
   sanitizeLibraryIndex,
-  searchDescription,
   type LibraryEntry,
   type LibraryEntryData,
   type LibraryEntryUpdate,
   type LibraryFolder,
   type LibraryIndex,
-  type LibraryLinks,
   type LibraryVariantData,
   type LibraryVariantUpdate,
   type NewLibraryEntry,
   type NewLibraryVariant
 } from '@core/library'
-import { cycleMessage, LINKS_VERSION, MAX_LINKS_BYTES, readLinksFile, sourcesOf } from '@core/subbp'
+import { MAX_LINKS_BYTES, readLinksFile } from '@core/subbp'
 import {
   emptyVariant,
   readVariantDef,
@@ -48,9 +47,20 @@ import type { JsonObject } from '@core/codec'
 import { HISTORY_FILE_VERSION, readHistoryFile } from '@core/edit'
 import { MAX_SIM_FILE_BYTES, readSimFile, type SimFile, type SimRead } from '@core/sim'
 
-import { LibraryError, MAX_ENTRY_BYTES } from './errors'
+import { LibraryError } from './errors'
 import { addBookFolder, planBook } from './books'
 import { convertBookEntries } from './convert'
+import { planReplace } from './replace'
+import {
+  checkString,
+  describe,
+  dropEntry,
+  dropFolder,
+  linksText,
+  prepareUpdate,
+  setUses,
+  usesOf
+} from './entries'
 
 export { LibraryError, MAX_ENTRY_BYTES } from './errors'
 
@@ -186,25 +196,8 @@ export class LibraryStore {
   update(id: string, input: LibraryEntryUpdate): Promise<LibraryEntry> {
     return this.change(async (index) => {
       const entry = this.entry(index, id)
-      if (entry.kind === 'variant') throw new LibraryError('A variant has no blueprint string.')
-      if (input.kind !== 'blueprint' && index.entries.some((e) => e.base === id))
-        throw new LibraryError('This blueprint has variants, so it must stay a blueprint.')
-      checkString(input.string)
-      const links = linksText(input.links)
-      const uses = usesOf(index, id, input.links)
-      // Its own id is kept for this check, so a self-link is refused.
-      for (const source of sourcesOf(input.links).includes(id) ? [id, ...uses] : uses) {
-        const cycle = cycleMessage(index, id, source)
-        if (cycle) throw new LibraryError(cycle)
-      }
-      await this.write(this.file(id, 'txt'), input.string)
-      await this.writeHistory(id, input.history)
-      await this.writeLinks(id, links)
-      setUses(entry, uses)
-      entry.kind = input.kind
-      entry.updatedAt = new Date().toISOString()
-      delete entry.description
-      Object.assign(entry, describe(input.description))
+      const links = prepareUpdate(index, entry, input)
+      await this.writeEntry(id, input, links)
       return { ...entry }
     })
   }
@@ -293,9 +286,7 @@ export class LibraryStore {
   removeEntry(id: string): Promise<void> {
     return this.change(async (index) => {
       this.entry(index, id)
-      const gone = new Set([id, ...index.entries.filter((e) => e.base === id).map((e) => e.id)])
-      index.entries = index.entries.filter((e) => !gone.has(e.id))
-      await this.removeFiles([...gone])
+      await this.removeFiles(dropEntry(index, id))
     })
   }
 
@@ -376,6 +367,42 @@ export class LibraryStore {
     })
   }
 
+  /**
+   * Replaces a folder from a book (08 § Replacing a folder): matched children
+   * get the book's items (and slots), the rest of the book is added, and the
+   * leftovers asked for are deleted, all in one change.
+   */
+  replaceFolder(id: string, input: FolderReplaceInput): Promise<FolderReplaceResult> {
+    let removed: string[] = []
+    const undo: (() => Promise<void>)[] = []
+    const result = this.change(
+      async (index) => {
+        const plan = planReplace(index, this.folder(index, id), input)
+        // Anything written before a failure (or a failed index write) is put back.
+        undo.push(() => this.removeFiles(plan.writes.map((w) => w.id)))
+        const saved = await Promise.all(plan.updates.map((u) => this.entryFiles(u.id)))
+        undo.push(async () => {
+          await Promise.allSettled(saved.map((files) => this.restoreFiles(files)))
+        })
+        // Every write settles before a failure is thrown, so none lands after the undo.
+        await settled([
+          ...plan.writes.map((w) => this.write(this.file(w.id, 'txt'), w.string)),
+          ...plan.updates.map((u) => this.writeEntry(u.id, u.input, u.links))
+        ])
+        removed = plan.removed
+        return plan.result
+      },
+      async () => {
+        await Promise.allSettled(undo.map((step) => step()))
+      }
+    )
+    // Deleted entries' files go only once the index no longer lists them.
+    return result.then(async (value) => {
+      await this.removeFiles(removed).catch(() => undefined)
+      return value
+    })
+  }
+
   /** A folder with its subfolders, and every entry's string and variants, to export (08 § Folders and books). */
   async readFolderTree(id: string): Promise<FolderTree> {
     await this.queue
@@ -389,15 +416,7 @@ export class LibraryStore {
   removeFolder(id: string): Promise<void> {
     return this.change(async (index) => {
       this.folder(index, id)
-      const gone = folderSubtree(index, id)
-      const inside = (e: LibraryEntry): boolean => e.folder !== null && gone.has(e.folder)
-      const bases = new Set(index.entries.filter(inside).map((e) => e.id))
-      const entries = index.entries.filter(
-        (e) => inside(e) || (e.base !== undefined && bases.has(e.base))
-      )
-      index.folders = index.folders.filter((f) => !gone.has(f.id))
-      index.entries = index.entries.filter((e) => !entries.includes(e))
-      await this.removeFiles(entries.map((e) => e.id))
+      await this.removeFiles(dropFolder(index, id))
     })
   }
 
@@ -545,13 +564,21 @@ export class LibraryStore {
   }
 
   /** Runs a change on a copy of the index, saves it, and keeps it only when both succeed. */
-  private change<T>(run: (index: LibraryIndex) => T | Promise<T>): Promise<T> {
+  private change<T>(
+    run: (index: LibraryIndex) => T | Promise<T>,
+    undo?: () => Promise<void>
+  ): Promise<T> {
     const next = this.queue.then(async () => {
       const draft = structuredClone(await this.load())
-      const result = await run(draft)
-      await this.write(join(this.dir, 'index.json'), JSON.stringify(draft, null, 2))
-      this.index = draft
-      return result
+      try {
+        const result = await run(draft)
+        await this.write(join(this.dir, 'index.json'), JSON.stringify(draft, null, 2))
+        this.index = draft
+        return result
+      } catch (error) {
+        await undo?.()
+        throw error
+      }
     })
     this.queue = next.catch(() => undefined)
     return next
@@ -560,8 +587,47 @@ export class LibraryStore {
   private async write(file: string, text: string): Promise<void> {
     await mkdir(join(this.dir, 'entries'), { recursive: true })
     const temp = `${file}.${randomUUID()}.tmp`
-    await writeFile(temp, text, 'utf8')
-    await rename(temp, file)
+    try {
+      await writeFile(temp, text, 'utf8')
+      await rename(temp, file)
+    } catch (error) {
+      await rm(temp, { force: true }).catch(() => undefined)
+      throw error
+    }
+  }
+
+  /** Writes an updated entry's string, history and links. */
+  private async writeEntry(
+    id: string,
+    input: LibraryEntryUpdate,
+    links: string | null
+  ): Promise<void> {
+    await this.write(this.file(id, 'txt'), input.string)
+    await this.writeHistory(id, input.history)
+    await this.writeLinks(id, links)
+  }
+
+  /** The files `writeEntry` overwrites, as they are now (null: none), to put back on a failure. */
+  private async entryFiles(id: string): Promise<[string, string | null][]> {
+    const files = ['txt', 'history.json', 'links.json'].map((ext) => this.file(id, ext))
+    return Promise.all(
+      files.map(async (file): Promise<[string, string | null]> => {
+        try {
+          return [file, await readFile(file, 'utf8')]
+        } catch {
+          return [file, null]
+        }
+      })
+    )
+  }
+
+  /** Puts files back as they were; each is tried, and the first failure thrown. */
+  private async restoreFiles(files: readonly [string, string | null][]): Promise<void> {
+    await settled(
+      files.map(([file, text]) =>
+        text === null ? rm(file, { force: true }) : this.write(file, text)
+      )
+    )
   }
 
   /** Writes the history next to the string; none (or a malformed one) removes the old file. */
@@ -666,47 +732,8 @@ export class LibraryStore {
   }
 }
 
-function checkString(text: string): void {
-  if (typeof text !== 'string' || !text.trim()) throw new LibraryError('Nothing to save.')
-  if (text.length > MAX_ENTRY_BYTES) throw new LibraryError('The blueprint is too large to save.')
-}
-
-/**
- * The links file to write for an entry's instances, or null when it has none.
- * A malformed or oversized one is refused.
- */
-function linksText(links: LibraryLinks | undefined): string | null {
-  if (links === undefined) return null
-  const file = readLinksFile({ version: LINKS_VERSION, instances: links })
-  if (!file) throw new LibraryError('The sub-blueprint links could not be saved.')
-  for (const [key, list] of Object.entries(file.instances))
-    if (!list.length) delete file.instances[key]
-  if (!Object.keys(file.instances).length) return null
-  const text = JSON.stringify(file)
-  if (text.length > MAX_LINKS_BYTES)
-    throw new LibraryError('The sub-blueprint links are too large to save.')
-  return text
-}
-
-/**
- * The entries an entry's instances come from, computed here rather than
- * trusted from the renderer: only blueprints and variants that exist, and
- * never the entry itself.
- */
-function usesOf(index: LibraryIndex, id: string, links: LibraryLinks | undefined): string[] {
-  const sources = new Set(sourcesOf(links))
-  sources.delete(id)
-  return index.entries
-    .filter((e) => sources.has(e.id) && (e.kind === 'blueprint' || e.kind === 'variant'))
-    .map((e) => e.id)
-}
-
-function setUses(entry: LibraryEntry, uses: readonly string[]): void {
-  if (uses.length) entry.uses = [...uses]
-  else delete entry.uses
-}
-
-function describe(text: string | undefined): { description?: string } {
-  const description = text === undefined ? undefined : searchDescription(text)
-  return description === undefined ? {} : { description }
+/** Waits for every promise to settle, then throws the first failure, if any. */
+async function settled(promises: readonly Promise<unknown>[]): Promise<void> {
+  const failed = (await Promise.allSettled(promises)).find((r) => r.status === 'rejected')
+  if (failed) throw failed.reason
 }

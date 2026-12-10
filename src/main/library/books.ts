@@ -3,6 +3,7 @@ import { encode, type BlueprintEnvelope, type JsonObject } from '@core/codec'
 import {
   isBookShell,
   searchDescription,
+  type BookEntryPart,
   type BookFolderPart,
   type LibraryEntry,
   type LibraryFolder,
@@ -30,10 +31,7 @@ export function planBook(root: BookFolderPart): BookPlan {
         visit(child)
         continue
       }
-      const string = encode({ [child.kind]: child.item } as BlueprintEnvelope)
-      if (string.length > MAX_ENTRY_BYTES)
-        throw new LibraryError(`"${child.title}" is too large to save.`)
-      plan.strings.set(child, string)
+      plan.strings.set(child, encodeBookEntry(child))
       plan.entries++
     }
   }
@@ -80,21 +78,41 @@ export function addBookFolder(
       addBookFolder(index, child, folder.id, at, strings, writes, path)
       continue
     }
-    const description =
-      child.description === undefined ? undefined : searchDescription(child.description)
-    const entry: LibraryEntry = {
-      id: randomUUID(),
-      title: child.title,
-      kind: child.kind,
-      folder: folder.id,
-      ...at,
-      createdAt: now,
-      updatedAt: now,
-      ...(description === undefined ? {} : { description })
-    }
+    const entry = addBookEntry(index, child, folder.id, at, now)
     writes.push({ id: entry.id, string: strings.get(child)! })
     path?.map.set(pathKey(path.at), entry.id)
-    index.entries.push(entry)
   }
   return folder
+}
+
+/** Adds an entry for a book's item to the index, on `place` in `folder`. */
+export function addBookEntry(
+  index: LibraryIndex,
+  child: BookEntryPart,
+  folder: string,
+  place: { slot: number; slotShell?: JsonObject },
+  now = new Date().toISOString()
+): LibraryEntry {
+  const description =
+    child.description === undefined ? undefined : searchDescription(child.description)
+  const entry: LibraryEntry = {
+    id: randomUUID(),
+    title: child.title,
+    kind: child.kind,
+    folder,
+    ...place,
+    createdAt: now,
+    updatedAt: now,
+    ...(description === undefined ? {} : { description })
+  }
+  index.entries.push(entry)
+  return entry
+}
+
+/** Encodes one book item as the string its entry holds, within the size limit. */
+export function encodeBookEntry(child: BookEntryPart): string {
+  const string = encode({ [child.kind]: child.item } as BlueprintEnvelope)
+  if (string.length > MAX_ENTRY_BYTES)
+    throw new LibraryError(`"${child.title}" is too large to save.`)
+  return string
 }

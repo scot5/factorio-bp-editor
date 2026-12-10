@@ -77,3 +77,7 @@ Answered by the user on 2026-12-07:
 Answered by the user on 2026-12-09:
 
 - **Folders replace books:** a library folder is the library's form of a blueprint book, and a book string is only an import and export format ([08 § Folders and books](08-library.md#folders-and-books)). A document is always one blueprint or planner. Importing a book string makes a folder tree; a folder exports as a book string. Folders keep a manual slot order, like a book, and carry the book's label, description, icons and active slot. Existing book entries are converted into folders on first start. When a folder with variants is exported, the app asks whether to export the bases only, each base with its variants as a nested book, or the variants as slots next to their base.
+
+Answered by the user on 2026-12-10:
+
+- **Replacing a folder from a book string:** each item of the pasted book replaces the library entry it matches, as Replace from string does for one blueprint (same entry, sub-blueprints relinked, an undo step in its history), and nested books the subfolders they match ([08 § Replacing a folder](08-library.md#replacing-a-folder)). An item is matched **by label first, then by slot**. An item that matches nothing is added. The folder's entries and subfolders the book does not have are **kept or deleted as the user chooses in the dialog**, one by one.

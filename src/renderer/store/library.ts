@@ -7,7 +7,7 @@ import {
   rootPayload,
   type BlueprintEnvelope
 } from '@core/codec'
-import { historyFile, type DocumentLinks, type History } from '@core/edit'
+import { emptyHistory, historyFile, NO_LINKS, type DocumentLinks, type History } from '@core/edit'
 import {
   conversionNotice,
   emptyLibrary,
@@ -139,6 +139,15 @@ function entryData(
   return { data, savedStep }
 }
 
+/** What Save writes for an entry not open in a tab: its string, all of its history, and its links. */
+export function entryUpdate(state: {
+  envelope: BlueprintEnvelope
+  links: DocumentLinks
+  history: History
+}): LibraryEntryUpdate {
+  return entryData(state.envelope, state.history, state.links).data
+}
+
 /**
  * Saves an entry that is not open in a tab (a propagation, 11 § Propagation on
  * save): its string, its history with the new steps, and its links.
@@ -147,8 +156,39 @@ export function saveClosedEntry(
   id: string,
   state: { envelope: BlueprintEnvelope; links: DocumentLinks; history: History }
 ): Promise<LibraryOutcome> {
-  const { data } = entryData(state.envelope, state.history, state.links)
+  const data = entryUpdate(state)
   return useLibrary.getState().run(() => window.api.library.update(id, data))
+}
+
+/** An entry's document state: from its open tab, or read from the library. */
+export interface EntryState {
+  envelope: BlueprintEnvelope
+  links: DocumentLinks
+  history: History
+  /** The tab it is open in. */
+  doc?: OpenDocument
+}
+
+/** Reads an entry's state: its open tab's (not a variant's), else its saved string, history and links. */
+export async function readEntryState(
+  id: string
+): Promise<({ ok: true } & EntryState) | { ok: false; message: string }> {
+  const doc = useDocuments.getState().documents.find((d) => d.libraryId === id && !d.base)
+  if (doc) return { ok: true, envelope: doc.envelope, links: doc.links, history: doc.history, doc }
+  const read = await window.api.library.read(id)
+  if (!read.ok) return read
+  const { string, history, links, linksBroken } = read.value
+  if (linksBroken) return { ok: false, message: linksBroken }
+  try {
+    return {
+      ok: true,
+      envelope: decode(string),
+      links: links && Object.keys(links).length ? { instances: links } : NO_LINKS,
+      history: history ?? emptyHistory()
+    }
+  } catch (error) {
+    return { ok: false, message: error instanceof DecodeError ? error.userMessage : String(error) }
+  }
 }
 
 /** Why a variant cannot be saved as a new entry (10 § Library). */
@@ -211,13 +251,21 @@ export async function orphansOnSave(docId: string): Promise<OrphanCheck> {
   const envelope = doc?.envelope ?? { blueprint: {} }
   const none: OrphanCheck = { envelope, lines: [], unchecked: [] }
   if (!doc?.libraryId || doc.base || doc.kind !== 'blueprint') return none
+  return { envelope, ...(await variantOrphans(doc.libraryId, envelope)) }
+}
+
+/**
+ * The values of a base's variants that would become orphans if the base
+ * became `next`, and the variants that could not be checked.
+ */
+export async function variantOrphans(
+  baseId: string,
+  next: BlueprintEnvelope
+): Promise<Omit<OrphanCheck, 'envelope'>> {
   const results = await Promise.all(
-    variantsOf(useLibrary.getState().index, doc.libraryId).map((entry) =>
-      checkVariant(entry, envelope)
-    )
+    variantsOf(useLibrary.getState().index, baseId).map((entry) => checkVariant(entry, next))
   )
   return {
-    envelope,
     lines: results.flatMap((r) => r.lines),
     unchecked: results.flatMap((r) => r.unchecked)
   }

@@ -126,6 +126,8 @@ A parent is often edited in the game and pasted back with Replace from string (1
 
 The replace, the relink and the choices are one `replaceItem` step (`choices` by instance id, `sources` materialised by entry id, `lookup`, `db`), and undo restores the old blueprint and links.
 
+Replacing a folder from a book string does this for each matched blueprint, with the same choices in its review (08 § Replacing a folder).
+
 **Dialog.** When the pasted string leaves instances with removed or changed parts (`prepareReplace` in `store/replace-actions.ts`), the Replace dialog shows a second step listing them ("Unloader: 1 part removed", `replace-row` with `data-instance`), each with **Unmark** (`replace-unmark`) and **Re-add in full** (`replace-restore`). It reads each source (`freshSource`) and tries each re-add on a copy (`reviewReplace`); when a re-add is refused or the source cannot be read, Re-add is disabled and the reason shown (`replace-blocked`). **Replace** (`replace-apply`) is enabled once every row has a choice; Cancel changes nothing. A string with no such instances replaces at once, as before.
 
 ## Locking

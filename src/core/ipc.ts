@@ -20,6 +20,8 @@ import type {
   BookConversion,
   BookImport,
   FolderBookChanges,
+  FolderReplaceInput,
+  FolderReplaceResult,
   FolderTree,
   LibraryEntryData,
   LibraryEntryUpdate,
@@ -236,6 +238,11 @@ export interface BridgeApi {
     moveFolder(id: string, parent: string | null, slot?: number): Promise<LibraryResult<void>>
     /** Sets a folder's book description, icons or active slot. */
     setFolderBook(id: string, changes: FolderBookChanges): Promise<LibraryResult<LibraryFolder>>
+    /** Replaces a folder from a decoded book: matched children replaced, the rest added (08 § Replacing a folder). */
+    replaceFolder(
+      id: string,
+      input: FolderReplaceInput
+    ): Promise<LibraryResult<FolderReplaceResult>>
     /** Imports a decoded book (`blueprint_book` payload) as a folder tree at the end of `parent`. */
     importBook(parent: string | null, book: JsonObject): Promise<LibraryResult<BookImport>>
     /** A folder with every entry's string and variants, to export as a book (`exportFolder`). */
