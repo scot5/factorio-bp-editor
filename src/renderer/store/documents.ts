@@ -196,7 +196,7 @@ export const useDocuments = create<DocumentState>()(
       if (rootKind(envelope) === 'blueprint_book')
         return { ok: false, book: true, message: BOOK_NOT_DOCUMENT }
       const doc = newDocument(envelope, text.trim(), undefined, null)
-      const links = instances && Object.keys(instances).length ? { instances } : NO_LINKS
+      const links = instances?.length ? { instances } : NO_LINKS
       openDocument({ ...doc, libraryId, links, history: history ?? doc.history })
       return { ok: true }
     },

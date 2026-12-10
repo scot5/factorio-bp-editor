@@ -410,12 +410,12 @@ export interface NewLibraryEntry {
   description?: string
   /** The undo history to keep with it (08 § Undo history). */
   history?: HistoryFile
-  /** Sub-blueprint instances by book path (11 § Library); none removes the links file. */
+  /** Sub-blueprint instances (11 § Library); none removes the links file. */
   links?: LibraryLinks
 }
 
-/** Sub-blueprint instances by book path, as `DocumentLinks.instances` holds them. */
-export type LibraryLinks = Record<string, Instance[]>
+/** Sub-blueprint instances, as `DocumentLinks.instances` holds them. */
+export type LibraryLinks = Instance[]
 
 /** What Save writes over an entry. */
 export interface LibraryEntryUpdate {

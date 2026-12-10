@@ -24,9 +24,7 @@ export function linksText(links: LibraryLinks | undefined): string | null {
   if (links === undefined) return null
   const file = readLinksFile({ version: LINKS_VERSION, instances: links })
   if (!file) throw new LibraryError('The sub-blueprint links could not be saved.')
-  for (const [key, list] of Object.entries(file.instances))
-    if (!list.length) delete file.instances[key]
-  if (!Object.keys(file.instances).length) return null
+  if (!file.instances.length) return null
   const text = JSON.stringify(file)
   if (text.length > MAX_LINKS_BYTES)
     throw new LibraryError('The sub-blueprint links are too large to save.')

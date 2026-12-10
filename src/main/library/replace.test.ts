@@ -185,20 +185,18 @@ describe('replaceFolder', () => {
     const files = readdirSync(join(dir, 'entries')).length
     // B's links file cannot be written: a folder stands in its place.
     mkdirSync(join(dir, 'entries', `${idOf('B')}.links.json`))
-    const links = {
-      '': [
-        {
-          id: 'i',
-          source: idOf('A'),
-          title: 'A',
-          placement: { turns: 0, mirror: false, offset: { x: 0, y: 0 } },
-          members: [],
-          tiles: [],
-          parameters: [],
-          hash: 'h'
-        }
-      ]
-    }
+    const links = [
+      {
+        id: 'i',
+        source: idOf('A'),
+        title: 'A',
+        placement: { turns: 0, mirror: false, offset: { x: 0, y: 0 } },
+        members: [],
+        tiles: [],
+        parameters: [],
+        hash: 'h'
+      }
+    ]
     const pasted = book('Trains', [bp('A', 0, { description: 'x' }), bp('B', 1), bp('New', 3)])
     const match = matchFolder(index, folder, explodeBook(pasted).root)
     const input = replaceInput(

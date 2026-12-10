@@ -47,12 +47,12 @@ describe('replaceFromString', () => {
     }
     for (const d of store().documents) store().closeDocument(d.id)
     const old = blueprint('Old', { entities: entities(1, 0) })
-    expect(store().openLibraryEntry(ENTRY, encode(old), null, { '': [instance] })).toEqual({
+    expect(store().openLibraryEntry(ENTRY, encode(old), null, [instance])).toEqual({
       ok: true
     })
     const next = blueprint('Old', { entities: entities(5, 4) })
     expect(replaceFromString(encode(next))).toEqual({ ok: true, warnings: [] })
-    expect(active().links.instances?.['']).toEqual([
+    expect(active().links.instances).toEqual([
       {
         ...instance,
         placement: { ...instance.placement, offset: { x: 4, y: 0 } },

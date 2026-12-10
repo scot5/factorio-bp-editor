@@ -1,4 +1,3 @@
-import { ROOT_PATH } from '@core/model'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { boxesOverlap, type Box } from '@core/geometry'
 import type { Blueprint, BlueprintLayout } from '@core/model'
@@ -57,7 +56,7 @@ export function useDebugMode(
 
   const start = useCallback(() => {
     if (!doc || !blueprint) return
-    useDebug.getState().start(doc.id, ROOT_PATH, blueprint, db)
+    useDebug.getState().start(doc.id, blueprint, db)
     usePanels.getState().show('right', 'debug')
   }, [doc, blueprint, db])
   const toggle = useCallback(() => {
@@ -86,7 +85,7 @@ export function useDebugMode(
   useEffect(() => {
     const store = useDebug.getState()
     for (const s of Object.values(store.sessions))
-      if (s.db !== db) store.start(s.docId, s.path, s.blueprint, db)
+      if (s.db !== db) store.start(s.docId, s.blueprint, db)
   }, [db])
 
   // What frames carry besides the view: the selection (also the probe when one entity) and the hover.

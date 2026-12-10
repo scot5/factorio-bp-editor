@@ -27,8 +27,8 @@ import type {
 
 /**
  * Debug mode (docs/spec/09-circuit-debugger.md § Debug session, § UI): one
- * circuit debugger session per open document, bound to the book path it
- * started on. The worker does the work; this store keeps what the UI shows
+ * circuit debugger session per open document; a document is one blueprint.
+ * The worker does the work; this store keeps what the UI shows
  * (the latest frame, what was compiled) and sends the controls.
  */
 
@@ -53,8 +53,6 @@ export interface Compiled {
 
 export interface DebugSessionState {
   docId: string
-  /** The book path of the blueprint it debugs ([] for a lone blueprint). */
-  path: readonly number[]
   /** The blueprint last sent to the worker. */
   blueprint: Blueprint
   db: PrototypeDb | null
@@ -86,10 +84,6 @@ export interface CanvasOverlays {
   states: boolean
 }
 
-/** Where a blueprint's debug config lives: its document and book path (09 § Persistence). */
-export const configKey = (docId: string, path: readonly number[]): string =>
-  `${docId}:${path.join('/')}`
-
 export interface DebugFormRequest {
   docId: string
   entity: number
@@ -98,21 +92,19 @@ export interface DebugFormRequest {
 
 interface DebugStore {
   sessions: Readonly<Record<string, DebugSessionState>>
-  /** Breakpoints by `configKey`; kept when a session ends. */
+  /** Breakpoints by document id; kept when a session ends. */
   breakpoints: Readonly<Record<string, readonly Breakpoint[]>>
-  /** Watches by `configKey`; kept when a session ends. */
+  /** Watches by document id; kept when a session ends. */
   watches: Readonly<Record<string, readonly Watch[]>>
-  /** Scenarios by `configKey`; kept when a session ends. */
+  /** Scenarios by document id; kept when a session ends. */
   scenarios: Readonly<Record<string, ScenarioConfig>>
   speed: Speed
   stepN: number
   overlays: CanvasOverlays
-  start(docId: string, path: readonly number[], blueprint: Blueprint, db: PrototypeDb | null): void
+  start(docId: string, blueprint: Blueprint, db: PrototypeDb | null): void
   stop(docId: string): void
   /** Hot reload after an edit (09 § Live edits). */
   edit(docId: string, blueprint: Blueprint): void
-  /** The session follows its blueprint to a new book path (an item moved). */
-  move(docId: string, path: readonly number[]): void
   run(docId: string, until?: number): void
   pause(docId: string): void
   /** Forward, or back when negative. */
@@ -129,15 +121,15 @@ interface DebugStore {
   setHoverWire(docId: string, wire: number | null): void
   setSelected(docId: string, entities: readonly number[]): void
   /** Replaces a blueprint's scenarios; the active one goes to its session when it changed. */
-  setScenarios(docId: string, path: readonly number[], config: ScenarioConfig): void
+  setScenarios(docId: string, config: ScenarioConfig): void
   /** Sets a reading or injects on a network from the next tick (§ Overrides); null clears it. */
   override(docId: string, target: Override['target'], signals: SignalValue[] | null): void
   /** Save to scenario: the manual track becomes the active scenario's overrides (a new scenario when none is active). */
   saveManual(docId: string): void
   /** Replaces a blueprint's watches, and sends them to its session. */
-  setWatches(docId: string, path: readonly number[], watches: readonly Watch[]): void
+  setWatches(docId: string, watches: readonly Watch[]): void
   /** Replaces a blueprint's breakpoints, and sends them to its session. */
-  setBreakpoints(docId: string, path: readonly number[], breakpoints: readonly Breakpoint[]): void
+  setBreakpoints(docId: string, breakpoints: readonly Breakpoint[]): void
   clearLog(docId: string): void
   /**
    * A form the Debug tool window should open for an entity: "Break when…" or
@@ -147,24 +139,19 @@ interface DebugStore {
   requestForm(request: DebugFormRequest | null): void
 }
 
-/** The breakpoints of a document's session (or of the item it shows). */
+/** The breakpoints of a document's blueprint. */
 export function breakpointsOf(
   state: Pick<DebugStore, 'breakpoints'>,
-  docId: string,
-  path: readonly number[]
+  docId: string
 ): readonly Breakpoint[] {
-  return state.breakpoints[configKey(docId, path)] ?? NO_BREAKPOINTS
+  return state.breakpoints[docId] ?? NO_BREAKPOINTS
 }
 
 const NO_BREAKPOINTS: readonly Breakpoint[] = []
 
-/** The watches of a document's session (or of the item it shows). */
-export function watchesOf(
-  state: Pick<DebugStore, 'watches'>,
-  docId: string,
-  path: readonly number[]
-): readonly Watch[] {
-  return state.watches[configKey(docId, path)] ?? NO_WATCHES
+/** The watches of a document's blueprint. */
+export function watchesOf(state: Pick<DebugStore, 'watches'>, docId: string): readonly Watch[] {
+  return state.watches[docId] ?? NO_WATCHES
 }
 
 const NO_WATCHES: readonly Watch[] = []
@@ -177,12 +164,8 @@ export interface ScenarioConfig {
 
 const NO_SCENARIOS: ScenarioConfig = { list: [], active: null }
 
-export function scenariosOf(
-  state: Pick<DebugStore, 'scenarios'>,
-  docId: string,
-  path: readonly number[]
-): ScenarioConfig {
-  return state.scenarios[configKey(docId, path)] ?? NO_SCENARIOS
+export function scenariosOf(state: Pick<DebugStore, 'scenarios'>, docId: string): ScenarioConfig {
+  return state.scenarios[docId] ?? NO_SCENARIOS
 }
 
 export const activeScenario = (config: ScenarioConfig): Scenario | undefined =>
@@ -240,15 +223,6 @@ function nextSeries(
       prev.values.push(...d.values)
     } else out.set(d.id, d)
   }
-  return out
-}
-
-/** Moves a config map's entry to a new key (an item moved in its book). */
-function moveKey<T>(map: Readonly<Record<string, T>>, from: string, to: string): Record<string, T> {
-  const out = { ...map }
-  const moved = out[from]
-  delete out[from]
-  if (moved !== undefined) out[to] = moved
   return out
 }
 
@@ -341,16 +315,15 @@ export const useDebug = create<DebugStore>()((set, get) => {
     overlays: { wires: true, states: true },
     formRequest: null,
 
-    start(docId, path, blueprint, db) {
+    start(docId, blueprint, db) {
       get().sessions[docId]?.handle.close()
       // Worker messages arrive asynchronously, after `handle` is set.
-      const active = activeScenario(scenariosOf(get(), docId, path)) ?? null
+      const active = activeScenario(scenariosOf(get(), docId)) ?? null
       const handle: SimSessionHandle = openSimSession(blueprint, db, active, (r) =>
         onMessage(docId, handle.id, r)
       )
       const session: DebugSessionState = {
         docId,
-        path,
         blueprint,
         db,
         handle,
@@ -368,9 +341,9 @@ export const useDebug = create<DebugStore>()((set, get) => {
         subscribed: ''
       }
       set((state) => ({ sessions: { ...state.sessions, [docId]: session } }))
-      const breakpoints = breakpointsOf(get(), docId, path)
+      const breakpoints = breakpointsOf(get(), docId)
       if (breakpoints.length) handle.setBreakpoints(breakpoints)
-      const watches = watchesOf(get(), docId, path)
+      const watches = watchesOf(get(), docId)
       if (watches.length) handle.setWatches(watches)
     },
 
@@ -390,20 +363,6 @@ export const useDebug = create<DebugStore>()((set, get) => {
       if (!s || s.blueprint === blueprint) return
       update(docId, () => ({ blueprint }))
       s.handle.edit(blueprint)
-    },
-
-    move(docId, path) {
-      const s = get().sessions[docId]
-      if (!s) return
-      // The config follows its blueprint to the new path.
-      const from = configKey(docId, s.path)
-      const to = configKey(docId, path)
-      set((state) => ({
-        breakpoints: moveKey(state.breakpoints, from, to),
-        watches: moveKey(state.watches, from, to),
-        scenarios: moveKey(state.scenarios, from, to)
-      }))
-      update(docId, () => ({ path }))
     },
 
     run(docId, until) {
@@ -462,12 +421,12 @@ export const useDebug = create<DebugStore>()((set, get) => {
       resubscribe(docId)
     },
 
-    setScenarios(docId, path, config) {
-      const before = activeScenario(scenariosOf(get(), docId, path))
-      set((state) => ({ scenarios: { ...state.scenarios, [configKey(docId, path)]: config } }))
+    setScenarios(docId, config) {
+      const before = activeScenario(scenariosOf(get(), docId))
+      set((state) => ({ scenarios: { ...state.scenarios, [docId]: config } }))
       const after = activeScenario(config)
       const s = get().sessions[docId]
-      if (!s || configKey(docId, s.path) !== configKey(docId, path) || before === after) return
+      if (!s || before === after) return
       // A new name or description changes nothing the run uses: rate tracks keep going.
       if (before && after && sameRun(before, after)) return
       s.handle.setScenario(after ?? null)
@@ -481,7 +440,7 @@ export const useDebug = create<DebugStore>()((set, get) => {
       const s = get().sessions[docId]
       const manual = s?.frame?.manual
       if (!s || !manual?.length) return
-      const config = scenariosOf(get(), docId, s.path)
+      const config = scenariosOf(get(), docId)
       const base = activeScenario(config) ?? blankScenario(nextScenarioName(config.list))
       const parsed = parseScenario({ ...base, overrides: [...base.overrides, ...manual] })
       if (!parsed.ok) {
@@ -493,25 +452,20 @@ export const useDebug = create<DebugStore>()((set, get) => {
         ? config.list.map((x) => (x.id === saved.id ? saved : x))
         : [...config.list, saved]
       set((state) => ({
-        scenarios: { ...state.scenarios, [configKey(docId, s.path)]: { list, active: saved.id } }
+        scenarios: { ...state.scenarios, [docId]: { list, active: saved.id } }
       }))
       // Only these events leave the manual track: one set meanwhile stays there.
       s.handle.setScenario(saved, manual)
     },
 
-    setWatches(docId, path, watches) {
-      set((state) => ({ watches: { ...state.watches, [configKey(docId, path)]: watches } }))
-      const s = get().sessions[docId]
-      if (s && configKey(docId, s.path) === configKey(docId, path)) s.handle.setWatches(watches)
+    setWatches(docId, watches) {
+      set((state) => ({ watches: { ...state.watches, [docId]: watches } }))
+      get().sessions[docId]?.handle.setWatches(watches)
     },
 
-    setBreakpoints(docId, path, breakpoints) {
-      set((state) => ({
-        breakpoints: { ...state.breakpoints, [configKey(docId, path)]: breakpoints }
-      }))
-      const s = get().sessions[docId]
-      if (s && configKey(docId, s.path) === configKey(docId, path))
-        s.handle.setBreakpoints(breakpoints)
+    setBreakpoints(docId, breakpoints) {
+      set((state) => ({ breakpoints: { ...state.breakpoints, [docId]: breakpoints } }))
+      get().sessions[docId]?.handle.setBreakpoints(breakpoints)
     },
     clearLog(docId) {
       update(docId, () => ({ log: [] }))

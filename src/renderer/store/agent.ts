@@ -20,7 +20,7 @@ import {
   type Transcript
 } from '@core/agent'
 import { formatVersion, rootKind, unpackVersion } from '@core/codec'
-import { getNode, rootNode } from '@core/model'
+import { rootNode } from '@core/model'
 import { useAnalysis } from './analysis'
 import { useAssets } from './assets'
 import { useDocuments } from './documents'
@@ -269,10 +269,9 @@ export function promptContext(docId: string): PromptContext | null {
   const doc = docs.documents.find((d) => d.id === docId)
   if (!doc) return null
   const node = rootNode(doc.envelope)
-  const root = getNode(doc.envelope, [])
-  const version = root?.payload['version']
+  const version = node.payload['version']
   const entities =
-    node?.kind === 'blueprint' && Array.isArray(node.payload['entities'])
+    node.kind === 'blueprint' && Array.isArray(node.payload['entities'])
       ? (node.payload['entities'] as { name?: unknown }[])
       : undefined
   const selection =
@@ -285,7 +284,7 @@ export function promptContext(docId: string): PromptContext | null {
   const db = useAssets.getState().db
   const analysis = useAnalysis.getState()
   const current =
-    node?.kind === 'blueprint' && analysis.blueprint === node.payload && analysis.result
+    node.kind === 'blueprint' && analysis.blueprint === node.payload && analysis.result
       ? analysis.result
       : null
   const warnings: Record<string, number> = {}

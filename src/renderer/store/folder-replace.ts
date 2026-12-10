@@ -144,7 +144,7 @@ async function reviewPair(pair: EntryPair): Promise<PairReview> {
   )
     review.title = pair.part.title
   if (pair.part.kind !== 'blueprint') return review
-  const differs = replaceDiffers(payload as Blueprint, item, state.links.instances?.[''] ?? [])
+  const differs = replaceDiffers(payload as Blueprint, item, state.links.instances ?? [])
   if (differs.length) Object.assign(review, await reviewChoices(state, item, differs))
   const orphans = await variantOrphans(pair.entry.id, { blueprint: item })
   review.orphans = [...orphans.lines, ...orphans.unchecked]

@@ -12,9 +12,7 @@ export function DebugFormButtons({
   entity
 }: Readonly<{ docId: string; entity: number }>): React.JSX.Element | null {
   const session = useDebug((s) => s.sessions[docId])
-  const color = useDebug((s) =>
-    session ? freeColor(watchesOf(s, session.docId, session.path)) : undefined
-  )
+  const color = useDebug((s) => (session ? freeColor(watchesOf(s, session.docId)) : undefined))
   if (!session) return null
   const hasReadings = session?.compiled?.readings.some((r) => r.entity === entity) ?? false
   const open = (form: DebugFormRequest['form']): void => {

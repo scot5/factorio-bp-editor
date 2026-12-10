@@ -150,7 +150,7 @@ describe('placing sub-blueprints', () => {
     const placed = pasteAt({ parts: [], wires: [], offset: { x: 4, y: 2 }, state: '' })
     expect(placed.ok).toBe(true)
     expect(pasteAt({ parts: [], wires: [], offset: { x: 10, y: 2 }, state: '' }).ok).toBe(true)
-    const list = doc().links.instances?.['']
+    const list = doc().links.instances
     expect(list?.map((i) => i.placement.offset)).toEqual([
       { x: 4, y: 2 },
       { x: 10, y: 2 }
@@ -170,7 +170,7 @@ describe('placing sub-blueprints', () => {
     }))
     const result = await dropSubBlueprint(SOURCE, { x: 20.2, y: 5.7 })
     expect(result.ok).toBe(true)
-    expect(doc().links.instances?.['']).toHaveLength(1)
+    expect(doc().links.instances).toHaveLength(1)
     expect(entities()).toHaveLength(2)
   })
 
@@ -189,7 +189,7 @@ describe('placing sub-blueprints', () => {
     })
     store().select([0, 1])
     expect(moveSelection(2, 0).ok).toBe(true)
-    expect(doc().links.instances?.['']?.[0]?.placement.offset).toEqual({ x: 2, y: 0 })
+    expect(doc().links.instances?.[0]?.placement.offset).toEqual({ x: 2, y: 0 })
 
     useTool.getState().setTile('stone-path')
     const painted = paintTiles(
@@ -251,7 +251,7 @@ describe('placing sub-blueprints', () => {
 
 describe('instances in the parent', () => {
   const VARIANT = '00000000-0000-4000-8000-000000000005'
-  const listed = (): Instance[] => doc().links.instances?.[''] ?? []
+  const listed = (): Instance[] => doc().links.instances ?? []
 
   /** Two Unloader instances at x 0 and x 4, and one loose chest (index 4). */
   async function setup(): Promise<string[]> {

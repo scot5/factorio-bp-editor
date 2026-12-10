@@ -78,7 +78,7 @@ it(`updates ${COUNT} instances of a ${SIZE}-entity source quickly`, () => {
       sources: { s: { title: 'S', materialised: changed } },
       lookup
     },
-    { links: { instances: { '': instances } } }
+    { links: { instances } }
   )
   const ms = performance.now() - start
   if (!result.ok) throw new Error(result.message)

@@ -6,6 +6,7 @@ export {
   MAX_LINKS_BYTES,
   MemberSchema,
   PlacementSchema,
+  readBookLinksFile,
   readLinksFile,
   type Instance,
   type LinksFile,
@@ -26,7 +27,7 @@ export {
 } from './parameters'
 export { materialise, type Materialised, type SubSource } from './materialise'
 export { orient, orientPoint, place, type PlaceArgs, type PlaceResult } from './place'
-export { lockedCells, lockedMembers, lockMessage, lockProblem, type InstancesByPath } from './lock'
+export { lockedCells, lockedMembers, lockMessage, lockProblem } from './lock'
 export {
   syncInstancesIn,
   syncOverlaps,

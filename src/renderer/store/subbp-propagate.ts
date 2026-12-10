@@ -1,6 +1,6 @@
 import { diffBlueprints } from '@core/analysis'
 import type { BlueprintEnvelope } from '@core/codec'
-import { execute, isDirty, ROOT_KEY, syncInstances, type SyncInstancesArgs } from '@core/edit'
+import { execute, isDirty, syncInstances, type SyncInstancesArgs } from '@core/edit'
 import type { LibraryEntry } from '@core/library'
 import type { Blueprint } from '@core/model'
 import { staleInstances, usersInOrder, type Instance, type SyncSource } from '@core/subbp'
@@ -136,7 +136,7 @@ async function planUpdate(
   load: LoadSource
 ): Promise<({ ok: true } & Plan) | Fail> {
   const { lookup, db } = useAssets.getState()
-  const list = state.links.instances?.[ROOT_KEY] ?? []
+  const list = state.links.instances ?? []
   const read = await changedSources(list, changed, load)
   if (!read.ok) return read
   const hashes = new Map(Object.entries(read.sources).map(([id, s]) => [id, s.materialised.hash]))

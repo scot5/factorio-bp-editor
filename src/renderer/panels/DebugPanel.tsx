@@ -56,7 +56,7 @@ export function DebugPanel({
     else if (form === 'set') setOverride(readingHere(session, entity))
     else if (form === 'inject') setOverride(injectHere(entity))
     else {
-      const color = freeColor(watchesOf(useDebug.getState(), session.docId, session.path))
+      const color = freeColor(watchesOf(useDebug.getState(), session.docId))
       if (color !== undefined) setWatchEditing(watchHere(session, entity, color))
     }
     /* eslint-enable react-hooks/set-state-in-effect */
@@ -241,7 +241,7 @@ function ProbeSection({
               onClick={() =>
                 onPart({
                   part: 'source',
-                  scenario: scenariosOf(useDebug.getState(), session.docId, session.path).active,
+                  scenario: scenariosOf(useDebug.getState(), session.docId).active,
                   entity: probe,
                   reading: readings[0]!,
                   track: newTrackDraft('constant', rowsNow())
@@ -279,7 +279,7 @@ function WatchButton({
   entity: number
   onEdit(editing: WatchEditing): void
 }>): React.JSX.Element {
-  const color = useDebug((s) => freeColor(watchesOf(s, session.docId, session.path)))
+  const color = useDebug((s) => freeColor(watchesOf(s, session.docId)))
   const watch = (c: number): void => onEdit(watchHere(session, entity, c))
   return (
     <button

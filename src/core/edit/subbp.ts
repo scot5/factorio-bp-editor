@@ -12,7 +12,7 @@ import { syncInstancesIn, syncOverlaps, type SyncSource } from '../subbp/sync'
 import type { Instance, Placement } from '../subbp/types'
 import { settingSignals } from '../variants'
 import { CommandRejected, type Command } from './command'
-import { rootBlueprint, ROOT_KEY } from './item'
+import { rootBlueprint } from './item'
 import {
   deleteEntities,
   mirrorEntities,
@@ -34,27 +34,21 @@ import { defineStateCommand, type DocumentLinks, type EditState } from './state'
  */
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] }
-type Instances = Record<string, Instance[]>
-
-/** The instance lists of a draft, created when missing. */
-function instancesOf(draft: EditState): Instances {
-  const links = draft.links as Mutable<DocumentLinks>
-  links.instances ??= {}
-  return links.instances
-}
 
 /** The instances of the document's blueprint (a draft list; empty when there are none). */
 function listAt(draft: EditState): Instance[] {
-  return draft.links.instances?.[ROOT_KEY] ?? []
+  return draft.links.instances ?? []
 }
 
-/** Drops an emptied list, and `instances` when no list is left, so links go back to `{}`. */
+/** Gives the document's blueprint these instances. */
+function setInstances(draft: EditState, list: Instance[]): void {
+  ;(draft.links as Mutable<DocumentLinks>).instances = list
+}
+
+/** Drops an emptied list, so links go back to `{}`. */
 function tidy(draft: EditState): void {
   const links = draft.links as Mutable<DocumentLinks>
-  const all = links.instances
-  if (!all) return
-  if (all[ROOT_KEY]?.length === 0) delete all[ROOT_KEY]
-  if (Object.keys(all).length === 0) delete links.instances
+  if (links.instances?.length === 0) delete links.instances
 }
 
 // ---------------------------------------------------------------------------
@@ -78,18 +72,17 @@ export const placeInstance = defineStateCommand<PlaceInstanceArgs>({
   label: (args) => `Place ${args.title}`,
   ownsInstances: true,
   run(draft, args) {
-    const all = instancesOf(draft)
-    const key = ROOT_KEY
-    if (all[key]?.some((i) => i.id === args.id))
+    const list = listAt(draft)
+    if (list.some((i) => i.id === args.id))
       throw new CommandRejected('That sub-blueprint is already placed.')
-    const otherEntries = new Set((all[key] ?? []).flatMap((i) => instanceEntryKeys(i)))
+    const otherEntries = new Set(list.flatMap((i) => instanceEntryKeys(i)))
     const { instance, warnings } = place(draft.envelope as BlueprintEnvelope, {
       ...args,
       otherEntries,
-      locked: lockedMembers(all[key] ?? [])
+      locked: lockedMembers(list)
     })
-    all[key] ??= []
-    all[key].push(instance)
+    if (draft.links.instances) draft.links.instances.push(instance)
+    else setInstances(draft, [instance])
     return { warnings }
   }
 })
@@ -202,7 +195,7 @@ export function relinkReplaced(
   const parent = rootBlueprint(draft.envelope as BlueprintEnvelope)
   const after = (isDraft(parent) ? current(parent) : parent) as unknown as Blueprint
   const relinked = relinkInstances(before, after, instances, opts.lookup)
-  instancesOf(draft)[ROOT_KEY] = relinked.instances
+  setInstances(draft, relinked.instances)
   const choice = (d: RelinkDiffers): ReplaceChoice | undefined => opts.choices?.[d.id]
   const unmark = relinked.differs.filter((d) => choice(d) !== 'restore')
   const restore = relinked.differs.filter((d) => choice(d) === 'restore')
@@ -247,7 +240,7 @@ export const detachInstances = defineStateCommand<DetachInstancesArgs>({
       list.filter((i) => ids.has(i.id)),
       kept
     )
-    instancesOf(draft)[ROOT_KEY] = kept
+    setInstances(draft, kept)
     tidy(draft)
   }
 })
@@ -323,7 +316,7 @@ export const transformInstances = defineStateCommand<TransformInstancesArgs>({
       clearTiles(parent, touched)
       const kept = list.filter((i) => !gone.has(i))
       dropInstanceEntries(parent, touched, kept)
-      instancesOf(draft)[ROOT_KEY] = kept
+      setInstances(draft, kept)
       tidy(draft)
       return outcome
     }

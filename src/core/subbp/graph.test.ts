@@ -32,11 +32,7 @@ const library = index(
 describe('sub-blueprint graph (11 § Library)', () => {
   it('lists the sources of instances once each', () => {
     const at = (source: string): Instance => ({ source }) as Instance
-    expect(sourcesOf({ '': [at('a'), at('b'), at('a')], '0/1': [at('c')] })).toEqual([
-      'a',
-      'b',
-      'c'
-    ])
+    expect(sourcesOf([at('a'), at('b'), at('a'), at('c')])).toEqual(['a', 'b', 'c'])
     expect(sourcesOf(undefined)).toEqual([])
   })
 

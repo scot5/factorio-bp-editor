@@ -41,9 +41,9 @@ export function DebugWatches({
   onEdit(editing: WatchEditing | null): void
 }>): React.JSX.Element {
   const db = useAssets((s) => s.db)
-  const { docId, path, frame } = session
-  const watches = useDebug((s) => watchesOf(s, docId, path))
-  const save = (list: readonly Watch[]): void => useDebug.getState().setWatches(docId, path, list)
+  const { docId, frame } = session
+  const watches = useDebug((s) => watchesOf(s, docId))
+  const save = (list: readonly Watch[]): void => useDebug.getState().setWatches(docId, list)
   const values = new Map(frame?.watches.map((w) => [w.id, w]))
   const byNumber = new Map(layout?.entities.map((e) => [e.entity.entity_number, e.entity.name]))
   const nameOf = (entity: number): string | undefined => {

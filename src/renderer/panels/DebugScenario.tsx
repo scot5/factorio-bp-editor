@@ -65,8 +65,8 @@ export function DebugScenario({
   onEdit(editing: PartEditing | null): void
 }>): React.JSX.Element {
   const db = useAssets((s) => s.db)
-  const { docId, path, frame, compiled } = session
-  const config = useDebug((s) => scenariosOf(s, docId, path))
+  const { docId, frame, compiled } = session
+  const config = useDebug((s) => scenariosOf(s, docId))
   const active = activeScenario(config)
   const byNumber = new Map(layout?.entities.map((e) => [e.entity.entity_number, e.entity.name]))
   const names = (entity: number): string | undefined => {
@@ -75,7 +75,7 @@ export function DebugScenario({
   }
   const store = useDebug.getState()
   const saveConfig = (list: readonly Scenario[], activeId: string | null): void =>
-    store.setScenarios(docId, path, { list, active: activeId })
+    store.setScenarios(docId, { list, active: activeId })
   const update = (s: Scenario): void =>
     saveConfig(
       config.list.map((x) => (x.id === s.id ? s : x)),

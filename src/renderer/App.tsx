@@ -239,7 +239,7 @@ export function App(): React.JSX.Element {
 
   // The shown blueprint's sub-blueprint members, which placing and pasting keep
   // (05 § Replacing): rebuilt when its instances change, so ghosts follow a detach.
-  const instances = doc?.links.instances?.['']
+  const instances = doc?.links.instances
   const locked = useMemo(() => lockedMembers(instances ?? []), [instances])
 
   // Place tool (05 § Tools): the palette pick follows the cursor as a ghost.

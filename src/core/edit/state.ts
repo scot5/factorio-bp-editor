@@ -18,8 +18,8 @@ import type { CommandOutcome } from './command'
 export interface DocumentLinks {
   /** Only in a variant document: the definition its envelope is resolved from (10 § Editing a variant). */
   readonly variant?: VariantDef
-  /** Sub-blueprint instances by book path, `''` for a lone blueprint (11 § Instance). */
-  readonly instances?: Record<string, Instance[]>
+  /** The blueprint's sub-blueprint instances; absent when it has none (11 § Instance). */
+  readonly instances?: Instance[]
 }
 
 export interface EditState {

@@ -65,7 +65,6 @@ describe('the slot mapping', () => {
         ['s2', 5]
       ]),
       'doc',
-      [],
       []
     )
     expect(outcome).toMatchObject({ ok: false, message: expect.stringContaining('same entity') })

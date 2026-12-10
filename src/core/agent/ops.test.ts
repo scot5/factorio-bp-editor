@@ -258,7 +258,7 @@ describe('replaceItem', () => {
       parameters: [],
       hash: 'h'
     }
-    const links = { instances: { '': [instance, { ...instance, id: 'j' }] } }
+    const links = { instances: [instance, { ...instance, id: 'j' }] }
     const item = { item: 'blueprint', label: 'New', version: 1 }
     const result = execute(
       envelope(),

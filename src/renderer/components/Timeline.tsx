@@ -211,7 +211,7 @@ export function Timeline({
   layout
 }: Readonly<{ docId: string; layout: BlueprintLayout | null }>): React.JSX.Element | null {
   const session = useDebug((s) => s.sessions[docId])
-  const watches = useDebug((s) => (session ? watchesOf(s, docId, session.path) : NO_WATCHES))
+  const watches = useDebug((s) => (session ? watchesOf(s, docId) : NO_WATCHES))
   const saved = usePanels((s) => s.timeline)
   const db = useAssets((s) => s.db)
   const rootRef = useRef<HTMLDivElement>(null)

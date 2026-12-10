@@ -313,7 +313,7 @@ describe('parameters in the parent', () => {
     )
     if (!again.ok) throw new Error(again.message)
     expect((again.envelope['blueprint'] as JsonObject)['parameters']).toEqual(entries)
-    expect(again.links.instances!['']![2]!.entries).toEqual(links.instances!['']![0]!.entries)
+    expect(again.links.instances![2]!.entries).toEqual(links.instances![0]!.entries)
   })
 })
 
@@ -347,7 +347,7 @@ describe('sync every corpus blueprint', () => {
       { links: doc.links }
     )
   const step = (doc: Doc, transform: InstanceTransform): Doc => {
-    const members = new Set(doc.links.instances!['']![0]!.members.map((mb) => mb.entity))
+    const members = new Set(doc.links.instances![0]!.members.map((mb) => mb.entity))
     const indexes = ((doc.envelope['blueprint'] as Blueprint).entities ?? []).flatMap((e, i) =>
       members.has(e.entity_number) ? [i] : []
     )
@@ -448,7 +448,7 @@ describe('instances of a base and its variants', () => {
     if (!r.ok) throw new Error(r.message)
     const out = (r.envelope['blueprint'] as Blueprint).entities ?? []
     const byNumber = new Map(out.map((e) => [e.entity_number, e]))
-    const instances = r.links.instances!['']!
+    const instances = r.links.instances!
     const text = (k: number): string =>
       JSON.stringify(instances[k]!.members.map((mb) => byNumber.get(mb.entity)))
     expect(out.filter((e) => e.name === 'iron-chest')).toHaveLength(3)
@@ -457,7 +457,7 @@ describe('instances of a base and its variants', () => {
     expect(text(2)).toContain('copper-plate')
     expect(text(0)).toContain('parameter-0')
     // Unchanged members kept their numbers.
-    const before = links.instances!['']!.map((i) => i.members.map((mb) => mb.entity))
+    const before = links.instances!.map((i) => i.members.map((mb) => mb.entity))
     instances.forEach((i, k) =>
       expect(i.members.map((mb) => mb.entity).slice(0, -1)).toEqual(before[k])
     )

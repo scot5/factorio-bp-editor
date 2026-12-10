@@ -12,8 +12,14 @@ import {
   type LibraryEntry,
   type LibraryIndex
 } from '@core/library'
-import { readSimFile, SIM_FILE_VERSION, type SimFile } from '@core/sim'
-import { LINKS_VERSION, readLinksFile, sourcesOf, type LinksFile } from '@core/subbp'
+import { readBookSimFile, simFileOf, type SimConfig } from '@core/sim'
+import {
+  LINKS_VERSION,
+  readBookLinksFile,
+  sourcesOf,
+  type Instance,
+  type LinksFile
+} from '@core/subbp'
 import { addBookFolder, planBook, type BookPlan, type EntryWrite } from './books'
 
 /**
@@ -34,8 +40,10 @@ interface Plan {
   entry: LibraryEntry
   root: BookFolderPart
   book: BookPlan
-  sim: SimFile | null
-  links: LinksFile | null
+  /** The book's debug configs by book path. */
+  sim: Record<string, SimConfig> | null
+  /** The book's sub-blueprint instances by book path. */
+  links: Record<string, Instance[]> | null
 }
 
 /**
@@ -89,11 +97,8 @@ async function planConversion(entry: LibraryEntry, io: ConversionIo): Promise<Pl
     // A slot the folders cannot hold would be lost: such a book stays a book.
     if (skipped || !shellsFit(root)) return null
     const [sim, links] = await Promise.all([
-      readJson(io.file(entry.id, 'sim.json')).then((v) => {
-        const read = readSimFile(v)
-        return read.ok ? read.file : null
-      }),
-      readJson(io.file(entry.id, 'links.json')).then(readLinksFile)
+      readJson(io.file(entry.id, 'sim.json')).then(readBookSimFile),
+      readJson(io.file(entry.id, 'links.json')).then(readBookLinksFile)
     ])
     return { entry, root, book: planBook(root), sim, links }
   } catch {
@@ -140,16 +145,15 @@ function applyConversion(
   )
   folder.name = entry.title
   const writes = entries.map((w) => ({ file: io.file(w.id, 'txt'), text: w.string }))
-  for (const [key, config] of Object.entries(plan.sim?.blueprints ?? {})) {
+  for (const [key, config] of Object.entries(plan.sim ?? {})) {
     const id = paths.map.get(key)
     if (!id) continue
-    const file: SimFile = { version: SIM_FILE_VERSION, blueprints: { '': config } }
-    writes.push({ file: io.file(id, 'sim.json'), text: JSON.stringify(file) })
+    writes.push({ file: io.file(id, 'sim.json'), text: JSON.stringify(simFileOf(config)) })
   }
-  for (const [key, instances] of Object.entries(plan.links?.instances ?? {})) {
+  for (const [key, instances] of Object.entries(plan.links ?? {})) {
     const id = paths.map.get(key)
     if (!id || !instances.length) continue
-    const file: LinksFile = { version: LINKS_VERSION, instances: { '': instances } }
+    const file: LinksFile = { version: LINKS_VERSION, instances }
     writes.push({ file: io.file(id, 'links.json'), text: JSON.stringify(file) })
     const sources = new Set(sourcesOf(file.instances))
     const uses = index.entries

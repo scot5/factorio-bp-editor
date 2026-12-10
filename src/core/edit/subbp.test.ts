@@ -110,8 +110,7 @@ const entities = (doc: Doc): BlueprintEntity[] =>
 const wires = (doc: Doc): number[][] => (blueprint(doc)['wires'] ?? []) as number[][]
 const tiles = (doc: Doc): BlueprintTile[] =>
   (blueprint(doc)['tiles'] ?? []) as unknown as BlueprintTile[]
-const instance = (doc: Doc, id = 'i1'): Instance =>
-  doc.links.instances!['']!.find((i) => i.id === id)!
+const instance = (doc: Doc, id = 'i1'): Instance => doc.links.instances!.find((i) => i.id === id)!
 const entity = (doc: Doc, n: number): BlueprintEntity =>
   entities(doc).find((e) => e.entity_number === n)!
 const indexOf = (doc: Doc, n: number): number =>
@@ -268,7 +267,7 @@ describe('locking', () => {
     } as unknown as Blueprint
     const args = { clip, offset: { x: 10, y: 0 }, lookup }
     expect(refused(doc, pasteEntities, args)).toBe(lock)
-    const locked = lockedMembers(doc.links.instances![''] ?? [])
+    const locked = lockedMembers(doc.links.instances! ?? [])
     const result = execute(
       doc.envelope,
       doc.history,
@@ -361,7 +360,7 @@ describe('locking', () => {
     expect(entities(next)).toHaveLength(3)
     expect(doc.history.undo.at(-1)!.label).toBe('Detach sub-blueprint')
     const back = undo(doc.envelope, doc.history, doc.links)!
-    expect(back.links.instances?.['']).toHaveLength(1)
+    expect(back.links.instances).toHaveLength(1)
   })
 })
 
@@ -576,18 +575,16 @@ describe('syncInstances', () => {
         }
       },
       links: {
-        instances: {
-          '': [
-            {
-              ...(JSON.parse(JSON.stringify(instance(doc))) as Instance),
-              parameters: [{ from: 'parameter-0', to: 'parameter-1' }],
-              entries: undefined
-            } as unknown as Instance
-          ]
-        }
+        instances: [
+          {
+            ...(JSON.parse(JSON.stringify(instance(doc))) as Instance),
+            parameters: [{ from: 'parameter-0', to: 'parameter-1' }],
+            entries: undefined
+          } as unknown as Instance
+        ]
       }
     }
-    delete (old.links.instances![''] as unknown as JsonObject[])[0]!['entries']
+    delete (old.links.instances! as unknown as JsonObject[])[0]!['entries']
     const next = withParameter()
     ;(next['entities'] as JsonObject[])[2]!['direction'] = 8
     const after = sync(old, made(next))

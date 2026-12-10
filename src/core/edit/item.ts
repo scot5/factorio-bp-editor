@@ -7,9 +7,6 @@ import { CommandRejected } from './command'
  * (docs/spec/08-library.md § Folders and books), so commands act on the root.
  */
 
-/** The key of the document's blueprint in `DocumentLinks.instances` (11 § Library). */
-export const ROOT_KEY = ''
-
 /** The document's blueprint, for commands that only apply to one. */
 export function rootBlueprint(draft: BlueprintEnvelope): JsonObject {
   const node = rootNode(draft)
