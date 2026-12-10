@@ -90,15 +90,14 @@ export function applyShared(
   sharedId: string,
   mapping: ReadonlyMap<string, number | undefined>,
   docId: string,
-  path: readonly number[],
   entities: readonly SlotEntity[]
 ): SharedOutcome {
   if (doubleBound(mapping) !== undefined)
     return { ok: false, message: 'Two slots have the same entity. Pick another one for either.' }
   const bound = bindShared(shared, mapping, sharedId, crypto.randomUUID(), entities)
   const store = useDebug.getState()
-  const config = scenariosOf(store, docId, path)
-  store.setScenarios(docId, path, { list: [...config.list, bound], active: bound.id })
+  const config = scenariosOf(store, docId)
+  store.setScenarios(docId, { list: [...config.list, bound], active: bound.id })
   const left = (shared.slots ?? []).filter((s) => mapping.get(s.id) === undefined).length
   const what = left === 1 ? '1 slot is' : `${left} slots are`
   return {

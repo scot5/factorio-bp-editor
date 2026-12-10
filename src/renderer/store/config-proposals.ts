@@ -1,6 +1,5 @@
 import { create } from 'zustand'
 import { ToolError } from '@core/agent'
-import { ROOT_PATH } from '@core/model'
 import {
   mergeBreakpoints,
   mergeScenario,
@@ -56,18 +55,14 @@ export const useConfigProposals = create<ConfigProposalState>()((_, get) => ({
     if (!p) return { ok: false, message: 'There is no proposal to accept.' }
     const debug = useDebug.getState()
     if (p.kind === 'scenario') {
-      const config = scenariosOf(debug, docId, ROOT_PATH)
+      const config = scenariosOf(debug, docId)
       const { list } = mergeScenario(config.list, p.scenario)
-      debug.setScenarios(docId, ROOT_PATH, { list, active: config.active })
+      debug.setScenarios(docId, { list, active: config.active })
     } else {
-      const watches = mergeWatches(watchesOf(debug, docId, ROOT_PATH), p.watches)
+      const watches = mergeWatches(watchesOf(debug, docId), p.watches)
       if (!watches.ok) return watches
-      debug.setBreakpoints(
-        docId,
-        ROOT_PATH,
-        mergeBreakpoints(breakpointsOf(debug, docId, ROOT_PATH), p.breakpoints)
-      )
-      debug.setWatches(docId, ROOT_PATH, watches.watches)
+      debug.setBreakpoints(docId, mergeBreakpoints(breakpointsOf(debug, docId), p.breakpoints))
+      debug.setWatches(docId, watches.watches)
     }
     close(docId, `The user accepted the proposed ${what(p)}. The proposal is closed.`)
     return { ok: true }
@@ -92,7 +87,7 @@ function store(docId: string, p: ConfigProposal, note: string): unknown {
 
 /** `propose_scenario` for one document. */
 export function proposeScenario(docId: string, scenario: Scenario, summary: string): unknown {
-  const config = scenariosOf(useDebug.getState(), docId, ROOT_PATH)
+  const config = scenariosOf(useDebug.getState(), docId)
   const { replaces } = mergeScenario(config.list, scenario)
   return store(
     docId,
@@ -108,7 +103,7 @@ export function proposeBreakpoints(
   watches: readonly WatchProposal[],
   summary: string
 ): unknown {
-  const merged = mergeWatches(watchesOf(useDebug.getState(), docId, ROOT_PATH), watches)
+  const merged = mergeWatches(watchesOf(useDebug.getState(), docId), watches)
   if (!merged.ok) throw new ToolError('invalid-input', merged.message)
   return store(
     docId,

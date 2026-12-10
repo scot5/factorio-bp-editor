@@ -28,7 +28,7 @@ interface Stored {
   entry: LibraryEntry
   string: string
   history: HistoryFile | null
-  links: Record<string, Instance[]> | null
+  links: Instance[] | null
 }
 
 const library = new Map<string, Stored>()
@@ -58,7 +58,7 @@ const update = vi.fn(
     s.string = data.string
     s.history = data.history ?? null
     s.links = data.links ?? null
-    s.entry = { ...s.entry, updatedAt: String(++clock), uses: sourcesOf(data.links ?? {}) }
+    s.entry = { ...s.entry, updatedAt: String(++clock), uses: sourcesOf(data.links ?? undefined) }
     return Promise.resolve({ ok: true, value: s.entry })
   }
 )
@@ -120,7 +120,7 @@ function store(id: string, title: string, more: Partial<Stored>): void {
       folder: null,
       createdAt: '',
       updatedAt: String(++clock),
-      uses: sourcesOf(more.links ?? {})
+      uses: sourcesOf(more.links ?? undefined)
     },
     string: '',
     history: null,

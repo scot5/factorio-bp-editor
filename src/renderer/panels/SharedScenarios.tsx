@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { Blueprint } from '@core/model'
-import { ROOT_PATH, rootNode } from '@core/model'
+import { rootNode } from '@core/model'
 import { matchSlots, searchShared, type Scenario, type SlotEntity } from '@core/sim'
 import { RichText } from '../components/RichText'
 import { useAssets } from '../store/assets'
@@ -179,7 +179,7 @@ export function SlotMapping({
       className="flex flex-col gap-1.5 rounded border border-accent/50 p-2"
       onSubmit={(e) => {
         e.preventDefault()
-        onDone(applyShared(scenario, sharedId, mapping, doc.id, ROOT_PATH, entities))
+        onDone(applyShared(scenario, sharedId, mapping, doc.id, entities))
       }}
       data-testid="slot-mapping"
     >

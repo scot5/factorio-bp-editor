@@ -183,7 +183,7 @@ export async function readEntryState(
     return {
       ok: true,
       envelope: decode(string),
-      links: links && Object.keys(links).length ? { instances: links } : NO_LINKS,
+      links: links?.length ? { instances: links } : NO_LINKS,
       history: history ?? emptyHistory()
     }
   } catch (error) {

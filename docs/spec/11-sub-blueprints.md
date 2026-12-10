@@ -56,7 +56,7 @@ interface Member {
 }
 ```
 
-- A parent's instances are stored per blueprint, by book path (`''` for a lone blueprint, `'0/2'` in a book, as 09 § Persistence). Book commands (`addItem`, `removeItem`, `moveItem`) are state commands that move or drop the matching keys in the same draft (`rekeyInstances` in `src/core/edit/links.ts`), so links follow their blueprint; a duplicated item has plain entities, without links. `replaceItem` (Replace from string, an accepted `propose_import`) re-finds a replaced blueprint's instances in the new one (§ Replacing the parent) and drops the links of the rest, and of everything inside a replaced book, saying so ("Removed 2 sub-blueprint links; the new blueprint has no link to them.").
+- A parent's instances are one list, `DocumentLinks.instances`: a document is one blueprint (08 § Folders and books). It is absent when there are none. `replaceItem` (Replace from string, an accepted `propose_import`) re-finds a replaced blueprint's instances in the new one (§ Replacing the parent) and drops the links of the rest, saying so ("Removed 2 sub-blueprint links; the new blueprint has no link to them.").
 - The mirror and the turns are around the source's origin, so a placement means the same for every version of a source (an update re-places with it, § Updating an instance). The paste transforms (`mirrorClip`, `rotateClip`) turn around the clip's centre; `orient` moves their result back by the whole tiles between the two pivots (`orientPoint` gives where a source point goes).
 - Members are found by `entity_number`, which the document never renumbers (05 § Export renumbers only the exported string).
 - An entity belongs to at most one instance. Nested sub-blueprints are already materialised in their source, so to the parent they are just entities of the outer instance.
@@ -167,7 +167,7 @@ Saving a blueprint or variant entry that other entries use opens **Update bluepr
 
 ```
 userData/library/
-  entries/<id>.links.json      { version: 1, instances: { [path]: Instance[] } }
+  entries/<id>.links.json      { version: 2, instances: Instance[] }
 ```
 
 - Written with the string at every Save (`links` on `create` and `update`; none, or no instances, removes the file), validated with Zod on read and write (08 § Principles). An entry without instances has no file. `read` returns the instances with the string (`links`), and a broken file as `linksBroken`: the entry opens without links, the entities stay as plain entities, and the panel shows the message.
@@ -176,6 +176,7 @@ userData/library/
 - **Deleting** an entry that others use says so in the confirmation ("Used by 3 blueprints. Their copies stay, without a link."); a base counts the users of its variants. Their instances become missing.
 - **Panel:** entries that use sub-blueprints show a small "uses N" marker (`library-uses`). Entries that are used get a **Used by…** hover button (`library-used-by`), which lists the users (`library-users`, `library-user`) and opens one on a click.
 - Limits: 10,000 instances per blueprint, 64 MB per links file.
+- Version 1 files, from when documents were books, held a list per book path (`''` for a lone blueprint, `'0/2'` in a book). Reading one takes the `''` list; converting an old book entry gives each new entry its own (`readBookLinksFile`). The next Save writes version 2. Undo history files up to version 2 recorded patches under `links.instances['']`; reading one takes that key out of the paths and values, and drops a history that changed another book item's links (08 § Undo history).
 
 ## Canvas and UI
 
@@ -208,7 +209,6 @@ In `src/core/edit/subbp.ts`. They take `{ path, … , lookup }` like the entity 
 ## Implementation layout
 
 - `src/core/subbp/`: `types.ts` (Instance, Placement and the links file schema, `readLinksFile`), `materialise.ts`, `parameters.ts` (`entryKey`, `mergeEntries`, `instanceEntryKeys`, `computeDependents`), `formula.ts` (dependent formulas), `place.ts` (`orient`, `orientPoint`, `place`, `checkRailGrid`), `hash.ts` (`fnv1a64`, `sourceHash`, `isOutOfDate`, `staleInstances`), `sync.ts` (`syncInstancesIn`: align, match, write; `syncOverlaps`), `lock.ts` (`lockProblem`, `lockedMembers`, `lockedCells`, `lockMessage`), `graph.ts` (`sourcesOf`, `reaches`, `cycleMessage`, `directUsers`, `usersInOrder`), `outline.ts` (`instanceBoxes`), `relink.ts` (`relinkInstances`, `differsText`, § Replacing the parent)
-- `src/core/edit/links.ts`: links keys follow book commands (`rekeyInstances`, `dropInstancesWithin`)
 - `src/core/analysis/match.ts`: the diff's alignment and matching passes, shared with `sync.ts`
 - `DocumentLinks.instances` in `src/core/edit/state.ts`
 - `src/core/edit/subbp.ts` (the commands), and the lock check in `execute` (`history.ts`)
@@ -244,7 +244,6 @@ Each step is one PR. 10's step 1 (the edit state) comes first.
 
 - Per-instance changes (overrides of a member's settings that survive updates).
 - Per-instance parameter values without making a variant.
-- Sources inside books (needs a stable id for book items).
 - Pasting instances, duplicating an instance with a shortcut, and agent tools for sub-blueprints.
 - An analysis breakdown per sub-blueprint.
 

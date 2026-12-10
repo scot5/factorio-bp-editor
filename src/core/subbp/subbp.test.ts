@@ -17,6 +17,7 @@ import {
   place,
   entryKey,
   mergeEntries,
+  readBookLinksFile,
   readLinksFile,
   sourceHash,
   staleInstances,
@@ -611,14 +612,28 @@ describe('readLinksFile', () => {
   it('reads a valid file and refuses a broken one', () => {
     const m = materialise({ title: 'U', blueprint: unloader() })
     const { result } = placeIn(parent(), m, at({ x: 0, y: 0 }))
-    const file = { version: 1, instances: { '': [result.instance] } }
+    const file = { version: 2, instances: [result.instance] }
     expect(readLinksFile(JSON.parse(JSON.stringify(file)))).toEqual(file)
     expect(readLinksFile({ version: 2, instances: {} })).toBeNull()
+    expect(readLinksFile({ version: 3, instances: [] })).toBeNull()
     expect(
       readLinksFile({
-        version: 1,
-        instances: { '': [{ ...result.instance, placement: at({ x: 0.5, y: 0 }) }] }
+        version: 2,
+        instances: [{ ...result.instance, placement: at({ x: 0.5, y: 0 }) }]
       })
     ).toBeNull()
+  })
+
+  it('reads a version 1 file as its root blueprint’s instances, and all of them for a book', () => {
+    const m = materialise({ title: 'U', blueprint: unloader() })
+    const { result } = placeIn(parent(), m, at({ x: 0, y: 0 }))
+    const old = { version: 1, instances: { '': [result.instance], '0/1': [] } }
+    expect(readLinksFile(old)).toEqual({ version: 2, instances: [result.instance] })
+    expect(readLinksFile({ version: 1, instances: { '0/1': [] } })).toEqual({
+      version: 2,
+      instances: []
+    })
+    expect(readBookLinksFile(old)).toEqual(old.instances)
+    expect(readBookLinksFile({ version: 2, instances: [] })).toBeNull()
   })
 })

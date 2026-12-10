@@ -1,7 +1,7 @@
 import { jsonEqual } from '../analysis/match'
 import type { BlueprintEnvelope, JsonObject } from '../codec'
 import type { BlueprintEntity, BlueprintTile } from '../model'
-import { getNode } from '../model/book'
+import { rootNode } from '../model/book'
 import type { Instance } from './types'
 
 /**
@@ -10,9 +10,6 @@ import type { Instance } from './types'
  * commands. `execute` checks every other edit with `lockProblem`, so property
  * edits, Raw JSON, agent ops and later commands are refused alike.
  */
-
-/** Instances by book path, as `DocumentLinks.instances` holds them. */
-export type InstancesByPath = Readonly<Record<string, readonly Instance[]>>
 
 /** The message an edit to the inside of an instance is refused with. */
 export const lockMessage = (instance: Pick<Instance, 'title'>): string =>
@@ -37,38 +34,22 @@ export function lockedCells(instances: readonly Instance[]): Map<string, Instanc
 }
 
 /**
- * The book path a links key stands for: every key `pathKey` writes, whatever
- * the slot indexes and depth (the sim file's `pathOfKey` bounds them).
- */
-function pathOf(key: string): number[] | undefined {
-  if (key === '') return []
-  const path = key.split('/').map(Number)
-  return path.every((n) => Number.isSafeInteger(n) && n >= 0) ? path : undefined
-}
-
-/**
  * The lock message for the first instance an edit changed the inside of, or
- * `undefined`. Blueprints the edit did not touch are skipped by identity
- * (Immer keeps untouched objects). A blueprint that moved or went away (book
- * edits) is left to the book commands, which keep links with their blueprint.
+ * `undefined`. A blueprint the edit did not touch is skipped by identity
+ * (Immer keeps untouched objects).
  */
 export function lockProblem(
   before: BlueprintEnvelope,
   after: BlueprintEnvelope,
-  instances: InstancesByPath | undefined
+  instances: readonly Instance[] | undefined
 ): string | undefined {
-  for (const [key, list] of Object.entries(instances ?? {})) {
-    if (!list.length) continue
-    const path = pathOf(key)
-    if (!path) continue
-    const old = getNode(before, path)
-    const now = getNode(after, path)
-    if (old?.kind !== 'blueprint' || now?.kind !== 'blueprint' || old.payload === now.payload)
-      continue
-    const problem = changedInside(old.payload, now.payload, list)
-    if (problem) return lockMessage(problem)
-  }
-  return undefined
+  if (!instances?.length) return undefined
+  const old = rootNode(before)
+  const now = rootNode(after)
+  if (old.kind !== 'blueprint' || now.kind !== 'blueprint' || old.payload === now.payload)
+    return undefined
+  const problem = changedInside(old.payload, now.payload, instances)
+  return problem ? lockMessage(problem) : undefined
 }
 
 /** The first instance whose members, inner wires or tiles differ between two versions of a blueprint. */

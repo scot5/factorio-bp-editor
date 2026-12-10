@@ -9,12 +9,8 @@ import type { Instance } from './types'
  */
 
 /** The source entry ids of a document's instances, once each, in first-use order. */
-export function sourcesOf(
-  instances: Readonly<Record<string, readonly Instance[]>> | undefined
-): string[] {
-  const out = new Set<string>()
-  for (const list of Object.values(instances ?? {})) for (const i of list) out.add(i.source)
-  return [...out]
+export function sourcesOf(instances: readonly Instance[] | undefined): string[] {
+  return [...new Set((instances ?? []).map((i) => i.source))]
 }
 
 /** What an entry depends on: the sources of its instances, and a variant's base. */

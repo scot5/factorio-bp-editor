@@ -25,12 +25,11 @@ import {
   type Command,
   type DocumentLinks
 } from '../edit'
-import { dropInstancesWithin } from '../edit/links'
 import { relinkReplaced, type RelinkChoices } from '../edit/subbp'
 import { copy } from '../edit/properties'
 import { sameSpot, type LockedMembers } from '../edit/replace'
-import { ROOT_PATH, rootNode, type Blueprint, type BlueprintEntity } from '../model'
-import { rootBlueprint, ROOT_KEY } from '../edit/item'
+import { rootNode, type Blueprint, type BlueprintEntity } from '../model'
+import { rootBlueprint } from '../edit/item'
 import { lockedMembers } from '../subbp/lock'
 import type { PrototypeDb, PrototypeLookup } from '../prototypes'
 
@@ -316,7 +315,7 @@ export function runOps(
   links?: DocumentLinks
 ): { envelope: BlueprintEnvelope; results: OpResult[] } {
   let current = envelope
-  const locked = ctx.locked ?? lockedMembers(links?.instances?.[ROOT_KEY] ?? [])
+  const locked = ctx.locked ?? lockedMembers(links?.instances ?? [])
   const results = ops.map((op): OpResult => {
     const spot = op.op === 'place' ? placed(current, op, ctx) : undefined
     const args = { ...ctx, locked, ops: [op], label: '' }
@@ -416,7 +415,7 @@ export const replaceItem = defineStateCommand<{ item: JsonObject; label: string 
   ownsInstances: true,
   run(draft, args) {
     const node = rootNode(draft.envelope as BlueprintEnvelope)
-    const instances = draft.links.instances?.[ROOT_KEY]
+    const instances = draft.links.instances
     const old = instances?.length ? plain(instances) : undefined
     const before =
       old && node.kind === 'blueprint' && args.item.item === 'blueprint'
@@ -424,7 +423,8 @@ export const replaceItem = defineStateCommand<{ item: JsonObject; label: string 
         : undefined
     for (const k of Object.keys(node.payload)) delete node.payload[k]
     Object.assign(node.payload, copy(args.item))
-    let dropped = dropInstancesWithin(draft, ROOT_PATH)
+    let dropped = old?.length ?? 0
+    delete (draft.links as { instances?: unknown }).instances
     const warnings: string[] = []
     if (before && old) {
       const relinked = relinkReplaced(draft, before, old, args)

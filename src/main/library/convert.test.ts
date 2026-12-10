@@ -12,7 +12,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { decode, encode, type JsonObject } from '@core/codec'
 import { exportFolder, slotChildren, type LibraryEntry } from '@core/library'
 import { EMPTY_TRANSCRIPT, chatFile } from '@core/agent'
-import { parseScenario, SIM_FILE_VERSION, type SimFile } from '@core/sim'
+import { parseScenario, type SimConfig } from '@core/sim'
 import type { Instance } from '@core/subbp'
 import { LibraryStore } from './store'
 
@@ -49,11 +49,12 @@ const book: JsonObject = {
   version: 1
 }
 
-const sim = (): SimFile => {
+/** A version 1 sim file, by book path, as book entries had. */
+const sim = (): { version: 1; blueprints: Record<string, SimConfig> } => {
   const parsed = parseScenario({ version: 1, id: 'a', name: 'Run', seed: 0 })
   if (!parsed.ok) throw new Error(parsed.message)
   return {
-    version: SIM_FILE_VERSION,
+    version: 1,
     blueprints: {
       '0': { scenarios: [], active: null, breakpoints: [], watches: [] },
       '2/1': { scenarios: [parsed.scenario], active: 'a', breakpoints: [], watches: [] }
@@ -96,16 +97,21 @@ async function seed(): Promise<{
     title: 'My book',
     kind: 'blueprint_book',
     folder: folder.id,
-    string: encode({ blueprint_book: book }),
-    links: { '2/1': [instance(source.id)] }
+    string: encode({ blueprint_book: book })
   })
+  // Version 1 links and sim files, by book path, as book entries had.
+  const entryFile = (ext: string): string => join(dir, 'entries', `${bookEntry.id}.${ext}`)
+  writeFileSync(
+    entryFile('links.json'),
+    JSON.stringify({ version: 1, instances: { '2/1': [instance(source.id)] } })
+  )
   await store.create({
     title: 'After',
     kind: 'blueprint',
     folder: folder.id,
     string: encode({ blueprint: blueprint('y') })
   })
-  await store.writeSim(bookEntry.id, sim())
+  writeFileSync(entryFile('sim.json'), JSON.stringify(sim()))
   await store.writeChat(bookEntry.id, chatFile(EMPTY_TRANSCRIPT, [], 'sess-1'))
   const broken = await store.create({
     title: 'Broken',
@@ -139,11 +145,11 @@ describe('converting book entries', () => {
     const byTitle = (title: string): LibraryEntry => index.entries.find((e) => e.title === title)!
     const a = byTitle('A')
     const b = byTitle('B')
-    expect((await store.readSim(a.id)).file?.blueprints['']).toEqual(sim().blueprints['0'])
-    expect((await store.readSim(b.id)).file?.blueprints['']).toEqual(sim().blueprints['2/1'])
+    expect((await store.readSim(a.id)).file?.config).toEqual(sim().blueprints['0'])
+    expect((await store.readSim(b.id)).file?.config).toEqual(sim().blueprints['2/1'])
     expect((await store.readSim(byTitle('C').id)).file).toBeNull()
     const links = await store.read(b.id)
-    expect(links.links).toEqual({ '': [instance(source.id)] })
+    expect(links.links).toEqual([instance(source.id)])
     expect(b.uses).toEqual([source.id])
     expect(a.uses).toBeUndefined()
 

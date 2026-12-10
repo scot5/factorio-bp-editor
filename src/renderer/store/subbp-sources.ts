@@ -23,7 +23,7 @@ const fail = (message: string): { ok: false; message: string } => ({ ok: false, 
 
 /** The instances of the blueprint a document shows. */
 export function shownInstances(doc: OpenDocument | undefined): readonly Instance[] {
-  return doc?.links.instances?.[''] ?? []
+  return doc?.links.instances ?? []
 }
 
 const decodeError = (error: unknown): string =>

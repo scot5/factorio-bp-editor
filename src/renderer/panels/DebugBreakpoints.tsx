@@ -47,10 +47,10 @@ export function DebugBreakpoints({
   onEdit(editing: Editing | null): void
 }>): React.JSX.Element {
   const db = useAssets((s) => s.db)
-  const { docId, path, frame } = session
-  const breakpoints = useDebug((s) => breakpointsOf(s, docId, path))
+  const { docId, frame } = session
+  const breakpoints = useDebug((s) => breakpointsOf(s, docId))
   const save = (list: readonly Breakpoint[]): void =>
-    useDebug.getState().setBreakpoints(docId, path, list)
+    useDebug.getState().setBreakpoints(docId, list)
   const byNumber = new Map(layout?.entities.map((e) => [e.entity.entity_number, e.entity.name]))
   const nameOf = (entity: number): string | undefined => {
     const name = byNumber.get(entity)

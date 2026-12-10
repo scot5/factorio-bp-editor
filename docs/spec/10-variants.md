@@ -100,7 +100,7 @@ interface ParameterKey {                  // how a value finds its parameter aga
 
 - Only parameters the variant sets have a value. Everything else **inherits** from the base.
 - Dependent number parameters (`dependent: true`) can be set (§ Resolving step 4). Until then the game computes them.
-- A base must be a library entry whose root is a blueprint (08). A blueprint inside a book cannot be a base yet (§ Not yet).
+- A base must be a blueprint library entry (08). A book's blueprints are entries of their folder (08 § Folders and books), so any of them can be a base.
 - A base without parameters can still have variants. They change only the label, description and icons, which is how a sub-blueprint can show its own name in a parent (11).
 
 ## Resolving
@@ -228,7 +228,7 @@ interface EditState {
 
 interface DocumentLinks {
   variant?: VariantDef                          // only in a variant document
-  instances?: Record<string, Instance[]>        // by book path, '' for a lone blueprint (11)
+  instances?: Instance[]                        // the blueprint's sub-blueprint instances (11)
 }
 ```
 
@@ -287,7 +287,6 @@ Each step is one PR:
 
 ## Not yet
 
-- Variants of a blueprint inside a book (needs a stable id for book items).
 - Variants of variants.
 - Setting a parameter's "ask in game" flag in a variant, or turning a settings value into a parameter.
 - Giving a variable, in the Parameters section, to a number entry that has none in the base (the definition allows it).

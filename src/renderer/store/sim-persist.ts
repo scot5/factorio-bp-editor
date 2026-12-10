@@ -1,9 +1,5 @@
 import { create } from 'zustand'
-import type { BlueprintEnvelope } from '@core/codec'
-import { getNode } from '@core/model'
 import {
-  pathKey,
-  pathOfKey,
   readScenarioFile,
   scenarioFileText,
   simFileOf,
@@ -16,7 +12,7 @@ import { useDebug } from './debug'
 
 /**
  * Saving the debug config with library entries
- * (docs/spec/09-circuit-debugger.md § Persistence): each blueprint's
+ * (docs/spec/09-circuit-debugger.md § Persistence): the blueprint's
  * scenarios, breakpoints and watches go to `entries/<id>.sim.json`, written
  * 500 ms after the last change. Other documents keep theirs for the session.
  */
@@ -35,50 +31,26 @@ export const useSimPersist = create<SimPersistState>()(() => ({ broken: {}, fail
 
 type Configs = Pick<ReturnType<typeof useDebug.getState>, 'scenarios' | 'breakpoints' | 'watches'>
 
-/** The document and book path of a `configKey`. */
-function splitKey(key: string): { docId: string; path: string } {
-  const at = key.lastIndexOf(':')
-  return { docId: key.slice(0, at), path: key.slice(at + 1) }
-}
-
-/** A document's configs by book path key. */
-export function configsOf(state: Configs, docId: string): Record<string, SimConfig> {
-  const out: Record<string, SimConfig> = {}
-  const get = (path: string): SimConfig =>
-    (out[path] ??= { scenarios: [], active: null, breakpoints: [], watches: [] })
-  const each = <T>(
-    record: Readonly<Record<string, T>>,
-    put: (c: SimConfig, v: T) => void
-  ): void => {
-    for (const [key, value] of Object.entries(record)) {
-      const k = splitKey(key)
-      if (k.docId === docId) put(get(k.path), value)
-    }
+/** A document's config. */
+export function configOf(state: Configs, docId: string): SimConfig {
+  const scenarios = state.scenarios[docId]
+  return {
+    scenarios: [...(scenarios?.list ?? [])],
+    active: scenarios?.active ?? null,
+    breakpoints: [...(state.breakpoints[docId] ?? [])],
+    watches: [...(state.watches[docId] ?? [])]
   }
-  each(state.scenarios, (c, v) => {
-    c.scenarios = [...v.list]
-    c.active = v.active
-  })
-  each(state.breakpoints, (c, v) => (c.breakpoints = [...v]))
-  each(state.watches, (c, v) => (c.watches = [...v]))
-  return out
 }
 
-/** Puts a saved file's configs on a document just opened from the library. */
+/** Puts a saved file's config on a document just opened from the library. */
 export function applySimFile(docId: string, file: SimFile): void {
-  const scenarios: Record<string, Configs['scenarios'][string]> = {}
-  const breakpoints: Record<string, Configs['breakpoints'][string]> = {}
-  const watches: Record<string, Configs['watches'][string]> = {}
-  for (const [path, c] of Object.entries(file.blueprints)) {
-    const key = `${docId}:${path}`
-    if (c.scenarios.length) scenarios[key] = { list: c.scenarios, active: c.active }
-    if (c.breakpoints.length) breakpoints[key] = c.breakpoints
-    if (c.watches.length) watches[key] = c.watches
-  }
+  const c = file.config
   useDebug.setState((s) => ({
-    scenarios: { ...s.scenarios, ...scenarios },
-    breakpoints: { ...s.breakpoints, ...breakpoints },
-    watches: { ...s.watches, ...watches }
+    ...(c.scenarios.length
+      ? { scenarios: { ...s.scenarios, [docId]: { list: c.scenarios, active: c.active } } }
+      : {}),
+    ...(c.breakpoints.length ? { breakpoints: { ...s.breakpoints, [docId]: c.breakpoints } } : {}),
+    ...(c.watches.length ? { watches: { ...s.watches, [docId]: c.watches } } : {})
   }))
 }
 
@@ -97,7 +69,7 @@ export async function restoreSim(docId: string, libraryId: string): Promise<void
 export async function persistSim(docId: string, libraryId?: string): Promise<void> {
   const id = libraryId ?? useDocuments.getState().documents.find((d) => d.id === docId)?.libraryId
   if (!id) return
-  const file = simFileOf(configsOf(useDebug.getState(), docId))
+  const file = simFileOf(configOf(useDebug.getState(), docId))
   const result = await window.api.library.writeSim(id, file)
   useSimPersist.setState((s) => {
     const broken = without(s.broken, docId)
@@ -117,7 +89,7 @@ export function changedDocs(now: Configs, before: Configs): Set<string> {
   const compare = <T>(a: Readonly<Record<string, T>>, b: Readonly<Record<string, T>>): void => {
     if (a === b) return
     for (const key of new Set([...Object.keys(a), ...Object.keys(b)]))
-      if (a[key] !== b[key]) out.add(splitKey(key).docId)
+      if (a[key] !== b[key]) out.add(key)
   }
   compare(now.scenarios, before.scenarios)
   compare(now.breakpoints, before.breakpoints)
@@ -147,20 +119,6 @@ export function startSimPersistence(): () => void {
     unsubscribe()
     for (const t of timers.values()) clearTimeout(t)
   }
-}
-
-/** Saved configs whose book path no longer resolves in the document (shown as unbound). */
-export function unboundPaths(
-  state: Configs,
-  docId: string,
-  envelope: BlueprintEnvelope
-): number[][] {
-  const out: number[][] = []
-  for (const key of Object.keys(configsOf(state, docId))) {
-    const path = pathOfKey(key)
-    if (path && !getNode(envelope, path)) out.push(path)
-  }
-  return out.sort((a, b) => pathKey(a).localeCompare(pathKey(b)))
 }
 
 // --- Scenario files ----------------------------------------------------------

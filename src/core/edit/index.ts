@@ -15,7 +15,7 @@ export {
   type HistoryEntry,
   type StepResult
 } from './history'
-export { rootBlueprint, ROOT_KEY } from './item'
+export { rootBlueprint } from './item'
 export {
   HISTORY_FILE_VERSION,
   MAX_HISTORY_FILE_CHARS,

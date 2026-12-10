@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { parseScenario } from './scenario'
+import { pathKey, pathOfKey } from '../model'
 import {
   MAX_SIM_FILE_BYTES,
-  pathKey,
-  pathOfKey,
+  readBookSimFile,
   readScenarioFile,
   readSimFile,
   scenarioFileText,
@@ -37,32 +37,47 @@ describe('book path keys', () => {
 })
 
 describe('sim files', () => {
-  it('keep each blueprint’s config, dropping empty ones', () => {
-    const file = simFileOf({
-      '': config({ scenarios: [scenario('a')], active: 'a' }),
-      '0/1': config()
-    })
-    expect(Object.keys(file.blueprints)).toEqual([''])
+  it('keep the blueprint’s config', () => {
+    const file = simFileOf(config({ scenarios: [scenario('a')], active: 'a' }))
+    expect(file.version).toBe(2)
     const read = readSimFile(JSON.parse(JSON.stringify(file)))
     expect(read).toEqual({ ok: true, file })
   })
 
   it('read an unknown active id as circuits only, and fill missing lists', () => {
     const read = readSimFile({
-      version: 1,
-      blueprints: { '': { scenarios: [scenario('a')], active: 'gone' } }
+      version: 2,
+      config: { scenarios: [scenario('a')], active: 'gone' }
     })
-    expect(read.ok && read.file.blueprints['']).toEqual(
+    expect(read.ok && read.file.config).toEqual(
       config({ scenarios: [scenario('a')], active: null })
     )
   })
 
+  it('read a version 1 file as its root blueprint’s config', () => {
+    const root = config({ scenarios: [scenario('a')], active: 'gone' })
+    const read = readSimFile({ version: 1, blueprints: { '': root, '0/1': config() } })
+    expect(read).toEqual({
+      ok: true,
+      file: { version: 2, config: config({ scenarios: [scenario('a')], active: null }) }
+    })
+    const none = readSimFile({ version: 1, blueprints: { '0/1': config() } })
+    expect(none).toEqual({ ok: true, file: { version: 2, config: config() } })
+  })
+
+  it('read every book path of a version 1 file for converting a book', () => {
+    const file = { version: 1, blueprints: { '': config(), '0/1': config({ active: 'x' }) } }
+    expect(readBookSimFile(file)).toEqual({ '': config(), '0/1': config() })
+    expect(readBookSimFile({ version: 2, config: config() })).toBeNull()
+  })
+
   it('refuse a wrong version, bad keys and bad parts', () => {
+    expect(readSimFile({ version: 3, config: config() }).ok).toBe(false)
     expect(readSimFile({ version: 2, blueprints: {} }).ok).toBe(false)
     expect(readSimFile({ version: 1, blueprints: { x: config() } }).ok).toBe(false)
     const bad = readSimFile({
-      version: 1,
-      blueprints: { '': { ...config(), watches: [{ id: 'w', target: 3, color: 0 }] } }
+      version: 2,
+      config: { ...config(), watches: [{ id: 'w', target: 3, color: 0 }] }
     })
     expect(bad).toMatchObject({ ok: false, message: expect.stringContaining('watches') })
     expect(readSimFile(null).ok).toBe(false)

@@ -2,10 +2,13 @@ import { z } from 'zod'
 
 /**
  * Sub-blueprint instances and the links file (docs/spec/11-sub-blueprints.md
- * § Instance, § Library).
+ * § Instance, § Library). Version 1 files, from when documents were books,
+ * kept a list per book path (`''` for a lone blueprint); `readLinksFile`
+ * takes the root's, and converting an old book entry reads them all
+ * (`readBookLinksFile`).
  */
 
-export const LINKS_VERSION = 1
+export const LINKS_VERSION = 2
 /** The most instances one blueprint holds (11 § Library). */
 export const MAX_INSTANCES = 10_000
 /** The largest links file (11 § Library). */
@@ -65,6 +68,11 @@ export const InstanceSchema = z.object({
 
 export const LinksFileSchema = z.object({
   version: z.literal(LINKS_VERSION),
+  instances: z.array(InstanceSchema).max(MAX_INSTANCES)
+})
+
+const BookLinksFileSchema = z.object({
+  version: z.literal(1),
   /** By book path: `''` for a lone blueprint, `'0/2'` in a book. */
   instances: z.record(z.string().max(200), z.array(InstanceSchema).max(MAX_INSTANCES))
 })
@@ -74,8 +82,22 @@ export type Member = z.infer<typeof MemberSchema>
 export type Instance = z.infer<typeof InstanceSchema>
 export type LinksFile = z.infer<typeof LinksFileSchema>
 
-/** A links file read from untrusted JSON, or null when it does not parse. */
+/**
+ * A links file read from untrusted JSON, or null when it does not parse. A
+ * version 1 file gives its root blueprint's instances.
+ */
 export function readLinksFile(value: unknown): LinksFile | null {
+  const old = BookLinksFileSchema.safeParse(value)
+  if (old.success) return { version: LINKS_VERSION, instances: old.data.instances[''] ?? [] }
   const parsed = LinksFileSchema.safeParse(value)
   return parsed.success ? parsed.data : null
+}
+
+/**
+ * The instances of a version 1 links file by book path, for converting an
+ * old book entry (08 § Folders and books); null when it is not one.
+ */
+export function readBookLinksFile(value: unknown): Record<string, Instance[]> | null {
+  const parsed = BookLinksFileSchema.safeParse(value)
+  return parsed.success ? parsed.data.instances : null
 }
