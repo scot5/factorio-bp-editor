@@ -52,7 +52,7 @@ function selectionClip(): Blueprint | null {
   const active = activeSelection()
   if (!active?.selection.length) return null
   const { lookup } = useAssets.getState()
-  return copySelection(active.blueprint, active.selection, lookup, selectedTiles())
+  return copySelection(active.blueprint, active.selection, lookup, selectedTiles(active.blueprint))
 }
 
 const envelopeOf = (clip: Blueprint): BlueprintEnvelope =>

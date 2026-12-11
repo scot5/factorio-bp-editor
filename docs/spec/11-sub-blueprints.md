@@ -195,7 +195,7 @@ Asked by the user on 2026-12-11: take what a grid has besides its instances (an 
 - **Select outside** (`subbp-select-outside`, in the Contents panel's Sub-blueprints heading) selects what belongs to no instance of the shown blueprint (`outsideInstances(blueprint, instances)` in `src/core/subbp/outside.ts`, `selectOutsideInstances` in `store/subbp.ts`):
   - every entity that is not a member;
   - every member at the far end of a wire from such an entity, so that Copy and New blueprint keep the wire (user decision: keep the far end, rather than drop the wire or split it off as an instance). A wire between two members, of one instance or of two, takes nothing;
-  - the tiles no instance placed (`lockedCells`), kept in the selection note (`SelectionNote.tiles`) and taken along by Copy and New blueprint (05 § Copy and paste). The instances' own tiles stay behind.
+  - the tiles no instance placed (`lockedCells`), kept in the selection note as cells (`SelectionNote.cells`) and taken along by Copy and New blueprint (05 § Copy and paste), which read the tiles at those cells when they run, so a tile erased since is left out. The instances' own tiles stay behind.
 - It is a selection, not a filter: the canvas still shows everything, and the usual actions (Copy, New blueprint from the selection) make the blueprint. The far-end members make it a selection that holds members, so its forms are read-only and moving or deleting it goes through `transformInstances` as for any such selection (§ Locking).
 - The status says what was taken: "Selected 40 entities outside sub-blueprints, 3 sub-blueprint entities wired to them, 120 tiles." A blueprint with nothing outside its instances says "Every entity here belongs to a sub-blueprint."
 

@@ -260,8 +260,12 @@ export interface SelectionNote {
   member: boolean
   /** Instances selected by id, with or without entities. */
   ids: readonly string[]
-  /** Tiles that Copy and New blueprint take with the entities (§ Outside the instances). */
-  tiles?: readonly BlueprintTile[]
+  /**
+   * Tile cells (`"x,y"`) that Copy and New blueprint take with the entities
+   * (§ Outside the instances), read from the blueprint when copied, so a tile
+   * erased since is left out.
+   */
+  cells?: readonly string[]
 }
 
 export const useSelectionNote = create<SelectionNote>()(() => ({
@@ -275,9 +279,12 @@ export function noteFor(note: SelectionNote, selection: readonly number[]): Sele
   return note.selection === selection ? note : { selection, member: false, ids: [] }
 }
 
-/** The tiles that go with the current selection when it is copied. */
-export function selectedTiles(): readonly BlueprintTile[] {
-  return noteFor(useSelectionNote.getState(), useDocuments.getState().selection).tiles ?? []
+/** The tiles of `blueprint` that go with the current selection when it is copied. */
+export function selectedTiles(blueprint: Blueprint): BlueprintTile[] {
+  const { cells } = noteFor(useSelectionNote.getState(), useDocuments.getState().selection)
+  if (!cells?.length) return []
+  const wanted = new Set(cells)
+  return (blueprint.tiles ?? []).filter((t) => wanted.has(`${t.position.x},${t.position.y}`))
 }
 
 /** The ids selected by id for the current selection (for tiles-only instances). */
@@ -359,7 +366,11 @@ export function selectOutsideInstances(): CommandResult {
   const out = outsideInstances(node.payload as Blueprint, shownInstances(doc))
   if (!out.indexes.length)
     return { ok: false, message: 'Every entity here belongs to a sub-blueprint.' }
-  selectWithNote(out.indexes, { member: false, ids: [], tiles: out.tiles })
+  selectWithNote(out.indexes, {
+    member: false,
+    ids: [],
+    cells: out.tiles.map((t) => `${t.position.x},${t.position.y}`)
+  })
   const loose = out.indexes.length - out.farEnds
   const parts = [count(loose, 'entity', 'entities') + ' outside sub-blueprints']
   if (out.farEnds)
