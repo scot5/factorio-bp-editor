@@ -698,7 +698,7 @@ export function App(): React.JSX.Element {
                   {doc ? (
                     <>
                       <ItemSummary doc={doc} />
-                      <SubbpContents doc={doc} />
+                      <SubbpContents doc={doc} onResult={report} />
                     </>
                   ) : (
                     <p className="px-3 text-ink-muted">No document open.</p>

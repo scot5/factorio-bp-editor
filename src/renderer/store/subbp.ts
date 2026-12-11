@@ -14,7 +14,7 @@ import {
 } from '@core/edit'
 import type { BlueprintEnvelope } from '@core/codec'
 import type { Position } from '@core/geometry'
-import { type Blueprint, rootNode } from '@core/model'
+import { type Blueprint, type BlueprintTile, rootNode } from '@core/model'
 import { variantsOf, type LibraryEntry, type LibraryIndex } from '@core/library'
 import type { PrototypeLookup } from '@core/prototypes'
 import {
@@ -23,6 +23,7 @@ import {
   lockedCells,
   lockedMembers,
   orient,
+  outsideInstances,
   type Instance,
   type SyncSource
 } from '@core/subbp'
@@ -259,6 +260,12 @@ export interface SelectionNote {
   member: boolean
   /** Instances selected by id, with or without entities. */
   ids: readonly string[]
+  /**
+   * Tile cells (`"x,y"`) that Copy and New blueprint take with the entities
+   * (§ Outside the instances), read from the blueprint when copied, so a tile
+   * erased since is left out.
+   */
+  cells?: readonly string[]
 }
 
 export const useSelectionNote = create<SelectionNote>()(() => ({
@@ -270,6 +277,14 @@ export const useSelectionNote = create<SelectionNote>()(() => ({
 /** The note for `selection`, or an empty one when it was made for another selection. */
 export function noteFor(note: SelectionNote, selection: readonly number[]): SelectionNote {
   return note.selection === selection ? note : { selection, member: false, ids: [] }
+}
+
+/** The tiles of `blueprint` that go with the current selection when it is copied. */
+export function selectedTiles(blueprint: Blueprint): BlueprintTile[] {
+  const { cells } = noteFor(useSelectionNote.getState(), useDocuments.getState().selection)
+  if (!cells?.length) return []
+  const wanted = new Set(cells)
+  return (blueprint.tiles ?? []).filter((t) => wanted.has(`${t.position.x},${t.position.y}`))
 }
 
 /** The ids selected by id for the current selection (for tiles-only instances). */
@@ -335,6 +350,35 @@ export function selectInstances(ids: readonly string[]): void {
     list.flatMap((i) => memberIndexes(i, byNumber)),
     { member: false, ids: list.map((i) => i.id) }
   )
+}
+
+const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
+
+/**
+ * Selects what lies outside the shown blueprint's instances (11 § Outside the
+ * instances): the loose entities, the members at the far end of their wires,
+ * and the tiles no instance placed, which Copy and New blueprint take along.
+ */
+export function selectOutsideInstances(): CommandResult {
+  const doc = activeDocument()
+  const node = doc && rootNode(doc.envelope)
+  if (node?.kind !== 'blueprint') return { ok: false, message: 'Open a blueprint first.' }
+  const out = outsideInstances(node.payload as Blueprint, shownInstances(doc))
+  if (!out.indexes.length)
+    return { ok: false, message: 'Every entity here belongs to a sub-blueprint.' }
+  selectWithNote(out.indexes, {
+    member: false,
+    ids: [],
+    cells: out.tiles.map((t) => `${t.position.x},${t.position.y}`)
+  })
+  const loose = out.indexes.length - out.farEnds
+  const parts = [count(loose, 'entity', 'entities') + ' outside sub-blueprints']
+  if (out.farEnds)
+    parts.push(
+      count(out.farEnds, 'sub-blueprint entity', 'sub-blueprint entities') + ' wired to them'
+    )
+  if (out.tiles.length) parts.push(count(out.tiles.length, 'tile', 'tiles'))
+  return { ok: true, warnings: [`Selected ${parts.join(', ')}.`] }
 }
 
 /** How a selection splits into whole instances, instances only partly in it, and other entities. */

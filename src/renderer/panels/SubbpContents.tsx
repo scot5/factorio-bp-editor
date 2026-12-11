@@ -1,8 +1,13 @@
 import { useMemo } from 'react'
 import type { Instance } from '@core/subbp'
-import type { OpenDocument } from '../store/documents'
+import type { CommandResult, OpenDocument } from '../store/documents'
 import { useLibrary } from '../store/library'
-import { selectInstances, shownInstances, sourceEntry } from '../store/subbp'
+import {
+  selectInstances,
+  selectOutsideInstances,
+  shownInstances,
+  sourceEntry
+} from '../store/subbp'
 import { useStaleIds } from '../store/subbp-sources'
 
 interface Group {
@@ -16,9 +21,16 @@ interface Group {
 /**
  * Contents › Sub-blueprints (docs/spec/11-sub-blueprints.md § Canvas and UI):
  * the instances of the shown blueprint by source, with their state. Clicking
- * a source selects all its instances; clicking a row selects one.
+ * a source selects all its instances; clicking a row selects one. Select
+ * outside selects what belongs to no instance (11 § Outside the instances).
  */
-export function SubbpContents({ doc }: Readonly<{ doc: OpenDocument }>): React.JSX.Element | null {
+export function SubbpContents({
+  doc,
+  onResult
+}: Readonly<{
+  doc: OpenDocument
+  onResult(result: CommandResult): void
+}>): React.JSX.Element | null {
   const index = useLibrary((s) => s.index)
   const list = shownInstances(doc)
   const stale = useStaleIds(doc)
@@ -45,7 +57,17 @@ export function SubbpContents({ doc }: Readonly<{ doc: OpenDocument }>): React.J
 
   return (
     <div data-testid="subbp-contents">
-      <div className="panel-title mt-1">Sub-blueprints</div>
+      <div className="panel-title mt-1 flex items-baseline justify-between gap-2">
+        <span>Sub-blueprints</span>
+        <button
+          className="font-normal normal-case text-ink-muted hover:text-ink"
+          onClick={() => onResult(selectOutsideInstances())}
+          title="Select the entities outside sub-blueprints, the sub-blueprint entities wired to them, and the tiles no sub-blueprint placed, to copy them or open them as a new blueprint"
+          data-testid="subbp-select-outside"
+        >
+          Select outside
+        </button>
+      </div>
       <ul className="m-0 p-0 pb-1 text-[12px]">
         {groups.map((group) => (
           <li key={group.source} className="list-none">

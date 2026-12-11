@@ -15,6 +15,7 @@ import {
   selectInstances,
   selectionParts,
   selectOnCanvas,
+  selectOutsideInstances,
   takeSubBlueprint,
   updateInstances,
   useSelectionNote,
@@ -24,10 +25,11 @@ import { paintTiles } from './tile-actions'
 import { useTool } from './tool'
 import { checkSources, freshSource, staleIds, useSourceChecks } from './subbp-sources'
 import { previewOf, showUpdateChanges, updateAll, useUpdatePreview } from './subbp-changes'
-import { flipPaste, pasteAt, turnPaste } from './clipboard-actions'
+import { flipPaste, pasteAt, turnPaste, extractSelection } from './clipboard-actions'
 import { ghostAt } from './place-actions'
 import { layoutBlueprint, type Blueprint } from '@core/model'
 import { fallbackPrototypeLookup } from '@core/prototypes'
+import { connectWire, setTiles } from '@core/edit'
 
 /** Placing sub-blueprints from the library (docs/spec/11-sub-blueprints.md § Canvas and UI). */
 
@@ -69,6 +71,13 @@ const doc = (): ReturnType<typeof store>['documents'][number] =>
 const entities = (): { entity_number: number; position: { x: number; y: number } }[] =>
   (doc().envelope as { blueprint: { entities?: [] } }).blueprint.entities ?? []
 
+/** Drops the fixture's `uses`, which would make placing the source a cycle. */
+function clearUses(): void {
+  useLibrary.setState((s) => ({
+    index: { ...s.index, entries: s.index.entries.map((e) => ({ ...e, uses: undefined })) }
+  }))
+}
+
 beforeEach(() => {
   for (const d of store().documents) store().closeDocument(d.id)
   useTool.getState().setPaste(null)
@@ -95,9 +104,7 @@ beforeEach(() => {
 
 describe('placing sub-blueprints', () => {
   it('marks a place ghost over a member as kept, and over a detached one as replacing', async () => {
-    useLibrary.setState((s) => ({
-      index: { ...s.index, entries: s.index.entries.map((e) => ({ ...e, uses: undefined })) }
-    }))
+    clearUses()
     await takeSubBlueprint(SOURCE)
     expect(pasteAt({ parts: [], wires: [], offset: { x: 4, y: 2 }, state: '' }).ok).toBe(true)
     const blueprint = (doc().envelope as { blueprint: Blueprint }).blueprint
@@ -134,9 +141,7 @@ describe('placing sub-blueprints', () => {
   })
 
   it('takes a source in hand, turns it, and places instances while it stays in hand', async () => {
-    useLibrary.setState((s) => ({
-      index: { ...s.index, entries: s.index.entries.map((e) => ({ ...e, uses: undefined })) }
-    }))
+    clearUses()
     expect(await takeSubBlueprint(SOURCE)).toEqual({ ok: true, warnings: [] })
     expect(useTool.getState().paste?.instance?.title).toBe('Unloader')
     turnPaste('cw')
@@ -165,9 +170,7 @@ describe('placing sub-blueprints', () => {
   })
 
   it('places a dropped entry where it was dropped', async () => {
-    useLibrary.setState((s) => ({
-      index: { ...s.index, entries: s.index.entries.map((e) => ({ ...e, uses: undefined })) }
-    }))
+    clearUses()
     const result = await dropSubBlueprint(SOURCE, { x: 20.2, y: 5.7 })
     expect(result.ok).toBe(true)
     expect(doc().links.instances).toHaveLength(1)
@@ -175,9 +178,7 @@ describe('placing sub-blueprints', () => {
   })
 
   it('moves and deletes whole instances through the selection, and keeps the brush off their tiles', async () => {
-    useLibrary.setState((s) => ({
-      index: { ...s.index, entries: s.index.entries.map((e) => ({ ...e, uses: undefined })) }
-    }))
+    clearUses()
     await takeSubBlueprint(SOURCE)
     pasteAt({ parts: [], wires: [], offset: { x: 0, y: 0 }, state: '' })
     useTool.getState().setPaste(null)
@@ -210,9 +211,7 @@ describe('placing sub-blueprints', () => {
   })
 
   it('checks cycles again when placing in another document, and drops an obsolete take', async () => {
-    useLibrary.setState((s) => ({
-      index: { ...s.index, entries: s.index.entries.map((e) => ({ ...e, uses: undefined })) }
-    }))
+    clearUses()
     // Grid taken in hand while another document is shown, then placed into Grid.
     const gridDoc = doc().id
     store().openEnvelope({ blueprint: { item: 'blueprint', version: 1 } })
@@ -476,5 +475,81 @@ describe('instances in the parent', () => {
     }))
     expect((await running).ok).toBe(true)
     expect(useSourceChecks.getState().checked[SOURCE]).toBeUndefined()
+  })
+})
+
+describe('selecting outside the instances', () => {
+  it('selects loose entities, the members wired to them and the free tiles, and extracts them', async () => {
+    clearUses()
+    const parent: BlueprintEnvelope = {
+      blueprint: {
+        item: 'blueprint',
+        entities: [{ entity_number: 1, name: 'iron-chest', position: { x: 4.5, y: 0.5 } }],
+        tiles: [{ name: 'stone-path', position: { x: 4, y: 0 } }],
+        version: 1
+      }
+    }
+    store().closeDocument(doc().id)
+    expect(store().openLibraryEntry(PARENT, encode(parent))).toEqual({ ok: true })
+    expect(selectOutsideInstances()).toEqual({
+      ok: true,
+      warnings: ['Selected 1 entity outside sub-blueprints, 1 tile.']
+    })
+    await takeSubBlueprint(SOURCE)
+    pasteAt({ parts: [], wires: [], offset: { x: 0, y: 0 }, state: '' })
+    useTool.getState().setPaste(null)
+    // Members 2 and 3 (indexes 1 and 2); wire the loose chest to member 3.
+    const lookup = fallbackPrototypeLookup
+    const wired = store().runCommand(connectWire, {
+      a: { entity: 1, connector: 1 },
+      b: { entity: 3, connector: 1 },
+      db: null,
+      lookup
+    })
+    expect(wired.ok).toBe(true)
+    expect(selectOutsideInstances()).toEqual({
+      ok: true,
+      warnings: [
+        'Selected 1 entity outside sub-blueprints, 1 sub-blueprint entity wired to them, 1 tile.'
+      ]
+    })
+    expect(store().selection).toEqual([0, 2])
+    expect(extractSelection().ok).toBe(true)
+    const extracted = (doc().envelope as { blueprint: Blueprint }).blueprint
+    expect(extracted.entities).toHaveLength(2)
+    expect(extracted.wires).toEqual([[1, 1, 2, 1]])
+    // The instance's concrete stays behind; the parent's own stone path comes along.
+    expect(extracted.tiles?.map((t) => t.name)).toEqual(['stone-path'])
+  })
+
+  it('leaves out a selected tile erased since', () => {
+    const parent: BlueprintEnvelope = {
+      blueprint: {
+        item: 'blueprint',
+        entities: [{ entity_number: 1, name: 'iron-chest', position: { x: 4.5, y: 0.5 } }],
+        tiles: [
+          { name: 'stone-path', position: { x: 4, y: 0 } },
+          { name: 'stone-path', position: { x: 5, y: 0 } }
+        ],
+        version: 1
+      }
+    }
+    store().closeDocument(doc().id)
+    expect(store().openLibraryEntry(PARENT, encode(parent))).toEqual({ ok: true })
+    expect(selectOutsideInstances().ok).toBe(true)
+    expect(store().runCommand(setTiles, { cells: [{ x: 5, y: 0 }], name: null }).ok).toBe(true)
+    expect(extractSelection().ok).toBe(true)
+    const extracted = (doc().envelope as { blueprint: Blueprint }).blueprint
+    expect(extracted.tiles).toHaveLength(1)
+  })
+
+  it('refuses when everything belongs to an instance', async () => {
+    clearUses()
+    await takeSubBlueprint(SOURCE)
+    pasteAt({ parts: [], wires: [], offset: { x: 0, y: 0 }, state: '' })
+    expect(selectOutsideInstances()).toEqual({
+      ok: false,
+      message: 'Every entity here belongs to a sub-blueprint.'
+    })
   })
 })

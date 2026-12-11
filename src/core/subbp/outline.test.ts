@@ -2,18 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Blueprint } from '../model'
 import { fallbackPrototypeLookup as lookup } from '../prototypes'
 import { instanceBoxes } from './outline'
-import type { Instance } from './types'
-
-const instance = (id: string, entities: number[], tiles: Instance['tiles'] = []): Instance => ({
-  id,
-  source: 's',
-  title: id,
-  placement: { turns: 0, mirror: false, offset: { x: 0, y: 0 } },
-  members: entities.map((entity) => ({ entity, src: entity, name: 'x', at: { x: 0, y: 0 } })),
-  tiles,
-  parameters: [],
-  hash: ''
-})
+import { instance } from './test-instances'
 
 describe('instanceBoxes', () => {
   const parent = {
