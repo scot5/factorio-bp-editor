@@ -15,6 +15,7 @@ import {
   selectInstances,
   selectionParts,
   selectOnCanvas,
+  selectOutsideInstances,
   takeSubBlueprint,
   updateInstances,
   useSelectionNote,
@@ -24,10 +25,11 @@ import { paintTiles } from './tile-actions'
 import { useTool } from './tool'
 import { checkSources, freshSource, staleIds, useSourceChecks } from './subbp-sources'
 import { previewOf, showUpdateChanges, updateAll, useUpdatePreview } from './subbp-changes'
-import { flipPaste, pasteAt, turnPaste } from './clipboard-actions'
+import { flipPaste, pasteAt, turnPaste, extractSelection } from './clipboard-actions'
 import { ghostAt } from './place-actions'
 import { layoutBlueprint, type Blueprint } from '@core/model'
 import { fallbackPrototypeLookup } from '@core/prototypes'
+import { connectWire } from '@core/edit'
 
 /** Placing sub-blueprints from the library (docs/spec/11-sub-blueprints.md § Canvas and UI). */
 
@@ -476,5 +478,64 @@ describe('instances in the parent', () => {
     }))
     expect((await running).ok).toBe(true)
     expect(useSourceChecks.getState().checked[SOURCE]).toBeUndefined()
+  })
+})
+
+describe('selecting outside the instances', () => {
+  it('selects loose entities, the members wired to them and the free tiles, and extracts them', async () => {
+    useLibrary.setState((s) => ({
+      index: { ...s.index, entries: s.index.entries.map((e) => ({ ...e, uses: undefined })) }
+    }))
+    const parent: BlueprintEnvelope = {
+      blueprint: {
+        item: 'blueprint',
+        entities: [{ entity_number: 1, name: 'iron-chest', position: { x: 4.5, y: 0.5 } }],
+        tiles: [{ name: 'stone-path', position: { x: 4, y: 0 } }],
+        version: 1
+      }
+    }
+    store().closeDocument(doc().id)
+    expect(store().openLibraryEntry(PARENT, encode(parent))).toEqual({ ok: true })
+    expect(selectOutsideInstances()).toEqual({
+      ok: true,
+      warnings: ['Selected 1 entity outside sub-blueprints, 1 tile.']
+    })
+    await takeSubBlueprint(SOURCE)
+    pasteAt({ parts: [], wires: [], offset: { x: 0, y: 0 }, state: '' })
+    useTool.getState().setPaste(null)
+    // Members 2 and 3 (indexes 1 and 2); wire the loose chest to member 3.
+    const lookup = fallbackPrototypeLookup
+    const wired = store().runCommand(connectWire, {
+      a: { entity: 1, connector: 1 },
+      b: { entity: 3, connector: 1 },
+      db: null,
+      lookup
+    })
+    expect(wired.ok).toBe(true)
+    expect(selectOutsideInstances()).toEqual({
+      ok: true,
+      warnings: [
+        'Selected 1 entity outside sub-blueprints, 1 sub-blueprint entity wired to them, 1 tile.'
+      ]
+    })
+    expect(store().selection).toEqual([0, 2])
+    expect(extractSelection().ok).toBe(true)
+    const extracted = (doc().envelope as { blueprint: Blueprint }).blueprint
+    expect(extracted.entities).toHaveLength(2)
+    expect(extracted.wires).toEqual([[1, 1, 2, 1]])
+    // The instance's concrete stays behind; the parent's own stone path comes along.
+    expect(extracted.tiles?.map((t) => t.name)).toEqual(['stone-path'])
+  })
+
+  it('refuses when everything belongs to an instance', async () => {
+    useLibrary.setState((s) => ({
+      index: { ...s.index, entries: s.index.entries.map((e) => ({ ...e, uses: undefined })) }
+    }))
+    await takeSubBlueprint(SOURCE)
+    pasteAt({ parts: [], wires: [], offset: { x: 0, y: 0 }, state: '' })
+    expect(selectOutsideInstances()).toEqual({
+      ok: false,
+      message: 'Every entity here belongs to a sub-blueprint.'
+    })
   })
 })

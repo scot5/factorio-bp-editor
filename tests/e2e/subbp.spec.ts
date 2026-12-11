@@ -196,6 +196,15 @@ test('selects an instance from Contents, swaps its variant, detaches it, and und
     await expect(page.getByTestId('entity-count')).toHaveText(`${placed} entities`)
     await page.keyboard.press('Control+z')
     await expect(canvasEl).toHaveAttribute('data-instances', '1 stale 0 missing 0')
+
+    // Select outside takes the grid's own poles only, and New blueprint opens them.
+    await page.getByTestId('subbp-select-outside').click()
+    await expect(page.getByTestId('toast')).toContainText(
+      'Selected 2 entities outside sub-blueprints.'
+    )
+    await expect(canvasEl).toHaveAttribute('data-selected', '2')
+    await page.getByTestId('tool-extract').click()
+    await expect(page.getByTestId('entity-count')).toHaveText('2 entities')
   })
 })
 

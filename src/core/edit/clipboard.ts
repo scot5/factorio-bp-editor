@@ -54,11 +54,16 @@ import { BLUEPRINT_ORDER, insertKey, wireTuple } from './wires'
  * tiles (2 with rails) so the selection sits around the origin.
  */
 
-/** Copies of the selected entities (in blueprint order) as a new blueprint. */
+/**
+ * Copies of the selected entities (in blueprint order) as a new blueprint.
+ * `tiles` (11 § Outside the instances) are copied too, moved with the
+ * entities; the move is still worked out from the entities alone.
+ */
 export function copySelection(
   blueprint: Blueprint,
   indexes: readonly number[],
-  lookup: PrototypeLookup
+  lookup: PrototypeLookup,
+  tiles: readonly BlueprintTile[] = []
 ): Blueprint {
   const entities = blueprint.entities ?? []
   const picked = [...new Set(indexes)].sort((a, b) => a - b).map((i) => entities[i])
@@ -79,6 +84,12 @@ export function copySelection(
   ) as unknown as JsonValue
   const extra = remapReferences(blueprint, numbers)
   for (const [key, value] of Object.entries(extra)) clip[key] = value
+  if (tiles.length)
+    clip['tiles'] = tiles.map((t) => {
+      const copy = clone(t) as JsonObject & { position: Position }
+      copy.position = { x: t.position.x + shift.x, y: t.position.y + shift.y }
+      return copy
+    }) as unknown as JsonValue
   clip['item'] = 'blueprint'
   if (typeof blueprint.version === 'number') clip['version'] = blueprint.version
   return clip as Blueprint

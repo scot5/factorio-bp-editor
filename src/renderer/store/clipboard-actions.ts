@@ -22,7 +22,7 @@ import type { Ghost, GhostOverlap, PasteGhost, SpriteSource } from '../canvas/sc
 import { migrateOptions, useAssets } from './assets'
 import { useBookImport } from './book-import'
 import { useDocuments, type CommandResult, type OpenDocument } from './documents'
-import { lockedIn, placeHeldInstance, reorientInstance } from './subbp'
+import { lockedIn, placeHeldInstance, reorientInstance, selectedTiles } from './subbp'
 import { useTool } from './tool'
 
 /**
@@ -51,7 +51,8 @@ function activeSelection(): {
 function selectionClip(): Blueprint | null {
   const active = activeSelection()
   if (!active?.selection.length) return null
-  return copySelection(active.blueprint, active.selection, useAssets.getState().lookup)
+  const { lookup } = useAssets.getState()
+  return copySelection(active.blueprint, active.selection, lookup, selectedTiles())
 }
 
 const envelopeOf = (clip: Blueprint): BlueprintEnvelope =>

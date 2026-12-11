@@ -86,6 +86,14 @@ describe('copySelection', () => {
     ])
   })
 
+  it('copies the given tiles, moved with the entities, before item', () => {
+    const tiles = [{ name: 'concrete', position: { x: 10, y: 20 } }]
+    const clip = copySelection(chests, [0, 1, 2], lookup, tiles)
+    expect(clip.tiles).toEqual([{ name: 'concrete', position: { x: -2, y: -1 } }])
+    expect(Object.keys(clip)).toEqual(['entities', 'wires', 'tiles', 'item', 'version'])
+    expect(tiles[0]!.position).toEqual({ x: 10, y: 20 })
+  })
+
   it('moves by 2 tiles with rails, keeping the rail grid', () => {
     const rails = blueprint([
       { name: 'straight-rail', position: { x: 11, y: 21 } },
