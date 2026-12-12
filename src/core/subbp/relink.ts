@@ -1,7 +1,6 @@
 import {
   alignmentOffset,
-  changedKeys,
-  IGNORED_ENTITY_KEYS,
+  changedEntityKeys,
   matchEntities,
   posKey,
   type Positioned
@@ -87,6 +86,7 @@ export function relinkInstances(
     matched.set(old[i]!.entity_number, next[j]!)
   const ctx: RelinkContext = {
     shift,
+    lookup,
     matched,
     oldByNumber: new Map(old.map((e) => [e.entity_number, e])),
     oldTiles: tileNames(before),
@@ -112,6 +112,7 @@ export function relinkInstances(
 
 interface RelinkContext {
   shift: Position
+  lookup: PrototypeLookup
   matched: ReadonlyMap<number, BlueprintEntity>
   oldByNumber: ReadonlyMap<number, BlueprintEntity>
   oldTiles: ReadonlyMap<string, string>
@@ -129,7 +130,7 @@ function relinkOne(
     const now = matched.get(m.entity)
     if (!now) return []
     const was = oldByNumber.get(m.entity)!
-    if (was.name !== now.name || changedKeys(was, now, IGNORED_ENTITY_KEYS).length) changed++
+    if (was.name !== now.name || changedEntityKeys(was, now, ctx.lookup).length) changed++
     return [{ ...m, entity: now.entity_number }]
   })
   const tiles = instance.tiles.flatMap((t) => {

@@ -6,10 +6,10 @@ import type { PrototypeDb, PrototypeLookup } from '../prototypes'
 import { lockedCells, lockedMembers, lockMessage } from '../subbp/lock'
 import type { Materialised } from '../subbp/materialise'
 import { dropEntries, instanceEntryKeys } from '../subbp/parameters'
-import { place } from '../subbp/place'
+import { orient, place } from '../subbp/place'
 import { differsText, relinkInstances, type RelinkDiffers } from '../subbp/relink'
 import { syncInstancesIn, syncOverlaps, type SyncSource } from '../subbp/sync'
-import type { Instance, Placement } from '../subbp/types'
+import type { Instance, Member, Placement } from '../subbp/types'
 import { settingSignals } from '../variants'
 import { CommandRejected, type Command } from './command'
 import { rootBlueprint } from './item'
@@ -25,6 +25,8 @@ import {
   type Turn
 } from './entities'
 import { railGridOrigin } from './place'
+import { copy } from './properties'
+import { sameSpot } from './replace'
 import { defineStateCommand, type DocumentLinks, type EditState } from './state'
 
 /**
@@ -205,9 +207,11 @@ export function relinkReplaced(
     if (!choice(d)) warnings.push(`Unmarked ${d.title}: ${differsText(d)} in the game.`)
   if (restore.length) {
     if (!opts.lookup) throw new CommandRejected('Load the sub-blueprints before re-adding them.')
+    const sources = opts.sources ?? {}
+    takeOverShared(draft, after, new Set(restore.map((d) => d.id)), sources, opts.lookup)
     const outcome = syncInstances.run(draft, {
       updates: restore.map((d) => ({ id: d.id, source: d.source })),
-      sources: opts.sources ?? {},
+      sources,
       lookup: opts.lookup,
       db: opts.db ?? null,
       keepPlacement: true,
@@ -217,6 +221,56 @@ export function relinkReplaced(
   }
   tidy(draft)
   return { dropped: relinked.dropped, warnings }
+}
+
+/**
+ * Entities an instance to re-add shared with one that is unmarked now are the
+ * parent's own, and would stand in its way. Where such an entity is the one
+ * its source builds there, the instance gets it as a member. It keeps its
+ * number, so other instances that share it still do; when several are
+ * re-added, the first in the list gets it.
+ */
+function takeOverShared(
+  draft: EditState,
+  parent: Blueprint,
+  ids: ReadonlySet<string>,
+  sources: Readonly<Record<string, SyncSource>>,
+  lookup: PrototypeLookup
+): void {
+  const list = listAt(draft)
+  const held = new Set(list.flatMap((i) => i.members.map((m) => m.entity)))
+  const entities = new Map((parent.entities ?? []).map((e) => [e.entity_number, e]))
+  const next = list.map((instance): Instance => {
+    const source = sources[instance.source]?.materialised.blueprint
+    const orphans = (instance.shared ?? []).filter((s) => !held.has(s.entity))
+    if (!ids.has(instance.id) || !source || !orphans.length) return instance
+    const { offset } = instance.placement
+    const built = new Map(
+      (orient(copy(source), instance.placement, lookup).entities ?? []).map((e) => [
+        e.entity_number,
+        { ...e, position: { x: e.position.x + offset.x, y: e.position.y + offset.y } }
+      ])
+    )
+    const at = new Map((source.entities ?? []).map((e) => [e.entity_number, e.position]))
+    const taken = orphans.flatMap(({ src, entity }): Member[] => {
+      const now = entities.get(entity)
+      const wanted = built.get(src)
+      if (!now || !wanted || !sameSpot(now, wanted)) return []
+      held.add(entity)
+      const { x, y } = at.get(src)!
+      return [{ entity, src, name: now.name, at: { x, y } }]
+    })
+    if (!taken.length) return instance
+    const moved = new Set(taken.map((m) => m.src))
+    const { shared = [], ...rest } = instance
+    const left = shared.filter((s) => !moved.has(s.src))
+    return {
+      ...rest,
+      members: [...instance.members, ...taken],
+      ...(left.length ? { shared: left } : {})
+    }
+  })
+  setInstances(draft, next)
 }
 
 // ---------------------------------------------------------------------------

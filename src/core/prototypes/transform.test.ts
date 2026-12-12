@@ -93,6 +93,8 @@ describe('railGridOffset', () => {
     expect(railGridOffset('rail-ramp', 4)).toEqual([1, 0])
     expect(railGridOffset('rail-support', 0)).toEqual([0, 1])
     expect(railGridOffset('rail-support', 2)).toEqual([0, 0])
+    for (const d of [3, 5, 11, 13]) expect(railGridOffset('rail-support', d)).toEqual([0, 1])
+    for (const d of [1, 7, 9, 15]) expect(railGridOffset('rail-support', d)).toEqual([1, 0])
   })
 
   it('knows nothing about other types', () => {
