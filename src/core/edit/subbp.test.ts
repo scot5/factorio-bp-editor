@@ -1107,6 +1107,37 @@ describe('replaceItem keeps sub-blueprint links (11 § Replacing the parent)', (
     expect(replace(before, item, { choices: { i1: 'unmark' } }).links).toEqual({})
   })
 
+  it('takes over a shared entity when its instance is unmarked', () => {
+    const before = edged()
+    const item = reexported(before, 0, 0)
+    const list = item['entities'] as unknown as BlueprintEntity[]
+    // A part of each instance is turned; their shared pole is as it was.
+    for (const e of list) if (e.name === 'constant-combinator') e.direction = 4
+    const args: RelinkChoices = {
+      choices: { i1: 'unmark', i2: 'restore' },
+      sources: { 'src-b': { title: 'Edge', materialised: made(edge(), 'Edge') } },
+      lookup
+    }
+    const after = replace(before, item, args)
+    expect(after.links.instances!.map((i) => i.id)).toEqual(['i2'])
+    expect(entities(after)).toHaveLength(entities(before).length)
+    expect(instance(after, 'i2').shared).toBeUndefined()
+    expect(instance(after, 'i2').members.map((m) => entity(after, m.entity).name)).toEqual([
+      'small-electric-pole',
+      'constant-combinator'
+    ])
+    expectPlaced(after, 'i2')
+    // The unmarked instance's wire to the pole goes to the one that took its place.
+    expect(wires(after)).toHaveLength(2)
+
+    // Another entity at that spot still blocks.
+    list.find((e) => e.name === 'small-electric-pole' && e.position.x === 11.5)!.name =
+      'medium-electric-pole'
+    expect(refused(before, replaceItem, { item, label: 'Replace', ...args })).toBe(
+      'medium-electric-pole at 11.5, 0.5 stands where Edge builds small-electric-pole.'
+    )
+  })
+
   it('aligns by tiles when the parent has no entities', () => {
     const tilesOnly: JsonObject = {
       tiles: [

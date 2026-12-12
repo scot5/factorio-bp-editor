@@ -137,6 +137,48 @@ describe('diffBlueprints', () => {
     expect(diff.unchanged).toBe(2)
   })
 
+  it('takes a default the game writes out for the same as leaving it out', () => {
+    const entity = (name: string, extra: object = {}): Blueprint =>
+      ({
+        item: 'blueprint',
+        version: 0,
+        entities: [{ entity_number: 1, name, position: { x: 0.5, y: 0.5 }, ...extra }]
+      }) as unknown as Blueprint
+    const fields = (name: string, a: object, b: object): string[] =>
+      diffBlueprints(entity(name, a), entity(name, b), lookup).changed.flatMap((c) => c.fields)
+    const virtual = (name: string): object => ({ type: 'virtual', name })
+    const signal = {
+      circuit_close_signal: false,
+      circuit_read_signal: true,
+      red_output_signal: virtual('signal-red'),
+      orange_output_signal: virtual('signal-yellow'),
+      green_output_signal: virtual('signal-green')
+    }
+    const belt = 'express-underground-belt'
+    expect(fields(belt, {}, { type: 'input' })).toEqual([])
+    expect(fields(belt, { type: 'input' }, {})).toEqual([])
+    expect(fields(belt, {}, { type: 'output' })).toEqual(['type'])
+    expect(fields('rail-signal', {}, { control_behavior: signal })).toEqual([])
+    expect(
+      fields(
+        'rail-signal',
+        { control_behavior: { circuit_read_signal: true } },
+        { control_behavior: signal }
+      )
+    ).toEqual([])
+    // Other settings, and a signal set to none, are changes.
+    for (const change of [{ circuit_read_signal: false }, { green_output_signal: null }])
+      expect(fields('rail-signal', {}, { control_behavior: { ...signal, ...change } })).toEqual([
+        'control_behavior'
+      ])
+    const recipe = { recipe: 'iron-gear-wheel' }
+    const machine = 'assembling-machine-3'
+    expect(fields(machine, recipe, { ...recipe, recipe_quality: 'normal' })).toEqual([])
+    expect(fields(machine, recipe, { ...recipe, recipe_quality: 'rare' })).toEqual([
+      'recipe_quality'
+    ])
+  })
+
   it('matches a replaced prototype of the same type as a change', () => {
     const before = blueprintOf([
       ['stack-inserter', 0.5, 0.5],
