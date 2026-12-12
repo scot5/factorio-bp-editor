@@ -143,9 +143,11 @@ const SAME_CELL_TYPES: ReadonlySet<string> = new Set([
  * of 2. Read from the corpus (05 § Place): straight rails sit on the origin
  * when cardinal and one tile off diagonally otherwise; `curved-rail-a`, ramps
  * and supports are one tile off along the track's axis (`y` for directions
- * 0, 2, 8 and 10, `x` for 4, 6, 12 and 14), except diagonal supports, which sit
- * on the origin like `curved-rail-b`, half-diagonals and train stops. Undefined
- * for other types (1.1 legacy rails among them).
+ * 0, 2, 8 and 10, `x` for 4, 6, 12 and 14), except supports that are not
+ * cardinal: diagonal ones sit on the origin like `curved-rail-b`,
+ * half-diagonals and train stops, and those between (odd directions) one tile
+ * off, `y` for 3 and 5 and `x` for 1 and 7 (a quarter turn of those).
+ * Undefined for other types (1.1 legacy rails among them).
  */
 export function railGridOffset(type: string, direction: number): [number, number] | undefined {
   const d = ((direction % 16) + 16) % 16
@@ -153,6 +155,7 @@ export function railGridOffset(type: string, direction: number): [number, number
     return d % 4 === 0 ? [0, 0] : [1, 1]
   if (SAME_CELL_TYPES.has(type)) return [0, 0]
   if (!AXIS_OFFSET_TYPES.has(type)) return undefined
+  if (type === 'rail-support' && d % 2 !== 0) return d % 8 === 3 || d % 8 === 5 ? [0, 1] : [1, 0]
   if (type === 'rail-support' && d % 4 !== 0) return [0, 0]
   return d % 8 < 4 ? [0, 1] : [1, 0]
 }
