@@ -1127,7 +1127,7 @@ describe('replaceItem keeps sub-blueprint links (11 § Replacing the parent)', (
       'constant-combinator'
     ])
     expectPlaced(after, 'i2')
-    // The unmarked instance's wire to the pole goes to the one that took its place.
+    // The pole stays the same entity, with the unmarked instance's wire to it.
     expect(wires(after)).toHaveLength(2)
 
     // Another entity at that spot still blocks.
@@ -1136,6 +1136,50 @@ describe('replaceItem keeps sub-blueprint links (11 § Replacing the parent)', (
     expect(refused(before, replaceItem, { item, label: 'Replace', ...args })).toBe(
       'medium-electric-pole at 11.5, 0.5 stands where Edge builds small-electric-pole.'
     )
+  })
+
+  it('takes a shared entity over once, keeping it shared by the other instances', () => {
+    const third = (choice: NonNullable<RelinkChoices['choices']>): Doc => {
+      // i3 is Edge again on the same pole, with its combinator above it.
+      const up = edge()
+      const combinator = (up['entities'] as unknown as BlueprintEntity[])[1]!
+      combinator.position.y = -0.5
+      const before = run(edged(), placeInstance, {
+        id: 'i3',
+        source: 'src-c',
+        title: 'Up',
+        materialised: made(up, 'Up'),
+        placement: { turns: 0, mirror: false, offset: { x: 11, y: 0 } },
+        lookup
+      })
+      expect(instance(before, 'i3').shared).toEqual([{ src: 1, entity: 9 }])
+      const item = reexported(before, 0, 0)
+      for (const e of item['entities'] as unknown as BlueprintEntity[])
+        if (e.name === 'constant-combinator' && (choice['i3'] || e.position.y !== -0.5))
+          e.direction = 4
+      return replace(before, item, {
+        choices: choice,
+        sources: {
+          'src-b': { title: 'Edge', materialised: made(edge(), 'Edge') },
+          'src-c': { title: 'Up', materialised: made(up, 'Up') }
+        },
+        lookup
+      })
+    }
+    const cases: NonNullable<RelinkChoices['choices']>[] = [
+      { i1: 'unmark', i2: 'restore' },
+      { i1: 'unmark', i2: 'restore', i3: 'restore' }
+    ]
+    for (const choice of cases) {
+      const after = third(choice)
+      const poles = named(after, 'small-electric-pole').filter((e) => e.position.x === 11.5)
+      expect(poles).toHaveLength(1)
+      const pole = poles[0]!.entity_number
+      expect(instance(after, 'i2').members.map((m) => m.entity)).toContain(pole)
+      expect(instance(after, 'i3').shared).toEqual([{ src: 1, entity: pole }])
+      expect(instance(after, 'i3').members).toHaveLength(1)
+      expect(wires(after)).toHaveLength(3)
+    }
   })
 
   it('aligns by tiles when the parent has no entities', () => {

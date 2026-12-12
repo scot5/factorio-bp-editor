@@ -12,7 +12,6 @@ import {
   incomingWires,
   planReplacement,
   replaceWarnings,
-  sameSpot,
   type EndEntity,
   type LockedMembers
 } from '../edit/replace'
@@ -73,9 +72,7 @@ export interface SyncContext {
   /**
    * Refuse, rather than replace, when a new entity lands on another entity
    * (the parent's own, or a member of another instance that it did not share
-   * before): re-adding an instance never removes what stands in its way. An
-   * entity it shared with an instance that is unmarked now is no obstacle when
-   * it is the one the source builds there: the instance takes it over.
+   * before): re-adding an instance never removes what stands in its way.
    */
   refuseBlocked?: boolean
 }
@@ -300,14 +297,10 @@ class ParentWriter {
     fresh: readonly BlueprintEntity[],
     plan: { kept: ReadonlyMap<number, number>; successors: ReadonlyMap<number, number> }
   ): void {
-    const stoodIn = new Map((this.jobs[n]!.instance.shared ?? []).map((k) => [k.src, k.entity]))
-    const takesOver = ([number, i]: readonly [number, number]): boolean => {
-      const was = this.baseEntities[this.indexOf.get(number)!]!
-      return stoodIn.get(fresh[i]!.entity_number) === number && sameSpot(was, fresh[i]!)
-    }
-    const blocks = [...plan.successors].filter((s) => !takesOver(s))
+    const before = new Set((this.jobs[n]!.instance.shared ?? []).map((k) => k.src))
+    const blocks: [number, number][] = [...plan.successors]
     for (const [i, member] of plan.kept)
-      if (!stoodIn.has(fresh[i]!.entity_number)) blocks.push([member, i])
+      if (!before.has(fresh[i]!.entity_number)) blocks.push([member, i])
     if (!blocks.length) return
     blocks.sort((a, b) => a[0] - b[0])
     const [number, i] = blocks[0]!
