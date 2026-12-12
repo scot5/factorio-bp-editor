@@ -3,8 +3,9 @@
  * network section (docs/spec/05-editing.md § Inspector editing). Transcribed
  * from the `*BlueprintControlBehavior` concepts of Factorio 2.1's
  * `runtime-api.json`, which name each `control_behavior` key and its default.
- * Combinators, display panels and enum settings (read modes) have their own
- * forms or are left to the Raw JSON tab.
+ * Combinators and display panels have their own forms. Enum settings (read
+ * modes) are `ModeSpec`s: their numbers are the `defines.control_behavior.*`
+ * values, which `runtime-api.json` lists in its `order` field.
  */
 
 /** A circuit condition field of `control_behavior` (`CircuitCondition`). */
@@ -28,18 +29,49 @@ export interface SignalSpec {
   default?: string
 }
 
-/** A boolean setting, with the signals it uses. */
+/** One value of an enum setting, with the signals it uses. */
+export interface ModeOption {
+  value: number
+  label: string
+  signals?: readonly SignalSpec[]
+}
+
+/** An enum setting (a `defines.control_behavior.*` number), e.g. a read mode. */
+export interface ModeSpec {
+  key: string
+  label: string
+  /** The value when the key is absent. */
+  default: number
+  options: readonly ModeOption[]
+  /** The API marks the key as always written, so the default is written too. */
+  always?: boolean
+}
+
+/** A boolean setting, with the signals and the mode it uses while on. */
 export interface ToggleSpec {
   flag: string
   label: string
   /** The value when the key is absent. */
   default?: boolean
   signals?: readonly SignalSpec[]
+  mode?: ModeSpec
 }
 
 export interface CircuitFormSpec {
   conditions: readonly ConditionSpec[]
   toggles: readonly ToggleSpec[]
+  /** Enum settings of their own, shown before the toggles. */
+  modes?: readonly ModeSpec[]
+}
+
+/** The value of an enum setting (its default when absent or not one of its options). */
+export function modeValue(spec: ModeSpec, value: unknown): number {
+  return spec.options.some((o) => o.value === value) ? (value as number) : spec.default
+}
+
+/** The key's new value for `value`: removed at the default, unless always written. */
+export function modeKeyValue(spec: ModeSpec, value: number): number | undefined {
+  return value === spec.default && !spec.always ? undefined : value
 }
 
 const ENABLE: ConditionSpec = {
@@ -58,12 +90,14 @@ const toggle = (
   flag: string,
   label: string,
   signals?: readonly SignalSpec[],
-  fallback?: boolean
+  fallback?: boolean,
+  mode?: ModeSpec
 ): ToggleSpec => ({
   flag,
   label,
   ...(fallback === undefined ? {} : { default: fallback }),
-  ...(signals ? { signals } : {})
+  ...(signals ? { signals } : {}),
+  ...(mode ? { mode } : {})
 })
 
 const signal = (key: string, label = 'Signal', fallback?: string): SignalSpec => ({
@@ -139,24 +173,115 @@ const railSignal = (states: readonly SignalSpec[]): CircuitFormSpec => ({
 
 const loader = onOff(setFilters, toggle('circuit_read_transfers', 'Read transfers'))
 
+const option = (value: number, label: string, signals?: readonly SignalSpec[]): ModeOption => ({
+  value,
+  label,
+  ...(signals ? { signals } : {})
+})
+
+/** `defines.control_behavior.inserter.hand_read_mode`: hold 0, pulse 1. */
+const handReadMode: ModeSpec = {
+  key: 'circuit_hand_read_mode',
+  label: 'Mode',
+  default: 1,
+  options: [option(1, 'Pulse'), option(0, 'Hold')]
+}
+
+/** `defines.control_behavior.transport_belt.content_read_mode`: pulse 0, hold 1, entire belt hold 2. */
+const beltReadMode: ModeSpec = {
+  key: 'circuit_contents_read_mode',
+  label: 'Mode',
+  default: 0,
+  always: true,
+  options: [option(0, 'Pulse'), option(1, 'Hold'), option(2, 'Hold (entire belt)')]
+}
+
+/** `defines.control_behavior.lamp.color_mode`: colour mapping 0, components 1, packed RGB 2. */
+const lampColorMode: ModeSpec = {
+  key: 'color_mode',
+  label: 'Colour mode',
+  default: 0,
+  options: [
+    option(0, 'Colour mapping'),
+    option(1, 'Components (RGB)', [
+      signal('red_signal', 'Red'),
+      signal('green_signal', 'Green'),
+      signal('blue_signal', 'Blue')
+    ]),
+    option(2, 'Packed RGB', [signal('rgb_signal', 'RGB')])
+  ]
+}
+
+/** `defines.control_behavior.mining_drill.resource_read_mode`: this miner 0, entire patch 1. */
+const resourceReadMode: ModeSpec = {
+  key: 'circuit_resource_read_mode',
+  label: 'Mode',
+  default: 0,
+  always: true,
+  options: [option(0, 'This miner'), option(1, 'Entire patch')]
+}
+
+/** `defines.control_behavior.roboport.read_items_mode`: none 0, logistics 1, missing requests 2. */
+const roboportItemsMode: ModeSpec = {
+  key: 'read_items_mode',
+  label: 'Read items',
+  default: 1,
+  options: [
+    option(0, 'None'),
+    option(1, 'Logistic network contents'),
+    option(2, 'Missing requests')
+  ]
+}
+
+/** `defines.control_behavior.rocket_silo.read_mode`: none 0, logistic inventory 1, orbital requests 2. */
+const siloItemsMode: ModeSpec = {
+  key: 'read_items_mode',
+  label: 'Read items',
+  default: 1,
+  options: [option(0, 'None'), option(1, 'Logistic inventory'), option(2, 'Orbital requests')]
+}
+
+/** `defines.control_behavior.single_fluid_box.exclusive_mode`: none 0, send contents 1, segment 2. */
+const fluidBoxMode: ModeSpec = {
+  key: 'circuit_mode_of_operation',
+  label: 'Read contents',
+  default: 1,
+  options: [option(0, 'None'), option(1, 'This tank'), option(2, 'Whole fluid segment')]
+}
+
+/** `defines.control_behavior.radar.mode`: surface 0, universe 1 (on the channel signal). */
+const radarMode: ModeSpec = {
+  key: 'mode',
+  label: 'Share signals',
+  default: 0,
+  options: [
+    option(0, 'This surface'),
+    option(1, 'All surfaces', [signal('universe_channel', 'Channel')])
+  ]
+}
+
 const FORMS: Readonly<Record<string, CircuitFormSpec>> = {
   inserter: onOff(
     setFilters,
-    toggle('circuit_read_hand_contents', 'Read hand contents'),
+    toggle('circuit_read_hand_contents', 'Read hand contents', undefined, undefined, handReadMode),
     toggle('circuit_set_stack_size', 'Set stack size', [
       signal('stack_control_input_signal', 'Stack size')
     ])
   ),
-  'transport-belt': onOff(toggle('circuit_read_hand_contents', 'Read belt contents')),
+  'transport-belt': onOff(
+    toggle('circuit_read_hand_contents', 'Read belt contents', undefined, undefined, beltReadMode)
+  ),
   splitter,
   'lane-splitter': splitter,
   loader,
   'loader-1x1': loader,
-  lamp: onOff(toggle('use_colors', 'Use colours')),
+  lamp: onOff(toggle('use_colors', 'Use colours', undefined, undefined, lampColorMode)),
   pump: onOff(toggle('set_filter', 'Set filter')),
   'offshore-pump': onOff(),
   'power-switch': onOff(),
-  'mining-drill': onOff(toggle('circuit_read_resources', 'Read resources')),
+  'mining-drill': onOff(
+    toggle('circuit_read_resources', 'Read resources', undefined, undefined, resourceReadMode)
+  ),
   'train-stop': onOff(
     toggle('send_to_train', 'Send to train', undefined, true),
     toggle('read_from_train', 'Read train contents'),
@@ -236,6 +361,7 @@ const FORMS: Readonly<Record<string, CircuitFormSpec>> = {
   },
   'storage-tank': {
     conditions: [],
+    modes: [fluidBoxMode],
     toggles: [
       toggle('read_temperature', 'Read temperature', [
         signal('temperature_signal', 'Signal', 'fluid_temperature_signal')
@@ -267,6 +393,7 @@ const FORMS: Readonly<Record<string, CircuitFormSpec>> = {
   },
   roboport: {
     conditions: [],
+    modes: [roboportItemsMode],
     toggles: [
       toggle('read_robot_stats', 'Read robot statistics', [
         signal('available_logistic_output_signal', 'Available logistic'),
@@ -279,6 +406,7 @@ const FORMS: Readonly<Record<string, CircuitFormSpec>> = {
   },
   'rocket-silo': {
     conditions: [],
+    modes: [siloItemsMode],
     toggles: [toggle('read_launched', 'Read launched rockets', [signal('launched_signal')])]
   },
   lab: {
@@ -290,6 +418,7 @@ const FORMS: Readonly<Record<string, CircuitFormSpec>> = {
       toggle('read_technology_level', 'Read technology level', [signal('technology_level_signal')])
     ]
   },
+  radar: { conditions: [], modes: [radarMode], toggles: [] },
   'programmable-speaker': {
     conditions: [
       { label: 'Condition', fields: [{ key: 'circuit_condition', label: 'Plays when' }] }

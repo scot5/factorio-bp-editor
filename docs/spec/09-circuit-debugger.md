@@ -145,7 +145,7 @@ type ReadingKind =
   | 'logistic-condition'   // not an output: the logistic network's contents, which the logistic condition reads
 ```
 
-The kinds are the circuit report's reading labels (06 § 5) in kebab case, so the two name them alike. Which readings an entity has follows its settings and the game's defaults (contents are read by default on containers, accumulator charge on accumulators, a storage tank's contents in mode 0).
+The kinds are the circuit report's reading labels (06 § 5) in kebab case, so the two name them alike. Which readings an entity has follows its settings and the game's defaults (contents are read by default on containers, accumulator charge on accumulators, a storage tank's contents unless `circuit_mode_of_operation` is 0, none: 1, the default, sends the tank's and 2 its fluid segment's **(verify)**; 05 § Inspector editing has the numbers).
 
 - A reading outputs whatever the scenario's **source** for it says at that tick (§ Scenarios). Without a source it outputs nothing, and the Debug tool window marks it "no source". Several sources for one reading add up.
 - A source's value for tick *t* is on the network after tick *t*, as an item put into a chest is (§ Tick model).

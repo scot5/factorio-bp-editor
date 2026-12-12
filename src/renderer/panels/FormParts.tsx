@@ -24,8 +24,15 @@ export interface FormContext {
   run<A extends EntitiesArgs>(command: Command<A>, extra: Omit<A, keyof EntitiesArgs>): void
   /** Sets one top-level entity key (`undefined` removes it). */
   set(key: string, value: JsonValue | undefined, label: string): void
-  /** Sets `control_behavior` keys (`undefined` removes one). */
-  setCb(values: Readonly<Record<string, JsonValue | undefined>>, label: string): void
+  /**
+   * Sets `control_behavior` keys (`undefined` removes one), and `fill`'s keys
+   * on each selected entity that lacks them (default signals).
+   */
+  setCb(
+    values: Readonly<Record<string, JsonValue | undefined>>,
+    label: string,
+    fill?: Readonly<Record<string, JsonValue>>
+  ): void
 }
 
 /** A quality dropdown; read-only text without game data. */

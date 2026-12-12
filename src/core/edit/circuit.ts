@@ -14,6 +14,11 @@ import { copy, indexKey, selected, setKey } from './properties'
 export interface SetControlBehaviorArgs extends EntitiesArgs {
   /** `control_behavior` keys to set; `undefined` removes one. */
   values: Readonly<Record<string, JsonValue | undefined>>
+  /**
+   * Keys set only on entities that lack them, after `values`: the default
+   * signals a switch or mode fills in, which must not replace an entity's own.
+   */
+  fill?: Readonly<Record<string, JsonValue>>
   /** Undo menu text. */
   label: string
 }
@@ -26,18 +31,24 @@ export const setControlBehavior = defineCommand<SetControlBehaviorArgs>({
   name: 'setControlBehavior',
   label: (args) => args.label,
   mergeKey: (args) =>
-    `setControlBehavior:${indexKey(args)}:${Object.keys(args.values)
+    `setControlBehavior:${indexKey(args)}:${[
+      ...Object.keys(args.values),
+      ...Object.keys(args.fill ?? {})
+    ]
       .sort((a, b) => a.localeCompare(b))
       .join(',')}`,
   run(draft, args) {
+    const fill = Object.entries(args.fill ?? {})
+    const none = fill.length === 0 && Object.values(args.values).every((v) => v === undefined)
     for (const entity of selected(draft, args)) {
       const raw = entity as JsonObject
       const existing = raw['control_behavior']
       let cb: JsonObject
       if (isJsonObject(existing)) cb = existing
-      else if (Object.values(args.values).every((v) => v === undefined)) continue
+      else if (none) continue
       else cb = raw['control_behavior'] = {}
       for (const [key, value] of Object.entries(args.values)) setKey(cb, key, value)
+      for (const [key, value] of fill) if (cb[key] === undefined) setKey(cb, key, value)
       if (Object.keys(cb).length === 0) delete raw['control_behavior']
     }
   }

@@ -129,8 +129,9 @@ export function parseReadings(type: string, cb: Settings, signals: SignalTable):
         pulse: integer(cb['circuit_contents_read_mode'], 0) === 0
       })
   }
-  // A storage tank sends its contents in mode 0 (the default).
-  if (type === 'storage-tank' && integer(cb['circuit_mode_of_operation'], 0) === 0)
+  // A storage tank sends its contents unless its mode is 0 (none); 1 (the default) sends the
+  // tank's, 2 its fluid segment's (defines.control_behavior.single_fluid_box.exclusive_mode).
+  if (type === 'storage-tank' && integer(cb['circuit_mode_of_operation'], 1) !== 0)
     push({ kind: 'contents', signals: [], pulse: false })
   return out
 }

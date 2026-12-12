@@ -432,12 +432,25 @@ test('edits circuit conditions, combinators and constant sections, and undoes it
   await page.getByTestId('form-cond-circuit-condition-comparator').selectOption('≥')
   await page.getByTestId('form-cond-circuit-condition-constant').fill('10')
   await page.getByTestId('form-cond-circuit-condition-constant').press('Enter')
+  await expect(page.getByTestId('form-cb-circuit-hand-read-mode')).toHaveCount(0)
   await page.getByTestId('form-cb-circuit-read-hand-contents').check()
+  await expect(page.getByTestId('form-cb-circuit-hand-read-mode')).toHaveValue('1')
+  await page.getByTestId('form-cb-circuit-hand-read-mode').selectOption('0')
   expect(await behaviour()).toEqual({
     circuit_enabled: true,
     circuit_condition: { constant: 10, comparator: '≥' },
-    circuit_read_hand_contents: true
+    circuit_read_hand_contents: true,
+    circuit_hand_read_mode: 0
   })
+  await undoAll(text)
+
+  // A storage tank: a read mode of its own; the default removes the key.
+  text = await open('Tank', { name: 'storage-tank', position: { x: 1.5, y: 1.5 }, direction: 0 })
+  await expect(page.getByTestId('form-cb-circuit-mode-of-operation')).toHaveValue('1')
+  await page.getByTestId('form-cb-circuit-mode-of-operation').selectOption('0')
+  expect(await behaviour()).toEqual({ circuit_mode_of_operation: 0 })
+  await page.getByTestId('form-cb-circuit-mode-of-operation').selectOption('1')
+  expect(await behaviour()).toBeUndefined()
   await undoAll(text)
 
   // A decider: add a second condition joined with or, change its comparator, remove the first.

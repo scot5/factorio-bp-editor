@@ -126,9 +126,13 @@ export {
 } from './circuit'
 export {
   circuitForm,
+  modeKeyValue,
+  modeValue,
   type CircuitFormSpec,
   type ConditionField,
   type ConditionSpec,
+  type ModeOption,
+  type ModeSpec,
   type SignalSpec,
   type ToggleSpec
 } from './circuit-forms'

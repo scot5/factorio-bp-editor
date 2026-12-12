@@ -270,7 +270,8 @@ function readerBehaviour(cb: Settings, type: string | undefined, index: number):
   }
   if (flag(cb, 'circuit_read_hand_contents'))
     addReading(out, type === 'inserter' ? 'hand contents' : 'belt contents', [], index)
-  if (type === 'storage-tank' && integer(cb['circuit_mode_of_operation'], 0) === 0)
+  // Mode 0 is none; 1 (the default) and 2 send the tank's or its fluid segment's contents.
+  if (type === 'storage-tank' && integer(cb['circuit_mode_of_operation'], 1) !== 0)
     addReading(out, 'contents', [], index)
   return out
 }

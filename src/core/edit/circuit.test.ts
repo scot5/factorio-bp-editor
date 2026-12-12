@@ -84,6 +84,32 @@ describe('setControlBehavior', () => {
     expect(Object.keys(entity)).toEqual(['entity_number', 'name', 'position', 'tags'])
   })
 
+  it('fills keys only on entities that lack them', () => {
+    const own = { type: 'virtual', name: 'signal-A' }
+    const red = { type: 'virtual', name: 'signal-red' }
+    const doc = blueprint([
+      lamp(),
+      lamp({ position: { x: 2.5, y: 0.5 }, control_behavior: { red_signal: own } })
+    ])
+    const result = execute(
+      doc,
+      emptyHistory(),
+      setControlBehavior,
+      {
+        indexes: [0, 1],
+        lookup,
+        values: { color_mode: 1 },
+        fill: { red_signal: red },
+        label: 'Set'
+      },
+      { now: 0 }
+    )
+    if (!result.ok) throw new Error(result.message)
+    const [first, second] = entitiesOf(result.envelope)
+    expect(first!['control_behavior']).toEqual({ color_mode: 1, red_signal: red })
+    expect(second!['control_behavior']).toEqual({ red_signal: own, color_mode: 1 })
+  })
+
   it('makes no step when only removing keys that are absent', () => {
     const doc = blueprint([lamp()])
     const result = execute(
