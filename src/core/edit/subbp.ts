@@ -207,10 +207,11 @@ export function relinkReplaced(
     if (!choice(d)) warnings.push(`Unmarked ${d.title}: ${differsText(d)} in the game.`)
   if (restore.length) {
     if (!opts.lookup) throw new CommandRejected('Load the sub-blueprints before re-adding them.')
-    takeOverShared(draft, after, new Set(restore.map((d) => d.id)), opts.sources, opts.lookup)
+    const sources = opts.sources ?? {}
+    takeOverShared(draft, after, new Set(restore.map((d) => d.id)), sources, opts.lookup)
     const outcome = syncInstances.run(draft, {
       updates: restore.map((d) => ({ id: d.id, source: d.source })),
-      sources: opts.sources ?? {},
+      sources,
       lookup: opts.lookup,
       db: opts.db ?? null,
       keepPlacement: true,
@@ -233,7 +234,7 @@ function takeOverShared(
   draft: EditState,
   parent: Blueprint,
   ids: ReadonlySet<string>,
-  sources: Readonly<Record<string, SyncSource>> = {},
+  sources: Readonly<Record<string, SyncSource>>,
   lookup: PrototypeLookup
 ): void {
   const list = listAt(draft)
