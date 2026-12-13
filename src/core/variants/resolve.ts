@@ -10,6 +10,7 @@ import {
   replaceNumbers,
   type IdUse
 } from './fields'
+import { applyEntities } from './entities'
 import { matchValues, type Match } from './match'
 import { variantTargets } from './targets'
 import {
@@ -20,6 +21,7 @@ import {
   type BaseParameter,
   type ParameterValue,
   type VariantDef,
+  type VariantEntity,
   type VariantFormula,
   type VariantName,
   type VariantSignal,
@@ -35,7 +37,7 @@ import { variantWarnings, type VariantWarning } from './warnings'
 
 export type VariantChanges = Pick<
   VariantDef,
-  'label' | 'description' | 'icons' | 'values' | 'names' | 'variables' | 'formulas'
+  'label' | 'description' | 'icons' | 'values' | 'names' | 'variables' | 'formulas' | 'entities'
 >
 
 export interface ResolveResult {
@@ -56,6 +58,10 @@ export interface ResolveResult {
   formulas: VariantFormula[]
   /** Formulas that match no number entry of the base; they are skipped. */
   formulaOrphans: VariantFormula[]
+  /** The variant's own entity settings in order, with out-of-date keys refreshed. */
+  entities: VariantEntity[]
+  /** Own settings whose entity is no longer in the base; they are skipped. */
+  entityOrphans: VariantEntity[]
   warnings: VariantWarning[]
 }
 
@@ -119,17 +125,7 @@ export function resolveVariant(
 
   setMeta(blueprint, variant)
   // Fills and renames in one pass, each by the reference's original id, so neither chains.
-  replaceIds(
-    blueprint,
-    new Map<string, VariantSignal>([
-      ...[...ids].map(([name, change]): [string, VariantSignal] => [name, change.value]),
-      ...[...renames].map(([name, change]): [string, VariantSignal] => [
-        name,
-        { name: change.to, ...(change.quality === undefined ? {} : { quality: change.quality }) }
-      ])
-    ]),
-    (name, use) => ids.get(name)?.uses.push(use)
-  )
+  replaceIds(blueprint, idSignals(collected), (name, use) => ids.get(name)?.uses.push(use))
   replaceNumbers(blueprint, new Map(numbers.map((n) => [n.from, n.to])))
   const entries = parametersOf(base)
   // Before the renames, so a formula of the variant's own follows them as the base's do.
@@ -141,6 +137,8 @@ export function resolveVariant(
     writeEntryText(entry, 'name', name)
   )
   const variables = applyVariables(blueprint, entries, variant.variables ?? [])
+  // Last, so a parameter never changes an own setting; only its placeholders follow them.
+  const own = applyEntities(blueprint, base, variant.entities ?? [], placeholderSignals(collected))
 
   return {
     blueprint,
@@ -152,6 +150,8 @@ export function resolveVariant(
     variableOrphans: variables.orphans,
     formulas: formulas.own,
     formulaOrphans: formulas.orphans,
+    entities: own.entities,
+    entityOrphans: own.orphans,
     warnings: variantWarnings({
       base,
       blueprint,
@@ -166,9 +166,38 @@ export function resolveVariant(
       variableOrphans: variables.orphans,
       formulas: formulas.applied,
       formulaOrphans: formulas.orphans,
+      entitySettings: own.changes,
+      entityOrphans: own.orphans,
       ...(db ? { db } : {})
     })
   }
+}
+
+type CollectedIds = Pick<Collected, 'ids' | 'renames'>
+
+/** What every set id becomes: the value that fills it, or the placeholder that renames it. */
+function idSignals({ ids, renames }: CollectedIds): Map<string, VariantSignal> {
+  return new Map<string, VariantSignal>([
+    ...[...ids].map(([name, change]): [string, VariantSignal] => [name, change.value]),
+    ...[...renames].map(([name, change]): [string, VariantSignal] => [
+      name,
+      { name: change.to, ...(change.quality === undefined ? {} : { quality: change.quality }) }
+    ])
+  ])
+}
+
+/** The placeholders among `idSignals`: what own entity settings follow (§ Entity settings). */
+const placeholderSignals = (collected: CollectedIds): Map<string, VariantSignal> =>
+  new Map([...idSignals(collected)].filter(([name]) => isPlaceholder(name)))
+
+/** What the variant's values make of the base's placeholders. */
+export function variantPlaceholders(
+  base: JsonObject,
+  variant: VariantChanges
+): Map<string, VariantSignal> {
+  const parameters = variantTargets(base)
+  const { matches } = matchValues(parameters, variant.values)
+  return placeholderSignals(collect(parameters, variant, matches))
 }
 
 /** Sorts the matched values into id and number changes, and refreshes out-of-date keys. */
@@ -475,13 +504,14 @@ export function formulaInBaseNames(
 export function rekeyVariant(base: BlueprintEnvelope, variant: VariantDef): VariantDef {
   const resolved = resolveEnvelope(base, variant)
   if (!resolved) return variant
-  const { values, names, variables, formulas } = resolved.result
+  const { values, names, variables, formulas, entities } = resolved.result
   return {
     ...variant,
     values,
     ...(variant.names ? { names } : {}),
     ...(variant.variables ? { variables } : {}),
-    ...(variant.formulas ? { formulas } : {})
+    ...(variant.formulas ? { formulas } : {}),
+    ...(variant.entities ? { entities } : {})
   }
 }
 

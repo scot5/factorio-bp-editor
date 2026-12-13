@@ -19,6 +19,8 @@ import {
 } from '@core/library'
 import { richTextToPlain } from '@core/richtext'
 import {
+  entityOrphanText,
+  newEntityOrphans,
   newOrphans,
   orphanText,
   rekeyVariant,
@@ -276,9 +278,10 @@ async function checkVariant(
   next: BlueprintEnvelope
 ): Promise<Omit<OrphanCheck, 'envelope'>> {
   const lines = (saved: BlueprintEnvelope, variant: VariantDef): Omit<OrphanCheck, 'envelope'> => ({
-    lines: newOrphans(saved, next, variant).map(
-      (value) => `${entry.title} › ${orphanText(value).title}`
-    ),
+    lines: [
+      ...newOrphans(saved, next, variant).map(orphanText),
+      ...newEntityOrphans(saved, next, variant).map(entityOrphanText)
+    ].map(({ title }) => `${entry.title} › ${title}`),
     unchecked: []
   })
   const open = useDocuments.getState().documents.find((d) => d.libraryId === entry.id)

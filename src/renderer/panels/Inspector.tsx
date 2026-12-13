@@ -23,6 +23,7 @@ import { ParametersSection } from './ParametersSection'
 import { PlannerSettings } from './PlannerForms'
 import { RawJsonEditor } from './RawJsonEditor'
 import { InstanceInspector } from './InstanceInspector'
+import { EntityOwnSettings } from './VariantEntities'
 import { noteFor, selectionParts, useSelectionNote } from '../store/subbp'
 
 const DIRECTION_NAMES = [
@@ -75,13 +76,13 @@ export function Inspector({
   // An Alt+click member is inspected as an entity (read-only), even when it is the whole instance.
   if (!note.member && parts.whole.length > 0 && parts.partial.length === 0 && parts.loose === 0)
     return <InstanceInspector doc={doc} instances={parts.whole} onResult={onResult} />
-  // A variant's entities come from its base (10 § Editing a variant), and a
-  // sub-blueprint's from its source (11 § Locking): their forms are read-only.
-  const readOnly = readOnlyReason(doc, parts.whole.length + parts.partial.length > 0)
+  // A sub-blueprint's entities come from its source (11 § Locking): their forms are
+  // read-only. In a variant they set the variant's own settings (10 § Entity settings).
+  const readOnly =
+    parts.whole.length + parts.partial.length > 0 &&
+    'Part of a sub-blueprint: edit the source, or detach it.'
   if (selected.length === 1)
-    return (
-      <EntityDetails entity={selected[0]!} docId={doc.id} readOnly={readOnly} onResult={onResult} />
-    )
+    return <EntityDetails entity={selected[0]!} doc={doc} readOnly={readOnly} onResult={onResult} />
   if (selected.length > 1)
     return <SelectionSummary entities={selected} readOnly={readOnly} onResult={onResult} />
   if (!node) return <p className="p-3 text-ink-muted">Nothing selected.</p>
@@ -90,7 +91,7 @@ export function Inspector({
 
 /**
  * Forms that edit entities or the blueprint; disabled (inputs, pickers and
- * buttons alike) in a variant document.
+ * buttons alike) with the reason when they are read-only.
  */
 function Editable({
   readOnly,
@@ -111,12 +112,6 @@ function Editable({
 /** Why the forms are read-only, or false when they can be edited. */
 type ReadOnly = string | false
 
-function readOnlyReason(doc: OpenDocument, members: boolean): ReadOnly {
-  if (doc.base !== undefined) return 'This is a variant: edit the base to change this.'
-  if (members) return 'Part of a sub-blueprint: edit the source, or detach it.'
-  return false
-}
-
 interface EditProps {
   readOnly: ReadOnly
   onResult(result: CommandResult): void
@@ -124,10 +119,11 @@ interface EditProps {
 
 function EntityDetails({
   entity: e,
-  docId,
+  doc,
   readOnly,
   onResult
-}: Readonly<{ entity: EntityLayout; docId: string } & EditProps>): React.JSX.Element {
+}: Readonly<{ entity: EntityLayout; doc: OpenDocument } & EditProps>): React.JSX.Element {
+  const docId = doc.id
   const debugging = useDebug((s) => s.sessions[docId] !== undefined)
   // Assembling machines show the recipe in the recipe form; others read-only here.
   const recipeForm = useAssets((s) => s.lookup(e.entity.name)?.type === 'assembling-machine')
@@ -200,6 +196,7 @@ function EntityDetails({
         </>
       )}
       <div className="panel-title mt-2">Settings</div>
+      <EntityOwnSettings doc={doc} index={e.index} onResult={onResult} />
       <Editable readOnly={readOnly}>
         <EntityForms entities={[e]} onResult={onResult} />
         <RawJsonEditor key={e.index} entity={e} onResult={onResult} />
@@ -254,7 +251,8 @@ function NodeDetails({
   const wires = Array.isArray(p['wires']) ? p['wires'].length : 0
   const bounds = layout?.bounds
   const runCommand = useDocuments((s) => s.runCommand)
-  const readOnly = readOnlyReason(doc, false)
+  // A variant's own label, description and icons are in the Parameters section.
+  const readOnly = doc.base !== undefined && 'This is a variant: edit the base to change this.'
 
   return (
     <div data-testid="inspector-node">

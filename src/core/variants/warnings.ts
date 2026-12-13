@@ -1,7 +1,8 @@
 import { isJsonObject, type JsonObject } from '../codec'
 import type { PrototypeDb } from '../prototypes'
 import { parseFormula, variablesOf } from '../subbp/formula'
-import { numberSlotValues } from './fields'
+import { entityOrphanText, settingLabel, type EntitySettingChange } from './entities'
+import { numberSlotValues, settingSignals } from './fields'
 import type { IdChange, NumberChange, NumberConflict, PlaceholderChange } from './resolve'
 import { orphanText, parameterTitle, signalText } from './rows'
 import {
@@ -11,6 +12,7 @@ import {
   wholeNumber,
   type BaseParameter,
   type ParameterValue,
+  type VariantEntity,
   type VariantFormula,
   type VariantName,
   type VariantVariable
@@ -31,6 +33,7 @@ export type VariantWarningKind =
   | 'same-placeholder'
   | 'same-variable'
   | 'formula'
+  | 'placeholder'
 
 export interface VariantWarning {
   kind: VariantWarningKind
@@ -52,6 +55,9 @@ export interface WarningInput {
   /** The entries that have a formula of the variant's own. */
   formulas?: readonly BaseParameter[]
   formulaOrphans?: readonly VariantFormula[]
+  /** The variant's own entity settings, as written. */
+  entitySettings?: readonly EntitySettingChange[]
+  entityOrphans?: readonly VariantEntity[]
   db?: PrototypeDb
 }
 
@@ -70,6 +76,10 @@ export function variantWarnings(input: WarningInput): VariantWarning[] {
       kind: 'orphan' as const,
       message: `No longer in the base: ${parameterTitle(f.key)} (formula ${f.formula}).`
     })),
+    ...(input.entityOrphans ?? []).map((e) => {
+      const { title, detail } = entityOrphanText(e)
+      return { kind: 'orphan' as const, message: `No longer in the base: ${title} (${detail}).` }
+    }),
     ...input.badNumbers.map((p) => ({
       kind: 'bad-number' as const,
       message: `${parameterTitle(p)} has no whole number in the base, so it was left as it is.`
@@ -78,8 +88,39 @@ export function variantWarnings(input: WarningInput): VariantWarning[] {
     ...input.ids.flatMap((change) => idWarnings(change, input)),
     ...samePlaceholder(input),
     ...sameVariable(input),
-    ...ownFormulas(input)
+    ...ownFormulas(input),
+    ...ownSettings(input)
   ]
+}
+
+/**
+ * Own entity settings (§ Entity settings) that the game would still change, or
+ * could not fill: an amount equal to an asked parameter's value, and a
+ * placeholder no entry declares. What the inherited setting already held is
+ * not reported.
+ */
+function ownSettings(input: WarningInput): VariantWarning[] {
+  if (!input.entitySettings?.length) return []
+  const declared = new Set(parametersOf(input.blueprint).map((p) => p.id))
+  const asked = askedValues(input.blueprint)
+  return input.entitySettings.flatMap(({ title, path, before, after }): VariantWarning[] => {
+    const what = `${title}: ${settingLabel(path)}`
+    const numbers = new Set(numberSlotValues(before))
+    const signals = settingSignals(before)
+    const shared = [...new Set(numberSlotValues(after))].flatMap((value): VariantWarning[] => {
+      const other = numbers.has(value) ? undefined : asked.get(value)
+      if (!other) return []
+      const message = `${what} is ${value}, the same as ${parameterTitle(other)}; the game will change them together.`
+      return [{ kind: SHARED, message }]
+    })
+    const unknown = [...settingSignals(after).keys()]
+      .filter((name) => isPlaceholder(name) && !declared.has(name) && !signals.has(name))
+      .map((name): VariantWarning => ({
+        kind: 'placeholder',
+        message: `${what} uses ${name}, which is no parameter of this variant, so the game cannot fill it in.`
+      }))
+    return [...shared, ...unknown]
+  })
 }
 
 /**
@@ -231,12 +272,18 @@ function sameAsSettings(input: WarningInput): VariantWarning[] {
   return [...sameAsPlainSettings(input), ...settingsAsParameters(input)]
 }
 
-function settingsAsParameters(input: WarningInput): VariantWarning[] {
+/** A resolved blueprint's asked number parameters by value, the first of each. */
+function askedValues(blueprint: JsonObject): Map<number, BaseParameter> {
   const asked = new Map<number, BaseParameter>()
-  for (const p of parametersOf(input.blueprint)) {
+  for (const p of parametersOf(blueprint)) {
     const value = p.type === 'number' && p.asked ? wholeNumber(p.number) : undefined
     if (value !== undefined && !asked.has(value)) asked.set(value, p)
   }
+  return asked
+}
+
+function settingsAsParameters(input: WarningInput): VariantWarning[] {
+  const asked = askedValues(input.blueprint)
   return input.numbers.flatMap((change) => {
     const other = change.parameter.setting ? asked.get(change.to) : undefined
     return other

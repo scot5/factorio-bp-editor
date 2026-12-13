@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { encode, type BlueprintEnvelope } from '@core/codec'
-import { defineStateCommand, emptyHistory, setLabel, setVariantValue } from '@core/edit'
+import {
+  defineStateCommand,
+  deleteEntities,
+  emptyHistory,
+  replaceEntity,
+  setEntityProperty,
+  setLabel,
+  setVariantValue
+} from '@core/edit'
 import { emptyVariant, keyOf, parametersOf } from '@core/variants'
 import { useDocuments, VARIANT_READ_ONLY } from './documents'
 
@@ -133,5 +141,96 @@ describe('variant documents', () => {
     })
     store().undo()
     expect(variantDoc().envelope).toEqual(parametrised)
+  })
+})
+
+describe('own entity settings of a variant document', () => {
+  const stations: BlueprintEnvelope = {
+    blueprint: {
+      item: 'blueprint',
+      entities: [
+        { entity_number: 1, name: 'train-stop', position: { x: 1, y: 1 }, station: 'North' },
+        { entity_number: 2, name: 'train-stop', position: { x: 3, y: 1 }, station: 'South' }
+      ],
+      version: 1
+    }
+  }
+  const lookup = (): undefined => undefined
+  const openStations = (): void => {
+    for (const d of store().documents) store().closeDocument(d.id)
+    store().openVariant(ENTRY, 'Iron', emptyVariant(BASE), {
+      id: BASE,
+      title: 'Station',
+      string: encode(stations)
+    })
+  }
+  const station = (index: number): unknown =>
+    (variantDoc().envelope as { blueprint: { entities: { station?: string }[] } }).blueprint
+      .entities[index]!.station
+  const rename = (value: string): ReturnType<ReturnType<typeof store>['runCommand']> =>
+    store().runCommand(setEntityProperty, {
+      indexes: [1],
+      lookup,
+      key: 'station',
+      value,
+      label: 'Set station name'
+    })
+
+  it('take an entity edit, undo it, and drop it when set back', () => {
+    openStations()
+    expect(rename('Iron South')).toEqual({ ok: true, warnings: [] })
+    expect(station(1)).toBe('Iron South')
+    expect(variantDoc().links.variant?.entities).toHaveLength(1)
+    const [step] = variantDoc().history.undo
+    expect(step!.label).toBe('Set station name')
+    expect(step!.patches.every((p) => p.path[0] === 'links')).toBe(true)
+    store().undo()
+    expect(station(1)).toBe('South')
+    store().redo()
+    expect(station(1)).toBe('Iron South')
+    rename('South')
+    expect(variantDoc().links.variant?.entities).toBeUndefined()
+  })
+
+  it('add no step for an edit that changes nothing', () => {
+    openStations()
+    expect(rename('South')).toMatchObject({ ok: true })
+    expect(variantDoc().history.undo).toHaveLength(0)
+  })
+
+  it('follow the base for everything else', () => {
+    openStations()
+    rename('Iron South')
+    const next = structuredClone(stations) as { blueprint: { entities: object[] } }
+    Object.assign(next.blueprint.entities[1]!, { priority: 70 })
+    store().rebaseVariants(BASE, 'Station', next as BlueprintEnvelope)
+    expect(station(1)).toBe('Iron South')
+    expect(variantDoc().envelope).toMatchObject({
+      blueprint: { entities: [{}, { priority: 70 }] }
+    })
+  })
+
+  it('take Raw JSON, but not a move, a delete or a rejected edit', () => {
+    openStations()
+    const entity = {
+      entity_number: 2,
+      name: 'train-stop',
+      position: { x: 3, y: 1 },
+      station: 'Raw'
+    }
+    const raw = (change: object): unknown =>
+      store().runCommand(replaceEntity, { index: 1, entity: { ...entity, ...change } })
+    expect(raw({})).toMatchObject({ ok: true })
+    expect(station(1)).toBe('Raw')
+    expect(raw({ position: { x: 5, y: 1 } })).toEqual({ ok: false, message: VARIANT_READ_ONLY })
+    expect(raw({ entity_number: 9 })).toMatchObject({
+      ok: false,
+      message: expect.stringContaining('entity number')
+    })
+    expect(store().runCommand(deleteEntities, { indexes: [1], lookup })).toEqual({
+      ok: false,
+      message: VARIANT_READ_ONLY
+    })
+    expect(variantDoc().history.undo).toHaveLength(1)
   })
 })

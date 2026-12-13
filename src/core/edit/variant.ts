@@ -7,12 +7,22 @@ import {
   type ParameterKey,
   type ParameterValue,
   type VariantDef,
+  type VariantEntity,
   type VariantFormula,
   type VariantName,
   type VariantSignal,
   type VariantVariable
 } from '../variants/types'
+import { setControlBehavior } from './circuit'
 import { CommandRejected } from './command'
+import {
+  json,
+  replaceEntity,
+  setEntityProperty,
+  setModules,
+  setQuality,
+  setRecipe
+} from './properties'
 import { defineStateCommand, type EditState } from './state'
 
 /**
@@ -272,6 +282,72 @@ function formulasWith(variant: VariantDef, at: number): VariantFormula[] {
   return variant.formulas
 }
 
+/**
+ * Edits of entities a variant document takes, as own settings (10 § Entity
+ * settings): the inspector's forms and Raw JSON. Any other edit is refused.
+ */
+const SETTING_COMMANDS: ReadonlySet<string> = new Set([
+  setEntityProperty.name,
+  setQuality.name,
+  setRecipe.name,
+  setModules.name,
+  setControlBehavior.name,
+  replaceEntity.name
+])
+
+export const isSettingCommand = (command: { readonly name: string }): boolean =>
+  SETTING_COMMANDS.has(command.name)
+
+export interface SetVariantEntitiesArgs {
+  /** All own settings after the edit (`captureSettings`). */
+  entities: readonly VariantEntity[]
+  /** The undo label and merge key of the entity edit they come from. */
+  label: string
+  mergeKey?: string
+}
+
+/** Own entity settings after an edit of the resolved entities (10 § Entity settings). */
+export const setVariantEntities = defineStateCommand<SetVariantEntitiesArgs>({
+  name: 'setVariantEntities',
+  label: (args) => args.label,
+  mergeKey: (args) =>
+    args.mergeKey === undefined ? undefined : `setVariantEntities:${args.mergeKey}`,
+  run(draft, args) {
+    const variant = variantOf(draft)
+    // An edit that changed nothing adds no undo step.
+    if (json(args.entities) === json(variant.entities ?? [])) return
+    if (args.entities.length > 0) variant.entities = [...args.entities]
+    else delete variant.entities
+  }
+})
+
+export interface ClearVariantEntityArgs {
+  /** Index in `entities`. */
+  at: number
+  /** Index in its `settings`; absent drops them all. */
+  setting?: number
+  /** The setting's or the entity's title, for the undo label. */
+  title: string
+  /** Removing an orphan, not inheriting. */
+  orphan?: boolean
+}
+
+/** Inherit: drops an entity's own settings, or one of them. Also removes an orphan. */
+export const clearVariantEntity = defineStateCommand<ClearVariantEntityArgs>({
+  name: 'clearVariantEntity',
+  label: (args) => (args.orphan ? `Remove ${args.title}` : `Inherit ${args.title}`),
+  run(draft, args) {
+    const variant = variantOf(draft)
+    const entity = variant.entities?.[args.at]
+    if (!entity || (args.setting !== undefined && !entity.settings[args.setting]))
+      throw new CommandRejected('That entity setting no longer exists.')
+    if (args.setting !== undefined && entity.settings.length > 1)
+      entity.settings.splice(args.setting, 1)
+    else variant.entities!.splice(args.at, 1)
+    if (variant.entities!.length === 0) delete variant.entities
+  }
+})
+
 export type VariantIcons = { index: number; signal: VariantSignal }[] | null
 
 export type SetVariantMetaArgs =
@@ -288,7 +364,8 @@ const META_ORDER = [
   'values',
   'names',
   'variables',
-  'formulas'
+  'formulas',
+  'entities'
 ] as const
 
 /**
