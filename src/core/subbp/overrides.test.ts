@@ -411,6 +411,6 @@ describe('updates', () => {
       version: 2,
       instances
     })
-    expect(parametersOf(blueprintOf(doc)).length).toBe(4)
+    expect(parametersOf(blueprintOf(doc))).toHaveLength(4)
   })
 })

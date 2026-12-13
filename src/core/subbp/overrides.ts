@@ -156,32 +156,46 @@ export function workOut(
 function solve(rows: readonly ParameterRow[], db?: PrototypeDb): WorkedOut {
   const out: WorkedOut = { values: new Map(), formulas: new Map() }
   const dependents = rows.filter((r) => formulaOf(r) !== undefined)
-  const known = new Map<string, string>()
-  for (const row of dependents)
-    for (const name of namesIn(formulaOf(row)!)) {
-      const text = known.has(name) ? undefined : filledRead(rows, name, db)
-      if (text !== undefined) known.set(name, text)
-    }
+  const known = filledReads(rows, dependents, db)
   // A value can make another formula's variable known: repeat until nothing changes.
   let grew = known.size > 0
   while (grew) {
     grew = false
-    for (const row of dependents) {
-      const { index, variable } = row.parameter
-      if (out.values.has(index)) continue
-      const formula = formulaOf(row)!
-      const text = renameFormulaVariables(formula, known)
-      if (text === formula) continue
-      out.formulas.set(index, text)
-      const value = constantOf(row, text)
-      if (value === undefined) continue
-      out.formulas.delete(index)
-      out.values.set(index, value)
-      if (variable !== undefined) known.set(variable, asTerm(value))
-      grew = true
-    }
+    for (const row of dependents)
+      if (!out.values.has(row.parameter.index) && workOutRow(row, known, out)) grew = true
   }
   return out
+}
+
+/** What every formula reads from a filled-in placeholder, as text, by game variable. */
+function filledReads(
+  rows: readonly ParameterRow[],
+  dependents: readonly ParameterRow[],
+  db: PrototypeDb | undefined
+): Map<string, string> {
+  const known = new Map<string, string>()
+  for (const name of new Set(dependents.flatMap((r) => namesIn(formulaOf(r)!)))) {
+    const text = filledRead(rows, name, db)
+    if (text !== undefined) known.set(name, text)
+  }
+  return known
+}
+
+/** Fills what is known into one formula; true when that gives its value. */
+function workOutRow(row: ParameterRow, known: Map<string, string>, out: WorkedOut): boolean {
+  const { index, variable } = row.parameter
+  const formula = formulaOf(row)!
+  const text = renameFormulaVariables(formula, known)
+  if (text === formula) return false
+  const value = constantOf(row, text)
+  if (value === undefined) {
+    out.formulas.set(index, text)
+    return false
+  }
+  out.formulas.delete(index)
+  out.values.set(index, value)
+  if (variable !== undefined) known.set(variable, asTerm(value))
+  return true
 }
 
 /** What a game variable reads once its placeholder is filled in, or undefined when it is not. */
@@ -386,23 +400,23 @@ function changesOf(
   worked: WorkedOut,
   own: readonly OwnEntry[]
 ): ParameterChanges {
+  const ownOf = new Map(own.map((entry) => [entry.key.index, entry]))
   const values: ParameterValue[] = []
   const names: NonNullable<ParameterChanges['names']> = []
   const variables: VariantVariable[] = []
   const formulas: NonNullable<ParameterChanges['formulas']> = []
-  for (const { parameter: p, key, value, name, variable, formula } of rows) {
-    const result = worked.values.get(p.index)
-    if (value) values.push({ ...value, key })
-    else if (result !== undefined) values.push({ key, type: 'number', value: result })
+  for (const row of rows) {
+    const { parameter: p, key } = row
+    const entry = ownOf.get(p.index)
+    const number = worked.values.get(p.index) ?? entry?.number
+    const name = row.name ?? entry?.name
+    const variable = row.variable ?? entry?.variable
+    const formula = worked.formulas.get(p.index) ?? row.formula
+    if (row.value) values.push({ ...row.value, key })
+    else if (number !== undefined) values.push({ key, type: 'number', value: number })
     if (name !== undefined) names.push({ key, type: p.type, name })
     if (variable !== undefined) variables.push({ key, type: 'number', variable })
-    const text = worked.formulas.get(p.index) ?? formula
-    if (text !== undefined) formulas.push({ key, type: 'number', formula: text })
-  }
-  for (const { key, name, variable, number } of own) {
-    if (number !== undefined) values.push({ key, type: 'number', value: number })
-    if (name !== undefined) names.push({ key, type: 'number', name })
-    if (variable !== undefined) variables.push({ key, type: 'number', variable })
+    if (formula !== undefined) formulas.push({ key, type: 'number', formula })
   }
   return { values, names, variables, formulas }
 }
