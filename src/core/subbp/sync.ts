@@ -181,7 +181,7 @@ class ParentWriter {
     const overridden = applyOverrides(
       source,
       instance,
-      () => (this.taken ??= new TakenNames(this.base)),
+      () => (this.taken ??= this.takenNames()),
       this.ctx.db ?? undefined
     )
     const { materialised } = overridden
@@ -306,6 +306,16 @@ class ParentWriter {
     }
     this.warnings.push(...replaceWarnings(newlyKept, 0))
     return shared
+  }
+
+  /** What the parent and every source in the update use, also those of later instances. */
+  private takenNames(): TakenNames {
+    const taken = new TakenNames(this.base)
+    for (const { instance, source } of this.jobs) {
+      taken.addSource(source.materialised.source)
+      if (instance.overrides) taken.addChanges(instance.overrides)
+    }
+    return taken
   }
 
   /** Refuses an entity the new ones would replace, or a member they would newly share. */

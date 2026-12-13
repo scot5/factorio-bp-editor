@@ -60,6 +60,9 @@ export class TakenNames {
   private readonly names = new Set<string>()
   private readonly variables = new Set<string>()
   private readonly numbers = new Set<number>()
+  /** Names, variables and numbers of the sources: what was picked before must not equal these either. */
+  private readonly sourceWords = new Set<string>()
+  private readonly sourceNumbers = new Set<number>()
   private readonly seen = new Set<JsonObject>()
 
   constructor(parent: JsonObject) {
@@ -67,18 +70,43 @@ export class TakenNames {
     this.asked = askedNumbers(parent)
   }
 
-  /** Adds what a blueprint uses (once). */
-  add(blueprint: JsonObject): void {
-    if (this.seen.has(blueprint)) return
-    this.seen.add(blueprint)
+  private add(blueprint: JsonObject): void {
     for (const p of parametersOf(blueprint)) {
       if (p.name) this.names.add(p.name)
       if (p.variable) this.variables.add(p.variable)
-      const n = wholeNumber(p.number)
-      if (n !== undefined) this.numbers.add(n)
     }
-    for (const n of numberSlotValues(blueprint)) this.numbers.add(n)
+    for (const n of numbersIn(blueprint)) this.numbers.add(n)
   }
+
+  /** Adds what a resolved source uses (once). */
+  addSource(source: JsonObject): void {
+    if (this.seen.has(source)) return
+    this.seen.add(source)
+    this.add(source)
+    for (const p of parametersOf(source)) {
+      if (p.name) this.sourceWords.add(p.name)
+      if (p.variable) this.sourceWords.add(p.variable)
+    }
+    for (const n of numbersIn(source)) this.sourceNumbers.add(n)
+  }
+
+  /** Adds numbers written into the parent, which nothing picked may equal. */
+  addNumbers(numbers: Iterable<number>): void {
+    for (const n of numbers) this.numbers.add(n)
+  }
+
+  /** Whether a name or variable picked before is still apart from the sources'. */
+  keepsWord = (word: string): boolean => !this.sourceWords.has(word)
+
+  /**
+   * Whether a literal picked before is still apart from the sources' numbers,
+   * and from the parent's parameters the instance does not hold (`held`).
+   * Plain settings with it are left out: a pasted copy of the instance
+   * shares its parameter on purpose.
+   */
+  keepsNumber = (n: number, held: ReadonlySet<string>): boolean =>
+    !this.sourceNumbers.has(n) &&
+    !this.asked.some((a) => a.number === n && (a.key === undefined || !held.has(a.key)))
 
   /** Adds what one instance's own parameters set, so that nothing picked equals it. */
   addChanges(changes: ParameterChanges): void {
@@ -92,7 +120,8 @@ export class TakenNames {
 
   /** The first free number after `from`, so it is about as large as the one it stands for. */
   freeNumber(from: number): number {
-    let n = from
+    // A number past 32 bits (or past 2^53, where adding 1 changes nothing) is no place to start.
+    let n = from >= INT32_MIN && from <= INT32_MAX ? from : 0
     do n = n >= INT32_MAX ? INT32_MIN : n + 1
     while (this.numbers.has(n))
     this.numbers.add(n)
@@ -106,6 +135,12 @@ function numbered(used: Set<string>, make: (n: number) => string): string {
   while (used.has(make(n))) n++
   used.add(make(n))
   return make(n)
+}
+
+/** Every number of a blueprint's number entries and settings. */
+function numbersIn(blueprint: JsonObject): number[] {
+  const own = parametersOf(blueprint).flatMap((p) => wholeNumber(p.number) ?? [])
+  return [...own, ...numberSlotValues(blueprint)]
 }
 
 function askedNumbers(blueprint: JsonObject): AskedNumber[] {
@@ -126,7 +161,22 @@ export interface WorkedOut {
   values: Map<number, number>
   /** Formulas with the numbers that are known filled in, by index. */
   formulas: Map<number, string>
+  /**
+   * Titles of entries that share a number in the source but would differ once
+   * worked out: their settings cannot be told apart, so they stay formulas.
+   */
+  mixed: string[][]
 }
+
+/**
+ * A source's filled-in entry given placeholder M is read as `p(1000 + M)`
+ * until the source is resolved, so that a rename of `parameter-M` itself does
+ * not rename it again.
+ */
+const TRANSLATED = 1_000
+const MARKED = /\bp1(\d{3})(?=_(?:s|t|r|i[1-6])\b)/g
+const unmarked = (formula: string): string =>
+  formula.replaceAll(MARKED, (_, n: string) => `p${Number(n)}`)
 
 /** The formula an entry has before anything is worked out: the instance's own, or the source's. */
 const formulaOf = (row: ParameterRow): string | undefined =>
@@ -150,11 +200,47 @@ export function workOut(
   overrides: ParameterChanges,
   db?: PrototypeDb
 ): WorkedOut {
-  return solve(variantRows(source, overrides).rows, db)
+  const out = solve(variantRows(source, overrides).rows, db)
+  return { ...out, formulas: new Map([...out.formulas].map(([i, f]) => [i, unmarked(f)])) }
 }
 
+/** Works the formulas out, leaving alone the entries whose shared literal would get two values. */
 function solve(rows: readonly ParameterRow[], db?: PrototypeDb): WorkedOut {
-  const out: WorkedOut = { values: new Map(), formulas: new Map() }
+  const blocked = new Set<string>()
+  const mixed: string[][] = []
+  for (;;) {
+    const out = solveOnce(rows, blocked, db)
+    const clash = literalClash(rows, out)
+    if (!clash) return { ...out, mixed }
+    blocked.add(clash.number)
+    mixed.push(clash.titles)
+  }
+}
+
+/** Number entries that share a literal of which some got a value the others do not have. */
+function literalClash(
+  rows: readonly ParameterRow[],
+  { values }: WorkedOut
+): { number: string; titles: string[] } | undefined {
+  for (const row of rows) {
+    const { index, number } = row.parameter
+    const value = values.get(index)
+    if (value === undefined || number === undefined) continue
+    const sharing = rows.filter(
+      (r) => r.parameter.type === 'number' && r.parameter.number === number
+    )
+    if (sharing.some((r) => values.get(r.parameter.index) !== value))
+      return { number, titles: sharing.map((r) => r.title) }
+  }
+  return undefined
+}
+
+function solveOnce(
+  rows: readonly ParameterRow[],
+  blocked: ReadonlySet<string>,
+  db?: PrototypeDb
+): WorkedOut {
+  const out: WorkedOut = { values: new Map(), formulas: new Map(), mixed: [] }
   const dependents = rows.filter((r) => formulaOf(r) !== undefined)
   const known = filledReads(rows, dependents, db)
   // A value can make another formula's variable known: repeat until nothing changes.
@@ -162,7 +248,7 @@ function solve(rows: readonly ParameterRow[], db?: PrototypeDb): WorkedOut {
   while (grew) {
     grew = false
     for (const row of dependents)
-      if (!out.values.has(row.parameter.index) && workOutRow(row, known, out)) grew = true
+      if (!out.values.has(row.parameter.index) && workOutRow(row, known, blocked, out)) grew = true
   }
   return out
 }
@@ -182,12 +268,17 @@ function filledReads(
 }
 
 /** Fills what is known into one formula; true when that gives its value. */
-function workOutRow(row: ParameterRow, known: Map<string, string>, out: WorkedOut): boolean {
-  const { index, variable } = row.parameter
+function workOutRow(
+  row: ParameterRow,
+  known: Map<string, string>,
+  blocked: ReadonlySet<string>,
+  out: WorkedOut
+): boolean {
+  const { index, variable, number } = row.parameter
   const formula = formulaOf(row)!
   const text = renameFormulaVariables(formula, known)
   if (text === formula) return false
-  const value = constantOf(row, text)
+  const value = number !== undefined && blocked.has(number) ? undefined : constantOf(row, text)
   if (value === undefined) {
     out.formulas.set(index, text)
     return false
@@ -216,7 +307,9 @@ function filledRead(
   if (id === undefined) return undefined
   if (isPlaceholder(id))
     // Renaming a placeholder renames its variables when the source is resolved.
-    return asked ? undefined : `p${id.slice('parameter-'.length)}_${read.reads}`
+    return asked
+      ? undefined
+      : `p${TRANSLATED + Number(id.slice('parameter-'.length))}_${read.reads}`
   const value = gameNumber(name, id, db)
   return value === undefined ? undefined : asTerm(value)
 }
@@ -242,6 +335,8 @@ export interface Overridden {
   own?: OwnEntry[]
 }
 
+const NOTHING: WorkedOut = { values: new Map(), formulas: new Map(), mixed: [] }
+
 /** What an instance gets of its source: the source itself, or with its own parameters applied. */
 export function applyOverrides(
   source: { title: string; materialised: Materialised },
@@ -257,18 +352,24 @@ export function applyOverrides(
   const { rows } = found
   const worked = solve(rows, db)
   const used = taken()
-  used.add(blueprint)
+  used.addSource(blueprint)
   used.addChanges(overrides)
-  const own = ownEntries(blueprint, rows, worked, instance.own ?? [], used)
+  used.addNumbers(worked.values.values())
+  const held = new Set(instanceEntryKeys(instance))
+  const own = ownEntries(blueprint, rows, worked, { own: instance.own ?? [], held }, used)
 
   const resolved = resolveVariant(blueprint, changesOf(rows, worked, own)).blueprint
+  for (const entry of (resolved['parameters'] ?? []) as JsonValue[])
+    if (isJsonObject(entry) && typeof entry['formula'] === 'string')
+      entry['formula'] = unmarked(entry['formula'])
+  // What the instance set itself, checked as a variant's changes are.
+  const checked = resolveVariant(blueprint, changesOf(rows, NOTHING, []), db).warnings
   const result = materialiseResolved(
     title,
     resolved,
     materialised.hash,
     new Set(worked.values.keys())
   )
-  const held = new Set(instanceEntryKeys(instance))
   const orphans = [
     ...found.orphans,
     ...found.nameOrphans,
@@ -280,10 +381,18 @@ export function applyOverrides(
       ? result.warnings
       : [...result.warnings, `${title}: load game data and update it to work its formulas out.`]),
     ...orphans.map((o) => `${title}: ${o.title} (${o.detail}) is no longer in the source.`),
-    ...mixedUp(title, rows, worked, resolved, [
-      ...askedNumbers({ parameters: result.parameters }),
-      ...used.asked.filter((a) => a.key === undefined || !held.has(a.key))
-    ])
+    ...checked.map((w) => `${title}: ${w.message.replaceAll('in the base', 'in the source')}`),
+    ...worked.mixed.map(
+      (titles) =>
+        `${title}: ${titles.join(' and ')} share a value in the source but need different ones, so their formulas were not worked out.`
+    ),
+    ...mixedUp(
+      title,
+      rows,
+      worked,
+      askedNumbers({ parameters: result.parameters }),
+      used.asked.filter((a) => a.key === undefined || !held.has(a.key))
+    )
   ]
   return {
     materialised: { ...result, warnings },
@@ -297,13 +406,13 @@ function ownEntries(
   blueprint: JsonObject,
   rows: readonly ParameterRow[],
   worked: WorkedOut,
-  before: readonly OwnEntry[],
+  before: { own: readonly OwnEntry[]; held: ReadonlySet<string> },
   taken: TakenNames
 ): OwnEntry[] {
   const kept = new Map(
-    matchValues(parametersOf(blueprint), before).matches.map((m) => [
+    matchValues(parametersOf(blueprint), before.own).matches.map((m) => [
       m.parameter.index,
-      before[m.value]!
+      before.own[m.value]!
     ])
   )
   // Literals by the source's: entries that share one keep sharing it, as the game matches by value.
@@ -313,26 +422,42 @@ function ownEntries(
     const to = worked.values.get(row.parameter.index) ?? numberSet(row)
     if (from !== undefined && to !== undefined) literals.set(from, to)
   }
-  return changedEntries(rows, worked).flatMap((row): OwnEntry[] => {
-    const { name, variable, index } = row.parameter
-    const old = kept.get(index)
-    const entry: OwnEntry = { key: row.key, type: 'number' }
-    if (name && row.name === undefined)
-      entry.name = old?.name?.startsWith(`${name} `) ? old.name : taken.freeName(name)
-    if (variable && row.variable === undefined)
-      entry.variable = old?.variable?.startsWith(`${variable}_`)
-        ? old.variable
-        : taken.freeVariable(variable)
+  /** The name (`Stack 2`) or variable (`stack_2`) for an entry that has one: the one picked before, or a free one. */
+  const wordFor = (
+    word: string | undefined,
+    old: string | undefined,
+    separator: ' ' | '_'
+  ): string | undefined => {
+    if (!word) return undefined
+    if (old?.startsWith(word + separator) && taken.keepsWord(old)) return old
+    return separator === ' ' ? taken.freeName(word) : taken.freeVariable(word)
+  }
+  // The numbers the instance itself writes.
+  const written = new Set(literals.values())
+  const literalFor = (row: ParameterRow, old: number | undefined): number | undefined => {
     const from = wholeNumber(row.parameter.number)
-    if (formulaOf(row) !== undefined && from !== undefined) {
-      const shared = literals.get(from)
-      if (shared === undefined) {
-        entry.number = old?.number ?? taken.freeNumber(from)
-        literals.set(from, entry.number)
+    if (formulaOf(row) === undefined || from === undefined || literals.has(from)) return undefined
+    const keeps = old !== undefined && !written.has(old) && taken.keepsNumber(old, before.held)
+    const number = keeps ? old : taken.freeNumber(from)
+    literals.set(from, number)
+    return number
+  }
+  return changedEntries(rows, worked).flatMap((row): OwnEntry[] => {
+    const old = kept.get(row.parameter.index)
+    const name = row.name === undefined ? wordFor(row.parameter.name, old?.name, ' ') : undefined
+    const variable =
+      row.variable === undefined ? wordFor(row.parameter.variable, old?.variable, '_') : undefined
+    const number = literalFor(row, old?.number)
+    if (name === undefined && variable === undefined && number === undefined) return []
+    return [
+      {
+        key: row.key,
+        type: 'number',
+        ...(name === undefined ? {} : { name }),
+        ...(variable === undefined ? {} : { variable }),
+        ...(number === undefined ? {} : { number })
       }
-    }
-    const { name: n, variable: v, number } = entry
-    return n === undefined && v === undefined && number === undefined ? [] : [entry]
+    ]
   })
 }
 
@@ -441,23 +566,22 @@ function rekeyed(changes: ParameterChanges, rows: readonly ParameterRow[]): Para
 
 /**
  * Numbers the instance set or worked out that equal another parameter's
- * value: the game replaces a parameter's value wherever it stands.
+ * value: the game replaces a parameter's value wherever it stands. Numbers it
+ * set were checked against its own parameters already (`inside`), as a
+ * variant's are.
  */
 function mixedUp(
   title: string,
   rows: readonly ParameterRow[],
   worked: WorkedOut,
-  resolved: JsonObject,
-  asked: readonly AskedNumber[]
+  inside: readonly AskedNumber[],
+  outside: readonly AskedNumber[]
 ): string[] {
-  const list = resolved['parameters']
   return rows.flatMap((row) => {
-    const { index } = row.parameter
-    const number = worked.values.get(index) ?? numberSet(row)
-    if (number === undefined) return []
-    const entry = Array.isArray(list) ? list[index] : undefined
-    const key = isJsonObject(entry) && !worked.values.has(index) ? entryKey(entry) : undefined
-    const other = asked.find((a) => a.number === number && (key === undefined || a.key !== key))
+    const value = worked.values.get(row.parameter.index)
+    const number = value ?? numberSet(row)
+    const among = value === undefined ? outside : [...inside, ...outside]
+    const other = number === undefined ? undefined : among.find((a) => a.number === number)
     return other
       ? [
           `${title}: ${row.title} is ${number}, the same as ${other.title}; the game will change them together.`

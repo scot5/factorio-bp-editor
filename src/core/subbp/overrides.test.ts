@@ -307,7 +307,7 @@ describe('numbers and formulas', () => {
     const doc = change(grid(2), 1, { values: [{ ...number(4, 3), key: key(4) }] })
     expect(members(doc, 1)[3]!['bar']).toBe(3)
     expect(doc.warnings).toEqual([
-      'Station: Amount 7 is 3, the same as Max Trains; the game will change them together.'
+      'Station: Amount 7 is now 3, the same as Max Trains; the game will change them together.'
     ])
   })
 })
@@ -329,6 +329,137 @@ describe('an instance of a variant', () => {
     expect(named(doc, 'Item')).toEqual({ type: 'id', name: 'Item', id: 'parameter-2' })
     expect(named(doc, 'Stack 2')).toMatchObject({ formula: 'p2_s' })
     expect(doc.warnings).toEqual([])
+  })
+})
+
+describe('review fixes', () => {
+  const list = (source: JsonObject): JsonObject[] => source['parameters'] as JsonObject[]
+  const dependent = (number: string, name: string, formula: string): JsonObject => ({
+    type: 'number',
+    number,
+    name,
+    formula,
+    dependent: true
+  })
+
+  it('picks a literal for a number too large to count on from', () => {
+    const source = station()
+    list(source)[2]!['number'] = '-18014398509481984'
+    const doc = change(
+      grid(1),
+      0,
+      { values: [], names: [{ key: key(2, source), type: 'number', name: 'Mine' }] },
+      { source }
+    )
+    expect(named(doc, 'Mine')!['number']).toBe('1')
+  })
+
+  it('renames a placeholder it just translated only once', () => {
+    const base = station()
+    list(base).push({ type: 'id', name: 'Other', id: 'parameter-2' }, dependent('77', 'B', 'p2_s'))
+    const source = materialise({
+      title: 'Iron',
+      blueprint: base,
+      variant: { values: [id(0, 'iron-plate', base)] }
+    }).source
+    const doc = change(
+      grid(1),
+      0,
+      { values: [id(0, 'parameter-2', source), id(4, 'parameter-3', source)] },
+      { source }
+    )
+    expect(named(doc, 'Stack 2')!['formula']).toBe('p2_s')
+    expect(named(doc, 'B 2')!['formula']).toBe('p3_s')
+  })
+
+  it('does not pick a number it worked out', () => {
+    const source = station()
+    list(source).splice(
+      2,
+      2,
+      dependent('101', 'A', 'p0_s'),
+      { type: 'number', number: '9', name: 'Limit', variable: 'limit' },
+      dependent('99', 'B', 'p0_s*limit')
+    )
+    const doc = change(grid(1), 0, { values: [id(0, 'iron-plate', source)] }, { source })
+    expect(named(doc, 'B 2')).toMatchObject({ formula: '100*limit', number: '102' })
+  })
+
+  it('leaves formulas that share a literal but differ to the game, with a warning', () => {
+    const source = station()
+    list(source).splice(2, 2, dependent('1011', 'A', 'p0_s'), dependent('1011', 'B', '2*p0_s'))
+    const doc = change(grid(1), 0, { values: [id(0, 'iron-plate', source)] }, { source })
+    expect(named(doc, 'A 2')).toMatchObject({ formula: '100', number: '1012' })
+    expect(named(doc, 'B 2')).toMatchObject({ formula: '2*100', number: '1012' })
+    expect(doc.warnings).toEqual([
+      'Station: A and B share a value in the source but need different ones, so their formulas were not worked out.'
+    ])
+  })
+
+  it('passes on what is wrong with the changes themselves', () => {
+    const source = station()
+    list(source).push({ type: 'number', number: '3', name: 'Other limit' })
+    const doc = change(
+      grid(1),
+      0,
+      {
+        values: [
+          { key: key(1, source), type: 'number', value: 4 },
+          { key: key(4, source), type: 'number', value: 9 }
+        ],
+        formulas: [{ key: key(2, source), type: 'number', formula: 'unknown+1' }]
+      },
+      { source }
+    )
+    expect(doc.warnings).toContain(
+      'Station: Max Trains and Other limit both hold 3 in the source, so they cannot differ: Other limit gets 4, not 9.'
+    )
+    expect(doc.warnings).toContain(
+      "Station: The formula of Stack reads unknown, which is no parameter's variable."
+    )
+  })
+
+  it('picks again when the source starts using what it picked', () => {
+    const half: ParameterChanges = {
+      values: [],
+      formulas: [{ key: key(2), type: 'number', formula: 'p0_s/2' }]
+    }
+    const doc = change(grid(1), 0, half)
+    expect(named(doc, 'Stack 2')!['number']).toBe('1012')
+    const source = station()
+    list(source).push({ type: 'number', number: '1012', name: 'Extra' })
+    const updated = sync(doc, [{ id: 's0', source: 'src' }], { source })
+    expect(named(updated, 'Extra')!['number']).toBe('1012')
+    expect(named(updated, 'Stack 2')!['number']).toBe('1013')
+    expect(sync(updated, [{ id: 's0', source: 'src' }], { source }).changed).toBe(false)
+  })
+
+  it('does not pick what a later source in the same update uses', () => {
+    const other = station()
+    list(other)[2]!['number'] = '1012'
+    const doc = sync(
+      grid(2),
+      [
+        {
+          id: 's0',
+          source: 'src',
+          overrides: {
+            values: [],
+            formulas: [{ key: key(2), type: 'number', formula: 'p0_s/2' }]
+          }
+        },
+        { id: 's1', source: 'other' }
+      ],
+      {
+        sources: Object.fromEntries(
+          Object.entries({ src: station(), other }).map(([name, blueprint]) => [
+            name,
+            { title: name, materialised: materialise({ title: name, blueprint }) }
+          ])
+        )
+      }
+    )
+    expect(named(doc, 'Stack 2')!['number']).toBe('1013')
   })
 })
 
