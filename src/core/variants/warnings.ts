@@ -1,14 +1,17 @@
 import { isJsonObject, type JsonObject } from '../codec'
 import type { PrototypeDb } from '../prototypes'
+import { parseFormula, variablesOf } from '../subbp/formula'
 import { numberSlotValues } from './fields'
 import type { IdChange, NumberChange, NumberConflict, PlaceholderChange } from './resolve'
 import { orphanText, parameterTitle, signalText } from './rows'
 import {
+  isGameVariable,
   isPlaceholder,
   parametersOf,
   wholeNumber,
   type BaseParameter,
   type ParameterValue,
+  type VariantFormula,
   type VariantName,
   type VariantVariable
 } from './types'
@@ -27,6 +30,7 @@ export type VariantWarningKind =
   | 'bad-number'
   | 'same-placeholder'
   | 'same-variable'
+  | 'formula'
 
 export interface VariantWarning {
   kind: VariantWarningKind
@@ -45,6 +49,9 @@ export interface WarningInput {
   orphans: readonly ParameterValue[]
   nameOrphans?: readonly VariantName[]
   variableOrphans?: readonly VariantVariable[]
+  /** The entries that have a formula of the variant's own. */
+  formulas?: readonly BaseParameter[]
+  formulaOrphans?: readonly VariantFormula[]
   db?: PrototypeDb
 }
 
@@ -59,6 +66,10 @@ export function variantWarnings(input: WarningInput): VariantWarning[] {
       kind: 'orphan' as const,
       message: `No longer in the base: ${parameterTitle(v.key)} (variable ${v.variable}).`
     })),
+    ...(input.formulaOrphans ?? []).map((f) => ({
+      kind: 'orphan' as const,
+      message: `No longer in the base: ${parameterTitle(f.key)} (formula ${f.formula}).`
+    })),
     ...input.badNumbers.map((p) => ({
       kind: 'bad-number' as const,
       message: `${parameterTitle(p)} has no whole number in the base, so it was left as it is.`
@@ -66,8 +77,37 @@ export function variantWarnings(input: WarningInput): VariantWarning[] {
     ...sharedValues(input),
     ...input.ids.flatMap((change) => idWarnings(change, input)),
     ...samePlaceholder(input),
-    ...sameVariable(input)
+    ...sameVariable(input),
+    ...ownFormulas(input)
   ]
+}
+
+/**
+ * The variant's own formulas (§ Formulas) that the editor cannot read, or
+ * that read a variable no entry has once the variant is resolved.
+ */
+function ownFormulas(input: WarningInput): VariantWarning[] {
+  if (!input.formulas?.length) return []
+  const own = new Set(input.formulas.map((p) => p.index))
+  const resolved = parametersOf(input.blueprint)
+  const known = new Set(resolved.map((p) => p.variable))
+  return resolved.flatMap((p): VariantWarning[] => {
+    if (!own.has(p.index) || p.formula === undefined) return []
+    const formula = parseFormula(p.formula)
+    if (!formula)
+      return [
+        {
+          kind: 'formula',
+          message: `The editor cannot read the formula of ${parameterTitle(p)} (${p.formula}). Check in game that it works.`
+        }
+      ]
+    return variablesOf(formula)
+      .filter((name) => !isGameVariable(name) && !known.has(name))
+      .map((name) => ({
+        kind: 'formula',
+        message: `The formula of ${parameterTitle(p)} reads ${name}, which is no parameter's variable.`
+      }))
+  })
 }
 
 /**

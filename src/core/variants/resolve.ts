@@ -20,6 +20,7 @@ import {
   type BaseParameter,
   type ParameterValue,
   type VariantDef,
+  type VariantFormula,
   type VariantName,
   type VariantSignal,
   type VariantVariable
@@ -34,7 +35,7 @@ import { variantWarnings, type VariantWarning } from './warnings'
 
 export type VariantChanges = Pick<
   VariantDef,
-  'label' | 'description' | 'icons' | 'values' | 'names' | 'variables'
+  'label' | 'description' | 'icons' | 'values' | 'names' | 'variables' | 'formulas'
 >
 
 export interface ResolveResult {
@@ -51,6 +52,10 @@ export interface ResolveResult {
   variables: VariantVariable[]
   /** Variables that match no number entry of the base; they are skipped. */
   variableOrphans: VariantVariable[]
+  /** The variant's formulas in order, with out-of-date keys refreshed. */
+  formulas: VariantFormula[]
+  /** Formulas that match no number entry of the base; they are skipped. */
+  formulaOrphans: VariantFormula[]
   warnings: VariantWarning[]
 }
 
@@ -126,19 +131,27 @@ export function resolveVariant(
     (name, use) => ids.get(name)?.uses.push(use)
   )
   replaceNumbers(blueprint, new Map(numbers.map((n) => [n.from, n.to])))
-  updateEntries(blueprint, parameters, collected)
   const entries = parametersOf(base)
-  const named = applyNames(blueprint, entries, variant.names ?? [])
+  // Before the renames, so a formula of the variant's own follows them as the base's do.
+  const formulas = applyOwn(blueprint, entries, variant.formulas ?? [], (entry, { formula }) =>
+    writeEntryText(entry, 'formula', formula)
+  )
+  updateEntries(blueprint, parameters, collected)
+  const named = applyOwn(blueprint, entries, variant.names ?? [], (entry, { name }) =>
+    writeEntryText(entry, 'name', name)
+  )
   const variables = applyVariables(blueprint, entries, variant.variables ?? [])
 
   return {
     blueprint,
     values,
     orphans: orphans.map((i) => variant.values[i]!),
-    names: named.names,
+    names: named.own,
     nameOrphans: named.orphans,
-    variables: variables.variables,
+    variables: variables.own,
     variableOrphans: variables.orphans,
+    formulas: formulas.own,
+    formulaOrphans: formulas.orphans,
     warnings: variantWarnings({
       base,
       blueprint,
@@ -151,6 +164,8 @@ export function resolveVariant(
       orphans: orphans.map((i) => variant.values[i]!),
       nameOrphans: named.orphans,
       variableOrphans: variables.orphans,
+      formulas: formulas.applied,
+      formulaOrphans: formulas.orphans,
       ...(db ? { db } : {})
     })
   }
@@ -353,64 +368,60 @@ function followReferences(entry: JsonObject, follow: ReadonlyMap<string, string>
 }
 
 /**
- * The variant's own parameter names (§ Renaming), written into the entries
- * they match (by the rules of § Matching, over the entries only). Returns the
- * names with refreshed keys, and those that match nothing.
+ * The variant's own names, variables or formulas (§ Renaming, § Formulas),
+ * each written with `write` into the entry it matches (by the rules of
+ * § Matching, over the entries only). Returns them with refreshed keys, the
+ * ones that were written, and those that match nothing.
  */
-function applyNames(
+function applyOwn<T extends Pick<ParameterValue, 'key' | 'type'>>(
   blueprint: JsonObject,
   entries: readonly BaseParameter[],
-  names: readonly VariantName[]
-): { names: VariantName[]; orphans: VariantName[] } {
-  const out = [...names]
-  if (!names.length) return { names: out, orphans: [] }
+  items: readonly T[],
+  write: (entry: JsonObject, item: T, parameter: BaseParameter) => void
+): { own: T[]; applied: BaseParameter[]; orphans: T[] } {
+  const own = [...items]
   const list = blueprint['parameters']
-  const { matches, orphans } = matchValues(entries, names, { byNumber: false })
+  const { matches, orphans } = matchValues(entries, items, { byNumber: false })
   for (const { value: i, parameter } of matches) {
-    const name = names[i]!
+    const item = items[i]!
     const key = keyOf(parameter, entries)
-    if (JSON.stringify(key) !== JSON.stringify(name.key)) out[i] = { ...name, key }
+    if (JSON.stringify(key) !== JSON.stringify(item.key)) own[i] = { ...item, key }
     const entry = Array.isArray(list) ? list[parameter.index] : undefined
-    if (!isJsonObject(entry)) continue
-    if ('name' in entry) entry['name'] = name.name
-    else insertKey(entry, 'name', name.name, ENTRY_ORDER)
+    if (isJsonObject(entry)) write(entry, item, parameter)
   }
-  return { names: out, orphans: orphans.map((i) => names[i]!) }
+  return { own, applied: matches.map((m) => m.parameter), orphans: orphans.map((i) => items[i]!) }
 }
 
 /**
  * The variant's own formula variables (§ Renaming), written into the number
- * entries they match (as names are matched), and every formula of the list
- * that reads a renamed variable follows, in one pass. Returns the variables
- * with refreshed keys, and those that match nothing.
+ * entries they match, and every formula of the list that reads a renamed
+ * variable follows, in one pass.
  */
 function applyVariables(
   blueprint: JsonObject,
   entries: readonly BaseParameter[],
   variables: readonly VariantVariable[]
-): { variables: VariantVariable[]; orphans: VariantVariable[] } {
-  const out = [...variables]
-  const list = blueprint['parameters']
-  if (!variables.length || !Array.isArray(list)) return { variables: out, orphans: [...variables] }
-  const { matches, orphans } = matchValues(entries, variables, { byNumber: false })
+): { own: VariantVariable[]; orphans: VariantVariable[] } {
   const renamed = new Map<string, string>()
-  for (const { value: i, parameter } of matches) {
-    const variable = variables[i]!
-    const key = keyOf(parameter, entries)
-    if (JSON.stringify(key) !== JSON.stringify(variable.key)) out[i] = { ...variable, key }
-    if (parameter.variable !== undefined && parameter.variable !== variable.variable)
-      renamed.set(parameter.variable, variable.variable)
-    const entry = list[parameter.index]
-    if (isJsonObject(entry)) writeVariable(entry, variable.variable)
-  }
-  renameFormulas(list, (formula) => renameFormulaVariables(formula, renamed))
-  return { variables: out, orphans: orphans.map((i) => variables[i]!) }
+  const result = applyOwn(blueprint, entries, variables, (entry, { variable }, parameter) => {
+    if (parameter.variable !== undefined && parameter.variable !== variable)
+      renamed.set(parameter.variable, variable)
+    writeEntryText(entry, 'variable', variable)
+  })
+  const list = blueprint['parameters']
+  if (Array.isArray(list))
+    renameFormulas(list, (formula) => renameFormulaVariables(formula, renamed))
+  return result
 }
 
-/** An entry's `variable`, in its place or after `name`. */
-function writeVariable(entry: JsonObject, variable: string): void {
-  if ('variable' in entry) entry['variable'] = variable
-  else insertKey(entry, 'variable', variable, ENTRY_ORDER)
+/** An entry's `name`, `variable` or `formula`, in its place or where the game writes it. */
+function writeEntryText(
+  entry: JsonObject,
+  key: 'name' | 'variable' | 'formula',
+  text: string
+): void {
+  if (key in entry) entry[key] = text
+  else insertKey(entry, key, text, ENTRY_ORDER)
 }
 
 /** A number entry whose base value was replaced takes the new one. */
@@ -425,6 +436,37 @@ function replaceEntryNumber(
 }
 
 /**
+ * A formula typed against the resolved blueprint, in the base's names, as the
+ * definition stores it (10 § Formulas): renamed variables and placeholders go
+ * back to the base's, so the formula follows when they are renamed again.
+ * Names the variant did not rename stay as typed.
+ */
+export function formulaInBaseNames(
+  base: JsonObject,
+  variant: VariantChanges,
+  formula: string
+): string {
+  const resolved = new Map(
+    parametersOf(resolveVariant(base, variant).blueprint).map((p) => [p.index, p])
+  )
+  const placeholders = new Map<string, string>()
+  const variables = new Map<string, string>()
+  const note = (
+    map: Map<string, string>,
+    to: string | undefined,
+    from: string | undefined
+  ): void => {
+    if (to !== undefined && from !== undefined && to !== from && !map.has(to)) map.set(to, from)
+  }
+  for (const p of parametersOf(base)) {
+    const now = resolved.get(p.index)
+    if (isPlaceholder(p.id) && isPlaceholder(now?.id)) note(placeholders, now?.id, p.id)
+    note(variables, now?.variable, p.variable)
+  }
+  return renameFormulaVariables(renameFormulaPlaceholders(formula, placeholders), variables)
+}
+
+/**
  * The definition as Save writes it (10 § Matching): values matched by a loose
  * rule get their parameter's current key, so a later base change cannot
  * match them to another parameter. Orphans and order are kept. Unchanged when
@@ -433,12 +475,13 @@ function replaceEntryNumber(
 export function rekeyVariant(base: BlueprintEnvelope, variant: VariantDef): VariantDef {
   const resolved = resolveEnvelope(base, variant)
   if (!resolved) return variant
-  const { values, names, variables } = resolved.result
+  const { values, names, variables, formulas } = resolved.result
   return {
     ...variant,
     values,
     ...(variant.names ? { names } : {}),
-    ...(variant.variables ? { variables } : {})
+    ...(variant.variables ? { variables } : {}),
+    ...(variant.formulas ? { formulas } : {})
   }
 }
 

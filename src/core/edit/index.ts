@@ -252,9 +252,11 @@ export {
 } from './tiles'
 export {
   assignOrphan,
+  clearVariantFormula,
   clearVariantName,
   clearVariantValue,
   clearVariantVariable,
+  setVariantFormula,
   setVariantMeta,
   setVariantName,
   setVariantValue,
@@ -262,6 +264,7 @@ export {
   type AssignOrphanArgs,
   type ClearVariantNameArgs,
   type ClearVariantValueArgs,
+  type SetVariantFormulaArgs,
   type SetVariantMetaArgs,
   type SetVariantNameArgs,
   type SetVariantValueArgs,

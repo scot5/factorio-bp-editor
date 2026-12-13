@@ -300,7 +300,7 @@ test('renames a parameter, sets a dependent one and a value from the settings', 
   })
 })
 
-test('renames a formula variable, and the formulas that read it follow', async () => {
+test('renames a formula variable and changes a formula, and formulas follow the rename', async () => {
   const userData = mkdtempSync(join(tmpdir(), 'fbe-e2e-'))
   await withApp(userData, async (page) => {
     await importCorpus(page, 'updated_provider_station.txt', /entities/)
@@ -331,6 +331,25 @@ test('renames a formula variable, and the formulas that read it follow', async (
     await page.getByTestId('parameter-variable-3-input').press('Enter')
     await expect(page.getByTestId('parameter-variable-3')).toHaveText('wagon')
 
+    // Wagon gets a formula of its own (10 § Formulas), typed with the name shown.
+    const setFormula = async (text: string): Promise<void> => {
+      await page.getByTestId('parameter-formula-text-3').click()
+      await page.getByTestId('parameter-formula-text-3-input').fill(text)
+      await page.getByTestId('parameter-formula-text-3-input').press('Enter')
+    }
+    await setFormula('iron_stack*50')
+    await expect(page.getByTestId('parameter-formula-3')).toContainText('was stack*40')
+    // × goes back to the base's, and so does typing it.
+    await page.getByTestId('parameter-formula-inherit-3').click()
+    await expect(page.getByTestId('parameter-formula-text-3')).toHaveText('iron_stack*40')
+    await expect(page.getByTestId('parameter-formula-inherit-3')).toHaveCount(0)
+    await setFormula('iron_stack*80')
+    // It follows a later rename of the variable it reads.
+    await page.getByTestId('parameter-variable-2').click()
+    await page.getByTestId('parameter-variable-2-input').fill('ore_stack')
+    await page.getByTestId('parameter-variable-2-input').press('Enter')
+    await expect(page.getByTestId('parameter-formula-text-3')).toHaveText('ore_stack*80')
+
     await page.keyboard.press('Control+s')
     await expect(page.getByTestId('dirty')).toHaveCount(0)
   })
@@ -339,7 +358,7 @@ test('renames a formula variable, and the formulas that read it follow', async (
     await page.getByTestId('library-variants-toggle').click()
     await page.getByTestId('library-variant').dblclick()
     await openPanel(page, 'inspector')
-    await expect(page.getByTestId('parameter-variable-2')).toHaveText('iron_stack')
-    await expect(page.getByTestId('parameter-formula-3')).toContainText('iron_stack*40')
+    await expect(page.getByTestId('parameter-variable-2')).toHaveText('ore_stack')
+    await expect(page.getByTestId('parameter-formula-text-3')).toHaveText('ore_stack*80')
   })
 })

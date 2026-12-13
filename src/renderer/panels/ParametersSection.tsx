@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { rootPayload, type JsonObject } from '@core/codec'
 import {
   assignOrphan,
+  clearVariantFormula,
   clearVariantName,
   clearVariantValue,
   clearVariantVariable,
@@ -9,6 +10,7 @@ import {
   parameterValueChoices,
   parameterValueKey,
   parameterValueOfKey,
+  setVariantFormula,
   setVariantMeta,
   setVariantName,
   setVariantValue,
@@ -22,6 +24,7 @@ import type { EnvelopeNode } from '@core/model'
 import type { PrototypeDb } from '@core/prototypes'
 import { computeDependents } from '@core/subbp'
 import {
+  formulaInBaseNames,
   inheritBlocker,
   isPlaceholder,
   orphanText,
@@ -170,10 +173,15 @@ function VariantParameters({
   onResult: Run
 }>): React.JSX.Element {
   const db = useAssets((s) => s.db)
-  const { rows, orphans, nameOrphans, variableOrphans } = useMemo(
+  const { rows, orphans, nameOrphans, variableOrphans, formulaOrphans } = useMemo(
     () => variantRows(base, variant),
     [base, variant]
   )
+  const ownOrphans = [
+    ...nameOrphans.map((orphan) => ({ kind: 'name' as const, orphan })),
+    ...variableOrphans.map((orphan) => ({ kind: 'variable' as const, orphan })),
+    ...formulaOrphans.map((orphan) => ({ kind: 'formula' as const, orphan }))
+  ]
   const computed = useMemo(
     () => computedDependents(base, variant, rows, db),
     [base, variant, rows, db]
@@ -236,21 +244,18 @@ function VariantParameters({
           </OtherValues>
         )}
       </div>
-      {(orphans.length > 0 || nameOrphans.length > 0 || variableOrphans.length > 0) && (
+      {(orphans.length > 0 || ownOrphans.length > 0) && (
         <>
           <div className="panel-title mt-2 text-danger">No longer in the base</div>
           <div className="space-y-1 px-3 text-[12px]" data-testid="variant-orphans">
             {orphans.map((orphan) => (
               <OrphanView key={orphan.at} orphan={orphan} rows={rows} onResult={onResult} />
             ))}
-            {nameOrphans.map((orphan) => (
-              <NameOrphanView key={`name-${orphan.at}`} orphan={orphan} onResult={onResult} />
-            ))}
-            {variableOrphans.map((orphan) => (
-              <NameOrphanView
-                key={`variable-${orphan.at}`}
+            {ownOrphans.map(({ kind, orphan }) => (
+              <OwnOrphanView
+                key={`${kind}-${orphan.at}`}
+                kind={kind}
                 orphan={orphan}
-                variable
                 onResult={onResult}
               />
             ))}
@@ -290,7 +295,8 @@ function computedDependents(
   if (!db || dependents.length === 0) return out
   const skip = new Set(dependents.flatMap((r) => (r.at === undefined ? [] : [r.at])))
   const values = variant.values.filter((_, i) => !skip.has(i))
-  const { blueprint } = resolveVariant(base, { values, variables: variant.variables })
+  const { variables, formulas } = variant
+  const { blueprint } = resolveVariant(base, { values, variables, formulas })
   // By index: other values may have changed a dependent's literal in the resolved blueprint.
   const resolved = new Map(parametersOf(blueprint).map((p) => [p.index, p]))
   const { values: solved, kept } = computeDependents(blueprint, db)
@@ -305,11 +311,12 @@ function computedDependents(
   return out
 }
 
-/** The formula of each dependent entry once the variant is resolved, by index. */
+/** The formula of each entry that has one once the variant is resolved, by index. */
 function resolvedFormulas(base: JsonObject, variant: VariantDef): Map<number, string> {
   const { blueprint } = resolveVariant(base, {
     values: variant.values,
-    variables: variant.variables
+    variables: variant.variables,
+    formulas: variant.formulas
   })
   return new Map(
     parametersOf(blueprint).flatMap((p): [number, string][] =>
@@ -323,7 +330,7 @@ function OtherValues({
   rows,
   children
 }: Readonly<{ rows: readonly ParameterRow[]; children: React.ReactNode }>): React.JSX.Element {
-  const set = rows.filter((r) => r.at !== undefined).length
+  const set = rows.filter((r) => r.at !== undefined || r.formulaAt !== undefined).length
   const [open, setOpen] = useState(set > 0)
   return (
     <div className="pt-1">
@@ -468,15 +475,15 @@ function ValueRow({
         (p.variable !== undefined || row.variableAt !== undefined) && (
           <VariableName row={row} base={base} variant={variant} onResult={onResult} />
         )}
-      {p.dependent && (
-        <Formula
-          parameter={p}
-          formula={formula ?? p.formula}
-          computed={computed}
-          set={value?.type === 'number' ? value.value : undefined}
-          onUse={setNumber}
-        />
-      )}
+      <Formula
+        row={row}
+        base={base}
+        variant={variant}
+        formula={formula ?? p.formula}
+        computed={computed}
+        onUse={setNumber}
+        onResult={onResult}
+      />
     </div>
   )
 }
@@ -595,38 +602,96 @@ function VariableName({
   )
 }
 
-/** A dependent parameter's formula, and what the game would compute, which the variant can take. */
+/**
+ * A dependent parameter's formula, which the variant can change (10
+ * § Formulas), and what the game would compute, which the variant can take.
+ * Clearing the formula, or typing the base's, goes back to the base's.
+ */
 function Formula({
-  parameter: p,
+  row,
+  base,
+  variant,
   formula,
   computed,
-  set,
-  onUse
+  onUse,
+  onResult
 }: Readonly<{
-  parameter: BaseParameter
+  row: ParameterRow
+  base: JsonObject
+  variant: VariantDef
+  /** As resolved: with renamed variables and placeholders. */
   formula: string | undefined
   computed: number | undefined
-  set: number | undefined
   onUse: (value: number) => void
-}>): React.JSX.Element {
+  onResult: Run
+}>): React.JSX.Element | null {
+  const runCommand = useDocuments((s) => s.runCommand)
+  const { parameter: p, key, formulaAt, title } = row
+  if (!p.dependent && formulaAt === undefined) return null
+  const set = row.value?.type === 'number' ? row.value.value : undefined
+
+  const inherit = (): void => {
+    if (formulaAt === undefined) return
+    const blocker = inheritBlocker(base, variant.formulas ?? [], formulaAt, { entries: true })
+    if (blocker) onResult(blockedResult(parameterTitle(blocker.key), title))
+    else onResult(runCommand(clearVariantFormula, { at: formulaAt, title }))
+  }
+  const commit = (text: string): void => {
+    // Typed as shown, with the variant's names; stored in the base's, so it follows renames.
+    const own = formulaInBaseNames(base, variant, text.trim())
+    if (!own || own === p.formula) inherit()
+    else if (own !== row.formula)
+      onResult(
+        runCommand(setVariantFormula, {
+          formula: { key, type: 'number', formula: own },
+          ...(formulaAt === undefined ? {} : { at: formulaAt }),
+          title
+        })
+      )
+  }
   return (
     <div
-      className="mt-0.5 flex items-center gap-1 font-mono text-[11px] text-ink-muted"
+      className="mt-0.5 font-mono text-[11px] text-ink-muted"
       data-testid={`parameter-formula-${p.index}`}
     >
-      <span className="truncate">
-        = {formula ?? '?'} {set === undefined ? '(computed in game)' : '(set, computed in game)'}
-      </span>
-      {computed !== undefined && computed !== set && (
-        <button
-          type="button"
-          className={SMALL_BUTTON}
-          onClick={() => onUse(computed)}
-          title="Set the value the formula gives for this variant's values"
-          data-testid={`parameter-use-computed-${p.index}`}
-        >
-          Use {computed}
-        </button>
+      <div className="flex items-center gap-1">
+        <span className="shrink-0">=</span>
+        <div className="min-w-0 flex-1 break-words">
+          <EditableText
+            value={formula ?? ''}
+            onCommit={commit}
+            placeholder="?"
+            testId={`parameter-formula-text-${p.index}`}
+          />
+        </div>
+        {p.dependent && (
+          <span className="shrink-0 text-[10px]">
+            {set === undefined ? '(computed in game)' : '(set, computed in game)'}
+          </span>
+        )}
+        {computed !== undefined && computed !== set && (
+          <button
+            type="button"
+            className={SMALL_BUTTON}
+            onClick={() => onUse(computed)}
+            title="Set the value the formula gives for this variant's values"
+            data-testid={`parameter-use-computed-${p.index}`}
+          >
+            Use {computed}
+          </button>
+        )}
+      </div>
+      {formulaAt !== undefined && (
+        <div className="flex items-center gap-1 text-[10px]">
+          <span className="min-w-0 truncate" title={p.formula}>
+            {p.formula === undefined ? 'no formula in the base' : `was ${p.formula}`}
+          </span>
+          <RemoveButton
+            label={`Inherit the formula of ${title} from the base`}
+            onClick={inherit}
+            testId={`parameter-formula-inherit-${p.index}`}
+          />
+        </div>
       )}
     </div>
   )
@@ -723,14 +788,23 @@ function OrphanView({
   )
 }
 
-/** A name or variable whose parameter is no longer in the base: it can only be removed. */
-function NameOrphanView({
+const CLEAR_OWN = {
+  name: clearVariantName,
+  variable: clearVariantVariable,
+  formula: clearVariantFormula
+}
+
+/** A name, variable or formula whose parameter is no longer in the base: it can only be removed. */
+function OwnOrphanView({
+  kind,
   orphan,
-  variable = false,
   onResult
-}: Readonly<{ orphan: NameOrphanRow; variable?: boolean; onResult: Run }>): React.JSX.Element {
+}: Readonly<{
+  kind: keyof typeof CLEAR_OWN
+  orphan: NameOrphanRow
+  onResult: Run
+}>): React.JSX.Element {
   const runCommand = useDocuments((s) => s.runCommand)
-  const kind = variable ? 'variable' : 'name'
   return (
     <div className="flex items-center gap-1" data-testid={`variant-${kind}-orphan`}>
       <span className="min-w-0 flex-1 truncate" title={`${orphan.title} (${orphan.detail})`}>
@@ -741,7 +815,7 @@ function NameOrphanView({
         className={SMALL_BUTTON}
         onClick={() =>
           onResult(
-            runCommand(variable ? clearVariantVariable : clearVariantName, {
+            runCommand(CLEAR_OWN[kind], {
               at: orphan.at,
               title: orphan.title,
               orphan: true

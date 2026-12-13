@@ -2,6 +2,7 @@ export {
   isPlaceholder,
   isVariableName,
   keyOf,
+  MAX_FORMULA,
   MAX_PARAMETER_NAME,
   MAX_VARIANT_DESCRIPTION,
   MAX_VARIANT_LABEL,
@@ -15,6 +16,7 @@ export {
   type ParameterKey,
   type ParameterValue,
   type VariantDef,
+  type VariantFormula,
   type VariantName,
   type VariantSignal,
   type VariantVariable
@@ -31,6 +33,7 @@ export {
   type IdUse
 } from './fields'
 export {
+  formulaInBaseNames,
   newOrphans,
   rekeyVariant,
   resolveEnvelope,
