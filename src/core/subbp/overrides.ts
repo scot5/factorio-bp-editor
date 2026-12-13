@@ -299,10 +299,12 @@ function filledRead(
   if (!read) return undefined
   const ids = rows.filter((r) => r.parameter.type === 'id' && !r.parameter.setting)
   const asked = ids.find((r) => r.parameter.id === `parameter-${read.n}`)
-  // Filled in by the source's variant: the entry at that place (`computeDependents`).
+  // No such placeholder: the entry at that place, as `computeDependents` reads it. The source's
+  // variant filled it in, or it has another placeholder (a lone `parameter-1` read as `p0_s`).
   const row = asked ?? ids.find((r) => r.parameter.index === read.n)
-  if (!row || (!asked && isPlaceholder(row.parameter.id))) return undefined
+  if (!row) return undefined
   const set = row.value?.type === 'id' ? row.value.value.name : undefined
+  if (set === undefined && isPlaceholder(row.parameter.id)) return undefined
   const id = set ?? row.parameter.id
   if (id === undefined) return undefined
   if (isPlaceholder(id))
@@ -489,7 +491,7 @@ function changedEntries(rows: readonly ParameterRow[], worked: WorkedOut): Param
     if (number !== undefined && literals.has(number)) return true
     const text = worked.formulas.get(index) ?? formulaOf(row)
     if (text === undefined) return false
-    return text !== formula || namesIn(text).some((name) => renamed.has(gamePart(name)))
+    return unmarked(text) !== formula || namesIn(text).some((name) => renamed.has(gamePart(name)))
   }
   let grew = true
   while (grew) {

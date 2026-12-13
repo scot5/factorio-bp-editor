@@ -206,6 +206,21 @@ describe('an item for a placeholder', () => {
     ])
   })
 
+  it('works out a formula that reads the item by its place, with another placeholder', () => {
+    // The only item is `parameter-1`, first in the list, and the formula says `p0_s`.
+    const base = station()
+    ;(base['parameters'] as JsonObject[])[0]!['id'] = 'parameter-1'
+    const worked = (name: string): ReturnType<typeof workOut> =>
+      workOut(base, { values: [id(0, name, base)] }, db)
+    expect([...worked('iron-plate').values]).toEqual([
+      [2, 100],
+      [3, 4000]
+    ])
+    // Given another placeholder, the formula follows it; left alone, it stays.
+    expect(worked('parameter-2').formulas.get(2)).toBe('p2_s')
+    expect(workOut(base, { values: [] }, db).formulas.size).toBe(0)
+  })
+
   it('keeps what a formula still reads from the game', () => {
     const source = station()
     ;(source['parameters'] as JsonObject[])[3]!['formula'] = 'stack*max'
