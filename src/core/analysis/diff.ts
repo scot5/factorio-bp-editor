@@ -3,7 +3,7 @@ import { layoutBlueprint, type Blueprint, type BlueprintEntity } from '../model'
 import type { PrototypeLookup } from '../prototypes'
 import type { AnalysisResult } from './index'
 import { byCountThenName } from './format'
-import { alignmentOffset, changedKeys, IGNORED_ENTITY_KEYS, matchEntities, posKey } from './match'
+import { alignmentOffset, changedEntityKeys, changedKeys, matchEntities, posKey } from './match'
 
 /**
  * Differences between two blueprints (docs/spec/06-analysis.md § 7 Diff).
@@ -108,7 +108,7 @@ export function diffBlueprints(
   for (const [i, j] of [...pairOf].sort((x, y) => x[1] - y[1])) {
     const p = beforeEntities[i]!
     const q = afterEntities[j]!
-    const fields = changedKeys(p, q, IGNORED_ENTITY_KEYS)
+    const fields = changedEntityKeys(p, q, lookup)
     if (rewired.has(q.entity_number)) fields.push('wires')
     if (fields.length) changed.push({ before: i, after: j, fields })
     else unchanged++

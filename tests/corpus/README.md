@@ -38,6 +38,18 @@ All exported from Factorio **2.1.25** (`version` 562954250027018 = 2.1.25.10). A
 | [train_with_schedule.txt](train_with_schedule.txt) | blueprint | "Solid Train": a locomotive and 2 cargo wagons with a schedule. 3 entities. | **Rolling stock**: `orientation` (a float, not `direction`), off-grid positions (`45.5625`), locomotive `color` with float32 noise (`0.949999988079071`, which must round-trip exactly), fuel insert plan (`nuclear-fuel` in inventory 1), `"inventory": null`. **`stock_connections`** (`stock` / `front` / `back`). Train **`schedules`** with `group` and **`interrupts`** (fuel conditions). |
 | [empty_book.txt](empty_book.txt) | blueprint_book | An empty blueprint book. | `blueprints: []` with `active_index` 0 and no label. The smallest valid envelope. The book tree, analysis and export must handle it. (An empty *blueprint* cannot be exported from the game.) |
 
+### Replacing with a re-export ([`replacement-bug/`](replacement-bug/))
+
+A rail grid of the repo owner, made in this editor from three sub-blueprints, and the same grid after a trip through the game. Used by `tests/e2e/replace-export.spec.ts` (spec 11 § Replacing the parent).
+
+| File | Root | Contents | Exercises |
+| --- | --- | --- | --- |
+| [original.txt](replacement-bug/original.txt) | blueprint | The grid as the editor exported it. 5,197 entities, 1,679 tiles. | Defaults left out: 4 underground belts without `type`, 4 wired rail signals without `control_behavior`. |
+| [factorio-export.txt](replacement-bug/factorio-export.txt) | blueprint | The grid imported into Factorio and exported again. | The same entities with those defaults written out. |
+| [requester.txt](replacement-bug/requester.txt) | blueprint | Its "1x12 Requester" source. 825 entities. | Placed at 0, 50. |
+| [inner.txt](replacement-bug/inner.txt) | blueprint | Its inner factory source. 2,361 entities. | Placed at 25, 23. |
+| [quality-provider.txt](replacement-bug/quality-provider.txt) | blueprint | Its "1x6 Quality Provider" source. 1,794 entities. | Placed at 0, -50; shares 8 poles and rails with the requester. |
+
 ## Legacy 1.1 strings ([`legacy-1.1/`](legacy-1.1/))
 
 These come from [factorioprints.com](https://factorioprints.com), fetched on 2026-11-27 from its public API. They are publicly shared there. The authors are identified only by their factorioprints user id. They are vanilla 1.1 designs used to test the 1.1 → 2.x migration (spec 02 § Version handling). None of them use the top-level `wires` array. All wiring is in per-entity `connections` / `neighbours`.

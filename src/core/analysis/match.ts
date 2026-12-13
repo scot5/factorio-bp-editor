@@ -1,6 +1,7 @@
 import type { Position } from '../geometry'
 import type { BlueprintEntity } from '../model'
 import type { PrototypeLookup } from '../prototypes'
+import { withGameDefaults } from './game-defaults'
 
 /**
  * Lining up and pairing the entities of two versions of a blueprint
@@ -12,7 +13,7 @@ import type { PrototypeLookup } from '../prototypes'
 export type Positioned = Pick<BlueprintEntity, 'name' | 'position'>
 
 /** Keys that never make two entities differ: they are compared by position, and renumbered freely. */
-export const IGNORED_ENTITY_KEYS: ReadonlySet<string> = new Set(['entity_number', 'position'])
+const IGNORED_ENTITY_KEYS: ReadonlySet<string> = new Set(['entity_number', 'position'])
 
 /** Pairs of same-name entities looked at when guessing the offset. */
 const OFFSET_PAIR_BUDGET = 20_000
@@ -41,6 +42,20 @@ export function changedKeys(
 ): string[] {
   const keys = new Set([...Object.keys(a), ...Object.keys(b)])
   return [...keys].filter((k) => !ignored.has(k) && !jsonEqual(a[k], b[k]))
+}
+
+/**
+ * Keys that make two entities differ: not their number or position, and not a
+ * default the game writes out that the other entity leaves out.
+ */
+export function changedEntityKeys(
+  a: BlueprintEntity,
+  b: BlueprintEntity,
+  lookup: PrototypeLookup
+): string[] {
+  const keys = changedKeys(a, b, IGNORED_ENTITY_KEYS)
+  if (!keys.length) return keys
+  return changedKeys(withGameDefaults(a, lookup), withGameDefaults(b, lookup), IGNORED_ENTITY_KEYS)
 }
 
 export const posKey = (x: number, y: number): string => `${x},${y}`
@@ -155,7 +170,7 @@ export function matchEntities(
   const pairOf = new Map<number, number>()
   const taken = new Set<number>()
   const passes: ((p: BlueprintEntity, q: BlueprintEntity) => boolean)[] = [
-    (p, q) => p.name === q.name && changedKeys(p, q, IGNORED_ENTITY_KEYS).length === 0,
+    (p, q) => p.name === q.name && changedEntityKeys(p, q, lookup).length === 0,
     (p, q) => p.name === q.name,
     (p, q) => {
       const type = lookup(p.name)?.type
