@@ -13,14 +13,17 @@ import {
 import {
   emptyHistory,
   execute,
+  isSettingCommand,
   isStateCommand,
   markClean,
   NO_LINKS,
   redo,
+  setVariantEntities,
   undo,
   type Command,
   type DocumentLinks,
   type History,
+  type SetVariantEntitiesArgs,
   type StateCommand,
   type StepResult
 } from '@core/edit'
@@ -28,7 +31,7 @@ import { migrateOptions } from './assets'
 import { migrate1to2, type MigrationNote } from '@core/migrate'
 import { validateEnvelope, type ValidationIssue } from '@core/model'
 import { richTextToPlain } from '@core/richtext'
-import { resolveEnvelope, type VariantDef } from '@core/variants'
+import { captureSettings, resolveEnvelope, type VariantDef } from '@core/variants'
 
 /**
  * Open documents and view state. See docs/spec/05-editing.md § Document model.
@@ -69,7 +72,8 @@ export interface VariantBase {
 }
 
 /** Why an entity edit is refused on a variant document (10 § Editing a variant). */
-export const VARIANT_READ_ONLY = 'This is a variant: change its parameters, or edit the base.'
+export const VARIANT_READ_ONLY =
+  'This is a variant: change its parameters or entity settings, or edit the base.'
 
 /**
  * Opening a string as a document. A book is never a document (08 § Folders and
@@ -326,7 +330,12 @@ export const useDocuments = create<DocumentState>()(
     runCommandIn(docId, command, args) {
       const doc = get().documents.find((d) => d.id === docId)
       if (!doc) return { ok: false, message: 'No document is open.' }
-      if (doc.base && !isStateCommand(command)) return { ok: false, message: VARIANT_READ_ONLY }
+      if (doc.base && !isStateCommand(command)) {
+        const own = ownSettings(doc, doc.base, command, args)
+        if (!own.ok) return own
+        const result = get().runCommandIn(docId, setVariantEntities, own.args)
+        return result.ok ? { ...result, warnings: own.warnings } : result
+      }
       const result = execute(doc.envelope, doc.history, command, args, { links: doc.links })
       if (!result.ok) return result
       // A variant's envelope is derived: only its links may change (10 § Editing a variant).
@@ -364,6 +373,35 @@ export const useDocuments = create<DocumentState>()(
     }
   }))
 )
+
+/**
+ * An entity edit on a variant document, as own settings of the variant (10
+ * § Entity settings): the command runs on a copy of the resolved blueprint,
+ * and what it changed is stored in the definition. Its envelope stays derived.
+ */
+function ownSettings<A>(
+  doc: OpenDocument,
+  base: VariantBase,
+  command: Command<A>,
+  args: A
+): { ok: true; args: SetVariantEntitiesArgs; warnings: string[] } | { ok: false; message: string } {
+  const variant = doc.links.variant
+  if (!variant || !isSettingCommand(command)) return { ok: false, message: VARIANT_READ_ONLY }
+  const result = execute(doc.envelope, emptyHistory(), command, args)
+  if (!result.ok) return result
+  const captured = captureSettings(base.envelope, variant, doc.envelope, result.envelope)
+  if (!captured.ok) return { ok: false, message: captured.message ?? VARIANT_READ_ONLY }
+  const mergeKey = command.mergeKey?.(args)
+  return {
+    ok: true,
+    args: {
+      entities: captured.entities,
+      label: command.label(args),
+      ...(mergeKey === undefined ? {} : { mergeKey })
+    },
+    warnings: result.warnings
+  }
+}
 
 function newDocument(
   envelope: BlueprintEnvelope,

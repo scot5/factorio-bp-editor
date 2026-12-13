@@ -16,12 +16,25 @@ export {
   type ParameterKey,
   type ParameterValue,
   type VariantDef,
+  type VariantEntity,
+  type VariantEntityKey,
+  type VariantEntitySetting,
   type VariantFormula,
   type VariantName,
   type VariantSignal,
   type VariantVariable
 } from './types'
 export { variantTargets } from './targets'
+export {
+  entityOrphanText,
+  entityRows,
+  entityTakeover,
+  newEntityOrphans,
+  type EntityOrphanRow,
+  type EntityRow,
+  type EntitySettingRow
+} from './entities'
+export { captureSettings, takeoverMessage, type CaptureResult } from './capture'
 export { matchValues, type Match, type MatchResult } from './match'
 export {
   numberSlotValues,

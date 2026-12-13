@@ -3,6 +3,8 @@ import { decode, type JsonObject, type JsonValue } from '@core/codec'
 import { migrate1to2 } from '@core/migrate'
 import { findAll } from '@core/model'
 import {
+  captureSettings,
+  emptyVariant,
   keyOf,
   numberSlotValues,
   parametersOf,
@@ -95,6 +97,23 @@ describe('variants over the corpus', () => {
       }
     }
   )
+
+  it.each(blueprints)('$name: own entity settings change nothing else', ({ blueprint }) => {
+    const before = { blueprint }
+    const after = structuredClone(before)
+    const entities = (after.blueprint['entities'] as JsonObject[] | undefined) ?? []
+    if (entities.length === 0) return
+    const last = entities.at(-1)!
+    last['station'] = 'Own name'
+    const variant = emptyVariant('00000000-0000-4000-8000-000000000001')
+    const captured = captureSettings(before, variant, before, after)
+    if (!captured.ok) throw new Error(captured.message ?? 'refused')
+    expect(captured.entities.map((e) => e.settings)).toEqual([
+      [{ path: ['station'], value: 'Own name' }]
+    ])
+    const result = resolveVariant(blueprint, { values: [], entities: captured.entities })
+    expect(JSON.stringify(result.blueprint)).toBe(JSON.stringify(after.blueprint))
+  })
 
   it('provider_station: Provide and Train Limit set, everything else as it was', () => {
     const base = byName('provider_station.txt')

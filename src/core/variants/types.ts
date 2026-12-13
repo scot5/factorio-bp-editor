@@ -86,6 +86,58 @@ const FormulaSchema = z.object({
 export const MAX_VARIANT_LABEL = 10_000
 export const MAX_VARIANT_DESCRIPTION = 50_000
 
+/** How deep an own entity setting reaches; changes below that are stored whole. */
+export const MAX_SETTING_DEPTH = 8
+/** The most entities a variant has own settings for. */
+export const MAX_VARIANT_ENTITIES = 1_000
+
+/**
+ * Entity keys a variant never sets (§ Entity settings): which entities there
+ * are, and where, always comes from the base.
+ */
+export const FIXED_ENTITY_KEYS: ReadonlySet<string> = new Set([
+  'entity_number',
+  'name',
+  'position',
+  'direction',
+  'orientation',
+  'mirror'
+])
+
+/** How an entity's own settings find it again after the base changes (§ Entity settings). */
+const EntityKeySchema = z.object({
+  name: z.string().min(1).max(200),
+  position: z.object({ x: z.number(), y: z.number() }),
+  /** Hash of the entity's settings in the base. */
+  hash: z.string().max(32),
+  /** Another entity of this prototype had the same settings. */
+  shared: z.literal(true).optional(),
+  /** It was the only entity of its prototype. */
+  only: z.literal(true).optional()
+})
+
+const EntitySettingSchema = z.object({
+  /** Object keys from the entity down, e.g. `['control_behavior', 'circuit_enabled']`. */
+  path: z
+    .array(
+      z
+        .string()
+        .max(200)
+        .refine((key) => key !== '__proto__')
+    )
+    .min(1)
+    .max(MAX_SETTING_DEPTH)
+    .refine((path) => !FIXED_ENTITY_KEYS.has(path[0]!)),
+  /** Absent: the variant removes the key. */
+  value: z.json().optional()
+})
+
+/** The settings of one entity that the variant has its own value for (§ Entity settings). */
+export const VariantEntitySchema = z.object({
+  key: EntityKeySchema,
+  settings: z.array(EntitySettingSchema).min(1).max(1_000)
+})
+
 export const VariantDefSchema = z.object({
   version: z.literal(VARIANT_VERSION),
   base: z.string().regex(/^[0-9a-f-]{36}$/),
@@ -99,7 +151,8 @@ export const VariantDefSchema = z.object({
   values: z.array(ValueSchema).max(1_000),
   names: z.array(NameSchema).max(1_000).optional(),
   variables: z.array(VariableSchema).max(1_000).optional(),
-  formulas: z.array(FormulaSchema).max(1_000).optional()
+  formulas: z.array(FormulaSchema).max(1_000).optional(),
+  entities: z.array(VariantEntitySchema).max(MAX_VARIANT_ENTITIES).optional()
 })
 
 /**
@@ -111,6 +164,9 @@ export type ParameterValue = z.infer<typeof ValueSchema>
 export type VariantName = z.infer<typeof NameSchema>
 export type VariantVariable = z.infer<typeof VariableSchema>
 export type VariantFormula = z.infer<typeof FormulaSchema>
+export type VariantEntityKey = z.infer<typeof EntityKeySchema>
+export type VariantEntitySetting = z.infer<typeof EntitySettingSchema>
+export type VariantEntity = z.infer<typeof VariantEntitySchema>
 export type VariantDef = z.infer<typeof VariantDefSchema>
 /** A signal, item, fluid or recipe value: `type` absent means item, as the game writes it. */
 export type VariantSignal = z.infer<typeof SignalSchema>

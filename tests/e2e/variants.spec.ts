@@ -122,7 +122,7 @@ test('sets a parameter, then follows the base when it is replaced from a string'
     await page.getByTestId('new-variant-submit').click()
     await expect(page.getByTestId('variant-bar')).toBeVisible()
 
-    // Train Limit (3 in the base) is set to 2; entity forms are read-only.
+    // Train Limit (3 in the base) is set to 2; the base's label and grid are read-only.
     await expect(page.getByTestId('inspector-read-only')).toBeVisible()
     const limit = page.getByTestId('parameter-value-2')
     await expect(limit).toHaveAttribute('placeholder', '3')
@@ -360,5 +360,80 @@ test('renames a formula variable and changes a formula, and formulas follow the 
     await openPanel(page, 'inspector')
     await expect(page.getByTestId('parameter-variable-2')).toHaveText('ore_stack')
     await expect(page.getByTestId('parameter-formula-text-3')).toHaveText('ore_stack*80')
+  })
+})
+
+test('gives a station a name of its own, which the base does not change', async () => {
+  const userData = mkdtempSync(join(tmpdir(), 'fbe-e2e-'))
+  const station = (name: string, priority: number): string =>
+    encode({
+      blueprint: {
+        item: 'blueprint',
+        label: 'Station',
+        entities: [
+          {
+            entity_number: 1,
+            name: 'train-stop',
+            position: { x: 1, y: 1 },
+            station: name,
+            priority
+          }
+        ],
+        version: 562954250027018
+      }
+    })
+
+  await withApp(userData, async (page) => {
+    await page.getByTestId('import-button').click()
+    await page.getByTestId('import-text').fill(station('Pickup', 60))
+    await page.getByTestId('import-submit').click()
+    await page.keyboard.press('Control+s')
+    await page.getByTestId('save-submit').click()
+    await expect(page.getByTestId('save-dialog')).toBeHidden()
+    await openPanel(page, 'inspector')
+    await page.getByTestId('parameters-new-variant').click()
+    await page.getByTestId('new-variant-name').fill('Iron station')
+    await page.getByTestId('new-variant-submit').click()
+    await expect(page.getByTestId('variant-bar')).toBeVisible()
+
+    // The entity's own form sets it.
+    const canvas = page.getByTestId('blueprint-canvas')
+    const box = (await canvas.boundingBox())!
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    await expect(page.getByTestId('variant-entity-settings')).toContainText('follow the base')
+    const rename = async (name: string): Promise<void> => {
+      await page.getByTestId('form-station').click()
+      await page.getByTestId('form-station-input').fill(name)
+      await page.getByTestId('form-station-input').press('Enter')
+    }
+    await rename('Iron pickup')
+    await expect(page.getByTestId('variant-entity-setting')).toHaveText(/station \(Iron pickup\)/)
+    // × follows the base again.
+    await page.getByTestId('variant-entity-inherit').click()
+    await expect(page.getByTestId('form-station')).toHaveText('Pickup')
+    await rename('Iron pickup')
+    await page.keyboard.press('Control+s')
+    await expect(page.getByTestId('dirty')).toHaveCount(0)
+
+    // The base changes the name and the priority: only the priority reaches the variant.
+    await page.getByTestId('variant-open-base').click()
+    await page.getByTestId('replace-button').click()
+    await page.getByTestId('replace-text').fill(station('Loading', 70))
+    await page.getByTestId('replace-submit').click()
+    await expect(page.getByTestId('replace-dialog')).toBeHidden()
+    await page.keyboard.press('Control+s')
+    await expect(page.getByTestId('dirty')).toHaveCount(0)
+  })
+
+  await withApp(userData, async (page) => {
+    await openPanel(page, 'library')
+    await page.getByTestId('library-variants-toggle').click()
+    await page.getByTestId('library-variant').dblclick()
+    await openPanel(page, 'inspector')
+    // The list with nothing selected leads to the entity.
+    await expect(page.getByTestId('variant-entity-row')).toContainText('station: Iron pickup')
+    await page.getByTestId('variant-entity-select').click()
+    await expect(page.getByTestId('form-station')).toHaveText('Iron pickup')
+    await expect(page.getByTestId('form-station-priority')).toHaveValue('70')
   })
 })

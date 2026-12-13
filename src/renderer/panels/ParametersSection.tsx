@@ -24,6 +24,7 @@ import type { EnvelopeNode } from '@core/model'
 import type { PrototypeDb } from '@core/prototypes'
 import { computeDependents } from '@core/subbp'
 import {
+  entityRows,
   formulaInBaseNames,
   inheritBlocker,
   isPlaceholder,
@@ -52,6 +53,7 @@ import { useLibrary } from '../store/library'
 import { Check, NameField, QualitySelect, RemoveButton } from './FormParts'
 import { SELECT, SMALL_BUTTON } from './form-styles'
 import { IconSlots } from './ItemForms'
+import { EntityOrphanView, VariantEntityList } from './VariantEntities'
 
 /**
  * The Parameters section of the inspector (docs/spec/10-variants.md § Editing
@@ -177,6 +179,7 @@ function VariantParameters({
     () => variantRows(base, variant),
     [base, variant]
   )
+  const entityOrphans = useMemo(() => entityRows(base, variant).orphans, [base, variant])
   const ownOrphans = [
     ...nameOrphans.map((orphan) => ({ kind: 'name' as const, orphan })),
     ...variableOrphans.map((orphan) => ({ kind: 'variable' as const, orphan })),
@@ -207,8 +210,8 @@ function VariantParameters({
       <div className="space-y-1.5 px-3 text-[12px]" data-testid="parameters-section">
         {rows.length === 0 && (
           <p className="m-0 text-ink-muted">
-            The base has no parameters; this variant can still have its own label, description and
-            icons.
+            The base has no parameters; this variant can still have its own entity settings, label,
+            description and icons.
           </p>
         )}
         {shown.map((row) => (
@@ -244,7 +247,8 @@ function VariantParameters({
           </OtherValues>
         )}
       </div>
-      {(orphans.length > 0 || ownOrphans.length > 0) && (
+      <VariantEntityList base={base} variant={variant} onResult={onResult} />
+      {orphans.length + ownOrphans.length + entityOrphans.length > 0 && (
         <>
           <div className="panel-title mt-2 text-danger">No longer in the base</div>
           <div className="space-y-1 px-3 text-[12px]" data-testid="variant-orphans">
@@ -258,6 +262,9 @@ function VariantParameters({
                 orphan={orphan}
                 onResult={onResult}
               />
+            ))}
+            {entityOrphans.map((orphan) => (
+              <EntityOrphanView key={`entity-${orphan.at}`} orphan={orphan} onResult={onResult} />
             ))}
           </div>
         </>

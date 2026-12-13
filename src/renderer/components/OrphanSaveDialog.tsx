@@ -4,8 +4,8 @@ import { textKeys } from './keys'
 const title = (n: number): string => {
   if (n === 0) return 'Some variants could not be checked'
   return n === 1
-    ? '1 variant value no longer matches a parameter'
-    : `${n} variant values no longer match a parameter`
+    ? '1 variant value no longer matches the base'
+    : `${n} variant values no longer match the base`
 }
 
 /** At most this many values are named; the rest are counted. */
@@ -13,7 +13,7 @@ const SHOWN = 8
 
 /**
  * Before a base is saved (docs/spec/10-variants.md § Updating the base): the
- * variant values that would no longer match a parameter, with Save anyway
+ * variant values that would no longer match a parameter or entity, with Save anyway
  * and Cancel. The values are kept in their variants as orphans. Variants
  * that could not be read are listed too, since their values were not checked.
  */
@@ -42,7 +42,7 @@ export function OrphanSaveDialog({
           <Dialog.Title className="m-0 text-[15px] font-semibold">{title(n)}</Dialog.Title>
           <Dialog.Description className="m-0 text-ink-muted">
             {n > 0
-              ? 'After this save, these values are kept in their variants but not used. Open a variant to assign them to another parameter or remove them.'
+              ? 'After this save, these values are kept in their variants but not used. Open a variant to assign or remove them.'
               : 'Saving may leave values of these variants unused.'}
           </Dialog.Description>
           {n > 0 && (

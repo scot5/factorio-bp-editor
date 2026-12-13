@@ -4,10 +4,12 @@ import type { ParameterValue, VariantDef } from '../variants'
 import { emptyHistory, execute, redo, undo, type ExecuteResult } from './history'
 import {
   assignOrphan,
+  clearVariantEntity,
   clearVariantFormula,
   clearVariantName,
   clearVariantValue,
   clearVariantVariable,
+  setVariantEntities,
   setVariantMeta,
   setVariantName,
   setVariantValue,
@@ -319,5 +321,47 @@ describe('variant formula commands', () => {
     expect(
       execute(ENVELOPE, emptyHistory(), clearVariantFormula, { at: 0, title: 'x' }, { links })
     ).toMatchObject({ ok: false, message: 'That formula no longer exists.' })
+  })
+})
+
+describe('own entity setting commands', () => {
+  const entity = {
+    key: { name: 'train-stop', position: { x: 1, y: 1 }, hash: '0' },
+    settings: [
+      { path: ['station'], value: 'Iron' },
+      { path: ['priority'], value: 60 }
+    ]
+  }
+  const own: VariantDef = { ...variant(), entities: [entity] }
+
+  it('store the settings of an edit under its label, and nothing when none changed', () => {
+    const args = { entities: [entity], label: 'Set station name' }
+    const first = run(setVariantEntities, args)
+    expect(first.links.variant).toEqual(own)
+    expect(first.history.undo[0]!.label).toBe('Set station name')
+    expect(run(setVariantEntities, args, own).changed).toBe(false)
+    expect(run(setVariantEntities, { ...args, entities: [] }, own).links.variant).toEqual(variant())
+  })
+
+  it('clear one setting, then the entity with its last one', () => {
+    const first = run(clearVariantEntity, { at: 0, setting: 0, title: 'station' }, own)
+    expect(first.links.variant?.entities![0]!.settings).toEqual([{ path: ['priority'], value: 60 }])
+    expect(first.history.undo[0]!.label).toBe('Inherit station')
+    const second = run(
+      clearVariantEntity,
+      { at: 0, setting: 0, title: 'priority' },
+      first.links.variant
+    )
+    expect(second.links.variant).toEqual(variant())
+  })
+
+  it('remove an orphan whole, and refuse one that is gone', () => {
+    const result = run(clearVariantEntity, { at: 0, title: 'train-stop', orphan: true }, own)
+    expect(result.links.variant).toEqual(variant())
+    expect(result.history.undo[0]!.label).toBe('Remove train-stop')
+    expect(() => run(clearVariantEntity, { at: 1, title: 'x' }, own)).toThrow('no longer exists')
+    expect(() => run(clearVariantEntity, { at: 0, setting: 5, title: 'x' }, own)).toThrow(
+      'no longer exists'
+    )
   })
 })
