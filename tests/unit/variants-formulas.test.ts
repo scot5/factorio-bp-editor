@@ -103,6 +103,17 @@ describe('formulas (10 § Formulas)', () => {
     expect(formulaInBaseNames(base, { values: [] }, 'stack*80')).toBe('stack*80')
   })
 
+  it('leaves function names alone when a variable has the same name', () => {
+    const base = station()
+    entries(base)[STACK]!['variable'] = 'min'
+    const variables = [variableOf(base, STACK, 'ore')]
+    const stored = formulaInBaseNames(base, { values: [], variables }, 'min(ore,100)')
+    expect(stored).toBe('min(min,100)')
+    const formulas = [formulaOf(base, WAGON, stored)]
+    const result = resolveVariant(base, { values: [], variables, formulas })
+    expect(entries(result.blueprint)[WAGON]!['formula']).toBe('min(ore,100)')
+  })
+
   it('warns about an unknown variable and a formula it cannot read, its own only', () => {
     const base = station()
     const warningsFor = (formula: string): unknown[] =>
