@@ -4,12 +4,14 @@ import type { ParameterValue, VariantDef } from '../variants'
 import { emptyHistory, execute, redo, undo, type ExecuteResult } from './history'
 import {
   assignOrphan,
+  clearVariantFormula,
   clearVariantName,
   clearVariantValue,
   clearVariantVariable,
   setVariantMeta,
   setVariantName,
   setVariantValue,
+  setVariantFormula,
   setVariantVariable
 } from './variant'
 
@@ -273,5 +275,49 @@ describe('variant variable commands', () => {
       { links: { variant: variant() } }
     )
     expect(missing).toMatchObject({ ok: false, message: 'That variable no longer exists.' })
+  })
+})
+
+describe('variant formula commands', () => {
+  const wagon = {
+    key: { name: 'Wagon', index: 3, count: 6, number: '100140', formula: 'stack*40' },
+    type: 'number' as const,
+    formula: 'stack*80'
+  }
+
+  it('set a formula, replace it, undo, and inherit again', () => {
+    const first = run(setVariantFormula, {
+      formula: { ...wagon, formula: ' stack*80 ' },
+      title: 'Wagon'
+    })
+    expect(first.links.variant?.formulas).toEqual([wagon])
+    expect(first.history.undo.at(-1)!.label).toBe('Set the formula of Wagon')
+    const undone = undo(first.envelope, first.history, first.links)!
+    expect(undone.links.variant).not.toHaveProperty('formulas')
+
+    const other = { ...wagon, formula: 'stack*50' }
+    const second = run(
+      setVariantFormula,
+      { formula: other, at: 0, title: 'Wagon' },
+      first.links.variant
+    )
+    expect(second.links.variant?.formulas).toEqual([other])
+
+    const cleared = run(clearVariantFormula, { at: 0, title: 'Wagon' }, second.links.variant)
+    expect(cleared.links.variant).not.toHaveProperty('formulas')
+    expect(cleared.history.undo[0]!.label).toBe('Inherit the formula of Wagon')
+  })
+
+  it('refuse an empty or too long formula, and a missing one', () => {
+    const links = { variant: variant() }
+    for (const args of [
+      { formula: { ...wagon, formula: '  ' }, title: 'x' },
+      { formula: { ...wagon, formula: '1'.repeat(1001) }, title: 'x' },
+      { formula: wagon, at: 0, title: 'x' }
+    ])
+      expect(execute(ENVELOPE, emptyHistory(), setVariantFormula, args, { links }).ok).toBe(false)
+    expect(
+      execute(ENVELOPE, emptyHistory(), clearVariantFormula, { at: 0, title: 'x' }, { links })
+    ).toMatchObject({ ok: false, message: 'That formula no longer exists.' })
   })
 })

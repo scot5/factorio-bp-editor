@@ -1,11 +1,13 @@
 import {
   isVariableName,
+  MAX_FORMULA,
   MAX_PARAMETER_NAME,
   MAX_VARIANT_DESCRIPTION,
   MAX_VARIANT_LABEL,
   type ParameterKey,
   type ParameterValue,
   type VariantDef,
+  type VariantFormula,
   type VariantName,
   type VariantSignal,
   type VariantVariable
@@ -220,6 +222,56 @@ function variableAt(variant: VariantDef, at: number): VariantVariable {
   return variable
 }
 
+export interface SetVariantFormulaArgs {
+  /** The formula, in the base's names, with the key of the number entry it is for. */
+  formula: VariantFormula
+  /** Index in `formulas` of the formula it replaces; absent adds a new one. */
+  at?: number
+  /** The parameter's title, for the undo label. */
+  title: string
+}
+
+/**
+ * Gives a number parameter a formula of the variant's own (10 § Formulas). One
+ * the editor cannot read is kept, with a warning: the game may know more.
+ */
+export const setVariantFormula = defineStateCommand<SetVariantFormulaArgs>({
+  name: 'setVariantFormula',
+  label: (args) => `Set the formula of ${args.title}`,
+  run(draft, args) {
+    const variant = variantOf(draft)
+    const formula = args.formula.formula.trim()
+    if (!formula) throw new CommandRejected('A formula cannot be empty.')
+    if (formula.length > MAX_FORMULA)
+      throw new CommandRejected(`The formula is too long: at most ${MAX_FORMULA} characters.`)
+    const value = { ...args.formula, formula }
+    if (args.at === undefined) {
+      variant.formulas = [...(variant.formulas ?? []), value]
+      return
+    }
+    formulasWith(variant, args.at)[args.at] = value
+  }
+})
+
+/** Drops a formula, so the entry has the base's again. Also removes an orphan. */
+export const clearVariantFormula = defineStateCommand<ClearVariantNameArgs>({
+  name: 'clearVariantFormula',
+  label: (args) =>
+    args.orphan ? `Remove the formula of ${args.title}` : `Inherit the formula of ${args.title}`,
+  run(draft, args) {
+    const variant = variantOf(draft)
+    const formulas = formulasWith(variant, args.at)
+    formulas.splice(args.at, 1)
+    if (formulas.length === 0) delete variant.formulas
+  }
+})
+
+/** The variant's formulas, when there is one at `at`. */
+function formulasWith(variant: VariantDef, at: number): VariantFormula[] {
+  if (!variant.formulas?.[at]) throw new CommandRejected('That formula no longer exists.')
+  return variant.formulas
+}
+
 export type VariantIcons = { index: number; signal: VariantSignal }[] | null
 
 export type SetVariantMetaArgs =
@@ -235,7 +287,8 @@ const META_ORDER = [
   'icons',
   'values',
   'names',
-  'variables'
+  'variables',
+  'formulas'
 ] as const
 
 /**

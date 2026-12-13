@@ -320,8 +320,8 @@ export function renameFormulaPlaceholders(
   })
 }
 
-/** A formula's names: game variables and the entries' variables. */
-const FORMULA_NAME = /\b[A-Za-z_]\w*\b/g
+/** A formula's names: game variables and the entries' variables, not a function's (`min(`). */
+const FORMULA_NAME = /\b[A-Za-z_]\w*\b(?!\s*\()/g
 
 /**
  * Points a formula at renamed variables, in one pass, so two variables can

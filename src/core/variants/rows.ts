@@ -8,6 +8,7 @@ import {
   type BaseParameter,
   type ParameterKey,
   type ParameterValue,
+  type VariantFormula,
   type VariantName,
   type VariantSignal,
   type VariantVariable
@@ -37,15 +38,19 @@ export interface ParameterRow {
   variableAt?: number
   /** The variant's formula variable for it. */
   variable?: string
+  /** Index in the definition's `formulas` of the variant's formula for it; absent: the base's. */
+  formulaAt?: number
+  /** The variant's formula for it, in the base's names (§ Formulas). */
+  formula?: string
   /** Shown under Other values: neither the base nor the variant names it. */
   hidden: boolean
 }
 
 export interface NameOrphanRow {
-  /** Index in the definition's `names`. */
+  /** Index in the definition's `names`, `variables` or `formulas`. */
   at: number
   title: string
-  /** "renamed to Ore", "variable iron_stack" */
+  /** "renamed to Ore", "variable iron_stack", "formula stack*80" */
   detail: string
 }
 
@@ -83,28 +88,31 @@ export function orphanText(value: ParameterValue): { title: string; detail: stri
 
 export function variantRows(
   base: JsonObject,
-  variant: Pick<VariantChanges, 'values' | 'names' | 'variables'>
+  variant: Pick<VariantChanges, 'values' | 'names' | 'variables' | 'formulas'>
 ): {
   rows: ParameterRow[]
   orphans: OrphanRow[]
   nameOrphans: NameOrphanRow[]
   variableOrphans: NameOrphanRow[]
+  formulaOrphans: NameOrphanRow[]
 } {
   const parameters = variantTargets(base)
   const { matches, orphans } = matchValues(parameters, variant.values)
   const byParameter = new Map(matches.map((m) => [m.parameter, m.value]))
+  const entries = parametersOf(base)
   const names = variant.names ?? []
-  const named = matchValues(parametersOf(base), names, { byNumber: false })
-  // parametersOf gives new objects: match names to rows by index.
-  const nameByIndex = new Map(named.matches.map((m) => [m.parameter.index, m.value]))
+  const named = matchEntries(entries, names)
   const variables = variant.variables ?? []
-  const varied = matchValues(parametersOf(base), variables, { byNumber: false })
-  const variableByIndex = new Map(varied.matches.map((m) => [m.parameter.index, m.value]))
+  const varied = matchEntries(entries, variables)
+  const formulas = variant.formulas ?? []
+  const formulated = matchEntries(entries, formulas)
   const rows = parameters.map((parameter): ParameterRow => {
     const at = byParameter.get(parameter)
-    const nameAt = parameter.setting ? undefined : nameByIndex.get(parameter.index)
+    // Settings values have indexes past the entries, so they match none of these.
+    const nameAt = named.byIndex.get(parameter.index)
     const name = nameAt === undefined ? undefined : names[nameAt]!.name
-    const variableAt = parameter.setting ? undefined : variableByIndex.get(parameter.index)
+    const variableAt = varied.byIndex.get(parameter.index)
+    const formulaAt = formulated.byIndex.get(parameter.index)
     return {
       parameter,
       title: name ?? parameterTitle(parameter),
@@ -114,6 +122,7 @@ export function variantRows(
       ...(variableAt === undefined
         ? {}
         : { variableAt, variable: variables[variableAt]!.variable }),
+      ...(formulaAt === undefined ? {} : { formulaAt, formula: formulas[formulaAt]!.formula }),
       hidden: !parameter.name && name === undefined
     }
   })
@@ -124,8 +133,22 @@ export function variantRows(
       return { at, value, ...orphanText(value) }
     }),
     nameOrphans: named.orphans.map((at) => nameOrphanText(names[at]!, at)),
-    variableOrphans: varied.orphans.map((at) => variableOrphanText(variables[at]!, at))
+    variableOrphans: varied.orphans.map((at) => variableOrphanText(variables[at]!, at)),
+    formulaOrphans: formulated.orphans.map((at) => formulaOrphanText(formulas[at]!, at))
   }
+}
+
+/** Names, variables or formulas matched to entries (§ Matching): their position by entry index. */
+function matchEntries(
+  entries: readonly BaseParameter[],
+  items: readonly Pick<ParameterValue, 'key' | 'type'>[]
+): { byIndex: Map<number, number>; orphans: number[] } {
+  const { matches, orphans } = matchValues(entries, items, { byNumber: false })
+  return { byIndex: new Map(matches.map((m) => [m.parameter.index, m.value])), orphans }
+}
+
+function formulaOrphanText(formula: VariantFormula, at: number): NameOrphanRow {
+  return { at, title: parameterTitle(formula.key), detail: `formula ${formula.formula}` }
 }
 
 function variableOrphanText(variable: VariantVariable, at: number): NameOrphanRow {
@@ -148,7 +171,7 @@ export function inheritBlocker<T extends Pick<ParameterValue, 'key' | 'type'>>(
   at: number,
   { entries = false }: { entries?: boolean } = {}
 ): T | undefined {
-  // Names and variables match entries only, without the number rule (§ Matching).
+  // Names, variables and formulas match entries only, without the number rule (§ Matching).
   const parameters = entries ? parametersOf(base) : variantTargets(base)
   const options = { byNumber: !entries }
   const before = matchValues(parameters, values, options).matches.find((m) => m.value === at)

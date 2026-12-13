@@ -58,15 +58,28 @@ export const MAX_VARIABLE = 100
 const VARIABLE = /^[A-Za-z_]\w*$/
 const GAME_VARIABLE = /^p\d+_(?:s|t|r|i[1-6])$/
 
+/** Whether a formula reads `name` from the game data (`p0_s`), not from another entry. */
+export const isGameVariable = (name: string): boolean => GAME_VARIABLE.test(name)
+
 /** Whether `name` can be a number parameter's formula variable (10 § Renaming). */
 export const isVariableName = (name: string): boolean =>
-  name.length <= MAX_VARIABLE && VARIABLE.test(name) && !GAME_VARIABLE.test(name)
+  name.length <= MAX_VARIABLE && VARIABLE.test(name) && !isGameVariable(name)
 
 /** A number parameter's formula variable in the variant (§ Renaming). */
 const VariableSchema = z.object({
   key: KeySchema,
   type: z.literal('number'),
   variable: z.string().min(1).max(MAX_VARIABLE).refine(isVariableName)
+})
+
+/** The longest formula a variant sets. */
+export const MAX_FORMULA = 1_000
+
+/** A number parameter's own formula in the variant (§ Formulas), in the base's names. */
+const FormulaSchema = z.object({
+  key: KeySchema,
+  type: z.literal('number'),
+  formula: z.string().min(1).max(MAX_FORMULA)
 })
 
 /** The longest label and description a definition keeps. */
@@ -85,7 +98,8 @@ export const VariantDefSchema = z.object({
     .optional(),
   values: z.array(ValueSchema).max(1_000),
   names: z.array(NameSchema).max(1_000).optional(),
-  variables: z.array(VariableSchema).max(1_000).optional()
+  variables: z.array(VariableSchema).max(1_000).optional(),
+  formulas: z.array(FormulaSchema).max(1_000).optional()
 })
 
 /**
@@ -96,6 +110,7 @@ export type ParameterKey = z.infer<typeof KeySchema>
 export type ParameterValue = z.infer<typeof ValueSchema>
 export type VariantName = z.infer<typeof NameSchema>
 export type VariantVariable = z.infer<typeof VariableSchema>
+export type VariantFormula = z.infer<typeof FormulaSchema>
 export type VariantDef = z.infer<typeof VariantDefSchema>
 /** A signal, item, fluid or recipe value: `type` absent means item, as the game writes it. */
 export type VariantSignal = z.infer<typeof SignalSchema>
