@@ -27,6 +27,7 @@ import {
 } from '../model'
 import type { PrototypeDb, PrototypeLookup } from '../prototypes'
 import type { Materialised } from './materialise'
+import { applyOverrides, TakenNames } from './overrides'
 import { instanceEntryKeys, mergeEntries, type InstanceEntries } from './parameters'
 import { checkRailGrid, entryKeys, orient } from './place'
 import type { Instance, Member, Placement } from './types'
@@ -156,6 +157,10 @@ class ParentWriter {
   private readonly newTiles: BlueprintTile[] = []
   readonly changed: number[][] = []
   private readonly warnings: string[] = []
+  /** Warnings of the materialised sources, shown first. */
+  private readonly sourceWarnings: string[] = []
+  /** What the parent's parameters and settings use, for own parameters; made when first needed. */
+  private taken: TakenNames | undefined
 
   constructor(
     private readonly parent: JsonObject,
@@ -172,7 +177,15 @@ class ParentWriter {
 
   update(n: number): Instance {
     const { instance, source, sourceId } = this.jobs[n]!
-    const { materialised, title } = source
+    const { title } = source
+    const overridden = applyOverrides(
+      source,
+      instance,
+      () => (this.taken ??= new TakenNames(this.base)),
+      this.ctx.db ?? undefined
+    )
+    const { materialised } = overridden
+    this.sourceWarnings.push(...materialised.warnings)
     const sourceEntities = materialised.blueprint.entities ?? []
     if (!sourceEntities.length && !materialised.blueprint.tiles?.length)
       throw new CommandRejected(`${title} is empty, so it cannot be placed.`)
@@ -225,6 +238,10 @@ class ParentWriter {
     const record = copy(instance as unknown as JsonObject) as unknown as Instance
     if (shared.length) record.shared = shared.map((k) => ({ src: k.src, entity: k.end.entity }))
     else delete record.shared
+    if (overridden.overrides) record.overrides = overridden.overrides
+    else delete record.overrides
+    if (overridden.own?.length) record.own = overridden.own
+    else delete record.own
     return {
       ...record,
       source: sourceId,
@@ -425,7 +442,7 @@ class ParentWriter {
       removeReferences(this.parent, this.removed)
     }
     this.writeTiles()
-    const warnings = [...this.jobs.flatMap((j) => j.source.materialised.warnings), ...this.warnings]
+    const warnings = [...this.sourceWarnings, ...this.warnings]
     dropped.forEach((count, n) => {
       if (!count) return
       const wires = count === 1 ? '1 wire' : `${count} wires`

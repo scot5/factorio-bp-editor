@@ -36,6 +36,8 @@ export interface Materialised {
    * names, variables and formulas.
    */
   parameters: JsonObject[]
+  /** The whole resolved source, which an instance's own parameters change (§ Own parameters). */
+  source: JsonObject
   /** `sourceHash` of the resolved source (11 § Out of date). */
   hash: string
   warnings: string[]
@@ -59,14 +61,26 @@ export function materialise(source: SubSource, db?: PrototypeDb): Materialised {
   const resolved = source.variant
     ? resolveVariant(source.blueprint, source.variant, db).blueprint
     : copy(source.blueprint)
-  const hash = sourceHash(resolved)
+  return materialiseResolved(source.title, resolved, sourceHash(resolved))
+}
 
+/**
+ * The parts of a resolved source a parent gets. `skip` leaves out the entries
+ * at those places of its parameter list.
+ */
+export function materialiseResolved(
+  title: string,
+  resolved: JsonObject,
+  hash: string,
+  skip: ReadonlySet<number> = new Set()
+): Materialised {
   const blueprint: JsonObject = {}
   for (const key of Object.keys(resolved)) if (PLACED_KEYS.has(key)) blueprint[key] = resolved[key]!
   blueprint['item'] = 'blueprint'
 
   const list = Array.isArray(resolved['parameters']) ? resolved['parameters'] : []
   const parameters = list
+    .filter((_, index) => !skip.has(index))
     .filter(isJsonObject)
     .filter(
       (entry) =>
@@ -75,8 +89,9 @@ export function materialise(source: SubSource, db?: PrototypeDb): Materialised {
   return {
     blueprint: blueprint as Blueprint,
     parameters,
+    source: resolved,
     hash,
-    warnings: filledReads(source.title, parameters)
+    warnings: filledReads(title, parameters)
   }
 }
 

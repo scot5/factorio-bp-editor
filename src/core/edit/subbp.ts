@@ -10,7 +10,7 @@ import { orient, place } from '../subbp/place'
 import { differsText, relinkInstances, type RelinkDiffers } from '../subbp/relink'
 import { syncInstancesIn, syncOverlaps, type SyncSource } from '../subbp/sync'
 import type { Instance, Member, Placement } from '../subbp/types'
-import { settingSignals } from '../variants'
+import { settingSignals, type ParameterChanges } from '../variants'
 import { CommandRejected, type Command } from './command'
 import { rootBlueprint } from './item'
 import {
@@ -92,9 +92,16 @@ export const placeInstance = defineStateCommand<PlaceInstanceArgs>({
 // ---------------------------------------------------------------------------
 // Update, swap, relink
 
+export interface InstanceUpdate {
+  id: string
+  source: string
+  /** Its new own parameters (11 § Own parameters); `null` drops them, absent keeps them. */
+  overrides?: ParameterChanges | null
+}
+
 export interface SyncInstancesArgs {
   /** The instances to update, each with the source it gets: its own, or another (swap, relink). */
-  updates: readonly { id: string; source: string }[]
+  updates: readonly InstanceUpdate[]
   /** Materialised sources by library entry id, each materialised once. */
   sources: Readonly<Record<string, SyncSource>>
   lookup: PrototypeLookup
@@ -105,9 +112,14 @@ export interface SyncInstancesArgs {
   keepPlacement?: boolean
   /** Refuse instead of replacing what stands in the way (`SyncContext.refuseBlocked`). */
   refuseBlocked?: boolean
+  /** The undo label of an own parameter change ("Set Train Limit"). */
+  label?: string
+  /** Own parameter changes with the same key, shortly after each other, are one step. */
+  mergeKey?: string
 }
 
 function syncLabel(args: SyncInstancesArgs): string {
+  if (args.label !== undefined) return args.label
   const one = args.updates.length === 1
   if (!args.swap) return one ? 'Update sub-blueprint' : 'Update sub-blueprints'
   const title = one ? args.sources[args.updates[0]!.source]?.title : undefined
@@ -118,6 +130,7 @@ function syncLabel(args: SyncInstancesArgs): string {
 export const syncInstances = defineStateCommand<SyncInstancesArgs>({
   name: 'syncInstances',
   label: syncLabel,
+  mergeKey: (args) => args.mergeKey,
   ownsInstances: true,
   run(draft, args) {
     const list = listAt(draft)
@@ -138,7 +151,13 @@ export const syncInstances = defineStateCommand<SyncInstancesArgs>({
       const record = list[at[n]!]!
       // Records written earlier in the same draft are plain objects, not drafts.
       const instance = isDraft(record) ? (original(record) ?? record) : record
-      return { instance, sourceId: update.source, source }
+      const { overrides } = update
+      return {
+        instance:
+          overrides === undefined ? instance : { ...instance, overrides: overrides ?? undefined },
+        sourceId: update.source,
+        source
+      }
     })
     const others = list.filter((i) => !ids.has(i.id))
     const takenCells = new Set(lockedCells(others).keys())

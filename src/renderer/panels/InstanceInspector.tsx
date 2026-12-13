@@ -5,6 +5,7 @@ import type { CommandResult, OpenDocument } from '../store/documents'
 import { openEntry, useLibrary } from '../store/library'
 import { detachShownInstances, sourceEntry, updateInstances, variantChoices } from '../store/subbp'
 import { useStaleIds } from '../store/subbp-sources'
+import { InstanceParameters } from './InstanceParameters'
 
 /**
  * Inspector for whole sub-blueprint instances (docs/spec/11-sub-blueprints.md
@@ -138,6 +139,15 @@ export function InstanceInspector({
           Relink…
         </button>
       </div>
+      {one && entry && (
+        // Another instance or source starts afresh, so nothing typed goes to the wrong one.
+        <InstanceParameters
+          key={`${one.id} ${one.source}`}
+          instance={one}
+          stale={stale > 0}
+          onResult={onResult}
+        />
+      )}
       <p className="mx-3 mt-3 text-[11px] text-ink-muted">
         Sub-blueprints are locked: edit the source, or detach. Alt+click inspects one entity.
       </p>

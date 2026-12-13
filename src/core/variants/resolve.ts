@@ -353,6 +353,8 @@ function changeId(
   }
   if (rename) {
     entry['id'] = rename.to
+    // A filled-in (unticked) entry given a placeholder again: the game must ask for it.
+    if (!isPlaceholder(rename.parameter.id)) delete entry['parameter']
     if (rename.quality !== undefined) setCondition(entry, rename.quality, true)
   }
 }

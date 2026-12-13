@@ -6,12 +6,14 @@ import { useDocuments } from './documents'
 import { useLibrary } from './library'
 import { deleteSelection, moveSelection } from './selection-actions'
 import {
+  changeOwnParameters,
   detachShownInstances,
   dropSubBlueprint,
   lockedIn,
   noteFor,
   selectedIds,
   relinkChoices,
+  resetOwnParameters,
   selectInstances,
   selectionParts,
   selectOnCanvas,
@@ -29,7 +31,7 @@ import { flipPaste, pasteAt, turnPaste, extractSelection } from './clipboard-act
 import { ghostAt } from './place-actions'
 import { layoutBlueprint, type Blueprint } from '@core/model'
 import { fallbackPrototypeLookup } from '@core/prototypes'
-import { connectWire, setTiles } from '@core/edit'
+import { connectWire, setTiles, setVariantValue } from '@core/edit'
 
 /** Placing sub-blueprints from the library (docs/spec/11-sub-blueprints.md § Canvas and UI). */
 
@@ -550,6 +552,63 @@ describe('selecting outside the instances', () => {
     expect(selectOutsideInstances()).toEqual({
       ok: false,
       message: 'Every entity here belongs to a sub-blueprint.'
+    })
+  })
+})
+
+describe('own parameters (11 § Own parameters)', () => {
+  const key = { name: 'Bar', index: 0, count: 1, number: '7' }
+  const parametrised: BlueprintEnvelope = {
+    blueprint: {
+      item: 'blueprint',
+      entities: [{ entity_number: 1, name: 'iron-chest', position: { x: 0.5, y: 0.5 }, bar: 7 }],
+      parameters: [{ type: 'number', number: '7', name: 'Bar' }],
+      version: 1
+    }
+  }
+  const bars = (): unknown[] => entities().map((e) => (e as { bar?: number }).bar)
+  const set = (id: string, value: number): ReturnType<typeof changeOwnParameters> =>
+    changeOwnParameters(id, setVariantValue, {
+      value: { key, type: 'number', value },
+      title: 'Bar'
+    })
+
+  it('sets a value on one instance as one undo step, keeps it over an update, and resets', async () => {
+    clearUses()
+    read.mockResolvedValue({
+      ok: true,
+      value: { string: encode(parametrised), history: null, links: null }
+    })
+    await dropSubBlueprint(SOURCE, { x: 2.5, y: 2.5 })
+    expect(pasteAt({ parts: [], wires: [], offset: { x: 10, y: 2 }, state: '' }).ok).toBe(true)
+    const [first, second] = doc().links.instances!
+    await freshSource(useLibrary.getState().index.entries.find((e) => e.id === SOURCE)!)
+
+    const steps = doc().history.undo.length
+    expect(set(second!.id, 4)).toEqual({ ok: true, warnings: [] })
+    expect(bars()).toEqual([7, 4])
+    expect(doc().history.undo).toHaveLength(steps + 1)
+    expect(doc().history.undo.at(-1)!.label).toBe('Set Bar')
+    expect(selectionParts(doc(), store().selection, selectedIds()).whole[0]!.id).toBe(second!.id)
+
+    expect((await updateInstances([first!.id, second!.id])).ok).toBe(true)
+    expect(bars()).toEqual([7, 4])
+    expect(doc().history.undo).toHaveLength(steps + 1)
+
+    expect(resetOwnParameters(second!.id).ok).toBe(true)
+    expect(bars()).toEqual([7, 7])
+    expect(doc().links.instances![1]!.overrides).toBeUndefined()
+    store().undo()
+    expect(bars()).toEqual([7, 4])
+  })
+
+  it('says so while the source is not read', async () => {
+    clearUses()
+    await dropSubBlueprint(SOURCE, { x: 2.5, y: 2.5 })
+    useSourceChecks.setState({ checked: {} })
+    expect(set(doc().links.instances![0]!.id, 4)).toEqual({
+      ok: false,
+      message: 'The source of that sub-blueprint is still being read; try again.'
     })
   })
 })

@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import type { Instance } from '@core/subbp'
+import { hasOverrides, type Instance } from '@core/subbp'
 import type { CommandResult, OpenDocument } from '../store/documents'
 import { useLibrary } from '../store/library'
 import {
@@ -92,6 +92,7 @@ export function SubbpContents({
                     data-testid="subbp-contents-row"
                   >
                     #{n + 1} at {instance.placement.offset.x}, {instance.placement.offset.y}
+                    {hasOverrides(instance.overrides) && <span> · own parameters</span>}
                     {stale.has(instance.id) && <span className="text-accent"> · out of date</span>}
                   </button>
                 </li>

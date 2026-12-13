@@ -9,6 +9,7 @@ import {
   emptyHistory,
   execute,
   type MirrorAxis,
+  type StateCommand,
   type SyncInstancesArgs,
   type Turn
 } from '@core/edit'
@@ -27,6 +28,7 @@ import {
   type Instance,
   type SyncSource
 } from '@core/subbp'
+import { VARIANT_VERSION, type ParameterChanges, type VariantDef } from '@core/variants'
 import type { InstanceOutline } from '../canvas/outlines'
 import { useAssets } from './assets'
 import {
@@ -36,7 +38,13 @@ import {
   type SelectionMode
 } from './documents'
 import { useLibrary } from './library'
-import { freshSource, loadSource, shownInstances } from './subbp-sources'
+import {
+  currentSource,
+  freshSource,
+  loadSource,
+  shownInstances,
+  useSourceChecks
+} from './subbp-sources'
 import { useTool, type InstanceInHand } from './tool'
 
 /**
@@ -518,6 +526,68 @@ export async function updateInstances(
   // An update can remove and append members, so the indexes may now point
   // elsewhere: select the same instances again by id.
   if (result.ok && selected.length) selectInstances(selected.map((i) => i.id))
+  return result
+}
+
+/**
+ * Changes an instance's own parameters (11 § Own parameters) with a variant
+ * command, run on a definition that holds only them, and rebuilds the
+ * instance from its source with them, as one undo step.
+ */
+export function changeOwnParameters<A>(
+  id: string,
+  command: StateCommand<A>,
+  args: A
+): CommandResult {
+  const picked = targetInstances([id])
+  if (!picked.ok) return picked
+  const { source, overrides } = picked.list[0]!
+  const variant: VariantDef = { version: VARIANT_VERSION, base: source, values: [], ...overrides }
+  const empty: BlueprintEnvelope = { blueprint: { item: 'blueprint', version: 0 } }
+  const result = execute(empty, emptyHistory(), command, args, { links: { variant } })
+  if (!result.ok) return result
+  if (!result.changed) return { ok: true, warnings: [] }
+  const { values, names, variables, formulas } = result.links.variant!
+  const mergeKey = command.mergeKey?.(args)
+  return syncOwnParameters(
+    picked.list[0]!,
+    { values, names, variables, formulas },
+    command.label(args),
+    mergeKey === undefined ? undefined : `${id}:${mergeKey}`
+  )
+}
+
+/** Drops an instance's own parameters, so it follows its source again. */
+export function resetOwnParameters(id: string): CommandResult {
+  const picked = targetInstances([id])
+  return picked.ok ? syncOwnParameters(picked.list[0]!, null, 'Reset parameters') : picked
+}
+
+/** Rebuilds an instance with these own parameters, from the source the inspector shows. */
+function syncOwnParameters(
+  { id, source }: Instance,
+  overrides: ParameterChanges | null,
+  label: string,
+  mergeKey?: string
+): CommandResult {
+  const { lookup, db } = useAssets.getState()
+  const loaded = currentSource(
+    source,
+    useSourceChecks.getState().checked,
+    useLibrary.getState().index,
+    db
+  )
+  if (!loaded) return fail('The source of that sub-blueprint is still being read; try again.')
+  const result = useDocuments.getState().runCommand(syncInstances, {
+    updates: [{ id, source, overrides }],
+    sources: { [source]: loaded },
+    lookup,
+    db,
+    label,
+    mergeKey
+  })
+  // An out-of-date instance is updated too, which can move its members' indexes.
+  if (result.ok) selectInstances([id])
   return result
 }
 

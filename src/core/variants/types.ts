@@ -155,6 +155,21 @@ export const VariantDefSchema = z.object({
   entities: z.array(VariantEntitySchema).max(MAX_VARIANT_ENTITIES).optional()
 })
 
+/** How a parameter is found again (§ Matching); shared with sub-blueprint instances. */
+export const ParameterKeySchema = KeySchema
+
+/**
+ * The parameter changes of a definition alone: what a sub-blueprint instance
+ * can have of its own (docs/spec/11-sub-blueprints.md § Own parameters).
+ */
+export const ParameterChangesSchema = VariantDefSchema.pick({
+  values: true,
+  names: true,
+  variables: true,
+  formulas: true
+})
+export type ParameterChanges = z.infer<typeof ParameterChangesSchema>
+
 /**
  * How a value finds its parameter again after the base changes (§ Matching):
  * what the parameter looked like when the value was set.

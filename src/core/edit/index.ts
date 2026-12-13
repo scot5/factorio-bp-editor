@@ -288,6 +288,7 @@ export {
   type ReplaceChoice,
   type InstanceTransform,
   type PlaceInstanceArgs,
+  type InstanceUpdate,
   type SyncInstancesArgs,
   type TransformInstancesArgs
 } from './subbp'

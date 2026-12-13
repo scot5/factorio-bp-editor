@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { ParameterChangesSchema, ParameterKeySchema } from '../variants/types'
 
 /**
  * Sub-blueprint instances and the links file (docs/spec/11-sub-blueprints.md
@@ -35,6 +36,19 @@ export const MemberSchema = z.object({
   at: PositionSchema
 })
 
+/**
+ * The separate parent entry of a number parameter the instance changed (11
+ * § Own parameters): the name, formula variable and literal picked for it,
+ * kept so that an update picks the same ones.
+ */
+export const OwnEntrySchema = z.object({
+  key: ParameterKeySchema,
+  type: z.literal('number'),
+  name: z.string().min(1).max(600).optional(),
+  variable: z.string().min(1).max(200).optional(),
+  number: z.int().optional()
+})
+
 export const InstanceSchema = z.object({
   id: z.string().min(1).max(100),
   /** The library entry id of a blueprint or a variant. */
@@ -63,7 +77,11 @@ export const InstanceSchema = z.object({
   /** The parent entries it needs, by `entryKey` (11 § Parameters). */
   entries: z.array(z.string().min(1).max(1_000)).max(1_000).optional(),
   /** `sourceHash` of the materialised source when last synced (11 § Out of date). */
-  hash: z.string().max(100)
+  hash: z.string().max(100),
+  /** The instance's own parameter values, names, variables and formulas (11 § Own parameters). */
+  overrides: ParameterChangesSchema.optional(),
+  /** The separate parent entries the changed number parameters got. */
+  own: z.array(OwnEntrySchema).max(1_000).optional()
 })
 
 export const LinksFileSchema = z.object({
@@ -79,6 +97,7 @@ const BookLinksFileSchema = z.object({
 
 export type Placement = z.infer<typeof PlacementSchema>
 export type Member = z.infer<typeof MemberSchema>
+export type OwnEntry = z.infer<typeof OwnEntrySchema>
 export type Instance = z.infer<typeof InstanceSchema>
 export type LinksFile = z.infer<typeof LinksFileSchema>
 
