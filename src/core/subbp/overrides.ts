@@ -219,55 +219,94 @@ interface LeftRelation {
 }
 
 /**
- * Fills in what depends on a filled-in parameter, top to bottom as the game
- * does: the first entry that is an ingredient of a recipe gets its first
+ * Fills in what depends on a filled-in parameter, as the game does: the first
+ * entry in the list that is an ingredient of a recipe gets its first
  * ingredient, the second its second. One the instance fills in itself keeps
- * that, and counts.
+ * that, and counts. A parameter is worked out after the one it depends on,
+ * also when the source has that one below it: the parent's list puts them in
+ * order (`inOrder`).
  */
 function fillRelated(rows: readonly ParameterRow[], db?: PrototypeDb): Related {
-  const out: Related = { rows: [], ids: new Map(), left: [] }
+  const places = placesAmongRelated(rows)
   const filled = new Map<string, string>()
-  const counts = new Map<string, number>()
-  for (const row of rows) {
-    const value = relatedValue(row, filled, counts, out.left, db)
-    let now = row
-    if (value) now = { ...row, value: { key: row.key, type: 'id' as const, value } }
-    // The recipe has no such ingredient: the game asks for it like any other parameter. Left
-    // depending on the recipe without the others, it would get the first ingredient.
-    else if (out.left.at(-1)?.row === row && db?.recipes[out.left.at(-1)!.of])
-      now = { ...row, relation: null }
-    if (value) out.ids.set(row.parameter.index, value)
-    out.rows.push(now)
-    const { id, setting } = row.parameter
-    const name = now.value?.type === 'id' ? now.value.value.name : id
+  const ids = new Map<number, VariantSignal>()
+  const left = new Map<ParameterRow, LeftRelation>()
+  for (const row of targetsFirst(rows)) {
+    const found = relatedValue(row, filled, places.get(row) ?? 0, db)
+    if (found && 'left' in found) left.set(row, found.left)
+    else if (found) ids.set(row.parameter.index, found.value)
+    const { id, setting, index } = row.parameter
+    const set = row.value?.type === 'id' ? row.value.value : undefined
+    const name = (ids.get(index) ?? set)?.name ?? id
     if (id !== undefined && name !== undefined && !setting && !isPlaceholder(name))
       filled.set(id, name)
+  }
+  return {
+    rows: rows.map((row) => {
+      const value = ids.get(row.parameter.index)
+      if (value) return { ...row, value: { key: row.key, type: 'id' as const, value } }
+      // The recipe has no such ingredient: the game asks for it like any other parameter. Left
+      // depending on the recipe without the others, it would get the first ingredient.
+      const of = left.get(row)?.of
+      return of !== undefined && db?.recipes[of] ? { ...row, relation: null } : row
+    }),
+    ids,
+    left: rows.flatMap((row) => left.get(row) ?? [])
+  }
+}
+
+/** Which of the entries with the same dependency each row is (from 0), in the list's order. */
+function placesAmongRelated(rows: readonly ParameterRow[]): Map<ParameterRow, number> {
+  const counts = new Map<string, number>()
+  const out = new Map<ParameterRow, number>()
+  for (const row of rows) {
+    const relation = rowRelation(row)
+    if (!relation) continue
+    const key = `${relation.kind} ${relation.of}`
+    const nth = counts.get(key) ?? 0
+    counts.set(key, nth + 1)
+    out.set(row, nth)
   }
   return out
 }
 
-/** The ingredient or product a row stands for, when what it depends on is filled in. */
+/** The rows with each after the one it depends on. */
+function targetsFirst(rows: readonly ParameterRow[]): Set<ParameterRow> {
+  const byId = new Map<string, ParameterRow>()
+  for (const row of rows) {
+    const { id, setting } = row.parameter
+    if (id !== undefined && !setting && !byId.has(id)) byId.set(id, row)
+  }
+  const out = new Set<ParameterRow>()
+  for (const row of rows) {
+    const chain = new Set<ParameterRow>()
+    let at: ParameterRow | undefined = row
+    while (at && !out.has(at) && !chain.has(at)) {
+      chain.add(at)
+      at = byId.get(rowRelation(at)?.of ?? '')
+    }
+    for (const r of [...chain].toReversed()) out.add(r)
+  }
+  return out
+}
+
+/** The ingredient or product a row stands for, or that there is none, when what it depends on is filled in. */
 function relatedValue(
   row: ParameterRow,
   filled: ReadonlyMap<string, string>,
-  counts: Map<string, number>,
-  left: LeftRelation[],
+  nth: number,
   db?: PrototypeDb
-): VariantSignal | undefined {
+): { value: VariantSignal } | { left: LeftRelation } | undefined {
   const relation = rowRelation(row)
   if (!relation) return undefined
-  const key = `${relation.kind} ${relation.of}`
-  const nth = counts.get(key) ?? 0
-  counts.set(key, nth + 1)
   const of = filled.get(relation.of)
   const set = row.value?.type === 'id' ? row.value.value : undefined
   if (of === undefined || !isPlaceholder(set?.name ?? row.parameter.id)) return undefined
   const found = db ? relatedSignal(db, relation.kind, of, nth) : undefined
-  if (!found) {
-    left.push({ row, kind: relation.kind, of })
-    return undefined
+  if (!found) return { left: { row, kind: relation.kind, of } }
+  return {
+    value: { ...found, ...(set?.quality === undefined ? {} : { quality: set.quality }) }
   }
-  return { ...found, ...(set?.quality === undefined ? {} : { quality: set.quality }) }
 }
 
 /** Why parameters that depend on a filled-in one are still parameters, one message per recipe. */

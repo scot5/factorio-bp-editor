@@ -325,24 +325,57 @@ function placeWarnings(
 }
 
 /**
- * The entries with each below what it reads: the game works parameters out
- * from top to bottom, so a dependency or a formula can only read entries
- * above it. Entries that are in order already keep their places.
+ * What each entry has to stay below, by index: what it reads, and the entry
+ * before it with the same dependency, so that moving one up never changes
+ * the ingredient another gets. Entries that read each other have no order,
+ * so they do not hold each other.
  */
-export function inOrder(list: readonly JsonValue[]): JsonValue[] {
+function heldBelow(list: readonly JsonValue[]): number[][] {
   const byKey = new Map<string, number>()
   list.forEach((entry, i) => {
     const key = entryKey(entry)
     if (key !== undefined && !byKey.has(key)) byKey.set(key, i)
   })
+  const reads = list.map((entry) => readsOf(entry).flatMap((key) => byKey.get(key) ?? []))
+  const reached = reads.map((_, i) => reachedFrom(reads, i))
+  const previous = new Map<string, number>()
+  return reads.map((ats, i) => {
+    const below = ats.filter((at) => !reached[at]!.has(i))
+    const sibling = siblingKey(list[i]!)
+    if (sibling === undefined) return below
+    const before = previous.get(sibling)
+    previous.set(sibling, i)
+    return before === undefined ? below : [...below, before]
+  })
+}
+
+/** Everything an entry reads, directly or through what it reads. */
+function reachedFrom(reads: readonly number[][], from: number): Set<number> {
+  const out = new Set<number>()
+  const open = [...reads[from]!]
+  while (open.length) {
+    const at = open.pop()!
+    if (out.has(at)) continue
+    out.add(at)
+    open.push(...reads[at]!)
+  }
+  return out
+}
+
+/**
+ * The entries with each below what it reads: the game works parameters out
+ * from top to bottom, so a dependency or a formula can only read entries
+ * above it. Entries that are in order already keep their places, and so do
+ * those that depend on the same one among each other (`heldBelow`).
+ */
+export function inOrder(list: readonly JsonValue[]): JsonValue[] {
+  const below = heldBelow(list)
   const placed = new Set<number>()
   const seen = new Set<number>()
   const put = (i: number): void => {
-    // Seen but not placed: entries that read each other stay as they come.
     if (seen.has(i)) return
     seen.add(i)
-    const reads = readsOf(list[i]!).flatMap((key) => byKey.get(key) ?? [])
-    for (const at of reads.toSorted((a, b) => a - b)) put(at)
+    for (const at of below[i]!.toSorted((a, b) => a - b)) put(at)
     placed.add(i)
   }
   list.forEach((_, i) => put(i))

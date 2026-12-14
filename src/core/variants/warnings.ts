@@ -61,6 +61,8 @@ export interface WarningInput {
   /** The entries that have a dependency of the variant's own. */
   relations?: readonly BaseParameter[]
   relationOrphans?: readonly VariantRelation[]
+  /** The id each entry (by index) depends on, in the base's names. */
+  targets: ReadonlyMap<number, string | undefined>
   /** The variant's own entity settings, as written. */
   entitySettings?: readonly EntitySettingChange[]
   entityOrphans?: readonly VariantEntity[]
@@ -385,7 +387,7 @@ function ingredientWarnings(change: IdChange, input: WarningInput): VariantWarni
   // Still asked after resolving: an ingredient the variant fills in too is not asked.
   const titles = new Map(input.parameters.map((p) => [p.index, parameterTitle(p)]))
   const dependents = parametersOf(input.blueprint).flatMap((p): [string, Relation][] =>
-    p.asked && p.relation?.of === change.value.name
+    p.asked && p.relation && input.targets.get(p.index) === change.parameter.id
       ? [[titles.get(p.index) ?? parameterTitle(p), p.relation]]
       : []
   )

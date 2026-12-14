@@ -164,6 +164,21 @@ describe('dependencies in a variant (10 § Dependencies)', () => {
     )
   })
 
+  it('tells two parameters filled in with the same recipe apart', () => {
+    const base = assembler()
+    entries(base).splice(1, 0, { type: 'id', id: 'parameter-8', name: 'Other' })
+    const same = recipe('electronic-circuit')
+    const { warnings } = resolveVariant(base, {
+      values: [fill(base, 0, same), fill(base, 1, same)],
+      relations: [relate(base, 7, { kind: 'ingredient-of', of: 'parameter-8' })]
+    })
+    const texts = warnings.filter((w) => w.kind === 'ingredient-of').map((w) => w.message)
+    expect(texts).toEqual([
+      expect.stringContaining('parameter-4, parameter-5 are ingredients of Recipe,'),
+      expect.stringContaining('parameter-6 is an ingredient of Other,')
+    ])
+  })
+
   it('keeps one whose parameter is gone as an orphan, and refreshes the others', () => {
     const base = assembler()
     const own = relate(base, 6, { kind: 'product-of', of: 'parameter-0' })
@@ -246,7 +261,27 @@ describe('entries in a sub-blueprint parent (11 § Parameters)', () => {
       { type: 'id', id: 'parameter-0', 'ingredient-of': 'parameter-1' },
       { type: 'id', id: 'parameter-1', 'ingredient-of': 'parameter-0' }
     ]
-    expect(inOrder(loop)).toHaveLength(2)
+    // They keep their places, so ordering again changes nothing.
+    expect(inOrder(loop)).toEqual(loop)
+    const reader = { type: 'number', number: '5', formula: '2*p1_s', dependent: true }
+    const once = inOrder([reader, ...loop])
+    expect(once).toEqual([loop[1], reader, loop[0]])
+    expect(inOrder(once)).toEqual(once)
+  })
+
+  it('keeps the ingredients in order when a formula above them reads the second', () => {
+    const size = { type: 'number', number: '5', formula: 'p1_s', dependent: true }
+    const recipeEntry = { type: 'id', id: 'parameter-0' }
+    const first = { type: 'id', id: 'parameter-2', 'ingredient-of': 'parameter-0' }
+    const second = { type: 'id', id: 'parameter-1', 'ingredient-of': 'parameter-0' }
+    const merged = mergeEntries(
+      [size],
+      [{ title: 'Maker', entries: [recipeEntry, first, second, size] }],
+      new Set(),
+      new Set()
+    )
+    expect(merged.list).toEqual([recipeEntry, first, second, size])
+    expect(merged.warnings).toEqual([])
   })
 
   it('leaves every corpus list as the game wrote it', () => {
@@ -405,5 +440,20 @@ describe('a recipe filled in for one instance (11 § Own parameters)', () => {
       db
     )
     expect(chained.ids.get(3)).toEqual({ name: 'copper-plate' })
+  })
+
+  it('works one out that the source has above its recipe', () => {
+    const source = assembler()
+    const list = entries(source)
+    list.push(list.shift()!)
+    const recipeAt = list.length - 1
+    const values = [fill(source, recipeAt, recipe('electronic-circuit'))]
+    expect([...workOut(source, { values }, db).ids]).toEqual([
+      [0, { name: 'iron-plate' }],
+      [1, { name: 'copper-cable' }]
+    ])
+    // Parameters that depend on each other stay as they are.
+    const relations = [relate(source, recipeAt, { kind: 'product-of', of: 'parameter-1' })]
+    expect(workOut(source, { values: [], relations }, db).ids.size).toBe(0)
   })
 })

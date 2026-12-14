@@ -149,6 +149,8 @@ export function resolveVariant(
   const relations = applyOwn(blueprint, entries, variant.relations ?? [], (entry, { relation }) =>
     writeRelation(entry, relation)
   )
+  // Before the fills: two parameters can be filled in with the same recipe.
+  const targets = new Map(parametersOf(blueprint).map((p) => [p.index, p.relation?.of]))
   updateEntries(blueprint, parameters, collected)
   const named = applyOwn(blueprint, entries, variant.names ?? [], (entry, { name }) =>
     writeEntryText(entry, 'name', name)
@@ -186,6 +188,7 @@ export function resolveVariant(
       formulas: formulas.applied,
       formulaOrphans: formulas.orphans,
       relations: relations.applied,
+      targets,
       relationOrphans: relations.orphans,
       entitySettings: own.changes,
       entityOrphans: own.orphans,
