@@ -226,7 +226,11 @@ class ParentWriter {
     this.schedules.push(...((refs['schedules'] ?? []) as JsonValue[]))
     this.stock.push(...((refs['stock_connections'] ?? []) as JsonValue[]))
     const tiles = this.planTiles(instance, title, oriented, placement.offset)
-    this.entries.push({ title, entries: materialised.parameters })
+    this.entries.push({
+      title,
+      entries: materialised.parameters,
+      source: materialised.source['parameters'] ?? null
+    })
 
     const members: Member[] = sourceEntities.flatMap((e) =>
       kept.has(e.entity_number)

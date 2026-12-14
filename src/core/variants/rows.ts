@@ -1,5 +1,6 @@
 import type { JsonObject } from '../codec'
 import { matchValues } from './match'
+import { relationText, type Relation } from './relations'
 import type { VariantChanges } from './resolve'
 import { variantTargets } from './targets'
 import {
@@ -10,6 +11,7 @@ import {
   type ParameterValue,
   type VariantFormula,
   type VariantName,
+  type VariantRelation,
   type VariantSignal,
   type VariantVariable
 } from './types'
@@ -42,12 +44,16 @@ export interface ParameterRow {
   formulaAt?: number
   /** The variant's formula for it, in the base's names (§ Formulas). */
   formula?: string
+  /** Index in the definition's `relations` of the variant's dependency for it; absent: the base's. */
+  relationAt?: number
+  /** The variant's dependency for it, in the base's names (§ Dependencies); `null`: independent. */
+  relation?: Relation | null
   /** Shown under Other values: neither the base nor the variant names it. */
   hidden: boolean
 }
 
 export interface NameOrphanRow {
-  /** Index in the definition's `names`, `variables` or `formulas`. */
+  /** Index in the definition's `names`, `variables`, `formulas` or `relations`. */
   at: number
   title: string
   /** "renamed to Ore", "variable iron_stack", "formula stack*80" */
@@ -88,13 +94,14 @@ export function orphanText(value: ParameterValue): { title: string; detail: stri
 
 export function variantRows(
   base: JsonObject,
-  variant: Pick<VariantChanges, 'values' | 'names' | 'variables' | 'formulas'>
+  variant: Pick<VariantChanges, 'values' | 'names' | 'variables' | 'formulas' | 'relations'>
 ): {
   rows: ParameterRow[]
   orphans: OrphanRow[]
   nameOrphans: NameOrphanRow[]
   variableOrphans: NameOrphanRow[]
   formulaOrphans: NameOrphanRow[]
+  relationOrphans: NameOrphanRow[]
 } {
   const parameters = variantTargets(base)
   const { matches, orphans } = matchValues(parameters, variant.values)
@@ -106,6 +113,8 @@ export function variantRows(
   const varied = matchEntries(entries, variables)
   const formulas = variant.formulas ?? []
   const formulated = matchEntries(entries, formulas)
+  const relations = variant.relations ?? []
+  const related = matchEntries(entries, relations)
   const rows = parameters.map((parameter): ParameterRow => {
     const at = byParameter.get(parameter)
     // Settings values have indexes past the entries, so they match none of these.
@@ -113,6 +122,7 @@ export function variantRows(
     const name = nameAt === undefined ? undefined : names[nameAt]!.name
     const variableAt = varied.byIndex.get(parameter.index)
     const formulaAt = formulated.byIndex.get(parameter.index)
+    const relationAt = related.byIndex.get(parameter.index)
     return {
       parameter,
       title: name ?? parameterTitle(parameter),
@@ -123,6 +133,9 @@ export function variantRows(
         ? {}
         : { variableAt, variable: variables[variableAt]!.variable }),
       ...(formulaAt === undefined ? {} : { formulaAt, formula: formulas[formulaAt]!.formula }),
+      ...(relationAt === undefined
+        ? {}
+        : { relationAt, relation: relations[relationAt]!.relation }),
       hidden: !parameter.name && name === undefined
     }
   })
@@ -134,11 +147,12 @@ export function variantRows(
     }),
     nameOrphans: named.orphans.map((at) => nameOrphanText(names[at]!, at)),
     variableOrphans: varied.orphans.map((at) => variableOrphanText(variables[at]!, at)),
-    formulaOrphans: formulated.orphans.map((at) => formulaOrphanText(formulas[at]!, at))
+    formulaOrphans: formulated.orphans.map((at) => formulaOrphanText(formulas[at]!, at)),
+    relationOrphans: related.orphans.map((at) => relationOrphanText(relations[at]!, at))
   }
 }
 
-/** Names, variables or formulas matched to entries (§ Matching): their position by entry index. */
+/** Names, variables, formulas or dependencies matched to entries (§ Matching): their position by entry index. */
 function matchEntries(
   entries: readonly BaseParameter[],
   items: readonly Pick<ParameterValue, 'key' | 'type'>[]
@@ -151,12 +165,40 @@ function formulaOrphanText(formula: VariantFormula, at: number): NameOrphanRow {
   return { at, title: parameterTitle(formula.key), detail: `formula ${formula.formula}` }
 }
 
+function relationOrphanText({ key, relation }: VariantRelation, at: number): NameOrphanRow {
+  return { at, title: parameterTitle(key), detail: relationText(relation) }
+}
+
 function variableOrphanText(variable: VariantVariable, at: number): NameOrphanRow {
   return { at, title: parameterTitle(variable.key), detail: `variable ${variable.variable}` }
 }
 
 function nameOrphanText(name: VariantName, at: number): NameOrphanRow {
   return { at, title: parameterTitle(name.key), detail: `renamed to ${name.name}` }
+}
+
+/** What a row's parameter depends on: the variant's own dependency, or the base's. */
+export const rowRelation = (row: ParameterRow): Relation | undefined =>
+  row.relationAt === undefined ? row.parameter.relation : (row.relation ?? undefined)
+
+/** A parameter another one can depend on (§ Dependencies). */
+export interface RelationTarget {
+  id: string
+  title: string
+}
+
+/** The id parameters above the one at `index`: the game reads them from top to bottom. */
+export function relationTargets(
+  rows: readonly Pick<ParameterRow, 'parameter' | 'title'>[],
+  index: number
+): RelationTarget[] {
+  const out = new Map<string, RelationTarget>()
+  for (const { parameter: p, title } of rows) {
+    if (p.type !== 'id' || p.setting || p.id === undefined || p.index >= index) continue
+    if (!out.has(p.id))
+      out.set(p.id, { id: p.id, title: title === p.id ? title : `${title} (${p.id})` })
+  }
+  return [...out.values()]
 }
 
 /**
@@ -171,7 +213,7 @@ export function inheritBlocker<T extends Pick<ParameterValue, 'key' | 'type'>>(
   at: number,
   { entries = false }: { entries?: boolean } = {}
 ): T | undefined {
-  // Names, variables and formulas match entries only, without the number rule (§ Matching).
+  // Names, variables, formulas and dependencies match entries only, without the number rule (§ Matching).
   const parameters = entries ? parametersOf(base) : variantTargets(base)
   const options = { byNumber: !entries }
   const before = matchValues(parameters, values, options).matches.find((m) => m.value === at)

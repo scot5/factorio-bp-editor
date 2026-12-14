@@ -2,17 +2,23 @@ import { isJsonObject, type JsonObject, type JsonValue } from '../codec'
 import type { PrototypeDb } from '../prototypes'
 import {
   isPlaceholder,
+  listText,
   matchValues,
   numberSlotValues,
   parametersOf,
   parameterTitle,
+  relatedSignal,
+  relationKindText,
   renameFormulaVariables,
   resolveVariant,
+  rowRelation,
   variantRows,
   wholeNumber,
   type ParameterChanges,
   type ParameterRow,
   type ParameterValue,
+  type RelationKind,
+  type VariantSignal,
   type VariantVariable
 } from '../variants'
 import { evaluateFormula, parseFormula, variablesOf } from './formula'
@@ -25,6 +31,8 @@ import { MAX_OWN_NAME, MAX_OWN_VARIABLE, type Instance, type OwnEntry } from './
  * parameters): its values, names, variables and formulas applied to the
  * resolved source, as a variant's are to its base. On top of that:
  *
+ * - parameters that are an ingredient or a product of a filled-in one are
+ *   filled in too, since the parent has no such parameter to depend on;
  * - formulas that read a filled-in placeholder are worked out, since the
  *   parent's `pN` is another parameter;
  * - every number parameter that then differs from the source's gets an entry of
@@ -40,7 +48,8 @@ export const hasOverrides = (changes: ParameterChanges | undefined): changes is 
   changes.values.length +
     (changes.names?.length ?? 0) +
     (changes.variables?.length ?? 0) +
-    (changes.formulas?.length ?? 0) >
+    (changes.formulas?.length ?? 0) +
+    (changes.relations?.length ?? 0) >
     0
 
 // ---------------------------------------------------------------------------
@@ -190,6 +199,136 @@ export function askedNumbers(blueprint: JsonObject): AskedNumber[] {
 }
 
 // ---------------------------------------------------------------------------
+// Dependencies on a filled-in placeholder
+
+/** Id parameters that depend on one that is filled in (§ Own parameters). */
+interface Related {
+  /** The rows, with a value for each that was worked out. */
+  rows: ParameterRow[]
+  /** What was worked out, by index in the source's list. */
+  ids: Map<number, VariantSignal>
+  /** Those with no such ingredient or product, or without game data. */
+  left: LeftRelation[]
+}
+
+interface LeftRelation {
+  row: ParameterRow
+  kind: RelationKind
+  /** The recipe it depends on. */
+  of: string
+}
+
+/**
+ * Fills in what depends on a filled-in parameter, as the game does: the first
+ * entry in the list that is an ingredient of a recipe gets its first
+ * ingredient, the second its second. One the instance fills in itself keeps
+ * that, and counts. A parameter is worked out after the one it depends on,
+ * also when the source has that one below it: the parent's list puts them in
+ * order (`inOrder`).
+ */
+function fillRelated(rows: readonly ParameterRow[], db?: PrototypeDb): Related {
+  const places = placesAmongRelated(rows)
+  const filled = new Map<string, string>()
+  const ids = new Map<number, VariantSignal>()
+  const left = new Map<ParameterRow, LeftRelation>()
+  for (const row of targetsFirst(rows)) {
+    const found = relatedValue(row, filled, places.get(row) ?? 0, db)
+    if (found && 'left' in found) left.set(row, found.left)
+    else if (found) ids.set(row.parameter.index, found.value)
+    const { id, setting, index } = row.parameter
+    const set = row.value?.type === 'id' ? row.value.value : undefined
+    const name = (ids.get(index) ?? set)?.name ?? id
+    if (id !== undefined && name !== undefined && !setting && !isPlaceholder(name))
+      filled.set(id, name)
+  }
+  return {
+    rows: rows.map((row) => {
+      const value = ids.get(row.parameter.index)
+      if (value) return { ...row, value: { key: row.key, type: 'id' as const, value } }
+      // The recipe has no such ingredient: the game asks for it like any other parameter. Left
+      // depending on the recipe without the others, it would get the first ingredient.
+      const of = left.get(row)?.of
+      return of !== undefined && db?.recipes[of] ? { ...row, relation: null } : row
+    }),
+    ids,
+    left: rows.flatMap((row) => left.get(row) ?? [])
+  }
+}
+
+/** Which of the entries with the same dependency each row is (from 0), in the list's order. */
+function placesAmongRelated(rows: readonly ParameterRow[]): Map<ParameterRow, number> {
+  const counts = new Map<string, number>()
+  const out = new Map<ParameterRow, number>()
+  for (const row of rows) {
+    const relation = rowRelation(row)
+    if (!relation) continue
+    const key = `${relation.kind} ${relation.of}`
+    const nth = counts.get(key) ?? 0
+    counts.set(key, nth + 1)
+    out.set(row, nth)
+  }
+  return out
+}
+
+/** The rows with each after the one it depends on. */
+function targetsFirst(rows: readonly ParameterRow[]): Set<ParameterRow> {
+  const byId = new Map<string, ParameterRow>()
+  for (const row of rows) {
+    const { id, setting } = row.parameter
+    if (id !== undefined && !setting && !byId.has(id)) byId.set(id, row)
+  }
+  const out = new Set<ParameterRow>()
+  for (const row of rows) {
+    const chain = new Set<ParameterRow>()
+    let at: ParameterRow | undefined = row
+    while (at && !out.has(at) && !chain.has(at)) {
+      chain.add(at)
+      at = byId.get(rowRelation(at)?.of ?? '')
+    }
+    for (const r of [...chain].toReversed()) out.add(r)
+  }
+  return out
+}
+
+/** The ingredient or product a row stands for, or that there is none, when what it depends on is filled in. */
+function relatedValue(
+  row: ParameterRow,
+  filled: ReadonlyMap<string, string>,
+  nth: number,
+  db?: PrototypeDb
+): { value: VariantSignal } | { left: LeftRelation } | undefined {
+  const relation = rowRelation(row)
+  if (!relation) return undefined
+  const of = filled.get(relation.of)
+  const set = row.value?.type === 'id' ? row.value.value : undefined
+  if (of === undefined || !isPlaceholder(set?.name ?? row.parameter.id)) return undefined
+  const found = db ? relatedSignal(db, relation.kind, of, nth) : undefined
+  if (!found) return { left: { row, kind: relation.kind, of } }
+  return {
+    value: { ...found, ...(set?.quality === undefined ? {} : { quality: set.quality }) }
+  }
+}
+
+/** Why parameters that depend on a filled-in one are still parameters, one message per recipe. */
+function leftWarnings(title: string, left: readonly LeftRelation[], db?: PrototypeDb): string[] {
+  const groups = new Map<string, LeftRelation[]>()
+  for (const item of left) {
+    const key = `${item.kind} ${item.of}`
+    groups.set(key, [...(groups.get(key) ?? []), item])
+  }
+  return [...groups.values()].map((group) => {
+    const { kind, of } = group[0]!
+    const names = listText(group.map((item) => item.row.title))
+    const stay = group.length === 1 ? 'stays a parameter' : 'stay parameters'
+    if (!db)
+      return `${title}: ${names} ${stay}; load game data and update it to work out what ${of} needs.`
+    const what = relationKindText(kind).replace(/ of$/, '')
+    const why = db.recipes[of] ? `${of} has no other ${what}` : `there is no recipe named ${of}`
+    return `${title}: ${names} ${stay}; ${why}.`
+  })
+}
+
+// ---------------------------------------------------------------------------
 // Formulas that read a filled-in placeholder
 
 export interface WorkedOut {
@@ -224,7 +363,8 @@ const namesIn = (formula: string): string[] => formula.match(/\b[A-Za-z_]\w*/g) 
 const asTerm = (n: number): string => (n < 0 ? `(${n})` : String(n))
 
 /**
- * Works out the formulas that read a placeholder the instance (or the
+ * Works out the ids that depend on a filled-in placeholder, then the
+ * formulas that read a placeholder the instance (or the
  * source's variant) filled in: what is known becomes a number, and a formula
  * with nothing left to read becomes its value, which the formulas that read
  * its variable then use. A formula that also reads what the game asks for
@@ -234,9 +374,10 @@ export function workOut(
   source: JsonObject,
   overrides: ParameterChanges,
   db?: PrototypeDb
-): WorkedOut {
-  const out = solve(variantRows(source, overrides).rows, db)
-  return { ...out, formulas: new Map([...out.formulas].map(([i, f]) => [i, unmarked(f)])) }
+): WorkedOut & Pick<Related, 'ids'> {
+  const { rows, ids } = fillRelated(variantRows(source, overrides).rows, db)
+  const out = solve(rows, db)
+  return { ...out, ids, formulas: new Map([...out.formulas].map(([i, f]) => [i, unmarked(f)])) }
 }
 
 /** The number an entry holds in the source, however it is written (`01011` is 1011). */
@@ -379,8 +520,11 @@ const NOTHING: WorkedOut = { values: new Map(), formulas: new Map(), mixed: [] }
 /** An instance's own parameters matched to its source and worked out, before anything is picked for it. */
 export interface PreparedOverrides {
   overrides: ParameterChanges
+  /** Matched to the source; the rows also have the ids that were worked out. */
   found: ReturnType<typeof variantRows>
   worked: WorkedOut
+  /** Parameters whose ingredient or product could not be worked out. */
+  left: LeftRelation[]
 }
 
 /** Matches and works out an instance's own parameters; undefined when it has none. */
@@ -391,7 +535,8 @@ export function prepareOverrides(
 ): PreparedOverrides | undefined {
   if (!hasOverrides(overrides)) return undefined
   const found = variantRows(source, overrides)
-  return { overrides, found, worked: solve(found.rows, db) }
+  const { rows, left } = fillRelated(found.rows, db)
+  return { overrides, found: { ...found, rows }, worked: solve(rows, db), left }
 }
 
 /** The numbers an instance writes into its settings: those worked out, and those it sets. */
@@ -409,7 +554,7 @@ export function applyOverrides(
   db?: PrototypeDb
 ): Overridden {
   const { title, materialised } = source
-  const { overrides, found, worked } = prepared
+  const { overrides, found, worked, left } = prepared
   const { rows } = found
   const blueprint = materialised.source
   const held = new Set(instanceEntryKeys(instance))
@@ -431,12 +576,14 @@ export function applyOverrides(
     ...found.orphans,
     ...found.nameOrphans,
     ...found.variableOrphans,
-    ...found.formulaOrphans
+    ...found.formulaOrphans,
+    ...found.relationOrphans
   ]
   const warnings = [
     ...(db || !result.warnings.length
       ? result.warnings
       : [...result.warnings, `${title}: load game data and update it to work its formulas out.`]),
+    ...leftWarnings(title, left, db),
     ...orphans.map((o) => `${title}: ${o.title} (${o.detail}) is no longer in the source.`),
     ...checked.map((message) => `${title}: ${message.replaceAll('in the base', 'in the source')}`),
     ...worked.mixed.map(
@@ -471,7 +618,10 @@ function ownWarnings(
   own: readonly OwnEntry[],
   db?: PrototypeDb
 ): string[] {
-  const { warnings } = resolveVariant(blueprint, changesOf(rows, NOTHING, []), db)
+  // What still depends on a filled-in parameter is said in `leftWarnings`, with the reason.
+  const warnings = resolveVariant(blueprint, changesOf(rows, NOTHING, []), db).warnings.filter(
+    (w) => w.kind !== 'ingredient-of'
+  )
   if (!warnings.some((w) => w.kind === 'shared-value')) return warnings.map((w) => w.message)
   const list = blueprint['parameters']
   const unasked: JsonObject = Array.isArray(list)
@@ -625,6 +775,7 @@ function changesOf(
   const names: NonNullable<ParameterChanges['names']> = []
   const variables: VariantVariable[] = []
   const formulas: NonNullable<ParameterChanges['formulas']> = []
+  const relations: NonNullable<ParameterChanges['relations']> = []
   for (const row of rows) {
     const { parameter: p, key } = row
     const entry = ownOf.get(p.index)
@@ -637,8 +788,9 @@ function changesOf(
     if (name !== undefined) names.push({ key, type: p.type, name })
     if (variable !== undefined) variables.push({ key, type: 'number', variable })
     if (formula !== undefined) formulas.push({ key, type: 'number', formula })
+    if (row.relation !== undefined) relations.push({ key, type: 'id', relation: row.relation })
   }
-  return { values, names, variables, formulas }
+  return { values, names, variables, formulas, relations }
 }
 
 /** The instance's changes with the keys their parameters have now; orphans and the order are kept. */
@@ -650,12 +802,13 @@ function rekeyed(changes: ParameterChanges, rows: readonly ParameterRow[]): Para
     const keys = new Map(rows.map((r) => [at(r), r.key]))
     return items.map((item, i) => ({ ...item, key: keys.get(i) ?? item.key }))
   }
-  const { values, names, variables, formulas } = changes
+  const { values, names, variables, formulas, relations } = changes
   return {
     values: refresh(values, (r) => r.at),
     ...(names?.length ? { names: refresh(names, (r) => r.nameAt) } : {}),
     ...(variables?.length ? { variables: refresh(variables, (r) => r.variableAt) } : {}),
-    ...(formulas?.length ? { formulas: refresh(formulas, (r) => r.formulaAt) } : {})
+    ...(formulas?.length ? { formulas: refresh(formulas, (r) => r.formulaAt) } : {}),
+    ...(relations?.length ? { relations: refresh(relations, (r) => r.relationAt) } : {})
   }
 }
 

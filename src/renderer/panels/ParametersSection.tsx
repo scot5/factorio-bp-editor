@@ -4,6 +4,7 @@ import {
   assignOrphan,
   clearVariantFormula,
   clearVariantName,
+  clearVariantRelation,
   clearVariantValue,
   clearVariantVariable,
   iconsOf,
@@ -13,6 +14,7 @@ import {
   setVariantFormula,
   setVariantMeta,
   setVariantName,
+  setVariantRelation,
   setVariantValue,
   setVariantVariable,
   type Choice,
@@ -31,14 +33,21 @@ import {
   orphanText,
   parametersOf,
   parameterTitle,
+  relationTargets,
+  relationText,
   resolveEnvelope,
   resolveVariant,
+  rowRelation,
+  sameRelation,
+  signalText,
   variantRows,
   wholeNumber,
   type BaseParameter,
   type NameOrphanRow,
   type OrphanRow,
   type ParameterRow,
+  type Relation,
+  type RelationTarget,
   type VariantDef,
   type VariantSignal
 } from '@core/variants'
@@ -54,6 +63,7 @@ import { Check, NameField, QualitySelect, RemoveButton } from './FormParts'
 import { SELECT, SMALL_BUTTON } from './form-styles'
 import { IconSlots } from './ItemForms'
 import { useParameterTarget, type ParameterTarget } from './parameter-target'
+import { RelationField } from './RelationField'
 import { EntityOrphanView, VariantEntityList } from './VariantEntities'
 
 /**
@@ -155,7 +165,8 @@ function BaseValue({ parameter: p }: Readonly<{ parameter: BaseParameter }>): Re
   if (p.type === 'number') {
     text = p.formula ? `${p.number ?? ''} = ${p.formula}` : (p.number ?? '')
     if (p.variable) text = `${p.variable}: ${text}`
-  } else if (p.id === undefined || isPlaceholder(p.id)) text = 'asked in game'
+  } else if (p.id === undefined || isPlaceholder(p.id))
+    text = p.relation ? relationText(p.relation) : 'asked in game'
   else text = p.asked ? `${p.id} (asked)` : p.id
   return (
     <span className="truncate font-mono text-[11px] text-ink-muted" title={text}>
@@ -282,6 +293,7 @@ function RowList({
           base={base}
           variant={variant}
           row={row}
+          rows={rows}
           db={db}
           choices={row.parameter.setting ? settingChoices : choices}
           computed={computed.get(row.parameter.index)}
@@ -297,6 +309,7 @@ function RowList({
               base={base}
               variant={variant}
               row={row}
+              rows={rows}
               db={db}
               choices={row.parameter.setting ? settingChoices : choices}
               computed={computed.get(row.parameter.index)}
@@ -323,11 +336,12 @@ function Orphans({
   children?: React.ReactNode
 }>): React.JSX.Element | null {
   const { origin } = useParameterTarget()
-  const { rows, orphans, nameOrphans, variableOrphans, formulaOrphans } = found
+  const { rows, orphans, nameOrphans, variableOrphans, formulaOrphans, relationOrphans } = found
   const ownOrphans = [
     ...nameOrphans.map((orphan) => ({ kind: 'name' as const, orphan })),
     ...variableOrphans.map((orphan) => ({ kind: 'variable' as const, orphan })),
-    ...formulaOrphans.map((orphan) => ({ kind: 'formula' as const, orphan }))
+    ...formulaOrphans.map((orphan) => ({ kind: 'formula' as const, orphan })),
+    ...relationOrphans.map((orphan) => ({ kind: 'relation' as const, orphan }))
   ]
   if (orphans.length + ownOrphans.length + more === 0) return null
   return (
@@ -402,7 +416,9 @@ function OtherValues({
   rows,
   children
 }: Readonly<{ rows: readonly ParameterRow[]; children: React.ReactNode }>): React.JSX.Element {
-  const set = rows.filter((r) => r.at !== undefined || r.formulaAt !== undefined).length
+  const set = rows.filter(
+    (r) => r.at !== undefined || r.formulaAt !== undefined || r.relationAt !== undefined
+  ).length
   const [open, setOpen] = useState(set > 0)
   return (
     <div className="pt-1">
@@ -426,6 +442,7 @@ function OtherValues({
 
 function ValueRow({
   row,
+  rows,
   base,
   variant,
   db,
@@ -435,6 +452,8 @@ function ValueRow({
   onResult
 }: Readonly<{
   row: ParameterRow
+  /** All rows, for what it can depend on. */
+  rows: readonly ParameterRow[]
   base: JsonObject
   variant: VariantDef
   db: PrototypeDb | null
@@ -547,6 +566,15 @@ function ValueRow({
         (p.variable !== undefined || row.variableAt !== undefined) && (
           <VariableName row={row} base={base} variant={variant} onResult={onResult} />
         )}
+      {p.type === 'id' && !p.setting && (
+        <Dependency
+          row={row}
+          targets={relationTargets(rows, p.index)}
+          base={base}
+          variant={variant}
+          onResult={onResult}
+        />
+      )}
       <Formula
         row={row}
         base={base}
@@ -672,6 +700,80 @@ function VariableName({
       </div>
       {variableAt !== undefined && baseVariable && (
         <span className="shrink-0 text-[10px]">was {baseVariable}</span>
+      )}
+    </div>
+  )
+}
+
+/**
+ * What an id parameter depends on, which the variant can change (10
+ * § Dependencies). Choosing the base's goes back to following it.
+ */
+function Dependency({
+  row,
+  targets,
+  base,
+  variant,
+  onResult
+}: Readonly<{
+  row: ParameterRow
+  targets: readonly RelationTarget[]
+  base: JsonObject
+  variant: VariantDef
+  onResult: Run
+}>): React.JSX.Element | null {
+  const { run: runCommand, origin, fixedIds } = useParameterTarget()
+  const { parameter: p, key, relationAt, title } = row
+  const relation = rowRelation(row)
+  const worked = fixedIds.get(p.index)
+  const id = row.value?.type === 'id' ? row.value.value.name : p.id
+  // Nothing to choose: filled in, or the first parameter of the list.
+  if (relationAt === undefined && (!isPlaceholder(id) || (!relation && targets.length === 0)))
+    return null
+
+  const inherit = (): void => {
+    if (relationAt === undefined) return
+    const blocker = inheritBlocker(base, variant.relations ?? [], relationAt, { entries: true })
+    if (blocker) onResult(blockedResult(parameterTitle(blocker.key), title, origin))
+    else onResult(runCommand(clearVariantRelation, { at: relationAt, title }))
+  }
+  const change = (next: Relation | null): void => {
+    if (sameRelation(next, p.relation)) inherit()
+    else
+      onResult(
+        runCommand(setVariantRelation, {
+          relation: { key, type: 'id', relation: next },
+          ...(relationAt === undefined ? {} : { at: relationAt }),
+          title
+        })
+      )
+  }
+  return (
+    <div>
+      <RelationField
+        relation={relation}
+        targets={targets}
+        title={title}
+        onChange={change}
+        testId={`parameter-relation-${p.index}`}
+      />
+      {worked && (
+        <div
+          className="text-[10px] text-ink-muted"
+          data-testid={`parameter-relation-worked-${p.index}`}
+        >
+          (worked out: {signalText(worked)})
+        </div>
+      )}
+      {relationAt !== undefined && (
+        <div className="flex items-center gap-1 text-[10px] text-ink-muted">
+          <span className="min-w-0 truncate">was {relationText(p.relation)}</span>
+          <RemoveButton
+            label={`Inherit what ${title} depends on from the ${origin}`}
+            onClick={inherit}
+            testId={`parameter-relation-inherit-${p.index}`}
+          />
+        </div>
       )}
     </div>
   )
@@ -891,10 +993,11 @@ function OrphanView({
 const CLEAR_OWN = {
   name: clearVariantName,
   variable: clearVariantVariable,
-  formula: clearVariantFormula
+  formula: clearVariantFormula,
+  relation: clearVariantRelation
 }
 
-/** A name, variable or formula whose parameter is no longer in the base: it can only be removed. */
+/** A name, variable, formula or dependency whose parameter is no longer in the base: it can only be removed. */
 function OwnOrphanView({
   kind,
   orphan,

@@ -4,8 +4,12 @@ import { jsonEqual } from '../analysis/match'
 import { copy } from '../edit/properties'
 import {
   isPlaceholder,
+  listText,
   parametersOf,
   parameterTitle,
+  relationOf,
+  relationText,
+  sameRelation,
   wholeNumber,
   type BaseParameter
 } from '../variants'
@@ -225,6 +229,11 @@ export function entryKey(entry: JsonValue): string | undefined {
 export interface InstanceEntries {
   title: string
   entries: readonly JsonObject[]
+  /**
+   * The source's whole list, to check that the parent keeps which ingredient
+   * an entry gets (`placeWarnings`); absent: `entries`.
+   */
+  source?: JsonValue
 }
 
 export interface MergedEntries {
@@ -245,7 +254,8 @@ export interface MergedEntries {
  * warning when a number entry differs. One the updated instances held before
  * (`owned`) and no other instance needs (`others`) is theirs: it takes the
  * new contents, or is removed when no instance needs it any more. New ones
- * are appended in order.
+ * are appended in order. A changed list is put in the game's order
+ * (`siblingsInOrder`, `inOrder`).
  */
 export function mergeEntries(
   current: readonly JsonValue[],
@@ -255,8 +265,121 @@ export function mergeEntries(
 ): MergedEntries {
   const merger = new EntryMerger(current, added, owned, others)
   for (const { title, entries } of added) for (const entry of entries) merger.put(title, entry)
-  const { list, parents, warnings } = merger
-  return { list: jsonEqual(list, current) ? (current as JsonValue[]) : list, parents, warnings }
+  const { parents } = merger
+  const same = jsonEqual(merger.list, current)
+  const list = same ? (current as JsonValue[]) : inOrder(merger.siblingsInOrder(added))
+  const warnings = [
+    ...merger.warnings,
+    ...merger.relationWarnings(),
+    ...added.flatMap((a) => placeWarnings(a, list))
+  ]
+  return { list, parents, warnings }
+}
+
+/** The dependency of an entry as text, the same for entries that share a recipe's ingredients out. */
+function siblingKey(entry: JsonValue): string | undefined {
+  const relation = isJsonObject(entry) ? relationOf(entry) : undefined
+  return relation && `${relation.kind} ${relation.of}`
+}
+
+/** Which ingredient or product (from 1) each entry that depends on another one gets, by `entryKey`. */
+function placesOf(list: readonly JsonValue[]): Map<string, { sibling: string; nth: number }> {
+  const counts = new Map<string, number>()
+  const out = new Map<string, { sibling: string; nth: number }>()
+  for (const entry of list) {
+    const sibling = siblingKey(entry)
+    const key = entryKey(entry)
+    if (sibling === undefined || key === undefined) continue
+    const nth = (counts.get(sibling) ?? 0) + 1
+    counts.set(sibling, nth)
+    out.set(key, { sibling, nth })
+  }
+  return out
+}
+
+/**
+ * The first entry that is an ingredient of a recipe gets its first
+ * ingredient, the second its second (10 § Dependencies). Entries of other
+ * sources, or one an instance filled in itself, can change that count.
+ */
+function placeWarnings(
+  { title, entries, source }: InstanceEntries,
+  list: readonly JsonValue[]
+): string[] {
+  const wanted = placesOf(Array.isArray(source) ? source : entries)
+  if (!wanted.size) return []
+  const got = placesOf(list)
+  const moved = new Map<string, string[]>()
+  for (const entry of entries) {
+    const key = entryKey(entry) ?? ''
+    const [a, b] = [wanted.get(key), got.get(key)]
+    // Another dependency in the parent has its own warning.
+    if (!isPlaceholder(entry['id']) || !a || a.sibling !== b?.sibling || a.nth === b.nth) continue
+    const what = relationText(relationOf(entry))
+    moved.set(what, [...(moved.get(what) ?? []), entry['id']])
+  }
+  return [...moved].map(
+    ([what, ids]) =>
+      `${title}: ${listText(ids)} ${ids.length === 1 ? 'is' : 'are'} ${what}, but not in the same place in the parent's list, so the game fills in another one than in the source.`
+  )
+}
+
+/**
+ * What each entry has to stay below, by index: what it reads, and the entry
+ * before it with the same dependency, so that moving one up never changes
+ * the ingredient another gets. Entries that read each other have no order,
+ * so they do not hold each other.
+ */
+function heldBelow(list: readonly JsonValue[]): number[][] {
+  const byKey = new Map<string, number>()
+  list.forEach((entry, i) => {
+    const key = entryKey(entry)
+    if (key !== undefined && !byKey.has(key)) byKey.set(key, i)
+  })
+  const reads = list.map((entry) => readsOf(entry).flatMap((key) => byKey.get(key) ?? []))
+  const reached = reads.map((_, i) => reachedFrom(reads, i))
+  const previous = new Map<string, number>()
+  return reads.map((ats, i) => {
+    const below = ats.filter((at) => !reached[at]!.has(i))
+    const sibling = siblingKey(list[i]!)
+    if (sibling === undefined) return below
+    const before = previous.get(sibling)
+    previous.set(sibling, i)
+    return before === undefined ? below : [...below, before]
+  })
+}
+
+/** Everything an entry reads, directly or through what it reads. */
+function reachedFrom(reads: readonly number[][], from: number): Set<number> {
+  const out = new Set<number>()
+  const open = [...reads[from]!]
+  while (open.length) {
+    const at = open.pop()!
+    if (out.has(at)) continue
+    out.add(at)
+    open.push(...reads[at]!)
+  }
+  return out
+}
+
+/**
+ * The entries with each below what it reads: the game works parameters out
+ * from top to bottom, so a dependency or a formula can only read entries
+ * above it. Entries that are in order already keep their places, and so do
+ * those that depend on the same one among each other (`heldBelow`).
+ */
+export function inOrder(list: readonly JsonValue[]): JsonValue[] {
+  const below = heldBelow(list)
+  const placed = new Set<number>()
+  const seen = new Set<number>()
+  const put = (i: number): void => {
+    if (seen.has(i)) return
+    seen.add(i)
+    for (const at of below[i]!.toSorted((a, b) => a - b)) put(at)
+    placed.add(i)
+  }
+  list.forEach((_, i) => put(i))
+  return [...placed].map((i) => list[i]!)
 }
 
 /** The state of one `mergeEntries`. */
@@ -266,6 +389,8 @@ class EntryMerger {
   readonly warnings: string[] = []
   /** Keys whose entry this merge wrote: the first instance to bring one wins. */
   private readonly written = new Set<string>()
+  /** Placeholders the parent has with another dependency, by message. */
+  private readonly clashes = new Map<string, { title: string; clash: string; names: string[] }>()
 
   constructor(
     current: readonly JsonValue[],
@@ -301,12 +426,54 @@ class EntryMerger {
     }
     if (!this.owned.has(key) && !this.others.has(key) && !this.written.has(key))
       this.parents.add(key)
-    if (entry['type'] === 'number' && !jsonEqual(this.list[at], entry))
+    const kept = this.list[at] as JsonObject
+    const name = parameterTitle(parametersOf({ parameters: [entry] })[0]!)
+    if (entry['type'] === 'number' && !jsonEqual(kept, entry))
       this.warnings.push(
-        `${title}: the parent already has ${parameterTitle(
-          parametersOf({ parameters: [entry] })[0]!
-        )} with other values; the parent's is kept.`
+        `${title}: the parent already has ${name} with other values; the parent's is kept.`
       )
+    const [theirs, ours] = [relationOf(kept), relationOf(entry)]
+    if (!isPlaceholder(entry['id']) || sameRelation(theirs, ours)) return
+    const clash = `${relationText(ours)}, but ${relationText(theirs)} in the parent`
+    const names = this.clashes.get(`${title}: ${clash}`)?.names ?? []
+    this.clashes.set(`${title}: ${clash}`, { title, clash, names: [...names, name] })
+  }
+
+  /** Placeholders that depend on something else in the parent, one message for those alike. */
+  relationWarnings(): string[] {
+    return [...this.clashes.values()].map(
+      ({ title, clash, names }) =>
+        `${title}: ${listText(names)} ${names.length === 1 ? 'is' : 'are'} ${clash}; the parent's is kept. Another placeholder keeps them apart.`
+    )
+  }
+
+  /**
+   * The list with entries that depend on the same one in their source's
+   * order, which decides the ingredient each gets. Only where this merge
+   * wrote all of them: others' entries keep theirs.
+   */
+  siblingsInOrder(added: readonly InstanceEntries[]): JsonValue[] {
+    const list = [...this.list]
+    const rank = new Map<string, number>()
+    for (const { entries } of added)
+      for (const entry of entries) {
+        const key = entryKey(entry)
+        if (key !== undefined && !rank.has(key)) rank.set(key, rank.size)
+      }
+    const groups = new Map<string, number[]>()
+    list.forEach((entry, i) => {
+      const sibling = siblingKey(entry)
+      if (sibling !== undefined) groups.set(sibling, [...(groups.get(sibling) ?? []), i])
+    })
+    const rankAt = (i: number): number => rank.get(entryKey(this.list[i]!) ?? '') ?? 0
+    for (const places of groups.values()) {
+      if (!places.every((i) => this.written.has(entryKey(list[i]!) ?? ''))) continue
+      const sorted = places.toSorted((a, b) => rankAt(a) - rankAt(b))
+      places.forEach((place, n) => {
+        list[place] = this.list[sorted[n]!]!
+      })
+    }
+    return list
   }
 }
 
@@ -316,7 +483,7 @@ class EntryMerger {
  * instance holds (`others`) is removed, unless the parent still uses it: an
  * id entry whose placeholder is still in the parent's settings (`used`, asked
  * only when an id entry would go), or read by a kept entry's formula or named
- * by its `ingredient-of`; a number entry whose variable a kept entry's formula
+ * by its dependency (`ingredient-of`); a number entry whose variable a kept entry's formula
  * reads. An entry kept that way keeps what it reads in turn. The same array
  * when nothing goes.
  */
@@ -349,37 +516,47 @@ export function dropEntries(
   return left.length === current.length ? (current as JsonValue[]) : left
 }
 
-/** What the kept entries read: formula variables (`ts`, `p0_s`) and `ingredient-of` placeholders. */
+/**
+ * What an entry reads, as entry keys: the variables in its formula (`ts`, or
+ * `p0_s` for `parameter-0`), and the id it depends on (`ingredient-of`).
+ */
+function readsOf(entry: JsonValue): string[] {
+  if (!isJsonObject(entry)) return []
+  const relation = relationOf(entry)
+  const related = relation ? [`id:${relation.of}`] : []
+  const text = entry['formula']
+  if (typeof text !== 'string') return related
+  const formula = parseFormula(text)
+  // A formula the parser cannot read (`min(ts,100)`) still reads every name it mentions.
+  const names = formula ? variablesOf(formula) : (text.match(/[A-Za-z_]\w*/g) ?? [])
+  return [
+    ...related,
+    ...names.map((name) => {
+      const n = GAME_VARIABLE.exec(name)?.[1]
+      return n === undefined ? `variable:${name}` : `id:parameter-${n}`
+    })
+  ]
+}
+
+/** What the kept entries read. */
 class Reads {
-  private readonly names = new Set<string>()
-  private readonly placeholders = new Set<string>()
+  private readonly keys = new Set<string>()
 
   constructor(private readonly used: () => ReadonlySet<string>) {}
 
   add(entry: JsonValue): void {
-    if (!isJsonObject(entry)) return
-    const ingredientOf = entry['ingredient-of']
-    if (typeof ingredientOf === 'string') this.placeholders.add(ingredientOf)
-    const text = entry['formula']
-    if (typeof text !== 'string') return
-    const formula = parseFormula(text)
-    // A formula the parser cannot read (`min(ts,100)`) still keeps every name it mentions.
-    const names = formula ? variablesOf(formula) : (text.match(/[A-Za-z_]\w*/g) ?? [])
-    for (const name of names) {
-      this.names.add(name)
-      const n = GAME_VARIABLE.exec(name)?.[1]
-      if (n !== undefined) this.placeholders.add(`parameter-${n}`)
-    }
+    for (const key of readsOf(entry)) this.keys.add(key)
   }
 
   /** Whether an entry a deleted instance held is still needed. */
   needs(entry: JsonObject): boolean {
     if (entry['type'] === 'id') {
       const id = entry['id'] as string
-      return this.placeholders.has(id) || this.used().has(id)
+      // A filled-in entry is there for what depends on it, not for the settings with its signal.
+      return this.keys.has(`id:${id}`) || (isPlaceholder(id) && this.used().has(id))
     }
     const variable = entry['variable']
-    return typeof variable === 'string' && this.names.has(variable)
+    return typeof variable === 'string' && this.keys.has(`variable:${variable}`)
   }
 }
 

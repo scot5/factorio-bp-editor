@@ -4,6 +4,7 @@ import { parseFormula, variablesOf } from '../subbp/formula'
 import { entityOrphanText, settingLabel, type EntitySettingChange } from './entities'
 import { numberSlotValues, settingSignals } from './fields'
 import type { IdChange, NumberChange, NumberConflict, PlaceholderChange } from './resolve'
+import { relationKindText, relationText, type Relation } from './relations'
 import { orphanText, parameterTitle, signalText } from './rows'
 import {
   isGameVariable,
@@ -15,6 +16,7 @@ import {
   type VariantEntity,
   type VariantFormula,
   type VariantName,
+  type VariantRelation,
   type VariantVariable
 } from './types'
 
@@ -33,6 +35,7 @@ export type VariantWarningKind =
   | 'same-placeholder'
   | 'same-variable'
   | 'formula'
+  | 'relation'
   | 'placeholder'
 
 export interface VariantWarning {
@@ -55,6 +58,11 @@ export interface WarningInput {
   /** The entries that have a formula of the variant's own. */
   formulas?: readonly BaseParameter[]
   formulaOrphans?: readonly VariantFormula[]
+  /** The entries that have a dependency of the variant's own. */
+  relations?: readonly BaseParameter[]
+  relationOrphans?: readonly VariantRelation[]
+  /** The id each entry (by index) depends on, in the base's names. */
+  targets: ReadonlyMap<number, string | undefined>
   /** The variant's own entity settings, as written. */
   entitySettings?: readonly EntitySettingChange[]
   entityOrphans?: readonly VariantEntity[]
@@ -76,6 +84,10 @@ export function variantWarnings(input: WarningInput): VariantWarning[] {
       kind: 'orphan' as const,
       message: `No longer in the base: ${parameterTitle(f.key)} (formula ${f.formula}).`
     })),
+    ...(input.relationOrphans ?? []).map((r) => ({
+      kind: 'orphan' as const,
+      message: `No longer in the base: ${parameterTitle(r.key)} (${relationText(r.relation)}).`
+    })),
     ...(input.entityOrphans ?? []).map((e) => {
       const { title, detail } = entityOrphanText(e)
       return { kind: 'orphan' as const, message: `No longer in the base: ${title} (${detail}).` }
@@ -89,6 +101,7 @@ export function variantWarnings(input: WarningInput): VariantWarning[] {
     ...samePlaceholder(input),
     ...sameVariable(input),
     ...ownFormulas(input),
+    ...ownRelations(input),
     ...ownSettings(input)
   ]
 }
@@ -148,6 +161,27 @@ function ownFormulas(input: WarningInput): VariantWarning[] {
         kind: 'formula',
         message: `The formula of ${parameterTitle(p)} reads ${name}, which is no parameter's variable.`
       }))
+  })
+}
+
+/**
+ * The variant's own dependencies (§ Dependencies) on an id no entry above
+ * has: the game reads the parameters top to bottom.
+ */
+function ownRelations(input: WarningInput): VariantWarning[] {
+  if (!input.relations?.length) return []
+  const own = new Set(input.relations.map((p) => p.index))
+  const above = new Set<string | undefined>()
+  return parametersOf(input.blueprint).flatMap((p): VariantWarning[] => {
+    const found = !own.has(p.index) || !p.relation || above.has(p.relation.of)
+    if (p.type === 'id') above.add(p.id)
+    if (found) return []
+    return [
+      {
+        kind: 'relation',
+        message: `${parameterTitle(p)} is set to ${relationText(p.relation)}, which is no parameter above it, so the game cannot work it out.`
+      }
+    ]
   })
 }
 
@@ -348,25 +382,35 @@ function idWarnings(change: IdChange, input: WarningInput): VariantWarning[] {
   return [...out, ...ingredientWarnings(change, input)]
 }
 
-/** Asked parameters that are ingredients of a parameter the variant fills in. */
+/** Asked parameters that are ingredients or products of a parameter the variant fills in. */
 function ingredientWarnings(change: IdChange, input: WarningInput): VariantWarning[] {
   // Still asked after resolving: an ingredient the variant fills in too is not asked.
-  const dependents = input.parameters.filter(
-    (p) =>
-      entryAt(input.base, p.index)?.['ingredient-of'] === change.parameter.id &&
-      entryAt(input.blueprint, p.index)?.['parameter'] !== false
+  const titles = new Map(input.parameters.map((p) => [p.index, parameterTitle(p)]))
+  const dependents = parametersOf(input.blueprint).flatMap((p): [string, Relation][] =>
+    p.asked && p.relation && input.targets.get(p.index) === change.parameter.id
+      ? [[titles.get(p.index) ?? parameterTitle(p), p.relation]]
+      : []
   )
   if (dependents.length === 0) return []
-  const names = dependents.map(parameterTitle).join(', ')
+  const names = dependents.map(([title]) => title).join(', ')
   const one = dependents.length === 1
-  const what = one ? 'is an ingredient' : 'are ingredients'
+  const what = dependencyText(dependents.map(([, relation]) => relation))
   const pronoun = one ? 'it' : 'them'
   return [
     {
       kind: 'ingredient-of',
-      message: `${names} ${what} of ${parameterTitle(change.parameter)}, which this variant fills in. Check in game that the game still asks for ${pronoun}.`
+      message: `${names} ${what} ${parameterTitle(change.parameter)}, which this variant fills in. Check in game that the game still asks for ${pronoun}.`
     }
   ]
+}
+
+/** "is an ingredient of", "are products of", or "depend on" when they differ in kind. */
+function dependencyText(relations: readonly Relation[]): string {
+  const ending = (r: Relation): string => relationKindText(r.kind).split(' ').at(-2)!
+  const noun = ending(relations[0]!)
+  if (relations.some((r) => ending(r) !== noun)) return 'depend on'
+  if (relations.length > 1) return `are ${noun}s of`
+  return noun === 'ingredient' ? 'is an ingredient of' : 'is a product of'
 }
 
 function knownSignal(db: PrototypeDb, type: string, name: string): boolean {

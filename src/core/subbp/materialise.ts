@@ -6,6 +6,7 @@ import {
   isPlaceholder,
   parameterTitle,
   parametersOf,
+  relationOf,
   resolveVariant,
   type VariantChanges
 } from '../variants'
@@ -32,8 +33,8 @@ export interface Materialised {
   blueprint: Blueprint
   /**
    * The entries the parent's list gets (11 § Parameters), as the source has
-   * them: id entries of placeholders, and every number entry, with their
-   * names, variables and formulas.
+   * them: id entries of placeholders (and the filled-in ones those depend
+   * on), and every number entry, with their names, variables and formulas.
    */
   parameters: JsonObject[]
   /** The whole resolved source, which an instance's own parameters change (§ Own parameters). */
@@ -79,13 +80,7 @@ export function materialiseResolved(
   blueprint['item'] = 'blueprint'
 
   const list = Array.isArray(resolved['parameters']) ? resolved['parameters'] : []
-  const parameters = list
-    .filter((_, index) => !skip.has(index))
-    .filter(isJsonObject)
-    .filter(
-      (entry) =>
-        entry['type'] === 'number' || (entry['type'] === 'id' && isPlaceholder(entry['id']))
-    )
+  const parameters = placedEntries(list.filter((_, index) => !skip.has(index)).filter(isJsonObject))
   return {
     blueprint: blueprint as Blueprint,
     parameters,
@@ -93,6 +88,27 @@ export function materialiseResolved(
     hash,
     warnings: filledReads(title, parameters)
   }
+}
+
+/**
+ * The number entries and the id entries of placeholders. An entry that names
+ * a real signal has its value in the entities, so it only comes along where a
+ * placeholder depends on it (`'ingredient-of': 'electronic-circuit'`), or the
+ * dependency would point at nothing in the parent.
+ */
+function placedEntries(entries: readonly JsonObject[]): JsonObject[] {
+  const needed = new Set<unknown>()
+  // What an entry depends on is above it, so from the bottom up once is enough.
+  return entries
+    .toReversed()
+    .filter((entry) => {
+      if (entry['type'] === 'number') return true
+      if (entry['type'] !== 'id') return false
+      if (!isPlaceholder(entry['id']) && !needed.has(entry['id'])) return false
+      needed.add(relationOf(entry)?.of)
+      return true
+    })
+    .toReversed()
 }
 
 /**

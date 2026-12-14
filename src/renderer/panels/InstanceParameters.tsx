@@ -71,15 +71,16 @@ function InstanceRows({
     () => ({ version: VARIANT_VERSION, base: instance.source, values: [], ...overrides }),
     [instance.source, overrides]
   )
-  const target = useMemo<ParameterTarget>(
-    () => ({
+  const target = useMemo<ParameterTarget>(() => {
+    const worked = overrides ? workOut(base, overrides, db ?? undefined) : undefined
+    return {
       run: (command, args) => changeOwnParameters(id, command, args),
       origin: 'source',
-      fixed: overrides ? workOut(base, overrides, db ?? undefined).values : new Map(),
+      fixed: worked?.values ?? new Map(),
+      fixedIds: worked?.ids ?? new Map(),
       own: ownByIndex(base, own ?? [])
-    }),
-    [id, base, overrides, own, db]
-  )
+    }
+  }, [id, base, overrides, own, db])
   return (
     <ParameterTargetContext value={target}>
       <ParameterRows base={base} variant={variant} onResult={onResult} />

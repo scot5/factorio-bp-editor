@@ -255,6 +255,7 @@ export {
   clearVariantEntity,
   clearVariantFormula,
   clearVariantName,
+  clearVariantRelation,
   clearVariantValue,
   clearVariantVariable,
   isSettingCommand,
@@ -262,6 +263,7 @@ export {
   setVariantFormula,
   setVariantMeta,
   setVariantName,
+  setVariantRelation,
   setVariantValue,
   setVariantVariable,
   type AssignOrphanArgs,
@@ -272,6 +274,7 @@ export {
   type SetVariantFormulaArgs,
   type SetVariantMetaArgs,
   type SetVariantNameArgs,
+  type SetVariantRelationArgs,
   type SetVariantValueArgs,
   type SetVariantVariableArgs,
   type VariantIcons

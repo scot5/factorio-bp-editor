@@ -737,7 +737,7 @@ describe('transformInstances', () => {
     blueprint(host)['parameters'] = [own]
     const doc = placed(host, made(withEntries([provide, stack])))
     const after = transform(doc, { kind: 'delete' })
-    expect(blueprint(after)['parameters']).toEqual([own, provide, stack])
+    expect(blueprint(after)['parameters']).toEqual([provide, stack, own])
   })
 
   it('keeps what a kept formula reads, through the chain', () => {
@@ -749,7 +749,7 @@ describe('transformInstances', () => {
     const extra = { type: 'number', number: '7', name: 'Extra', variable: 'x' }
     const doc = placed(host, made(withEntries([provide, chained, extra])))
     const after = transform(doc, { kind: 'delete' })
-    expect(blueprint(after)['parameters']).toEqual([own, provide, chained])
+    expect(blueprint(after)['parameters']).toEqual([provide, chained, own])
   })
 
   it('keeps every name a formula the parser cannot read mentions', () => {
@@ -758,7 +758,7 @@ describe('transformInstances', () => {
     blueprint(host)['parameters'] = [own]
     const doc = placed(host, made(withEntries([provide, stack])))
     const after = transform(doc, { kind: 'delete' })
-    expect(blueprint(after)['parameters']).toEqual([own, stack])
+    expect(blueprint(after)['parameters']).toEqual([stack, own])
   })
 
   it('keeps the placeholder a kept entry names in ingredient-of', () => {
@@ -772,7 +772,7 @@ describe('transformInstances', () => {
     blueprint(host)['parameters'] = [own]
     const doc = placed(host, made(withEntries([provide])))
     const after = transform(doc, { kind: 'delete' })
-    expect(blueprint(after)['parameters']).toEqual([own, provide])
+    expect(blueprint(after)['parameters']).toEqual([provide, own])
   })
 
   it('makes detached entries the parent’s, so deleting another instance keeps them', () => {
