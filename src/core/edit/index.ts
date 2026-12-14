@@ -280,6 +280,19 @@ export {
   type VariantIcons
 } from './variant'
 export {
+  addableParameters,
+  addParameter,
+  heldEntries,
+  moveParameter,
+  removeParameter,
+  setParameter,
+  type AddParameterArgs,
+  type MoveParameterArgs,
+  type ParameterChange,
+  type RemoveParameterArgs,
+  type SetParameterArgs
+} from './parameters'
+export {
   composed,
   detachInstances,
   placeInstance,

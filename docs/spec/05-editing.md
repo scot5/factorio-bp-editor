@@ -148,16 +148,41 @@ Implemented in `src/core/edit/clipboard.ts`; the UI is in `src/renderer/store/cl
 
 ### Blueprint commands
 
-`setLabel`, `setDescription`, `setIcons`, `setSnapping`, `setTiles` (§ Tiles; covers adding, removing and filling), `setParameters`; `newBlueprint`, `extractSelectionToBlueprint` (implemented as a new document, § Copy and paste). Book commands (adding, removing, moving slots, the active slot) were removed when folders replaced books (2026-12-09): a book's slots are a folder's children in the library, ordered, moved and made active there (08 § Folders and books).
+`setLabel`, `setDescription`, `setIcons`, `setSnapping`, `setTiles` (§ Tiles; covers adding, removing and filling), the parameter commands (§ Parameters); `newBlueprint`, `extractSelectionToBlueprint` (implemented as a new document, § Copy and paste). Book commands (adding, removing, moving slots, the active slot) were removed when folders replaced books (2026-12-09): a book's slots are a folder's children in the library, ordered, moved and made active there (08 § Folders and books).
 
 `setLabel({ text })` and `setDescription({ text })` are implemented (`src/core/edit/blueprint.ts`). They work on any item (blueprint or planner). Empty text removes the key, as the game omits an empty label; an existing key keeps its position, and a new one goes where the game writes it (below). Each merges with the edit before it of the same kind, so typing is one undo step.
 
-**Implemented (M5 plan step 8a; `src/core/edit/book.ts`):** `setIcons` and `setSnapping`. `setParameters` is not done yet. Planner settings are in § Planners (step 8b).
+**Implemented (M5 plan step 8a; `src/core/edit/book.ts`):** `setIcons` and `setSnapping`. Planner settings are in § Planners (step 8b).
 
 - **Key order** (corpus survey of every item): a blueprint is `snap-to-grid`, `absolute-snapping`, `position-relative-to-grid`, `description`, `icons`, `entities`, …, `item`, `label`, `version`; a book is `blueprints`, `item`, `label`, `description`, `icons`, `active_index`, `version` (used for a folder's book fields, 08); a planner is `settings`, `item`, `label`, `version`. A new key goes after the last key before it in that order; existing keys never move. Not in the corpus, so guessed: a blueprint's `description` next to the snapping keys, and a planner's `description` (put after `label`).
 - **Icons:** `setIcons({ icons })` takes one signal or nothing per slot (4 slots) and writes `[{ signal, index }]` with 1-based indexes, items without `type` (02 § Version handling). Blueprints and books hold `icons` on the item, planners in `settings` (last there); a folder's book icons go through the same command (`editBookShell`, 08). An unchanged icon keeps its JSON; no icons removes the key.
 - **Snapping** (blueprints only): `setSnapping({ grid, absolute, offset })`. No grid removes all three keys; relative snapping removes `absolute-snapping` and `position-relative-to-grid`; a zero offset removes the offset. `absolute-snapping` is written only as `true`. Grid sizes are at least 1.
 **Contents** (`src/renderer/panels/ItemSummary.tsx`): the Blueprint tool window starts with the shown item's kind, icons, label and entity count (`item-summary`), then its sub-blueprints (11). With no entity selected, the inspector edits the item's **Icons** (4 signal pickers; read-only without game data, but icons can still be removed) and, for blueprints, its **Grid** (size, absolute snapping, offset).
+
+### Parameters
+
+Asked by the user on 2026-12-14: an ordinary blueprint's parameters can be changed, not only those of a variant (10) or a sub-blueprint instance (11). `src/core/edit/parameters.ts`, state commands because they look at the document's sub-blueprints. This replaces the one `setParameters` command planned before: each edit is its own undo step with its own label.
+
+| Command | Notes |
+| --- | --- |
+| `setParameter({ index, change, title, db? })` | Changes one thing about the entry at `index`, below. |
+| `addParameter({ index, title })` | Makes a signal or an amount in the settings that is no parameter yet (10 § Settings values) one, as ticking it in the game's dialog does. `index` is its place in `variantTargets`. A signal is replaced by the first free placeholder wherever it is used. |
+| `removeParameter({ index, title })` | Takes the entry out of the list. The settings stay as they are; an empty list is removed. |
+| `moveParameter({ index, to, title })` | The game reads the list from top to bottom, so the order decides what can read what and which ingredient an entry gets (10 § Background). |
+
+`change` is one of:
+
+- **`value`** (id entries) is written as a variant's value is (10 § Resolving step 2), but into the blueprint itself: an item, fluid, signal or recipe replaces every reference and unticks the entry, and another placeholder renames the parameter, with what depends on it and the formulas that read it.
+- **`number`** replaces the number in every setting that holds it, as the game matches numbers by value (10 § Resolving step 3), with the same warnings about shared values. A blank or fractional number is replaced in the entry only.
+- **`asked`**: `not-parametrised` on a number entry. An id that names a signal gets the first free placeholder. A placeholder is always asked for, so unticking it is refused: pick a value. An eleventh placeholder is refused.
+- **`name`**, **`variable`**, **`formula`**: trimmed; empty removes the key. Formulas that read a renamed variable follow. A formula makes the entry `dependent`, and removing it makes it a plain number.
+- **`relation`**: what an id entry depends on (10 § Dependencies), or `null`.
+
+**With sub-blueprints.** An entry an instance holds takes its source's contents on every update (11 § Parameters), so changing or removing it is refused: "Stack comes from sub-blueprint Station. Change it in that sub-blueprint's own parameters, or in its source." Other edits leave the settings of instances as they are, with a warning when they hold the old value. A placeholder that an instance's settings use cannot be filled in or renamed (the lock message, 11 § Locking), since they would lose their entry.
+
+**Inspector** (`BlueprintParameters.tsx`, in the Parameters section with nothing selected): per entry (`parameter-row`) its name (`parameter-name-N`), value (`parameter-value-N`), **Ask in game** (`parameter-asked-N`), variable and formula (`parameter-variable-N`, `parameter-formula-text-N`) or dependency (`parameter-relation-N`, `parameter-relation-N-of`), and buttons to move and remove it (`parameter-up-N`, `parameter-down-N`, `parameter-remove-N`). Entries of sub-blueprints are text only. Below them is **Add a parameter…** (`parameter-add`) with the signals and amounts in the settings, and what is wrong with the list (`parameter-warnings`, `parameterWarnings` in `variants/warnings.ts`): a formula or dependency that reads what is not above it, two entries with one variable, and a placeholder in the settings that has no entry. None of them block anything. In a variant document the section is that of 10 § Editing a variant.
+
+**Not yet:** changing an entry's `quality-condition`, and giving a value a quality (a variant can, 10 § Resolving step 2).
 
 ### Tiles
 

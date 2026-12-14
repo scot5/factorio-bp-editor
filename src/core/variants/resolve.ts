@@ -382,7 +382,10 @@ function changeId(
 }
 
 /** Rewrites every formula of a parameter list. */
-function renameFormulas(list: readonly JsonValue[], rename: (formula: string) => string): void {
+export function renameFormulas(
+  list: readonly JsonValue[],
+  rename: (formula: string) => string
+): void {
   for (const entry of list) {
     if (!isJsonObject(entry)) continue
     const formula = entry['formula']
@@ -421,7 +424,7 @@ function followReferences(entry: JsonObject, follow: ReadonlyMap<string, string>
 }
 
 /** Makes an id entry depend on another one, or on nothing (`null`). */
-function writeRelation(entry: JsonObject, relation: Relation | null): void {
+export function writeRelation(entry: JsonObject, relation: Relation | null): void {
   for (const kind of RELATION_KINDS) if (kind !== relation?.kind) delete entry[kind]
   if (!relation) return
   if (relation.kind in entry) entry[relation.kind] = relation.of
@@ -476,13 +479,24 @@ function applyVariables(
 }
 
 /** An entry's `name`, `variable` or `formula`, in its place or where the game writes it. */
-function writeEntryText(
+export function writeEntryText(
   entry: JsonObject,
   key: 'name' | 'variable' | 'formula',
   text: string
 ): void {
   if (key in entry) entry[key] = text
   else insertKey(entry, key, text, ENTRY_ORDER)
+}
+
+/** An entry's flag, in its place or where the game writes it; `undefined` removes it. */
+export function writeEntryFlag(
+  entry: JsonObject,
+  key: 'not-parametrised' | 'parameter' | 'dependent',
+  value: boolean | undefined
+): void {
+  if (value === undefined) delete entry[key]
+  else if (key in entry) entry[key] = value
+  else insertKey(entry, key, value, ENTRY_ORDER)
 }
 
 /** A number entry whose base value was replaced takes the new one. */
