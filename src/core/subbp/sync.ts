@@ -29,6 +29,7 @@ import type { PrototypeDb, PrototypeLookup } from '../prototypes'
 import type { Materialised } from './materialise'
 import {
   applyOverrides,
+  askedNumbers,
   hasOverrides,
   prepareOverrides,
   TakenNames,
@@ -168,6 +169,8 @@ class ParentWriter {
   private readonly sourceWarnings: string[] = []
   /** Every job's own parameters, and the names and numbers in use; made when first needed. */
   private own: { prepared: (PreparedOverrides | undefined)[]; taken: TakenNames } | undefined
+  /** Each job's check of its numbers against the parent's entries, once those are merged. */
+  private readonly collisions: NonNullable<Overridden['collisions']>[] = []
 
   constructor(
     private readonly parent: JsonObject,
@@ -188,6 +191,7 @@ class ParentWriter {
     const overridden = this.overridden(n)
     const { materialised } = overridden
     this.sourceWarnings.push(...materialised.warnings)
+    if (overridden.collisions) this.collisions.push(overridden.collisions)
     const sourceEntities = materialised.blueprint.entities ?? []
     if (!sourceEntities.length && !materialised.blueprint.tiles?.length)
       throw new CommandRejected(`${title} is empty, so it cannot be placed.`)
@@ -323,11 +327,11 @@ class ParentWriter {
    * sources use, also those of later jobs, before anything is picked.
    */
   private prepareOwn(): NonNullable<ParentWriter['own']> {
-    const taken = new TakenNames(this.base, this.ctx.otherEntries)
+    const taken = new TakenNames(this.base)
     const prepared = this.jobs.map(({ instance, source }) => {
       const blueprint = source.materialised.source
       const own = prepareOverrides(blueprint, instance.overrides, this.ctx.db ?? undefined)
-      taken.reserve(blueprint, instance, own)
+      taken.reserve(blueprint, instance.own ?? [], own)
       return own
     })
     return { prepared, taken }
@@ -449,6 +453,10 @@ class ParentWriter {
     const merged = mergeEntries(list, this.entries, owned, this.ctx.otherEntries ?? new Set())
     this.parentEntries = merged.parents
     this.warnings.push(...merged.warnings)
+    if (this.collisions.length) {
+      const asked = askedNumbers({ parameters: merged.list })
+      this.sourceWarnings.push(...this.collisions.flatMap((check) => check(asked)))
+    }
     if (merged.list === list) return
     if (Array.isArray(current)) setList(this.parent, 'parameters', merged.list)
     else insertKey(this.parent, 'parameters', merged.list, BLUEPRINT_ORDER)

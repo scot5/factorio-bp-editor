@@ -18,7 +18,7 @@ import {
 import { evaluateFormula, parseFormula, variablesOf } from './formula'
 import { materialiseResolved, type Materialised } from './materialise'
 import { entryKey, gameNumber, gameVariable, instanceEntryKeys } from './parameters'
-import type { Instance, OwnEntry } from './types'
+import { MAX_OWN_NAME, MAX_OWN_VARIABLE, type Instance, type OwnEntry } from './types'
 
 /**
  * An instance's own parameters (docs/spec/11-sub-blueprints.md § Own
@@ -46,8 +46,8 @@ export const hasOverrides = (changes: ParameterChanges | undefined): changes is 
 // ---------------------------------------------------------------------------
 // Names in use
 
-/** An asked number entry of the parent: the game replaces its value everywhere. */
-interface AskedNumber {
+/** An asked number entry: the game replaces its value everywhere. */
+export interface AskedNumber {
   key: string | undefined
   title: string
   number: number
@@ -55,8 +55,9 @@ interface AskedNumber {
 
 /**
  * The names, formula variables and numbers in use, to pick free ones. Every
- * instance of an update is reserved before anything is picked, so the result
- * does not depend on their order.
+ * instance of an update is reserved before anything is picked, so nothing
+ * picked equals what any of them uses, whatever their order. Which instance
+ * gets which free one does follow the order.
  */
 export class TakenNames {
   /** The parent's asked number entries. */
@@ -70,14 +71,8 @@ export class TakenNames {
   private readonly seen = new Set<JsonObject>()
   /** Numbers the instances set or work out: they are written as they are, so a picked one gives way. */
   private readonly written = new Set<number>()
-  /** The parent's entries whose literal was picked for an instance of the update. */
-  private readonly picked = new Set<string>()
 
-  /** `otherEntries`: the parent's entries that instances not in the update hold. */
-  constructor(
-    parent: JsonObject,
-    private readonly otherEntries: ReadonlySet<string> = new Set()
-  ) {
+  constructor(parent: JsonObject) {
     this.add(parent)
     this.asked = askedNumbers(parent)
   }
@@ -90,19 +85,24 @@ export class TakenNames {
     for (const n of numbersIn(blueprint)) this.numbers.add(n)
   }
 
-  /** Adds what one instance of the update uses: its source, its changes and what was worked out. */
+  /**
+   * Adds what one instance of the update uses: its source, its changes, what
+   * was worked out, and what was picked for it before (`own`), which the
+   * parent no longer has when the instance is added again.
+   */
   reserve(
     source: JsonObject,
-    instance: Pick<Instance, 'own' | 'entries' | 'parameters'>,
+    own: readonly OwnEntry[],
     prepared: PreparedOverrides | undefined
   ): void {
     this.addSource(source)
-    const literals = new Set(instance.own?.map((o) => o.number))
-    const held = new Set(instanceEntryKeys(instance))
-    for (const { key, number } of this.asked)
-      if (key !== undefined && held.has(key) && literals.has(number)) this.picked.add(key)
     if (!prepared) return
     this.addChanges(prepared.overrides)
+    for (const { name, variable, number } of own) {
+      if (name !== undefined) this.names.add(name)
+      if (variable !== undefined) this.variables.add(variable)
+      if (number !== undefined) this.numbers.add(number)
+    }
     for (const n of numbersWritten(prepared)) {
       this.numbers.add(n)
       this.written.add(n)
@@ -136,18 +136,6 @@ export class TakenNames {
     !this.written.has(n) &&
     !this.asked.some((a) => a.number === n && (a.key === undefined || !held.has(a.key)))
 
-  /**
-   * The parent's asked number entries the instance does not hold, without
-   * those that get another literal in this update (`keepsNumber`).
-   */
-  outside = (held: ReadonlySet<string>): AskedNumber[] =>
-    this.asked.filter(
-      ({ key, number }) =>
-        key === undefined ||
-        (!held.has(key) &&
-          !(this.picked.has(key) && this.written.has(number) && !this.otherEntries.has(key)))
-    )
-
   /** Adds what one instance's own parameters set, so that nothing picked equals it. */
   private addChanges(changes: ParameterChanges): void {
     for (const v of changes.values) if (v.type === 'number') this.numbers.add(v.value)
@@ -155,8 +143,9 @@ export class TakenNames {
     for (const v of changes.variables ?? []) this.variables.add(v.variable)
   }
 
-  freeName = (name: string): string => numbered(this.names, (n) => `${name} ${n}`)
-  freeVariable = (name: string): string => numbered(this.variables, (n) => `${name}_${n}`)
+  freeName = (name: string): string => numbered(this.names, (n) => withSuffix(name, ` ${n}`))
+  freeVariable = (name: string): string =>
+    numbered(this.variables, (n) => withSuffix(name, `_${n}`))
 
   /** The first free number after `from`, so it is about as large as the one it stands for. */
   freeNumber(from: number): number {
@@ -167,6 +156,13 @@ export class TakenNames {
     this.numbers.add(n)
     return n
   }
+}
+
+/** `Stack 2` or `stack_2`, cut short before the suffix where a record could not hold it. */
+function withSuffix(word: string, suffix: string): string {
+  const max = suffix.startsWith('_') ? MAX_OWN_VARIABLE : MAX_OWN_NAME
+  // Never half of a surrogate pair at the cut.
+  return word.slice(0, max - suffix.length).replace(/[\uD800-\uDBFF]$/, '') + suffix
 }
 
 /** The first of `make(2)`, `make(3)`, … not in `used`, which it joins. */
@@ -183,7 +179,7 @@ function numbersIn(blueprint: JsonObject): number[] {
   return [...own, ...numberSlotValues(blueprint)]
 }
 
-function askedNumbers(blueprint: JsonObject): AskedNumber[] {
+export function askedNumbers(blueprint: JsonObject): AskedNumber[] {
   const list = blueprint['parameters'] as JsonValue[] | undefined
   return parametersOf(blueprint).flatMap((p) => {
     const number = wholeNumber(p.number)
@@ -374,6 +370,8 @@ export interface Overridden {
   overrides?: ParameterChanges
   /** The separate entries its number parameters got. */
   own?: OwnEntry[]
+  /** Warnings for numbers that equal another parameter's, given the parent's entries after the update. */
+  collisions?: (parent: readonly AskedNumber[]) => string[]
 }
 
 const NOTHING: WorkedOut = { values: new Map(), formulas: new Map(), mixed: [] }
@@ -444,19 +442,19 @@ export function applyOverrides(
     ...worked.mixed.map(
       (titles) =>
         `${title}: ${titles.join(' and ')} share a value in the source but need different ones, so their formulas were not worked out.`
-    ),
-    ...mixedUp(
-      title,
-      rows,
-      worked,
-      askedNumbers({ parameters: result.parameters }),
-      used.outside(held)
     )
   ]
+  const inside = askedNumbers({ parameters: result.parameters })
   return {
     materialised: { ...result, warnings },
     overrides: rekeyed(overrides, rows),
-    own
+    own,
+    collisions: (parent) => {
+      const outside = parent.filter(
+        (a) => !inside.some((b) => b.key === a.key && b.number === a.number)
+      )
+      return mixedUp(title, rows, worked, inside, outside)
+    }
   }
 }
 
@@ -527,7 +525,9 @@ function ownEntries(
     separator: ' ' | '_'
   ): string | undefined => {
     if (!word) return undefined
-    if (old?.startsWith(word + separator) && taken.keepsWord(old)) return old
+    const at = old?.lastIndexOf(separator) ?? -1
+    if (old !== undefined && at > 0 && withSuffix(word, old.slice(at)) === old)
+      if (taken.keepsWord(old)) return old
     return separator === ' ' ? taken.freeName(word) : taken.freeVariable(word)
   }
   const literalFor = (row: ParameterRow, old: number | undefined): number | undefined => {

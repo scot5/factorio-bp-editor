@@ -36,6 +36,10 @@ export const MemberSchema = z.object({
   at: PositionSchema
 })
 
+/** The longest name and formula variable a separate entry gets. */
+export const MAX_OWN_NAME = 600
+export const MAX_OWN_VARIABLE = 200
+
 /**
  * The separate parent entry of a number parameter the instance changed (11
  * § Own parameters): the name, formula variable and literal picked for it,
@@ -44,8 +48,8 @@ export const MemberSchema = z.object({
 export const OwnEntrySchema = z.object({
   key: ParameterKeySchema,
   type: z.literal('number'),
-  name: z.string().min(1).max(600).optional(),
-  variable: z.string().min(1).max(200).optional(),
+  name: z.string().min(1).max(MAX_OWN_NAME).optional(),
+  variable: z.string().min(1).max(MAX_OWN_VARIABLE).optional(),
   number: z.int().optional()
 })
 

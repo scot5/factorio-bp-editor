@@ -552,6 +552,59 @@ describe('review fixes', () => {
       expect(doc.warnings).toEqual([])
       expect(sync(doc, updates).changed).toBe(false)
     })
+
+    it('warns when the source puts another parameter in the place of the one picked', () => {
+      const other = station()
+      const extra = { type: 'number', number: '1012', name: 'Extra', variable: 'stack_2' }
+      list(other).push(extra)
+      const doc = sync(change(grid(2), 0, picks), [{ id: 's0', source: 'other' }, updates[1]!], {
+        sources: Object.fromEntries(
+          Object.entries({ src: station(), other }).map(([title, blueprint]) => [
+            title,
+            { title, materialised: materialise({ title, blueprint }) }
+          ])
+        )
+      })
+      expect(named(doc, 'Extra')).toEqual(extra)
+      expect(doc.warnings).toEqual([
+        'src: Wagon is 1012, the same as Extra; the game will change them together.'
+      ])
+    })
+
+    it('does not pick what another instance keeps when the parent has lost the entries', () => {
+      const both = change(change(grid(2), 0, picks), 1, picks)
+      expect([constant(both, 0, 1), constant(both, 1, 1)]).toEqual([1012, 1013])
+      const lost: Doc = {
+        ...both,
+        envelope: { blueprint: { ...blueprintOf(both), parameters: [] } } as BlueprintEnvelope
+      }
+      const source = station()
+      list(source).push({ type: 'number', number: '1013', name: 'Extra', variable: 'stack_3' })
+      const doc = sync(
+        lost,
+        ['s0', 's1'].map((i) => ({ id: i, source: 'src' })),
+        { source }
+      )
+      expect([constant(doc, 0, 1), constant(doc, 1, 1)]).toEqual([1012, 1014])
+      expect(named(doc, 'Stack 2')!['variable']).toBe('stack_2')
+      expect(named(doc, 'Stack 3')!['variable']).toBe('stack_4')
+    })
+  })
+
+  it('cuts a picked variable to what the record holds', () => {
+    const source = station()
+    const long = 's'.repeat(199)
+    list(source)[2]!['variable'] = long
+    list(source)[3]!['formula'] = `${long}*40`
+    const picks: ParameterChanges = {
+      values: [],
+      formulas: [{ key: key(2, source), type: 'number', formula: 'p0_s/2' }]
+    }
+    const doc = change(grid(1), 0, picks, { source })
+    const variable = `${'s'.repeat(198)}_2`
+    expect(named(doc, 'Stack 2')!['variable']).toBe(variable)
+    expect(named(doc, 'Wagon 2')!['formula']).toBe(`${variable}*40`)
+    expect(sync(doc, [{ id: 's0', source: 'src' }], { source }).changed).toBe(false)
   })
 })
 
