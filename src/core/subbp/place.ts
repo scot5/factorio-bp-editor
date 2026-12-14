@@ -217,7 +217,7 @@ function addParameters(
 ): MergedEntries {
   const current = parent['parameters']
   const list: JsonValue[] = Array.isArray(current) ? current : []
-  const added = [{ title, entries: parameters, source: source['parameters'] }]
+  const added = [{ title, entries: parameters, source: source['parameters'] ?? null }]
   const merged = mergeEntries(list, added, new Set(), others)
   if (merged.list === list) return merged
   if (Array.isArray(current)) parent['parameters'] = merged.list

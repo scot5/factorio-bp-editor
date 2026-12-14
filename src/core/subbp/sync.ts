@@ -229,7 +229,7 @@ class ParentWriter {
     this.entries.push({
       title,
       entries: materialised.parameters,
-      source: materialised.source['parameters']
+      source: materialised.source['parameters'] ?? null
     })
 
     const members: Member[] = sourceEntities.flatMap((e) =>

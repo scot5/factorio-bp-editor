@@ -233,7 +233,7 @@ export interface InstanceEntries {
    * The source's whole list, to check that the parent keeps which ingredient
    * an entry gets (`placeWarnings`); absent: `entries`.
    */
-  source?: JsonValue | undefined
+  source?: JsonValue
 }
 
 export interface MergedEntries {
