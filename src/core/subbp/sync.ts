@@ -27,6 +27,15 @@ import {
 } from '../model'
 import type { PrototypeDb, PrototypeLookup } from '../prototypes'
 import type { Materialised } from './materialise'
+import {
+  applyOverrides,
+  askedNumbers,
+  hasOverrides,
+  prepareOverrides,
+  TakenNames,
+  type Overridden,
+  type PreparedOverrides
+} from './overrides'
 import { instanceEntryKeys, mergeEntries, type InstanceEntries } from './parameters'
 import { checkRailGrid, entryKeys, orient } from './place'
 import type { Instance, Member, Placement } from './types'
@@ -156,6 +165,12 @@ class ParentWriter {
   private readonly newTiles: BlueprintTile[] = []
   readonly changed: number[][] = []
   private readonly warnings: string[] = []
+  /** Warnings of the materialised sources, shown first. */
+  private readonly sourceWarnings: string[] = []
+  /** Every job's own parameters, and the names and numbers in use; made when first needed. */
+  private own: { prepared: (PreparedOverrides | undefined)[]; taken: TakenNames } | undefined
+  /** Each job's check of its numbers against the parent's entries, once those are merged. */
+  private readonly collisions: NonNullable<Overridden['collisions']>[] = []
 
   constructor(
     private readonly parent: JsonObject,
@@ -172,7 +187,11 @@ class ParentWriter {
 
   update(n: number): Instance {
     const { instance, source, sourceId } = this.jobs[n]!
-    const { materialised, title } = source
+    const { title } = source
+    const overridden = this.overridden(n)
+    const { materialised } = overridden
+    this.sourceWarnings.push(...materialised.warnings)
+    if (overridden.collisions) this.collisions.push(overridden.collisions)
     const sourceEntities = materialised.blueprint.entities ?? []
     if (!sourceEntities.length && !materialised.blueprint.tiles?.length)
       throw new CommandRejected(`${title} is empty, so it cannot be placed.`)
@@ -225,6 +244,10 @@ class ParentWriter {
     const record = copy(instance as unknown as JsonObject) as unknown as Instance
     if (shared.length) record.shared = shared.map((k) => ({ src: k.src, entity: k.end.entity }))
     else delete record.shared
+    if (overridden.overrides) record.overrides = overridden.overrides
+    else delete record.overrides
+    if (overridden.own?.length) record.own = overridden.own
+    else delete record.own
     return {
       ...record,
       source: sourceId,
@@ -289,6 +312,29 @@ class ParentWriter {
     }
     this.warnings.push(...replaceWarnings(newlyKept, 0))
     return shared
+  }
+
+  /** What job `n` gets of its source: the source itself, or with its own parameters applied. */
+  private overridden(n: number): Overridden {
+    const { instance, source } = this.jobs[n]!
+    if (!hasOverrides(instance.overrides)) return { materialised: source.materialised }
+    const { prepared, taken } = (this.own ??= this.prepareOwn())
+    return applyOverrides(source, instance, prepared[n]!, taken, this.ctx.db ?? undefined)
+  }
+
+  /**
+   * Works out every job's own parameters and reserves what they and the
+   * sources use, also those of later jobs, before anything is picked.
+   */
+  private prepareOwn(): NonNullable<ParentWriter['own']> {
+    const taken = new TakenNames(this.base)
+    const prepared = this.jobs.map(({ instance, source }) => {
+      const blueprint = source.materialised.source
+      const own = prepareOverrides(blueprint, instance.overrides, this.ctx.db ?? undefined)
+      taken.reserve(blueprint, instance.own ?? [], own)
+      return own
+    })
+    return { prepared, taken }
   }
 
   /** Refuses an entity the new ones would replace, or a member they would newly share. */
@@ -407,6 +453,10 @@ class ParentWriter {
     const merged = mergeEntries(list, this.entries, owned, this.ctx.otherEntries ?? new Set())
     this.parentEntries = merged.parents
     this.warnings.push(...merged.warnings)
+    if (this.collisions.length) {
+      const asked = askedNumbers({ parameters: merged.list })
+      this.sourceWarnings.push(...this.collisions.flatMap((check) => check(asked)))
+    }
     if (merged.list === list) return
     if (Array.isArray(current)) setList(this.parent, 'parameters', merged.list)
     else insertKey(this.parent, 'parameters', merged.list, BLUEPRINT_ORDER)
@@ -425,7 +475,7 @@ class ParentWriter {
       removeReferences(this.parent, this.removed)
     }
     this.writeTiles()
-    const warnings = [...this.jobs.flatMap((j) => j.source.materialised.warnings), ...this.warnings]
+    const warnings = [...this.sourceWarnings, ...this.warnings]
     dropped.forEach((count, n) => {
       if (!count) return
       const wires = count === 1 ? '1 wire' : `${count} wires`

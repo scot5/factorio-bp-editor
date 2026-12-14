@@ -166,19 +166,42 @@ class Solver {
       return new Missing(`uses ${name}, which names no id parameter`)
     if (isPlaceholder(target.id))
       return new Missing(`uses the unset parameter ${parameterTitle(target)}`)
-    if (!this.db) return new Missing('needs game data')
-    if (m[2] === 's') {
-      const size = this.db.items[target.id]?.stackSize
-      return size ?? new Missing(`needs the stack size of ${target.id}, which is unknown`, true)
-    }
-    if (m[3] !== undefined) {
-      const recipe = this.db.recipes[target.id]
-      if (!recipe) return new Missing(`needs the recipe ${target.id}, which is unknown`, true)
-      return recipe.ingredients[Number(m[3]) - 1]?.amount ?? 0
-    }
-    // Crafting time (seconds or ticks?) and rocket capacity (item weights) are not in the dump.
-    return new Missing(`uses ${name}, which the editor cannot work out`)
+    return gameValueOf(name, m, target.id, this.db)
   }
+}
+
+/** What a game variable (`name`, matched as `m`) gives for an item, fluid or recipe. */
+function gameValueOf(
+  name: string,
+  m: RegExpExecArray,
+  id: string,
+  db: PrototypeDb | undefined
+): number | Missing {
+  if (!db) return new Missing('needs game data')
+  if (m[2] === 's') {
+    const size = db.items[id]?.stackSize
+    return size ?? new Missing(`needs the stack size of ${id}, which is unknown`, true)
+  }
+  if (m[3] !== undefined) {
+    const recipe = db.recipes[id]
+    if (!recipe) return new Missing(`needs the recipe ${id}, which is unknown`, true)
+    return recipe.ingredients[Number(m[3]) - 1]?.amount ?? 0
+  }
+  // Crafting time (seconds or ticks?) and rocket capacity (item weights) are not in the dump.
+  return new Missing(`uses ${name}, which the editor cannot work out`)
+}
+
+/** A formula's game variable split up: the placeholder's number and what it reads (`s`, `i1`). */
+export function gameVariable(name: string): { n: number; reads: string } | undefined {
+  const m = GAME_VARIABLE.exec(name)
+  return m ? { n: Number(m[1]), reads: m[2]! } : undefined
+}
+
+/** A game variable's value for `id`, or undefined without (that) game data. */
+export function gameNumber(name: string, id: string, db?: PrototypeDb): number | undefined {
+  const m = GAME_VARIABLE.exec(name)
+  const value = m ? gameValueOf(name, m, id, db) : undefined
+  return typeof value === 'number' ? value : undefined
 }
 
 /**

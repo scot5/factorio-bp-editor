@@ -208,6 +208,80 @@ test('selects an instance from Contents, swaps its variant, detaches it, and und
   })
 })
 
+const PARAMETRISED = encode({
+  blueprint: {
+    item: 'blueprint',
+    label: 'Loader',
+    entities: [
+      { entity_number: 1, name: 'iron-chest', position: { x: 0.5, y: 0.5 }, bar: 7 },
+      {
+        entity_number: 2,
+        name: 'constant-combinator',
+        position: { x: 1.5, y: 0.5 },
+        control_behavior: {
+          sections: { sections: [{ index: 1, filters: [{ index: 1, name: 'coal', count: 1011 }] }] }
+        }
+      }
+    ],
+    parameters: [
+      { type: 'number', number: '7', name: 'Slots', variable: 'slots' },
+      { type: 'number', number: '1011', name: 'Amount', formula: 'slots*50', dependent: true }
+    ],
+    version: 562954250027018
+  }
+})
+
+test('gives one sub-blueprint a value and a formula of its own, kept over a relaunch', async () => {
+  const userData = mkdtempSync(join(tmpdir(), 'fbe-e2e-'))
+  await withApp(userData, async (page) => {
+    await importString(page, PARAMETRISED, 2)
+    await save(page, 'Loader')
+    await openPanel(page, 'library')
+    await importString(page, poles('Grid'), 2)
+    await save(page, 'Grid')
+    await dropEntry(page, 'Loader')
+    await openPanel(page, 'blueprint')
+    await openPanel(page, 'inspector')
+    await page.getByTestId('subbp-contents-row').click()
+
+    const own = page.getByTestId('subbp-parameters')
+    await page.getByTestId('subbp-parameters-toggle').click()
+    await expect(own.getByTestId('parameter-value-0')).toHaveAttribute('placeholder', '7')
+    await own.getByTestId('parameter-value-0').fill('4')
+    await own.getByTestId('parameter-value-0').press('Enter')
+    await expect(own).toHaveAttribute('data-changed', 'true')
+    await expect(own.getByTestId('parameter-own-0')).toHaveText('in the parent: Slots 2, slots_2')
+    await own.getByTestId('parameter-formula-text-1').click()
+    await own.getByTestId('parameter-formula-text-1-input').fill('slots*80')
+    await own.getByTestId('parameter-formula-text-1-input').press('Enter')
+    await expect(own.getByTestId('parameter-formula-1')).toContainText('was slots*50')
+    await expect(page.getByTestId('subbp-contents-row')).toContainText('own parameters')
+
+    // Nothing selected: the parent's list has the entries of its own.
+    await page.getByTestId('blueprint-canvas').click({ position: { x: 5, y: 5 } })
+    await expect(page.getByTestId('parameter-row')).toHaveText([
+      /Slots 2.*4/,
+      /Amount 2.*slots_2\*80/
+    ])
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+    await page.keyboard.press('Control+s')
+    await expect(page.getByTestId('dirty')).toHaveCount(0)
+  })
+
+  await withApp(userData, async (page) => {
+    await openPanel(page, 'library')
+    await page.getByTestId('library-entry').filter({ hasText: 'Grid' }).dblclick()
+    await openPanel(page, 'blueprint')
+    await openPanel(page, 'inspector')
+    await page.getByTestId('subbp-contents-row').click()
+    const own = page.getByTestId('subbp-parameters')
+    await expect(own.getByTestId('parameter-value-0')).toHaveValue('4')
+    await page.getByTestId('subbp-parameters-reset').click()
+    await expect(own).toHaveAttribute('data-changed', 'false')
+    await expect(own.getByTestId('parameter-formula-1')).toContainText('slots*50')
+  })
+})
+
 const unloader = (chests: number): string =>
   encode({
     blueprint: {

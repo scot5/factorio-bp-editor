@@ -178,12 +178,30 @@ export function staleIds(
   const list = shownInstances(doc)
   const current = new Map<string, string>()
   for (const id of new Set(list.map((i) => i.source))) {
-    const entry = index.entries.find((e) => e.id === id)
-    const c = checked[id]
-    if (entry && isFresh(c, index, entry, db) && c.result.ok)
-      current.set(id, c.result.value.materialised.hash)
+    const source = currentSource(id, checked, index, db)
+    if (source) current.set(id, source.materialised.hash)
   }
   return staleInstances(list, current)
+}
+
+/** A source as it is now, or undefined while it is read or when it could not be. */
+export function currentSource(
+  id: string,
+  checked: Readonly<Record<string, Checked>>,
+  index: LibraryIndex,
+  db: PrototypeDb | null
+): SyncSource | undefined {
+  const entry = index.entries.find((e) => e.id === id)
+  const c = checked[id]
+  return entry && isFresh(c, index, entry, db) && c.result.ok ? c.result.value : undefined
+}
+
+/** `currentSource`, kept up to date; `useSourceCheck` reads it. */
+export function useSource(id: string): SyncSource | undefined {
+  const checked = useSourceChecks((s) => s.checked)
+  const index = useLibrary((s) => s.index)
+  const db = useAssets((s) => s.db)
+  return currentSource(id, checked, index, db)
 }
 
 const NONE: ReadonlySet<string> = new Set()

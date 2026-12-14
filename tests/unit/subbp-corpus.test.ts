@@ -463,3 +463,95 @@ describe('instances of a base and its variants', () => {
     )
   })
 })
+
+describe('own parameters on the corpus stations (11 § Own parameters)', () => {
+  const db = {
+    items: { 'iron-plate': { stackSize: 100 }, coal: { stackSize: 50 } },
+    recipes: {}
+  } as unknown as PrototypeDb
+
+  it('loads two items with one station, each with its own amounts, and updates to no change', () => {
+    const base = byName('updated_provider_station.txt')
+    const all = parametersOf(base)
+    const item = (name: string): ParameterValue => ({
+      key: keyOf(all[0]!, all),
+      type: 'id',
+      value: { name }
+    })
+    const materialised = materialise({ title: 'Provider', blueprint: base })
+    const sources = { src: { title: 'Provider', materialised } }
+    let envelope = emptyParent()
+    let links: DocumentLinks = {}
+    const step = (result: ExecuteResult): ExecuteResult & { ok: true } => {
+      if (!result.ok) throw new Error(result.message)
+      ;({ envelope, links } = result)
+      return result
+    }
+    for (const [i, id] of ['iron', 'coal', 'asked'].entries())
+      step(
+        execute(
+          envelope,
+          emptyHistory(),
+          placeInstance,
+          {
+            id,
+            source: 'src',
+            title: 'Provider',
+            materialised,
+            placement: { turns: 0, mirror: false, offset: { x: 0, y: i * 200 } },
+            lookup
+          },
+          { links }
+        )
+      )
+    const before = (envelope as { blueprint: JsonObject }).blueprint['parameters']
+    const updates = [
+      { id: 'iron', source: 'src', overrides: { values: [item('iron-plate')] } },
+      { id: 'coal', source: 'src', overrides: { values: [item('coal')] } }
+    ]
+    const args = { sources, lookup, db }
+    step(execute(envelope, emptyHistory(), syncInstances, { ...args, updates }, { links }))
+
+    const blueprint = (envelope as { blueprint: JsonObject }).blueprint
+    expect(blueprint['parameters']).toEqual(before)
+    const entitiesOf = (id: string): JsonObject => {
+      const numbers = new Set(
+        links.instances!.find((i) => i.id === id)!.members.map((m) => m.entity)
+      )
+      const list = blueprint['entities'] as JsonObject[]
+      return { entities: list.filter((e) => numbers.has(e['entity_number'] as number)) }
+    }
+    // Stack 10011, Wagon 100140 and Priority Increase 100116 in the source.
+    const amounts = (id: string): Set<number> => new Set(numberSlotValues(entitiesOf(id)))
+    const literals = [10011, 100140, 1001160, 100116]
+    const used = literals.filter((n) => amounts('asked').has(n))
+    expect(used.length).toBeGreaterThan(0)
+    const worked = new Map([
+      [10011, 1],
+      [100140, 40],
+      [1001160, 160],
+      [100116, 16]
+    ])
+    for (const [id, stack] of [
+      ['iron', 100],
+      ['coal', 50]
+    ] as const)
+      for (const n of used) {
+        expect(amounts(id).has(n)).toBe(false)
+        expect(amounts(id).has(worked.get(n)! * stack)).toBe(true)
+      }
+    expect(JSON.stringify(entitiesOf('iron'))).not.toContain('parameter-0')
+    expect(JSON.stringify(entitiesOf('asked'))).toContain('parameter-0')
+
+    const again = step(
+      execute(
+        envelope,
+        emptyHistory(),
+        syncInstances,
+        { ...args, updates: ['iron', 'coal', 'asked'].map((id) => ({ id, source: 'src' })) },
+        { links }
+      )
+    )
+    expect(again.changed).toBe(false)
+  })
+})

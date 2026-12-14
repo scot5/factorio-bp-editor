@@ -53,6 +53,7 @@ import { useLibrary } from '../store/library'
 import { Check, NameField, QualitySelect, RemoveButton } from './FormParts'
 import { SELECT, SMALL_BUTTON } from './form-styles'
 import { IconSlots } from './ItemForms'
+import { useParameterTarget, type ParameterTarget } from './parameter-target'
 import { EntityOrphanView, VariantEntityList } from './VariantEntities'
 
 /**
@@ -175,24 +176,8 @@ function VariantParameters({
   onResult: Run
 }>): React.JSX.Element {
   const db = useAssets((s) => s.db)
-  const { rows, orphans, nameOrphans, variableOrphans, formulaOrphans } = useMemo(
-    () => variantRows(base, variant),
-    [base, variant]
-  )
+  const found = useMemo(() => variantRows(base, variant), [base, variant])
   const entityOrphans = useMemo(() => entityRows(base, variant).orphans, [base, variant])
-  const ownOrphans = [
-    ...nameOrphans.map((orphan) => ({ kind: 'name' as const, orphan })),
-    ...variableOrphans.map((orphan) => ({ kind: 'variable' as const, orphan })),
-    ...formulaOrphans.map((orphan) => ({ kind: 'formula' as const, orphan }))
-  ]
-  const computed = useMemo(
-    () => computedDependents(base, variant, rows, db),
-    [base, variant, rows, db]
-  )
-  // Formulas as resolved: a renamed placeholder renames their variables (10 § Resolving step 2).
-  const formulas = useMemo(() => resolvedFormulas(base, variant), [base, variant])
-  const shown = rows.filter((r) => !r.hidden)
-  const hidden = rows.filter((r) => r.hidden)
   const warnings = useMemo(
     () =>
       doc.base
@@ -200,75 +185,23 @@ function VariantParameters({
         : [],
     [doc.base, variant, db]
   )
-  const choices = useMemo(() => (db ? parameterValueChoices(db) : []), [db])
-  // A settings value cannot take a placeholder (10 § Resolving step 2).
-  const settingChoices = useMemo(() => choices.filter((c) => !isPlaceholder(c.name)), [choices])
 
   return (
     <>
       <div className="panel-title mt-2">Parameters</div>
-      <div className="space-y-1.5 px-3 text-[12px]" data-testid="parameters-section">
-        {rows.length === 0 && (
-          <p className="m-0 text-ink-muted">
-            The base has no parameters; this variant can still have its own entity settings, label,
-            description and icons.
-          </p>
-        )}
-        {shown.map((row) => (
-          <ValueRow
-            // A rebase that puts another parameter at this place remounts the row, so a
-            // number still being typed is never stored for the other parameter.
-            key={JSON.stringify(row.key)}
-            base={base}
-            variant={variant}
-            row={row}
-            db={db}
-            choices={row.parameter.setting ? settingChoices : choices}
-            computed={computed.get(row.parameter.index)}
-            formula={formulas.get(row.parameter.index)}
-            onResult={onResult}
-          />
-        ))}
-        {hidden.length > 0 && (
-          <OtherValues rows={hidden}>
-            {hidden.map((row) => (
-              <ValueRow
-                key={JSON.stringify(row.key)}
-                base={base}
-                variant={variant}
-                row={row}
-                db={db}
-                choices={row.parameter.setting ? settingChoices : choices}
-                computed={computed.get(row.parameter.index)}
-                formula={formulas.get(row.parameter.index)}
-                onResult={onResult}
-              />
-            ))}
-          </OtherValues>
-        )}
-      </div>
+      <RowList
+        base={base}
+        variant={variant}
+        rows={found.rows}
+        empty="The base has no parameters; this variant can still have its own entity settings, label, description and icons."
+        onResult={onResult}
+      />
       <VariantEntityList base={base} variant={variant} onResult={onResult} />
-      {orphans.length + ownOrphans.length + entityOrphans.length > 0 && (
-        <>
-          <div className="panel-title mt-2 text-danger">No longer in the base</div>
-          <div className="space-y-1 px-3 text-[12px]" data-testid="variant-orphans">
-            {orphans.map((orphan) => (
-              <OrphanView key={orphan.at} orphan={orphan} rows={rows} onResult={onResult} />
-            ))}
-            {ownOrphans.map(({ kind, orphan }) => (
-              <OwnOrphanView
-                key={`${kind}-${orphan.at}`}
-                kind={kind}
-                orphan={orphan}
-                onResult={onResult}
-              />
-            ))}
-            {entityOrphans.map((orphan) => (
-              <EntityOrphanView key={`entity-${orphan.at}`} orphan={orphan} onResult={onResult} />
-            ))}
-          </div>
-        </>
-      )}
+      <Orphans found={found} more={entityOrphans.length} onResult={onResult}>
+        {entityOrphans.map((orphan) => (
+          <EntityOrphanView key={`entity-${orphan.at}`} orphan={orphan} onResult={onResult} />
+        ))}
+      </Orphans>
       <VariantMeta doc={doc} base={base} variant={variant} onResult={onResult} />
       {warnings.length > 0 && (
         <>
@@ -282,6 +215,138 @@ function VariantParameters({
           </ul>
         </>
       )}
+    </>
+  )
+}
+
+/**
+ * The parameters of `base` with the changes `variant` makes, and the changes
+ * that no longer match: what a sub-blueprint instance shows (11 § Own
+ * parameters), without the rest of a variant.
+ */
+export function ParameterRows({
+  base,
+  variant,
+  onResult
+}: Readonly<{ base: JsonObject; variant: VariantDef; onResult: Run }>): React.JSX.Element {
+  const found = useMemo(() => variantRows(base, variant), [base, variant])
+  return (
+    <>
+      <RowList
+        base={base}
+        variant={variant}
+        rows={found.rows}
+        empty="The source has no parameters."
+        onResult={onResult}
+      />
+      <Orphans found={found} onResult={onResult} />
+    </>
+  )
+}
+
+function RowList({
+  base,
+  variant,
+  rows,
+  empty,
+  onResult
+}: Readonly<{
+  base: JsonObject
+  variant: VariantDef
+  rows: readonly ParameterRow[]
+  /** Shown when there are no rows. */
+  empty: string
+  onResult: Run
+}>): React.JSX.Element {
+  const db = useAssets((s) => s.db)
+  const computed = useMemo(
+    () => computedDependents(base, variant, rows, db),
+    [base, variant, rows, db]
+  )
+  // Formulas as resolved: a renamed placeholder renames their variables (10 § Resolving step 2).
+  const formulas = useMemo(() => resolvedFormulas(base, variant), [base, variant])
+  const shown = rows.filter((r) => !r.hidden)
+  const hidden = rows.filter((r) => r.hidden)
+  const choices = useMemo(() => (db ? parameterValueChoices(db) : []), [db])
+  // A settings value cannot take a placeholder (10 § Resolving step 2).
+  const settingChoices = useMemo(() => choices.filter((c) => !isPlaceholder(c.name)), [choices])
+
+  return (
+    <div className="space-y-1.5 px-3 text-[12px]" data-testid="parameters-section">
+      {rows.length === 0 && <p className="m-0 text-ink-muted">{empty}</p>}
+      {shown.map((row) => (
+        <ValueRow
+          // A rebase that puts another parameter at this place remounts the row, so a
+          // number still being typed is never stored for the other parameter.
+          key={JSON.stringify(row.key)}
+          base={base}
+          variant={variant}
+          row={row}
+          db={db}
+          choices={row.parameter.setting ? settingChoices : choices}
+          computed={computed.get(row.parameter.index)}
+          formula={formulas.get(row.parameter.index)}
+          onResult={onResult}
+        />
+      ))}
+      {hidden.length > 0 && (
+        <OtherValues rows={hidden}>
+          {hidden.map((row) => (
+            <ValueRow
+              key={JSON.stringify(row.key)}
+              base={base}
+              variant={variant}
+              row={row}
+              db={db}
+              choices={row.parameter.setting ? settingChoices : choices}
+              computed={computed.get(row.parameter.index)}
+              formula={formulas.get(row.parameter.index)}
+              onResult={onResult}
+            />
+          ))}
+        </OtherValues>
+      )}
+    </div>
+  )
+}
+
+/** The changes whose parameter is gone; `children` are `more` of another kind. */
+function Orphans({
+  found,
+  more = 0,
+  onResult,
+  children
+}: Readonly<{
+  found: ReturnType<typeof variantRows>
+  more?: number
+  onResult: Run
+  children?: React.ReactNode
+}>): React.JSX.Element | null {
+  const { origin } = useParameterTarget()
+  const { rows, orphans, nameOrphans, variableOrphans, formulaOrphans } = found
+  const ownOrphans = [
+    ...nameOrphans.map((orphan) => ({ kind: 'name' as const, orphan })),
+    ...variableOrphans.map((orphan) => ({ kind: 'variable' as const, orphan })),
+    ...formulaOrphans.map((orphan) => ({ kind: 'formula' as const, orphan }))
+  ]
+  if (orphans.length + ownOrphans.length + more === 0) return null
+  return (
+    <>
+      <div className="panel-title mt-2 text-danger">No longer in the {origin}</div>
+      <div className="space-y-1 px-3 text-[12px]" data-testid="variant-orphans">
+        {orphans.map((orphan) => (
+          <OrphanView key={orphan.at} orphan={orphan} rows={rows} onResult={onResult} />
+        ))}
+        {ownOrphans.map(({ kind, orphan }) => (
+          <OwnOrphanView
+            key={`${kind}-${orphan.at}`}
+            kind={kind}
+            orphan={orphan}
+            onResult={onResult}
+          />
+        ))}
+        {children}
+      </div>
     </>
   )
 }
@@ -380,7 +445,7 @@ function ValueRow({
   formula: string | undefined
   onResult: Run
 }>): React.JSX.Element {
-  const runCommand = useDocuments((s) => s.runCommand)
+  const { run: runCommand, origin } = useParameterTarget()
   const { parameter: p, title, key, at, value } = row
   const values = variant.values
   const inherit = (): void => {
@@ -388,7 +453,7 @@ function ValueRow({
     // An orphan that would match this parameter once it is cleared would replace the base value.
     const blocker = inheritBlocker(base, values, at)
     if (blocker) {
-      onResult(blockedResult(orphanText(blocker).title, title))
+      onResult(blockedResult(orphanText(blocker).title, title, origin))
       return
     }
     onResult(runCommand(clearVariantValue, { at, title }))
@@ -471,7 +536,7 @@ function ValueRow({
         {field}
         {at !== undefined && (
           <RemoveButton
-            label={`Inherit ${title} from the base`}
+            label={`Inherit ${title} from the ${origin}`}
             onClick={inherit}
             testId={`parameter-inherit-${p.index}`}
           />
@@ -491,6 +556,7 @@ function ValueRow({
         onUse={setNumber}
         onResult={onResult}
       />
+      <OwnEntryNote index={p.index} />
     </div>
   )
 }
@@ -510,7 +576,7 @@ function ParameterName({
   variant: VariantDef
   onResult: Run
 }>): React.JSX.Element {
-  const runCommand = useDocuments((s) => s.runCommand)
+  const { run: runCommand, origin } = useParameterTarget()
   const { parameter: p, key, nameAt, title } = row
   const baseName = p.name ?? ''
   const commit = (text: string): void => {
@@ -518,7 +584,7 @@ function ParameterName({
     if (!name || name === baseName) {
       if (nameAt === undefined) return
       const blocker = inheritBlocker(base, variant.names ?? [], nameAt, { entries: true })
-      if (blocker) onResult(blockedResult(parameterTitle(blocker.key), title))
+      if (blocker) onResult(blockedResult(parameterTitle(blocker.key), title, origin))
       else onResult(runCommand(clearVariantName, { at: nameAt, title }))
       return
     }
@@ -534,7 +600,7 @@ function ParameterName({
   return (
     <div
       className="min-w-0 flex-1 font-medium"
-      title={baseName ? `In the base: ${baseName}` : undefined}
+      title={baseName ? `In the ${origin}: ${baseName}` : undefined}
     >
       <EditableText
         value={row.name ?? baseName}
@@ -544,7 +610,7 @@ function ParameterName({
       />
       {nameAt !== undefined && (
         <span className="block truncate text-[10px] font-normal text-ink-muted">
-          {baseName ? `renamed from ${baseName}` : 'named in this variant'}
+          {baseName ? `renamed from ${baseName}` : 'named here'}
         </span>
       )}
     </div>
@@ -567,7 +633,7 @@ function VariableName({
   variant: VariantDef
   onResult: Run
 }>): React.JSX.Element {
-  const runCommand = useDocuments((s) => s.runCommand)
+  const { run: runCommand, origin } = useParameterTarget()
   const { parameter: p, key, variableAt, title } = row
   const baseVariable = p.variable ?? ''
   const commit = (text: string): void => {
@@ -575,7 +641,7 @@ function VariableName({
     if (!variable || variable === baseVariable) {
       if (variableAt === undefined) return
       const blocker = inheritBlocker(base, variant.variables ?? [], variableAt, { entries: true })
-      if (blocker) onResult(blockedResult(parameterTitle(blocker.key), title))
+      if (blocker) onResult(blockedResult(parameterTitle(blocker.key), title, origin))
       else onResult(runCommand(clearVariantVariable, { at: variableAt, title }))
       return
     }
@@ -591,7 +657,9 @@ function VariableName({
   return (
     <div
       className="mt-0.5 flex items-baseline gap-1 font-mono text-[11px] text-ink-muted"
-      title={baseVariable ? `Formula variable; in the base: ${baseVariable}` : 'Formula variable'}
+      title={
+        baseVariable ? `Formula variable; in the ${origin}: ${baseVariable}` : 'Formula variable'
+      }
     >
       <span className="shrink-0">var</span>
       <div className="min-w-0 flex-1">
@@ -632,7 +700,7 @@ function Formula({
   onUse: (value: number) => void
   onResult: Run
 }>): React.JSX.Element | null {
-  const runCommand = useDocuments((s) => s.runCommand)
+  const { run: runCommand, origin, fixed } = useParameterTarget()
   const { parameter: p, key, formulaAt, title } = row
   if (!p.dependent && formulaAt === undefined) return null
   const set = row.value?.type === 'number' ? row.value.value : undefined
@@ -640,7 +708,7 @@ function Formula({
   const inherit = (): void => {
     if (formulaAt === undefined) return
     const blocker = inheritBlocker(base, variant.formulas ?? [], formulaAt, { entries: true })
-    if (blocker) onResult(blockedResult(parameterTitle(blocker.key), title))
+    if (blocker) onResult(blockedResult(parameterTitle(blocker.key), title, origin))
     else onResult(runCommand(clearVariantFormula, { at: formulaAt, title }))
   }
   const commit = (text: string): void => {
@@ -672,11 +740,9 @@ function Formula({
           />
         </div>
         {p.dependent && (
-          <span className="shrink-0 text-[10px]">
-            {set === undefined ? '(computed in game)' : '(set, computed in game)'}
-          </span>
+          <span className="shrink-0 text-[10px]">{computedText(set, fixed.get(p.index))}</span>
         )}
-        {computed !== undefined && computed !== set && (
+        {computed !== undefined && computed !== set && !fixed.has(p.index) && (
           <button
             type="button"
             className={SMALL_BUTTON}
@@ -691,10 +757,10 @@ function Formula({
       {formulaAt !== undefined && (
         <div className="flex items-center gap-1 text-[10px]">
           <span className="min-w-0 truncate" title={p.formula}>
-            {p.formula === undefined ? 'no formula in the base' : `was ${p.formula}`}
+            {p.formula === undefined ? `no formula in the ${origin}` : `was ${p.formula}`}
           </span>
           <RemoveButton
-            label={`Inherit the formula of ${title} from the base`}
+            label={`Inherit the formula of ${title} from the ${origin}`}
             onClick={inherit}
             testId={`parameter-formula-inherit-${p.index}`}
           />
@@ -704,14 +770,41 @@ function Formula({
   )
 }
 
+/** Where a dependent parameter's value comes from; `fixed` is one the editor worked out. */
+function computedText(set: number | undefined, fixed: number | undefined): string {
+  if (fixed !== undefined) return set === undefined ? `(worked out: ${fixed})` : '(set)'
+  return set === undefined ? '(computed in game)' : '(set, computed in game)'
+}
+
+/** The name and formula variable a changed number parameter of an instance has in the parent. */
+function OwnEntryNote({ index }: Readonly<{ index: number }>): React.JSX.Element | null {
+  const { own } = useParameterTarget()
+  const entry = own.get(index)
+  const text = [entry?.name, entry?.variable].filter((t) => t !== undefined).join(', ')
+  if (!text) return null
+  return (
+    <div
+      className="truncate text-[10px] text-ink-muted"
+      title="The game asks for it, or computes it, apart from the source's"
+      data-testid={`parameter-own-${index}`}
+    >
+      in the parent: {text}
+    </div>
+  )
+}
+
 /**
  * Inherit refused: an orphan would then match the parameter by a looser
  * rule and take its place (10 § Editing a variant).
  */
-function blockedResult(other: string, title: string): CommandResult {
+function blockedResult(
+  other: string,
+  title: string,
+  origin: ParameterTarget['origin']
+): CommandResult {
   return {
     ok: false,
-    message: `“${other}” is no longer in the base but would take ${title}'s place. Assign or remove it first.`
+    message: `“${other}” is no longer in the ${origin} but would take ${title}'s place. Assign or remove it first.`
   }
 }
 
@@ -738,7 +831,7 @@ function OrphanView({
   rows: readonly ParameterRow[]
   onResult: Run
 }>): React.JSX.Element {
-  const runCommand = useDocuments((s) => s.runCommand)
+  const { run: runCommand } = useParameterTarget()
   // A placeholder value cannot go to a settings value: resolving ignores it there (10 § Resolving step 2).
   const placeholder = orphan.value.type === 'id' && isPlaceholder(orphan.value.value.name)
   const targets = rows.filter(
@@ -811,7 +904,7 @@ function OwnOrphanView({
   orphan: NameOrphanRow
   onResult: Run
 }>): React.JSX.Element {
-  const runCommand = useDocuments((s) => s.runCommand)
+  const { run: runCommand } = useParameterTarget()
   return (
     <div className="flex items-center gap-1" data-testid={`variant-${kind}-orphan`}>
       <span className="min-w-0 flex-1 truncate" title={`${orphan.title} (${orphan.detail})`}>

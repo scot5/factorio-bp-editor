@@ -11,6 +11,7 @@ export {
   type Instance,
   type LinksFile,
   type Member,
+  type OwnEntry,
   type Placement
 } from './types'
 export { fnv1a64, HASHED_KEYS, isOutOfDate, sourceHash, staleInstances } from './hash'
@@ -25,6 +26,16 @@ export {
   type InstanceEntries,
   type MergedEntries
 } from './parameters'
+export {
+  applyOverrides,
+  hasOverrides,
+  prepareOverrides,
+  TakenNames,
+  workOut,
+  type Overridden,
+  type PreparedOverrides,
+  type WorkedOut
+} from './overrides'
 export { materialise, type Materialised, type SubSource } from './materialise'
 export { orient, orientPoint, place, type PlaceArgs, type PlaceResult } from './place'
 export { lockedCells, lockedMembers, lockMessage, lockProblem } from './lock'
