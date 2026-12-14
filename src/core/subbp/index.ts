@@ -29,9 +29,11 @@ export {
 export {
   applyOverrides,
   hasOverrides,
+  prepareOverrides,
   TakenNames,
   workOut,
   type Overridden,
+  type PreparedOverrides,
   type WorkedOut
 } from './overrides'
 export { materialise, type Materialised, type SubSource } from './materialise'

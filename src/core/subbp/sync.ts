@@ -27,7 +27,14 @@ import {
 } from '../model'
 import type { PrototypeDb, PrototypeLookup } from '../prototypes'
 import type { Materialised } from './materialise'
-import { applyOverrides, TakenNames } from './overrides'
+import {
+  applyOverrides,
+  hasOverrides,
+  prepareOverrides,
+  TakenNames,
+  type Overridden,
+  type PreparedOverrides
+} from './overrides'
 import { instanceEntryKeys, mergeEntries, type InstanceEntries } from './parameters'
 import { checkRailGrid, entryKeys, orient } from './place'
 import type { Instance, Member, Placement } from './types'
@@ -159,8 +166,8 @@ class ParentWriter {
   private readonly warnings: string[] = []
   /** Warnings of the materialised sources, shown first. */
   private readonly sourceWarnings: string[] = []
-  /** What the parent's parameters and settings use, for own parameters; made when first needed. */
-  private taken: TakenNames | undefined
+  /** Every job's own parameters, and the names and numbers in use; made when first needed. */
+  private own: { prepared: (PreparedOverrides | undefined)[]; taken: TakenNames } | undefined
 
   constructor(
     private readonly parent: JsonObject,
@@ -178,12 +185,7 @@ class ParentWriter {
   update(n: number): Instance {
     const { instance, source, sourceId } = this.jobs[n]!
     const { title } = source
-    const overridden = applyOverrides(
-      source,
-      instance,
-      () => (this.taken ??= this.takenNames()),
-      this.ctx.db ?? undefined
-    )
+    const overridden = this.overridden(n)
     const { materialised } = overridden
     this.sourceWarnings.push(...materialised.warnings)
     const sourceEntities = materialised.blueprint.entities ?? []
@@ -308,14 +310,27 @@ class ParentWriter {
     return shared
   }
 
-  /** What the parent and every source in the update use, also those of later instances. */
-  private takenNames(): TakenNames {
-    const taken = new TakenNames(this.base)
-    for (const { instance, source } of this.jobs) {
-      taken.addSource(source.materialised.source)
-      if (instance.overrides) taken.addChanges(instance.overrides)
-    }
-    return taken
+  /** What job `n` gets of its source: the source itself, or with its own parameters applied. */
+  private overridden(n: number): Overridden {
+    const { instance, source } = this.jobs[n]!
+    if (!hasOverrides(instance.overrides)) return { materialised: source.materialised }
+    const { prepared, taken } = (this.own ??= this.prepareOwn())
+    return applyOverrides(source, instance, prepared[n]!, taken, this.ctx.db ?? undefined)
+  }
+
+  /**
+   * Works out every job's own parameters and reserves what they and the
+   * sources use, also those of later jobs, before anything is picked.
+   */
+  private prepareOwn(): NonNullable<ParentWriter['own']> {
+    const taken = new TakenNames(this.base, this.ctx.otherEntries)
+    const prepared = this.jobs.map(({ instance, source }) => {
+      const blueprint = source.materialised.source
+      const own = prepareOverrides(blueprint, instance.overrides, this.ctx.db ?? undefined)
+      taken.reserve(blueprint, instance, own)
+      return own
+    })
+    return { prepared, taken }
   }
 
   /** Refuses an entity the new ones would replace, or a member they would newly share. */

@@ -476,6 +476,83 @@ describe('review fixes', () => {
     )
     expect(named(doc, 'Stack 2')!['number']).toBe('1013')
   })
+
+  it('compares shared literals as numbers', () => {
+    const source = station()
+    list(source).splice(2, 2, dependent('01011', 'A', 'p0_s'), dependent('1011', 'B', '2*p0_s'))
+    const doc = change(grid(1), 0, { values: [id(0, 'iron-plate', source)] }, { source })
+    expect(named(doc, 'A 2')).toMatchObject({ formula: '100', number: '1012' })
+    expect(named(doc, 'B 2')).toMatchObject({ formula: '2*100', number: '1012' })
+    expect(doc.warnings).toEqual([expect.stringContaining('A and B share a value in the source')])
+  })
+
+  it('reads a source whose parameters are no list', () => {
+    const source = { ...station(), parameters: {} }
+    const bar = variantTargets(source).find((p) => p.number === '7')!
+    const doc = change(
+      grid(1),
+      0,
+      {
+        values: [{ key: keyOf(bar, variantTargets(source)), type: 'number', value: 9 }]
+      },
+      { source }
+    )
+    expect(members(doc, 0)[3]!['bar']).toBe(9)
+  })
+
+  it('leaves a placeholder numbered past 1000 in a formula as it is', () => {
+    const source = station()
+    list(source)[3]!['formula'] = 'p0_s+p1000_s'
+    const out = workOut(source, { values: [id(0, 'iron-plate', source)] }, db)
+    expect(out.formulas.get(3)).toBe('100+p1000_s')
+    const doc = change(grid(1), 0, { values: [id(0, 'iron-plate', source)] }, { source })
+    expect(named(doc, 'Wagon 2')!['formula']).toBe('100+p1000_s')
+  })
+
+  it('does not warn about the literal of a parameter it worked out', () => {
+    const bar: ParameterValue = { ...number(4, 1011), key: key(4) }
+    const filled = change(grid(1), 0, { values: [id(0, 'iron-plate'), bar] })
+    expect(filled.warnings).toEqual([])
+    const without = change(grid(1), 0, { values: [bar] }, { data: null })
+    expect(without.warnings).toEqual([
+      'Station: Amount 7 is now 1011, the same as Stack; the game will change them together.'
+    ])
+  })
+
+  describe('a number another instance of the update works out', () => {
+    const picks: ParameterChanges = {
+      values: [],
+      formulas: [{ key: key(2), type: 'number', formula: 'p0_s/2' }]
+    }
+    // Wagon becomes 100 + 912 = 1012, the first free number after Stack's.
+    const works: ParameterChanges = {
+      values: [id(0, 'iron-plate')],
+      formulas: [{ key: key(3), type: 'number', formula: 'stack+912' }]
+    }
+    const updates: InstanceUpdate[] = [
+      { id: 's0', source: 'src', overrides: picks },
+      { id: 's1', source: 'src', overrides: works }
+    ]
+
+    it.each([
+      ['first', updates],
+      ['last', [...updates].reverse()]
+    ])('is not picked by an instance that comes %s', (_, jobs) => {
+      const doc = sync(grid(2), jobs)
+      expect([constant(doc, 0, 1), constant(doc, 1, 2)]).toEqual([1013, 1012])
+      expect(named(doc, 'Stack 2')!['number']).toBe('1013')
+      expect(doc.warnings).toEqual([])
+    })
+
+    it('is not kept by an instance that picked it before', () => {
+      const before = change(grid(2), 0, picks)
+      expect(constant(before, 0, 1)).toBe(1012)
+      const doc = sync(before, updates)
+      expect([constant(doc, 0, 1), constant(doc, 1, 2)]).toEqual([1013, 1012])
+      expect(doc.warnings).toEqual([])
+      expect(sync(doc, updates).changed).toBe(false)
+    })
+  })
 })
 
 describe('updates', () => {
