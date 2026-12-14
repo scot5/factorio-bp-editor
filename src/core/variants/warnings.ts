@@ -123,7 +123,8 @@ export function parameterWarnings(blueprint: JsonObject): string[] {
     badNumbers: [],
     orphans: [],
     formulas: parameters,
-    relations: parameters
+    relations: parameters,
+    targets: new Map()
   }
   const declared = new Set(parameters.map((p) => p.id))
   const unknown = [...settingSignals(blueprint).keys()].filter(
