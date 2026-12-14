@@ -21,6 +21,7 @@ export {
   dropEntries,
   entryKey,
   instanceEntryKeys,
+  inOrder,
   mergeEntries,
   type Dependents,
   type InstanceEntries,

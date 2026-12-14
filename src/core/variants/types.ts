@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { isJsonObject, type JsonObject } from '../codec'
+import { relationOf, RelationSchema, type Relation } from './relations'
 
 /**
  * Variant definitions and the base blueprint's parameters
@@ -82,6 +83,16 @@ const FormulaSchema = z.object({
   formula: z.string().min(1).max(MAX_FORMULA)
 })
 
+/**
+ * What an id parameter depends on in the variant (§ Dependencies), in the
+ * base's names; `null` makes it independent.
+ */
+const ParameterRelationSchema = z.object({
+  key: KeySchema,
+  type: z.literal('id'),
+  relation: RelationSchema.nullable()
+})
+
 /** The longest label and description a definition keeps. */
 export const MAX_VARIANT_LABEL = 10_000
 export const MAX_VARIANT_DESCRIPTION = 50_000
@@ -152,6 +163,7 @@ export const VariantDefSchema = z.object({
   names: z.array(NameSchema).max(1_000).optional(),
   variables: z.array(VariableSchema).max(1_000).optional(),
   formulas: z.array(FormulaSchema).max(1_000).optional(),
+  relations: z.array(ParameterRelationSchema).max(1_000).optional(),
   entities: z.array(VariantEntitySchema).max(MAX_VARIANT_ENTITIES).optional()
 })
 
@@ -166,7 +178,8 @@ export const ParameterChangesSchema = VariantDefSchema.pick({
   values: true,
   names: true,
   variables: true,
-  formulas: true
+  formulas: true,
+  relations: true
 })
 export type ParameterChanges = z.infer<typeof ParameterChangesSchema>
 
@@ -179,6 +192,7 @@ export type ParameterValue = z.infer<typeof ValueSchema>
 export type VariantName = z.infer<typeof NameSchema>
 export type VariantVariable = z.infer<typeof VariableSchema>
 export type VariantFormula = z.infer<typeof FormulaSchema>
+export type VariantRelation = z.infer<typeof ParameterRelationSchema>
 export type VariantEntityKey = z.infer<typeof EntityKeySchema>
 export type VariantEntitySetting = z.infer<typeof EntitySettingSchema>
 export type VariantEntity = z.infer<typeof VariantEntitySchema>
@@ -194,6 +208,8 @@ export interface BaseParameter {
   /** Id entries: `parameter-N`, or the real signal they name. */
   id?: string
   name?: string
+  /** Id entries: the parameter it is an ingredient or a product of (§ Dependencies). */
+  relation?: Relation
   /** Number entries: the value, as the game writes it (a string). */
   number?: string
   formula?: string
@@ -230,6 +246,7 @@ export function parametersOf(blueprint: JsonObject): BaseParameter[] {
     const number = text(entry['number'])
     const formula = text(entry['formula'])
     const variable = text(entry['variable'])
+    const relation = type === 'id' ? relationOf(entry) : undefined
     out.push({
       index,
       type,
@@ -238,6 +255,7 @@ export function parametersOf(blueprint: JsonObject): BaseParameter[] {
       ...(type === 'number' && number !== undefined ? { number } : {}),
       ...(formula === undefined ? {} : { formula }),
       ...(type === 'number' && variable ? { variable } : {}),
+      ...(relation ? { relation } : {}),
       dependent: entry['dependent'] === true,
       asked: entry['parameter'] !== false && entry['not-parametrised'] !== true
     })

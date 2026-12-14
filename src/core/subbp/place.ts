@@ -160,7 +160,7 @@ export function place(draft: BlueprintEnvelope, args: PlaceArgs): PlaceResult {
     y: t.position.y + placement.offset.y
   }))
   const others = args.otherEntries ?? new Set<string>()
-  const merged = addParameters(parent, args.title, materialised.parameters, others)
+  const merged = addParameters(parent, args.title, materialised, others)
 
   const warnings = [
     ...materialised.warnings,
@@ -212,12 +212,13 @@ export const entryKeys = (entries: readonly JsonObject[]): string[] => [
 function addParameters(
   parent: JsonObject,
   title: string,
-  entries: readonly JsonObject[],
+  { parameters, source }: Pick<Materialised, 'parameters' | 'source'>,
   others: ReadonlySet<string>
 ): MergedEntries {
   const current = parent['parameters']
   const list: JsonValue[] = Array.isArray(current) ? current : []
-  const merged = mergeEntries(list, [{ title, entries }], new Set(), others)
+  const added = [{ title, entries: parameters, source: source['parameters'] }]
+  const merged = mergeEntries(list, added, new Set(), others)
   if (merged.list === list) return merged
   if (Array.isArray(current)) parent['parameters'] = merged.list
   else insertKey(parent, 'parameters', merged.list, BLUEPRINT_ORDER)

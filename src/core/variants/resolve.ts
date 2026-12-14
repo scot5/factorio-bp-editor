@@ -12,6 +12,7 @@ import {
 } from './fields'
 import { applyEntities } from './entities'
 import { matchValues, type Match } from './match'
+import { RELATION_KINDS, type Relation } from './relations'
 import { variantTargets } from './targets'
 import {
   isPlaceholder,
@@ -24,6 +25,7 @@ import {
   type VariantEntity,
   type VariantFormula,
   type VariantName,
+  type VariantRelation,
   type VariantSignal,
   type VariantVariable
 } from './types'
@@ -37,7 +39,15 @@ import { variantWarnings, type VariantWarning } from './warnings'
 
 export type VariantChanges = Pick<
   VariantDef,
-  'label' | 'description' | 'icons' | 'values' | 'names' | 'variables' | 'formulas' | 'entities'
+  | 'label'
+  | 'description'
+  | 'icons'
+  | 'values'
+  | 'names'
+  | 'variables'
+  | 'formulas'
+  | 'relations'
+  | 'entities'
 >
 
 export interface ResolveResult {
@@ -58,6 +68,10 @@ export interface ResolveResult {
   formulas: VariantFormula[]
   /** Formulas that match no number entry of the base; they are skipped. */
   formulaOrphans: VariantFormula[]
+  /** The variant's dependencies in order, with out-of-date keys refreshed. */
+  relations: VariantRelation[]
+  /** Dependencies that match no id entry of the base; they are skipped. */
+  relationOrphans: VariantRelation[]
   /** The variant's own entity settings in order, with out-of-date keys refreshed. */
   entities: VariantEntity[]
   /** Own settings whose entity is no longer in the base; they are skipped. */
@@ -132,6 +146,9 @@ export function resolveVariant(
   const formulas = applyOwn(blueprint, entries, variant.formulas ?? [], (entry, { formula }) =>
     writeEntryText(entry, 'formula', formula)
   )
+  const relations = applyOwn(blueprint, entries, variant.relations ?? [], (entry, { relation }) =>
+    writeRelation(entry, relation)
+  )
   updateEntries(blueprint, parameters, collected)
   const named = applyOwn(blueprint, entries, variant.names ?? [], (entry, { name }) =>
     writeEntryText(entry, 'name', name)
@@ -150,6 +167,8 @@ export function resolveVariant(
     variableOrphans: variables.orphans,
     formulas: formulas.own,
     formulaOrphans: formulas.orphans,
+    relations: relations.own,
+    relationOrphans: relations.orphans,
     entities: own.entities,
     entityOrphans: own.orphans,
     warnings: variantWarnings({
@@ -166,6 +185,8 @@ export function resolveVariant(
       variableOrphans: variables.orphans,
       formulas: formulas.applied,
       formulaOrphans: formulas.orphans,
+      relations: relations.applied,
+      relationOrphans: relations.orphans,
       entitySettings: own.changes,
       entityOrphans: own.orphans,
       ...(db ? { db } : {})
@@ -285,8 +306,8 @@ function setMeta(blueprint: JsonObject, variant: VariantChanges): void {
 }
 
 /**
- * Where a new entry key goes, as in the corpus: `parameter` and
- * `quality-condition` after `id`, `variable` after `name`.
+ * Where a new entry key goes, as in the corpus: `parameter`,
+ * `quality-condition` and the dependency after `id`, `variable` after `name`.
  */
 const ENTRY_ORDER = [
   'type',
@@ -297,18 +318,16 @@ const ENTRY_ORDER = [
   'id',
   'parameter',
   'quality-condition',
+  ...RELATION_KINDS,
   'formula',
   'dependent'
 ]
-
-/** Entry keys that refer to another id parameter. */
-const ENTRY_REFERENCES = ['ingredient-of']
 
 /**
  * The parameter entries: a filled id entry names its value and is no longer
  * asked (`parameter: false`, the shape the game writes for a listed signal);
  * a renamed one names its new placeholder and stays asked; entries that refer
- * to either (`ingredient-of`) follow, and so do formulas that read a renamed
+ * to either (`ingredient-of`, § Dependencies) follow, and so do formulas that read a renamed
  * placeholder (`p0_s` → `p1_s`). Every number entry whose base value was
  * replaced takes the new value, since its settings now hold it (the game
  * matches numbers by value); a dependent entry keeps its formula, so the game
@@ -389,17 +408,25 @@ function setCondition(entry: JsonObject, quality: string, add: boolean): void {
   } else if (add) insertKey(entry, 'quality-condition', { quality, comparator: '=' }, ENTRY_ORDER)
 }
 
-/** `ingredient-of` follows a filled or renamed id. */
+/** A dependency (`ingredient-of`) follows a filled or renamed id. */
 function followReferences(entry: JsonObject, follow: ReadonlyMap<string, string>): void {
-  for (const key of ENTRY_REFERENCES) {
+  for (const key of RELATION_KINDS) {
     const target = entry[key]
     const to = typeof target === 'string' ? follow.get(target) : undefined
     if (to !== undefined) entry[key] = to
   }
 }
 
+/** Makes an id entry depend on another one, or on nothing (`null`). */
+function writeRelation(entry: JsonObject, relation: Relation | null): void {
+  for (const kind of RELATION_KINDS) if (kind !== relation?.kind) delete entry[kind]
+  if (!relation) return
+  if (relation.kind in entry) entry[relation.kind] = relation.of
+  else insertKey(entry, relation.kind, relation.of, ENTRY_ORDER)
+}
+
 /**
- * The variant's own names, variables or formulas (§ Renaming, § Formulas),
+ * The variant's own names, variables, formulas or dependencies (§ Renaming, § Formulas),
  * each written with `write` into the entry it matches (by the rules of
  * § Matching, over the entries only). Returns them with refreshed keys, the
  * ones that were written, and those that match nothing.
@@ -506,13 +533,14 @@ export function formulaInBaseNames(
 export function rekeyVariant(base: BlueprintEnvelope, variant: VariantDef): VariantDef {
   const resolved = resolveEnvelope(base, variant)
   if (!resolved) return variant
-  const { values, names, variables, formulas, entities } = resolved.result
+  const { values, names, variables, formulas, relations, entities } = resolved.result
   return {
     ...variant,
     values,
     ...(variant.names ? { names } : {}),
     ...(variant.variables ? { variables } : {}),
     ...(variant.formulas ? { formulas } : {}),
+    ...(variant.relations ? { relations } : {}),
     ...(variant.entities ? { entities } : {})
   }
 }

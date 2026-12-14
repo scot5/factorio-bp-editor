@@ -547,11 +547,11 @@ export function changeOwnParameters<A>(
   const result = execute(empty, emptyHistory(), command, args, { links: { variant } })
   if (!result.ok) return result
   if (!result.changed) return { ok: true, warnings: [] }
-  const { values, names, variables, formulas } = result.links.variant!
+  const { values, names, variables, formulas, relations } = result.links.variant!
   const mergeKey = command.mergeKey?.(args)
   return syncOwnParameters(
     picked.list[0]!,
-    { values, names, variables, formulas },
+    { values, names, variables, formulas, relations },
     command.label(args),
     mergeKey === undefined ? undefined : `${id}:${mergeKey}`
   )

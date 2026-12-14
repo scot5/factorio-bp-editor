@@ -10,6 +10,7 @@ import {
   type VariantEntity,
   type VariantFormula,
   type VariantName,
+  type VariantRelation,
   type VariantSignal,
   type VariantVariable
 } from '../variants/types'
@@ -282,6 +283,51 @@ function formulasWith(variant: VariantDef, at: number): VariantFormula[] {
   return variant.formulas
 }
 
+export interface SetVariantRelationArgs {
+  /** The dependency, in the base's names, with the key of the id entry it is for. */
+  relation: VariantRelation
+  /** Index in `relations` of the dependency it replaces; absent adds a new one. */
+  at?: number
+  /** The parameter's title, for the undo label. */
+  title: string
+}
+
+/** Makes an id parameter an ingredient or a product of another one, or independent (10 § Dependencies). */
+export const setVariantRelation = defineStateCommand<SetVariantRelationArgs>({
+  name: 'setVariantRelation',
+  label: (args) => `Set what ${args.title} depends on`,
+  run(draft, args) {
+    const variant = variantOf(draft)
+    const { key, relation } = args.relation
+    if (relation && relation.of === key.id)
+      throw new CommandRejected('A parameter cannot depend on itself.')
+    if (args.at === undefined) {
+      variant.relations = [...(variant.relations ?? []), args.relation]
+      return
+    }
+    relationsWith(variant, args.at)[args.at] = args.relation
+  }
+})
+
+/** Drops a dependency, so the entry has the base's again. Also removes an orphan. */
+export const clearVariantRelation = defineStateCommand<ClearVariantNameArgs>({
+  name: 'clearVariantRelation',
+  label: (args) =>
+    args.orphan ? `Remove what ${args.title} depends on` : `Inherit what ${args.title} depends on`,
+  run(draft, args) {
+    const variant = variantOf(draft)
+    const relations = relationsWith(variant, args.at)
+    relations.splice(args.at, 1)
+    if (relations.length === 0) delete variant.relations
+  }
+})
+
+/** The variant's dependencies, when there is one at `at`. */
+function relationsWith(variant: VariantDef, at: number): VariantRelation[] {
+  if (!variant.relations?.[at]) throw new CommandRejected('That dependency no longer exists.')
+  return variant.relations
+}
+
 /**
  * Edits of entities a variant document takes, as own settings (10 § Entity
  * settings): the inspector's forms and Raw JSON. Any other edit is refused.
@@ -365,6 +411,7 @@ const META_ORDER = [
   'names',
   'variables',
   'formulas',
+  'relations',
   'entities'
 ] as const
 

@@ -24,6 +24,7 @@ export {
   type VariantEntitySetting,
   type VariantFormula,
   type VariantName,
+  type VariantRelation,
   type VariantSignal,
   type VariantVariable
 } from './types'
@@ -38,6 +39,17 @@ export {
   type EntitySettingRow
 } from './entities'
 export { captureSettings, takeoverMessage, type CaptureResult } from './capture'
+export {
+  listText,
+  RELATION_KINDS,
+  relatedSignal,
+  relationKindText,
+  relationOf,
+  relationText,
+  sameRelation,
+  type Relation,
+  type RelationKind
+} from './relations'
 export { matchValues, type Match, type MatchResult } from './match'
 export {
   numberSlotValues,
@@ -65,11 +77,14 @@ export {
   inheritBlocker,
   orphanText,
   parameterTitle,
+  relationTargets,
+  rowRelation,
   signalText,
   variantRows,
   type NameOrphanRow,
   type OrphanRow,
-  type ParameterRow
+  type ParameterRow,
+  type RelationTarget
 } from './rows'
 export { variantWarnings, type VariantWarning, type VariantWarningKind } from './warnings'
 export { variantBook, type BookVariant, type VariantBook } from './book'

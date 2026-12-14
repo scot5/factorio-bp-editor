@@ -363,6 +363,48 @@ test('renames a formula variable and changes a formula, and formulas follow the 
   })
 })
 
+test('makes a parameter an ingredient or a product of another one, kept in the export', async () => {
+  await withApp(mkdtempSync(join(tmpdir(), 'fbe-e2e-')), async (page) => {
+    await importCorpus(page, 'quality_assembler.txt', /entities/)
+    await page.keyboard.press('Control+s')
+    await page.getByTestId('save-title').fill('Assembler')
+    await page.getByTestId('save-submit').click()
+    await expect(page.getByTestId('save-dialog')).toBeHidden()
+    await openPanel(page, 'inspector')
+    await page.getByTestId('parameters-new-variant').click()
+    await page.getByTestId('new-variant-submit').click()
+    await expect(page.getByTestId('variant-bar')).toBeVisible()
+
+    // The ingredients have no name; the recipe (index 0) has nothing above it to depend on.
+    await page.getByTestId('variant-other-values').click()
+    await expect(page.getByTestId('parameter-relation-0')).toHaveCount(0)
+    const kind = page.getByTestId('parameter-relation-1')
+    await expect(kind).toHaveValue('ingredient-of')
+    await expect(page.getByTestId('parameter-relation-1-of')).toHaveValue('parameter-0')
+    await kind.selectOption('item-product-of')
+    await page.getByTestId('parameter-relation-2').selectOption('Independent')
+    await page.getByTestId('parameter-relation-3-of').selectOption('parameter-1')
+    await expect(page.locator('[data-testid="parameter-row"][data-index="1"]')).toContainText(
+      'was ingredient of parameter-0'
+    )
+    // × follows the base again, and so does choosing the base's.
+    await page.getByTestId('parameter-relation-inherit-3').click()
+    await expect(page.getByTestId('parameter-relation-3-of')).toHaveValue('parameter-0')
+    await page.getByTestId('parameter-relation-4').selectOption('product-of')
+    await page.getByTestId('parameter-relation-4').selectOption('ingredient-of')
+    await expect(page.getByTestId('parameter-relation-inherit-4')).toHaveCount(0)
+
+    await page.getByTestId('export-button').click()
+    const text = await page.getByTestId('export-text').inputValue()
+    const { parameters } = (decode(text) as { blueprint: JsonObject }).blueprint
+    expect((parameters as JsonObject[]).slice(1, 4)).toEqual([
+      expect.objectContaining({ id: 'parameter-1', 'item-product-of': 'parameter-0' }),
+      expect.not.objectContaining({ 'ingredient-of': 'parameter-0' }),
+      expect.objectContaining({ id: 'parameter-3', 'ingredient-of': 'parameter-0' })
+    ])
+  })
+})
+
 test('gives a station a name of its own, which the base does not change', async () => {
   const userData = mkdtempSync(join(tmpdir(), 'fbe-e2e-'))
   const station = (name: string, priority: number): string =>

@@ -6,6 +6,7 @@ import {
   assignOrphan,
   clearVariantEntity,
   clearVariantFormula,
+  clearVariantRelation,
   clearVariantName,
   clearVariantValue,
   clearVariantVariable,
@@ -14,6 +15,7 @@ import {
   setVariantName,
   setVariantValue,
   setVariantFormula,
+  setVariantRelation,
   setVariantVariable
 } from './variant'
 
@@ -321,6 +323,39 @@ describe('variant formula commands', () => {
     expect(
       execute(ENVELOPE, emptyHistory(), clearVariantFormula, { at: 0, title: 'x' }, { links })
     ).toMatchObject({ ok: false, message: 'That formula no longer exists.' })
+  })
+})
+
+describe('variant dependency commands', () => {
+  const second = {
+    key: { id: 'parameter-1', index: 1, count: 2 },
+    type: 'id' as const,
+    relation: { kind: 'item-ingredient-of' as const, of: 'parameter-0' }
+  }
+
+  it('set a dependency, make it independent, undo, and inherit again', () => {
+    const first = run(setVariantRelation, { relation: second, title: 'Plate' })
+    expect(first.links.variant?.relations).toEqual([second])
+    expect(first.history.undo.at(-1)!.label).toBe('Set what Plate depends on')
+    const undone = undo(first.envelope, first.history, first.links)!
+    expect(undone.links.variant).not.toHaveProperty('relations')
+
+    const none = { ...second, relation: null }
+    const changed = run(
+      setVariantRelation,
+      { relation: none, at: 0, title: 'Plate' },
+      first.links.variant
+    )
+    expect(changed.links.variant?.relations).toEqual([none])
+    const cleared = run(clearVariantRelation, { at: 0, title: 'Plate' }, changed.links.variant)
+    expect(cleared.links.variant).not.toHaveProperty('relations')
+    expect(cleared.history.undo[0]!.label).toBe('Inherit what Plate depends on')
+  })
+
+  it('refuse a parameter that depends on itself, and a missing one', () => {
+    const itself = { ...second, relation: { kind: 'product-of' as const, of: 'parameter-1' } }
+    expect(() => run(setVariantRelation, { relation: itself, title: 'x' })).toThrow('on itself')
+    expect(() => run(clearVariantRelation, { at: 0, title: 'x' })).toThrow('no longer exists')
   })
 })
 
