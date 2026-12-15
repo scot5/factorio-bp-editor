@@ -22,7 +22,13 @@ import type { Ghost, GhostOverlap, PasteGhost, SpriteSource } from '../canvas/sc
 import { migrateOptions, useAssets } from './assets'
 import { useBookImport } from './book-import'
 import { useDocuments, type CommandResult, type OpenDocument } from './documents'
-import { lockedIn, placeHeldInstance, reorientInstance, selectedTiles } from './subbp'
+import {
+  askParametersAt,
+  lockedIn,
+  placeHeldInstance,
+  reorientInstance,
+  selectedTiles
+} from './subbp'
 import { useTool } from './tool'
 
 /**
@@ -222,13 +228,14 @@ export function pasteGhostFactory(context: PasteContext): (world: Position) => P
 /**
  * A click with the clipboard in hand: pastes it at the ghost (it stays in
  * hand). Pastes of one drag share a `stroke` (one undo step). With a
- * sub-blueprint in hand, places an instance (11).
+ * sub-blueprint in hand, places an instance (11); with Shift, asks for its
+ * parameters first.
  */
-export function pasteAt(ghost: PasteGhost, stroke?: number): CommandResult {
+export function pasteAt(ghost: PasteGhost, stroke?: number, shift = false): CommandResult {
   const active = activeSelection()
   const paste = useTool.getState().paste
   if (!active || !paste) return { ok: true, warnings: [] }
-  if (paste.instance) return placeHeldInstance(ghost.offset)
+  if (paste.instance) return shift ? askParametersAt(ghost.offset) : placeHeldInstance(ghost.offset)
   const { lookup, db } = useAssets.getState()
   return useDocuments.getState().runCommand(pasteEntities, {
     clip: paste.clip,

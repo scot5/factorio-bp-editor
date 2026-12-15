@@ -35,6 +35,7 @@ import { PanelResizer } from './components/PanelResizer'
 import { Timeline } from './components/Timeline'
 import { UpdateNotice } from './components/UpdateNotice'
 import { OrphanSaveDialog } from './components/OrphanSaveDialog'
+import { PlaceParametersDialog } from './components/PlaceParametersDialog'
 import { PropagateDialog } from './components/PropagateDialog'
 import { propagationRows, type PropagateRow } from './store/subbp-propagate'
 import { ReplaceDialog } from './components/ReplaceDialog'
@@ -305,7 +306,7 @@ export function App(): React.JSX.Element {
       at,
       // A sub-blueprint in hand places one instance per click.
       step: paste?.instance ? null : pasteInfo.step,
-      paste: (ghost, stroke) => reportRef.current(pasteAt(ghost, stroke))
+      paste: (ghost, stroke, shift) => reportRef.current(pasteAt(ghost, stroke, shift))
     }
   }, [paste, pasteInfo, parts, pasteWires, payload, layout, lookup, locked])
 
@@ -931,6 +932,7 @@ export function App(): React.JSX.Element {
         <ReplaceDialog title={doc.title} onResult={report} onClose={() => setReplaceOpen(false)} />
       )}
       {doc && <ExportDialog doc={doc} open={exportOpen} onOpenChange={setExportOpen} />}
+      <PlaceParametersDialog onResult={report} />
     </div>
   )
 }

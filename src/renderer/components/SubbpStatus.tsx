@@ -13,7 +13,7 @@ export function PasteStatus({ paste }: Readonly<{ paste: PasteState }>): React.J
   return (
     <span className="text-accent" data-testid="tool-status">
       {paste.instance
-        ? `Placing ${paste.instance.title} as a sub-blueprint · click places · R rotates · F / G flip · Esc stops`
+        ? `Placing ${paste.instance.title} as a sub-blueprint · click places · Shift+click asks for parameters · R rotates · F / G flip · Esc stops`
         : `Pasting ${entities(paste.clip.entities?.length ?? 0)} · click pastes · R rotates · F / G flip · Esc stops`}
     </span>
   )

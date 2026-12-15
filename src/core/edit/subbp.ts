@@ -5,6 +5,7 @@ import { entityFootprint, type Blueprint, type BlueprintEntity, type BlueprintTi
 import type { PrototypeDb, PrototypeLookup } from '../prototypes'
 import { lockedCells, lockedMembers, lockMessage } from '../subbp/lock'
 import type { Materialised } from '../subbp/materialise'
+import { hasOverrides } from '../subbp/overrides'
 import { dropEntries, instanceEntryKeys } from '../subbp/parameters'
 import { orient, place } from '../subbp/place'
 import { differsText, relinkInstances, type RelinkDiffers } from '../subbp/relink'
@@ -67,6 +68,8 @@ export interface PlaceInstanceArgs {
   lookup: PrototypeLookup
   /** For the wire connectors of entities that replace others; without it, the fallback by type. */
   db?: PrototypeDb | null
+  /** Own parameters filled in before placing (11 § Own parameters), applied in the same step. */
+  overrides?: ParameterChanges
 }
 
 export const placeInstance = defineStateCommand<PlaceInstanceArgs>({
@@ -85,7 +88,31 @@ export const placeInstance = defineStateCommand<PlaceInstanceArgs>({
     })
     if (draft.links.instances) draft.links.instances.push(instance)
     else setInstances(draft, [instance])
-    return { warnings }
+    if (!hasOverrides(args.overrides)) return { warnings }
+    // Placed as the source, then brought to its own parameters where it stands.
+    const placed = listAt(draft)
+    const at = placed.length - 1
+    const parent = rootBlueprint(draft.envelope as BlueprintEnvelope)
+    const outcome = syncInstancesIn(
+      parent,
+      [
+        {
+          instance: { ...instance, overrides: args.overrides },
+          sourceId: args.source,
+          source: { title: args.title, materialised: args.materialised }
+        }
+      ],
+      {
+        lookup: args.lookup,
+        db: args.db,
+        otherEntries,
+        takenCells: new Set(lockedCells(placed.slice(0, at)).keys()),
+        locked: lockedMembers(placed),
+        keepPlacement: true
+      }
+    )
+    placed[at] = outcome.instances[0]!
+    return { warnings: [...warnings, ...outcome.warnings] }
   }
 })
 

@@ -48,7 +48,7 @@ export interface PasteTool {
   /** Whole tiles between copies when dragging lays a line (`pasteLine`), or null when dragging only pastes once. */
   step: Position | null
   /** Pastes at the ghost. Pastes in one press share a `stroke` id (one undo step). */
-  paste(ghost: PasteGhost, stroke?: number): void
+  paste(ghost: PasteGhost, stroke?: number, shift?: boolean): void
 }
 
 /**
@@ -377,7 +377,7 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     if (paste) {
       const ghost = paste.at(screenToWorld(cameraRef.current, p.x, p.y))
       const stroke = Date.now()
-      paste.paste(ghost, stroke)
+      paste.paste(ghost, stroke, event.shiftKey)
       const { x, y } = ghost.offset
       if (paste.step) drag.current = { kind: 'paste', stroke, start: { x, y }, done: new Set() }
       return

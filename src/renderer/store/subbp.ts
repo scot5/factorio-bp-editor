@@ -28,7 +28,12 @@ import {
   type Instance,
   type SyncSource
 } from '@core/subbp'
-import { VARIANT_VERSION, type ParameterChanges, type VariantDef } from '@core/variants'
+import {
+  VARIANT_VERSION,
+  variantRows,
+  type ParameterChanges,
+  type VariantDef
+} from '@core/variants'
 import type { InstanceOutline } from '../canvas/outlines'
 import { useAssets } from './assets'
 import {
@@ -134,8 +139,11 @@ export function reorientInstance(instance: InstanceInHand, turn: Turn | MirrorAx
   hold({ ...instance, orientation: { turns, mirror } })
 }
 
-/** A click with a sub-blueprint in hand: places an instance at `offset`; it stays in hand. */
-export function placeHeldInstance(offset: Position): CommandResult {
+/**
+ * A click with a sub-blueprint in hand: places an instance at `offset`, with
+ * own parameters filled in first (Shift+click); it stays in hand.
+ */
+export function placeHeldInstance(offset: Position, overrides?: ParameterChanges): CommandResult {
   const doc = activeDocument()
   const instance = useTool.getState().paste?.instance
   if (!doc || !instance) return { ok: true, warnings: [] }
@@ -149,8 +157,48 @@ export function placeHeldInstance(offset: Position): CommandResult {
     materialised: instance.materialised,
     placement: { ...instance.orientation, offset },
     lookup: useAssets.getState().lookup,
-    db: useAssets.getState().db
+    db: useAssets.getState().db,
+    ...(overrides ? { overrides } : {})
   })
+}
+
+/** Where Shift+click asked for parameters before placing (11 § Canvas and UI), or null. */
+export const usePlaceParameters = create<{
+  ask: { offset: Position; instance: InstanceInHand } | null
+  close(): void
+}>()((set) => ({ ask: null, close: () => set({ ask: null }) }))
+
+/**
+ * Shift+click with a sub-blueprint in hand: asks for its parameters, then
+ * places it with them. A source with no parameters to show is placed at once.
+ */
+export function askParametersAt(offset: Position): CommandResult {
+  const instance = useTool.getState().paste?.instance
+  if (!instance) return { ok: true, warnings: [] }
+  const empty: VariantDef = { version: VARIANT_VERSION, base: instance.source, values: [] }
+  const { rows } = variantRows(instance.materialised.source, empty)
+  if (!rows.some((row) => !row.hidden)) return placeHeldInstance(offset)
+  usePlaceParameters.setState({ ask: { offset, instance } })
+  return { ok: true, warnings: [] }
+}
+
+/**
+ * Runs a variant command on a definition that holds only an instance's own
+ * parameters: the changes it then has, null when it changed nothing.
+ */
+export function changedOwn<A>(
+  source: string,
+  overrides: ParameterChanges | undefined,
+  command: StateCommand<A>,
+  args: A
+): { ok: true; changes: ParameterChanges | null } | { ok: false; message: string } {
+  const variant: VariantDef = { version: VARIANT_VERSION, base: source, values: [], ...overrides }
+  const empty: BlueprintEnvelope = { blueprint: { item: 'blueprint', version: 0 } }
+  const result = execute(empty, emptyHistory(), command, args, { links: { variant } })
+  if (!result.ok) return result
+  if (!result.changed) return { ok: true, changes: null }
+  const { values, names, variables, formulas, relations } = result.links.variant!
+  return { ok: true, changes: { values, names, variables, formulas, relations } }
 }
 
 /** A library entry dropped on the canvas: taken in hand and placed where it was dropped. */
@@ -542,16 +590,13 @@ export function changeOwnParameters<A>(
   const picked = targetInstances([id])
   if (!picked.ok) return picked
   const { source, overrides } = picked.list[0]!
-  const variant: VariantDef = { version: VARIANT_VERSION, base: source, values: [], ...overrides }
-  const empty: BlueprintEnvelope = { blueprint: { item: 'blueprint', version: 0 } }
-  const result = execute(empty, emptyHistory(), command, args, { links: { variant } })
+  const result = changedOwn(source, overrides, command, args)
   if (!result.ok) return result
-  if (!result.changed) return { ok: true, warnings: [] }
-  const { values, names, variables, formulas, relations } = result.links.variant!
+  if (!result.changes) return { ok: true, warnings: [] }
   const mergeKey = command.mergeKey?.(args)
   return syncOwnParameters(
     picked.list[0]!,
-    { values, names, variables, formulas, relations },
+    result.changes,
     command.label(args),
     mergeKey === undefined ? undefined : `${id}:${mergeKey}`
   )
