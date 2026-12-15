@@ -306,6 +306,7 @@ test('asks for the parameters on Shift+click, with the cursor on the first', asy
     await page.keyboard.type('4')
     await dialog.getByTestId('place-parameters-submit').click()
     await expect(dialog).toBeHidden()
+    await expect(canvas).toBeFocused()
     await expect(page.getByTestId('entity-count')).toHaveText('4 entities')
     // Still in hand: Escape drops it.
     await expect(page.getByTestId('tool-status')).toContainText('Placing Loader')

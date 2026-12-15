@@ -623,7 +623,9 @@ describe('own parameters (11 § Own parameters)', () => {
       title: 'Bar'
     })
     if (!filled.ok || !filled.changes) throw new Error('not filled in')
-    expect(placeHeldInstance(ask.offset, filled.changes).ok).toBe(true)
+    // A paste meanwhile does not change what the parameters were asked for.
+    useTool.getState().setPaste(null)
+    expect(placeHeldInstance(ask.offset, filled.changes, ask.instance).ok).toBe(true)
     expect(bars()).toEqual([4])
     expect(doc().links.instances![0]!.overrides!.values).toHaveLength(1)
     expect(doc().history.undo).toHaveLength(1)

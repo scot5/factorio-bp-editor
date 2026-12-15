@@ -59,7 +59,13 @@ import {
   VARIANT_SAVE_AS_NEW,
   type OrphanCheck
 } from './store/library'
-import { dropSubBlueprint, instanceOutlines, selectOnCanvas, useSubbpView } from './store/subbp'
+import {
+  dropSubBlueprint,
+  instanceOutlines,
+  selectOnCanvas,
+  usePlaceParameters,
+  useSubbpView
+} from './store/subbp'
 import { useCanvasPreview } from './store/subbp-changes'
 import { useSourceCheck, useStaleIds } from './store/subbp-sources'
 import { OutlinesToggle, PasteStatus } from './components/SubbpStatus'
@@ -416,6 +422,8 @@ export function App(): React.JSX.Element {
     const onPaste = (event: ClipboardEvent): void => {
       const target = event.target as HTMLElement | null
       if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
+      // The parameters asked before placing are for the sub-blueprint in hand: keep it there.
+      if (usePlaceParameters.getState().ask) return
       const text = event.clipboardData?.getData('text/plain') ?? ''
       if (!text.trim()) return
       event.preventDefault()

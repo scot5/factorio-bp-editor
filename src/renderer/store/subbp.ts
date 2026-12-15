@@ -141,11 +141,16 @@ export function reorientInstance(instance: InstanceInHand, turn: Turn | MirrorAx
 
 /**
  * A click with a sub-blueprint in hand: places an instance at `offset`, with
- * own parameters filled in first (Shift+click); it stays in hand.
+ * own parameters filled in first (Shift+click); it stays in hand. `held` is
+ * the source the parameters were asked for, which a later hand does not change.
  */
-export function placeHeldInstance(offset: Position, overrides?: ParameterChanges): CommandResult {
+export function placeHeldInstance(
+  offset: Position,
+  overrides?: ParameterChanges,
+  held?: InstanceInHand
+): CommandResult {
   const doc = activeDocument()
-  const instance = useTool.getState().paste?.instance
+  const instance = held ?? useTool.getState().paste?.instance
   if (!doc || !instance) return { ok: true, warnings: [] }
   // The hand survives a tab switch: check again for the document now shown.
   const cycle = cycleFor(doc, instance.source)

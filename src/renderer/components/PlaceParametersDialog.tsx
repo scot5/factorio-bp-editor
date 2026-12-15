@@ -32,7 +32,7 @@ export function PlaceParametersDialog({
       base={ask.instance.materialised.source}
       onPlace={(overrides) => {
         close()
-        onResult(placeHeldInstance(ask.offset, overrides))
+        onResult(placeHeldInstance(ask.offset, overrides, ask.instance))
       }}
       onCancel={close}
       onResult={onResult}
@@ -60,6 +60,8 @@ function AskParameters({
   // Read when placing: a number committed by leaving its field is in it already.
   const latest = useRef(overrides)
   const content = useRef<HTMLDivElement>(null)
+  // Where the cursor was (the canvas, for a Shift+click): it goes back there on close.
+  const opener = useRef(document.activeElement)
 
   const variant = useMemo<VariantDef>(
     () => ({ version: VARIANT_VERSION, base: source, values: [], ...overrides }),
@@ -100,6 +102,11 @@ function AskParameters({
           onOpenAutoFocus={(event) => {
             event.preventDefault()
             focusFirst(content.current)
+          }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault()
+            const back = opener.current
+            if (back instanceof HTMLElement && back.isConnected) back.focus()
           }}
           data-testid="place-parameters-dialog"
         >
