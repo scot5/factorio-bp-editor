@@ -31,8 +31,12 @@ export function PlaceParametersDialog({
       source={ask.instance.source}
       base={ask.instance.materialised.source}
       onPlace={(overrides) => {
+        const result = placeHeldInstance(ask.offset, overrides, ask.instance)
+        // A refused placement keeps the dialog, with what was filled in, and says why.
+        if (!result.ok) return result.message
         close()
-        onResult(placeHeldInstance(ask.offset, overrides, ask.instance))
+        onResult(result)
+        return null
       }}
       onCancel={close}
       onResult={onResult}
@@ -51,12 +55,14 @@ function AskParameters({
   title: string
   source: string
   base: JsonObject
-  onPlace(overrides: ParameterChanges | undefined): void
+  /** Places the instance: null when it was placed, else why not. */
+  onPlace(overrides: ParameterChanges | undefined): string | null
   onCancel(): void
   onResult(result: CommandResult): void
 }>): React.JSX.Element {
   const db = useAssets((s) => s.db)
   const [overrides, setOverrides] = useState<ParameterChanges | undefined>(undefined)
+  const [error, setError] = useState<string | null>(null)
   // Read when placing: a number committed by leaving its field is in it already.
   const latest = useRef(overrides)
   const content = useRef<HTMLDivElement>(null)
@@ -89,7 +95,7 @@ function AskParameters({
   const place = (): void => {
     // Commits a number still being typed (its field commits when it loses focus).
     ;(document.activeElement as HTMLElement | null)?.blur()
-    onPlace(latest.current)
+    setError(onPlace(latest.current))
   }
 
   return (
@@ -114,6 +120,11 @@ function AskParameters({
           <Dialog.Description className="m-0 text-ink-muted">
             Fill in this sub-blueprint&rsquo;s parameters. What you leave empty follows the source.
           </Dialog.Description>
+          {error && (
+            <p role="alert" className="m-0 text-danger" data-testid="place-parameters-error">
+              {error}
+            </p>
+          )}
           <div className="-mx-3 min-h-0 overflow-y-auto">
             <ParameterTargetContext value={target}>
               <ParameterRows base={base} variant={variant} onResult={onResult} />
