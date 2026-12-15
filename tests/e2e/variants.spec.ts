@@ -198,6 +198,7 @@ test('exports a variant, and the base with its variants as one book', async () =
     await page.getByTestId('parameters-new-variant').click()
     await page.getByTestId('new-variant-name').fill('Iron provider')
     await page.getByTestId('new-variant-submit').click()
+    await expect(page.getByTestId('variant-bar')).toBeVisible()
     const limit = page.getByTestId('parameter-value-2')
     await limit.fill('2')
     await limit.press('Enter')
@@ -401,6 +402,60 @@ test('makes a parameter an ingredient or a product of another one, kept in the e
       expect.objectContaining({ id: 'parameter-1', 'item-product-of': 'parameter-0' }),
       expect.not.objectContaining({ 'ingredient-of': 'parameter-0' }),
       expect.objectContaining({ id: 'parameter-3', 'ingredient-of': 'parameter-0' })
+    ])
+  })
+})
+
+test('edits the parameters of an ordinary blueprint, and exports them', async () => {
+  await withApp(mkdtempSync(join(tmpdir(), 'fbe-e2e-')), async (page) => {
+    await importCorpus(page, 'updated_provider_station.txt', /entities/)
+    await openPanel(page, 'inspector')
+    const before = (decode(corpus('updated_provider_station.txt')) as { blueprint: JsonObject })
+      .blueprint
+    const list = before['parameters'] as JsonObject[]
+    const rows = page.getByTestId('parameters-section').getByTestId('parameter-row')
+    await expect(rows).toHaveCount(list.length)
+    const type = async (testId: string, text: string): Promise<void> => {
+      await page.getByTestId(testId).click()
+      await page.getByTestId(`${testId}-input`).fill(text)
+      await page.getByTestId(`${testId}-input`).press('Enter')
+    }
+
+    // Stack (2) is read by Wagon (3): a renamed variable takes its formula along.
+    await type('parameter-name-2', 'Stack size')
+    await type('parameter-variable-2', 'size')
+    await expect(page.getByTestId('parameter-formula-text-3')).toHaveText('size*40')
+    await type('parameter-formula-text-3', 'size*80')
+    const limit = list.findIndex((p) => p['name'] === 'Max Trains' || p['name'] === 'Train Limit')
+    await page.getByTestId(`parameter-value-${limit}`).fill('7')
+    await page.getByTestId(`parameter-value-${limit}`).press('Enter')
+    await page.getByTestId(`parameter-asked-${limit}`).click()
+
+    // An amount that was no parameter becomes one, depends on nothing, and moves up.
+    const add = page.getByTestId('parameter-add')
+    const amount = await add.locator('optgroup[label="Amounts"] option').first().textContent()
+    await add.selectOption({ label: amount! })
+    await expect(rows).toHaveCount(list.length + 1)
+    await page.getByTestId(`parameter-up-${list.length}`).click()
+    await expect(page.getByTestId(`parameter-value-${list.length - 1}`)).toHaveValue(amount!)
+    // Moved below Wagon, Stack would be read too early: a warning, gone with an undo.
+    await page.getByTestId('parameter-down-2').click()
+    await expect(page.getByTestId('parameter-warnings')).toContainText('Move Stack size up')
+    await page.getByRole('button', { name: 'Undo' }).click()
+    await expect(page.getByTestId('parameter-warnings')).toHaveCount(0)
+
+    await page.getByTestId('export-button').click()
+    const text = await page.getByTestId('export-text').inputValue()
+    const after = (decode(text) as { blueprint: JsonObject }).blueprint[
+      'parameters'
+    ] as JsonObject[]
+    expect(after[2]).toMatchObject({ name: 'Stack size', variable: 'size' })
+    expect(after[3]).toMatchObject({ formula: 'size*80', dependent: true })
+    // It was last in the list, so the new amount now stands above it.
+    expect(list[limit]).not.toHaveProperty('not-parametrised')
+    expect(after.slice(limit)).toEqual([
+      { type: 'number', number: amount },
+      { ...list[limit], number: '7', 'not-parametrised': true }
     ])
   })
 })

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { rootPayload, type JsonObject } from '@core/codec'
 import {
+  addableParameters,
   assignOrphan,
   clearVariantFormula,
   clearVariantName,
@@ -59,8 +60,9 @@ import { VariantBookDialog } from '../components/VariantBookDialog'
 import { useAssets } from '../store/assets'
 import { useDocuments, type CommandResult, type OpenDocument } from '../store/documents'
 import { useLibrary } from '../store/library'
+import { BlueprintParameters } from './BlueprintParameters'
 import { Check, NameField, QualitySelect, RemoveButton } from './FormParts'
-import { SELECT, SMALL_BUTTON } from './form-styles'
+import { INT32_MAX, INT32_MIN, SELECT, SMALL_BUTTON } from './form-styles'
 import { IconSlots } from './ItemForms'
 import { useParameterTarget, type ParameterTarget } from './parameter-target'
 import { RelationField } from './RelationField'
@@ -70,13 +72,9 @@ import { EntityOrphanView, VariantEntityList } from './VariantEntities'
  * The Parameters section of the inspector (docs/spec/10-variants.md § Editing
  * a variant). In a variant document: one row per base parameter with the
  * variant's value (empty inherits the base's), orphans, label, description and
- * icons, and the warnings. In a parametrised blueprint: the parameters
- * read-only, and New variant for a library blueprint.
+ * icons, and the warnings. In an ordinary blueprint: its own parameters
+ * (`BlueprintParameters`), and New variant for a library blueprint.
  */
-
-/** Circuit values are 32-bit signed integers. */
-const INT32_MIN = -2_147_483_648
-const INT32_MAX = 2_147_483_647
 
 type Run = (result: CommandResult) => void
 
@@ -95,13 +93,14 @@ export function ParametersSection({
         onResult={onResult}
       />
     )
-  return <BaseParameters doc={doc} node={node} />
+  return <BaseParameters doc={doc} node={node} onResult={onResult} />
 }
 
 function BaseParameters({
   doc,
-  node
-}: Readonly<{ doc: OpenDocument; node: EnvelopeNode }>): React.JSX.Element | null {
+  node,
+  onResult
+}: Readonly<{ doc: OpenDocument; node: EnvelopeNode; onResult: Run }>): React.JSX.Element | null {
   const [asking, setAsking] = useState(false)
   const [exporting, setExporting] = useState(false)
   const parameters = useMemo(() => parametersOf(node.payload), [node.payload])
@@ -110,22 +109,20 @@ function BaseParameters({
   const hasVariants = useLibrary(
     (s) => canBeBase && doc.libraryId !== undefined && variantsOf(s.index, doc.libraryId).length > 0
   )
-  if (parameters.length === 0 && !canBeBase) return null
+  const addable = useMemo(() => addableParameters(node.payload), [node.payload])
+  if (parameters.length === 0 && addable.length === 0 && !canBeBase) return null
   return (
     <>
       <div className="panel-title mt-2">Parameters</div>
-      <div className="space-y-1 px-3 text-[12px]" data-testid="parameters-section">
+      <div className="space-y-1.5 px-3 text-[12px]" data-testid="parameters-section">
         {parameters.length === 0 && <p className="m-0 text-ink-muted">No parameters.</p>}
-        {parameters.map((p) => (
-          <div
-            key={p.index}
-            className="flex items-baseline justify-between gap-2"
-            data-testid="parameter-row"
-          >
-            <span className="truncate">{parameterTitle(p)}</span>
-            <BaseValue parameter={p} />
-          </div>
-        ))}
+        <BlueprintParameters
+          blueprint={node.payload}
+          instances={doc.links.instances}
+          parameters={parameters}
+          addable={addable}
+          onResult={onResult}
+        />
         {canBeBase && (
           <button
             type="button"
@@ -156,22 +153,6 @@ function BaseParameters({
         <VariantBookDialog base={doc.libraryId} onClose={() => setExporting(false)} />
       )}
     </>
-  )
-}
-
-/** The base's value of a parameter, as text. */
-function BaseValue({ parameter: p }: Readonly<{ parameter: BaseParameter }>): React.JSX.Element {
-  let text: string
-  if (p.type === 'number') {
-    text = p.formula ? `${p.number ?? ''} = ${p.formula}` : (p.number ?? '')
-    if (p.variable) text = `${p.variable}: ${text}`
-  } else if (p.id === undefined || isPlaceholder(p.id))
-    text = p.relation ? relationText(p.relation) : 'asked in game'
-  else text = p.asked ? `${p.id} (asked)` : p.id
-  return (
-    <span className="truncate font-mono text-[11px] text-ink-muted" title={text}>
-      {text}
-    </span>
   )
 }
 

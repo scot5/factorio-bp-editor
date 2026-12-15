@@ -107,6 +107,59 @@ export function variantWarnings(input: WarningInput): VariantWarning[] {
 }
 
 /**
+ * What is wrong with a blueprint's own parameters (05 § Parameters): what a
+ * formula or a dependency reads is not above it, two entries share a variable,
+ * or the settings use a placeholder that is no parameter.
+ */
+export function parameterWarnings(blueprint: JsonObject): string[] {
+  const parameters = parametersOf(blueprint)
+  const input: WarningInput = {
+    base: blueprint,
+    blueprint,
+    parameters,
+    ids: [],
+    numbers: [],
+    conflicts: [],
+    badNumbers: [],
+    orphans: [],
+    formulas: parameters,
+    relations: parameters,
+    targets: new Map()
+  }
+  const declared = new Set(parameters.map((p) => p.id))
+  const unknown = [...settingSignals(blueprint).keys()].filter(
+    (name) => isPlaceholder(name) && !declared.has(name)
+  )
+  return [
+    ...[...sameVariable(input), ...ownFormulas(input), ...ownRelations(input)].map(
+      (w) => w.message
+    ),
+    ...readsBelow(parameters),
+    ...unknown.map(
+      (name) =>
+        `${name} is still in the settings, but is no parameter, so the game may not ask for it.`
+    )
+  ]
+}
+
+/** Formulas that read a variable of an entry below them: the game reads the list from the top. */
+function readsBelow(parameters: readonly BaseParameter[]): string[] {
+  return parameters.flatMap((p, i) => {
+    const formula = p.formula === undefined ? null : parseFormula(p.formula)
+    if (!formula) return []
+    const reads = new Set(variablesOf(formula))
+    const above = new Set(parameters.slice(0, i).map((q) => q.variable))
+    return parameters
+      .slice(i)
+      .filter((q) => q.variable !== undefined && reads.has(q.variable) && !above.has(q.variable))
+      .map(
+        (q) =>
+          `The formula of ${parameterTitle(p)} reads ${q.variable}, which is not above it. Move ${parameterTitle(q)} up.`
+      )
+  })
+}
+
+/**
  * Own entity settings (§ Entity settings) that the game would still change, or
  * could not fill: an amount equal to an asked parameter's value, and a
  * placeholder no entry declares. What the inherited setting already held is
