@@ -58,6 +58,33 @@ describe('contextBlock', () => {
     ])
   })
 
+  it('says what the editor knows: variant, instances, parameters', () => {
+    const block = contextBlock({
+      title: 'Grid',
+      kind: 'blueprint',
+      selection: [],
+      variantOf: 'Unloader',
+      instances: ['Iron unloader', 'Coal loader', 'Iron unloader'],
+      parameters: { id: 2, number: 1 }
+    })
+    expect(block.split('\n').slice(2, 5)).toEqual([
+      'Variant of "Unloader": the layout comes from the base, and you cannot change a variant (get_guide variants).',
+      'Sub-blueprints: 3 instances ("Iron unloader" ×2, "Coal loader" ×1); their entities are locked (get_guide sub-blueprints).',
+      'Parameters: 3 (2 id, 1 number) (get_guide parameters).'
+    ])
+    const plain = contextBlock({
+      title: 't',
+      kind: 'blueprint',
+      selection: [],
+      instances: [],
+      parameters: { id: 0, number: 0 }
+    })
+    expect(plain).not.toMatch(/Variant|Sub-blueprints|Parameters/)
+    expect(
+      contextBlock({ title: 't', kind: 'blueprint', selection: [], instances: ['A'] })
+    ).toContain('Sub-blueprints: 1 instance ("A" ×1)')
+  })
+
   it('quotes titles safely', () => {
     expect(contextBlock({ title: 'say "hi"', kind: 'blueprint', selection: [] })).toMatch(
       /^Document: "say \\"hi\\""/
@@ -92,6 +119,7 @@ describe('buildPrompt', () => {
     expect(AGENT_INSTRUCTIONS).toMatch(/proposals/)
     expect(AGENT_INSTRUCTIONS).toMatch(/no shell, files or code execution/)
     expect(AGENT_INSTRUCTIONS).toMatch(/detail "full"/)
-    expect(AGENT_INSTRUCTIONS).toMatch(/"type": "input"/)
+    expect(AGENT_INSTRUCTIONS).toMatch(/get_guide/)
+    expect(AGENT_INSTRUCTIONS).toMatch(/- belts: /)
   })
 })

@@ -1,4 +1,5 @@
 import type { RootKind } from '../codec'
+import { guideIndex } from './guides'
 
 /**
  * The context block placed before each user prompt, and the session instructions
@@ -19,6 +20,12 @@ export interface PromptContext {
   selection: string[]
   /** Validation warnings by code, when the analysis of the open blueprint is current. */
   warnings?: Record<string, number>
+  /** Only for a variant document: its base's title (10). */
+  variantOf?: string
+  /** Titles of the blueprint's sub-blueprint instances, one per instance (11). */
+  instances?: string[]
+  /** The blueprint's parameter entries by kind, when it has any. */
+  parameters?: { id: number; number: number }
   /** Extra lines: the open proposal, what the user did with the last one. */
   notes?: string[]
 }
@@ -60,6 +67,30 @@ function warningsLine(warnings: Record<string, number>): string {
   return `Warnings: ${total} (${counts})`
 }
 
+/** What the editor knows beyond the string: variant, instances, parameters (07 § Context). */
+function editorLines(ctx: PromptContext): string[] {
+  const lines: string[] = []
+  if (ctx.variantOf !== undefined) {
+    lines.push(
+      `Variant of ${JSON.stringify(ctx.variantOf)}: the layout comes from the base, and you cannot change a variant (get_guide variants).`
+    )
+  }
+  if (ctx.instances && ctx.instances.length > 0) {
+    const n = ctx.instances.length
+    const titles = nameCounts(ctx.instances.map((t) => JSON.stringify(t)))
+    lines.push(
+      `Sub-blueprints: ${n} ${n === 1 ? 'instance' : 'instances'} (${titles}); their entities are locked (get_guide sub-blueprints).`
+    )
+  }
+  const params = ctx.parameters
+  if (params && params.id + params.number > 0) {
+    lines.push(
+      `Parameters: ${params.id + params.number} (${params.id} id, ${params.number} number) (get_guide parameters).`
+    )
+  }
+  return lines
+}
+
 export function contextBlock(ctx: PromptContext): string {
   const facts = [KIND_NAMES[ctx.kind]]
   if (ctx.entityCount !== undefined) facts.push(entities(ctx.entityCount))
@@ -72,6 +103,7 @@ export function contextBlock(ctx: PromptContext): string {
       : 'Selection: none'
   ]
   if (ctx.warnings) lines.push(warningsLine(ctx.warnings))
+  lines.push(...editorLines(ctx))
   lines.push(
     ...(ctx.notes ?? []),
     'Use the factorio-blueprint tools to inspect and edit. Do not guess entity data.'
@@ -107,11 +139,10 @@ export const AGENT_INSTRUCTIONS = [
   'entity_number identifies an entity in tool calls. If a tool says an entity is stale, query again: the user may have edited the blueprint.',
   'Rates in analysis reports are per second.',
   '',
-  '# Belts',
-  "A belt, underground belt or splitter faces the way items flow. A belt has two lanes. A belt that ends against the side of another belt side-loads onto that belt's near lane only while the receiving belt stays straight: when it is also fed from behind, or from both sides. A belt fed only from one side turns into a corner instead, and items keep their lanes.",
-  'Underground belts come in pairs of the same prototype in one row or column, both facing the flow: the entrance has "type": "input", the exit "type": "output". An exit pairs with the nearest entrance behind it, at most max_distance tiles away (lookup_prototype). Other belts may cross the gap above ground.',
-  'A splitter is 2 tiles across the flow and 1 along it, so its centre is a whole number across the flow and .5 along it. It spreads items evenly over its two outputs; input_priority and output_priority are "left" or "right", and filter names an item for the priority output.',
-  'In a balancer every input must reach every output through splitters; keep that when you change one.'
+  '# Guides',
+  'Each topic below has a guide with the rules for working on it. Read it with get_guide before you work on that topic (once per session; it is short):',
+  guideIndex(),
+  'Belts, underground belts and splitters face the way items flow; read the belts guide before you place or change them.'
 ].join('\n')
 
 /** The text the user's message becomes: the context block, then the user's text. */

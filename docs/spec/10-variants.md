@@ -335,7 +335,7 @@ The Save of a base also checks its variants (`orphansOnSave` in `store/library.t
 
 ## Agent access
 
-Not yet. Read tools see a variant document's resolved blueprint like any other blueprint, and write tools are refused on it with "This is a variant: change its parameters or entity settings, or edit the base".
+Not yet. Read tools see a variant document's resolved blueprint like any other blueprint, and write tools are refused on it with "This is a variant: change its parameters or entity settings, or edit the base". The context block names the base, and the `variants` and `parameters` guides (07 § Guides) tell the agent what a variant can change and what to tell the user instead.
 
 ## Implementation layout
 

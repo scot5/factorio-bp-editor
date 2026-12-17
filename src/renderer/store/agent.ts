@@ -19,11 +19,12 @@ import {
   type PromptContext,
   type Transcript
 } from '@core/agent'
-import { formatVersion, rootKind, unpackVersion } from '@core/codec'
+import { formatVersion, rootKind, unpackVersion, type JsonObject } from '@core/codec'
 import { rootNode } from '@core/model'
+import { parametersOf } from '@core/variants'
 import { useAnalysis } from './analysis'
 import { useAssets } from './assets'
-import { useDocuments } from './documents'
+import { useDocuments, type OpenDocument } from './documents'
 import { useProposals } from './proposals'
 
 /** A chat put aside with New chat (07 § New chat and history). */
@@ -307,6 +308,24 @@ export function promptContext(docId: string): PromptContext | null {
     ...(typeof version === 'number' ? { gameVersion: formatVersion(unpackVersion(version)) } : {}),
     ...(db ? { mods: db.mods.map((m) => m.name).filter((m) => m !== 'base') } : {}),
     selection,
-    ...(current ? { warnings } : {})
+    ...(current ? { warnings } : {}),
+    ...editorFacts(doc, node.kind === 'blueprint' ? node.payload : null)
   }
+}
+
+/** The variant, instance and parameter facts of the context block (07 § Context sent with each prompt). */
+function editorFacts(
+  doc: OpenDocument,
+  blueprint: JsonObject | null
+): Pick<PromptContext, 'variantOf' | 'instances' | 'parameters'> {
+  const facts: Pick<PromptContext, 'variantOf' | 'instances' | 'parameters'> = {}
+  if (doc.base) facts.variantOf = doc.base.title
+  const instances = doc.links.instances ?? []
+  if (instances.length > 0) facts.instances = instances.map((i) => i.title)
+  const params = blueprint ? parametersOf(blueprint) : []
+  if (params.length > 0) {
+    const id = params.filter((p) => p.type === 'id').length
+    facts.parameters = { id, number: params.length - id }
+  }
+  return facts
 }

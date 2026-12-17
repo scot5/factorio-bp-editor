@@ -37,6 +37,7 @@ import {
   type Watch,
   type WatchProposal
 } from '../sim'
+import { GUIDE_TOPICS, GUIDES } from './guides'
 import { blueprintFromJson, blueprintFromString, IMPORT_BLUEPRINT, ImportRefused } from './import'
 import { AGENT_OP, type AgentOp } from './ops'
 
@@ -189,6 +190,7 @@ export const TOOL_INPUTS = {
   get_analysis: z.object({ report: z.enum(REPORTS) }),
   get_ascii_map: z.object({ area: area.optional(), legend: z.boolean().optional() }),
   lookup_prototype: z.object({ name: z.string().min(1) }),
+  get_guide: z.object({ topic: z.enum(GUIDE_TOPICS) }),
   get_selection: z.object({}),
   render_snapshot: z.object({}),
   propose_edits: z.object({
@@ -257,6 +259,8 @@ export const TOOL_DESCRIPTIONS: Readonly<Record<ToolName, string>> = {
     'A text map, one character per tile (row 0 is the top), with a legend of entity names. Use it to reason about layout.',
   lookup_prototype:
     'Prototype facts from the loaded game data: entity size and stats, item, recipe ingredients and results.',
+  get_guide:
+    'The guide for one topic of the index in your instructions: the rules and editor features for working on it. Read it once per session before working on that topic.',
   get_selection: 'entity_numbers the user has selected right now.',
   render_snapshot:
     'A PNG of the canvas as the user sees it (the blueprint, current view). Only available when the user allows screenshots.',
@@ -313,6 +317,11 @@ const RUNNERS: { [N in ToolName]: Runner<N> } = {
   get_analysis: getAnalysis,
   get_ascii_map: asciiMap,
   lookup_prototype: lookupPrototype,
+  get_guide: (_ctx, { topic }) => ({
+    topic,
+    title: GUIDES[topic].title,
+    guide: GUIDES[topic].body
+  }),
   get_selection: getSelection,
   render_snapshot: renderSnapshot,
   propose_edits: (ctx, args) => proposalHost(ctx).edits(args.ops, args.summary),
