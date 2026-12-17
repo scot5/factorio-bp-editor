@@ -384,9 +384,8 @@ const usesIn = (): ValueUses => ({ entities: [], schedules: false, icons: false 
  */
 export function idUses(blueprint: JsonObject, id: string): ValueUses {
   const uses = usesIn()
-  const inText = new RegExp(
-    String.raw`=${id.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)}[\],]`
-  )
+  const escaped = id.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)
+  const inText = new RegExp(String.raw`=${escaped}[\],]`)
   walkSettings(
     blueprint,
     (_, __, value, path) => {
