@@ -8,7 +8,7 @@ import { ToolBridge } from './agent/tool-bridge'
 import { BlueprintToolServer } from './agent/tool-server'
 import { handleAssetProtocol, registerAssetScheme } from './assets/protocol'
 import { AssetService } from './assets/service'
-import { AGENT_INSTRUCTIONS, WEB_TOOLS } from '@core/agent'
+import { AGENT_INSTRUCTIONS, claudeSessionMeta } from '@core/agent'
 import { agentPreferences, registerIpcHandlers } from './ipc'
 import { Updater, registerUpdateHandlers, updatesEnabled } from './updater'
 import { registerLibraryHandlers } from './library/ipc'
@@ -112,11 +112,8 @@ void app.whenReady().then(() => {
       return { model, effort }
     },
 
-    // Web search is off unless the user allows it (07 § Permissions); Claude Code reads this option.
-    sessionMeta: () =>
-      agentPreferences(settings).allowWebSearch
-        ? undefined
-        : { claudeCode: { options: { disallowedTools: [...WEB_TOOLS] } } }
+    // Blueprint tools only; web search only when the user allows it (07 § Session setup).
+    sessionMeta: () => claudeSessionMeta(agentPreferences(settings).allowWebSearch)
   })
   app.on('will-quit', () => {
     void agent.stop()

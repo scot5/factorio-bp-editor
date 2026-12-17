@@ -31,7 +31,8 @@ export interface FakeScript {
   /** `configOptions` of every new session (model, effort, …); `session/set_config_option` changes a copy. */
   configOptions?: acp.SessionConfigOption[]
   /** Session capabilities to advertise in `initialize`. */
-  sessionCapabilities?: { systemPrompt?: boolean; close?: boolean; resume?: boolean }
+  /** `systemPrompt: 'override'` also offers the override mode. */
+  sessionCapabilities?: { systemPrompt?: boolean | 'override'; close?: boolean; resume?: boolean }
 }
 
 export interface FakeTurn {
@@ -283,7 +284,7 @@ const app = acp
         loadSession: false,
         mcpCapabilities: { http: true },
         sessionCapabilities: {
-          ...(script.sessionCapabilities?.systemPrompt ? { systemPrompt: {} } : {}),
+          ...systemPromptCapability(script.sessionCapabilities?.systemPrompt),
           ...(script.sessionCapabilities?.close ? { close: {} } : {}),
           ...(script.sessionCapabilities?.resume ? { resume: {} } : {})
         }
@@ -369,3 +370,11 @@ const connection = app.connect(
 )
 await connection.closed
 process.exit(0)
+
+/** The `sessionCapabilities.systemPrompt` a script asks for. */
+function systemPromptCapability(
+  systemPrompt: boolean | 'override' | undefined
+): Record<string, unknown> {
+  if (!systemPrompt) return {}
+  return { systemPrompt: systemPrompt === 'override' ? { mode: { override: {} } } : {} }
+}

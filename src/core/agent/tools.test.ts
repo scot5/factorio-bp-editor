@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { analyse } from '../analysis'
 import { blueprintOf, powerDb } from '../analysis/test-db'
-import { decode, type BlueprintEnvelope, type JsonObject } from '../codec'
+import type { BlueprintEnvelope, JsonObject } from '../codec'
 import type { Blueprint } from '../model'
 import {
   MAX_MAP_SIDE,
@@ -314,14 +314,13 @@ describe('lookup_prototype', () => {
   })
 })
 
-describe('get_selection, export_string and render_snapshot', () => {
+describe('get_selection and render_snapshot', () => {
   it('maps selected indexes to entity_numbers', async () => {
     expect(await ok('get_selection')).toEqual({ entity_numbers: [1, 4] })
   })
 
-  it('exports the whole document as a string that decodes back', async () => {
-    const { string } = (await ok('export_string')) as { string: string }
-    expect(decode(string)).toEqual(document)
+  it('has no tool that hands out the blueprint string', async () => {
+    expect(await fail('export_string')).toMatchObject({ code: 'unknown-tool' })
   })
 
   it('refuses snapshots unless the app provides them', async () => {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  claudeSessionMeta,
   DEFAULT_AGENT_PREFERENCES,
   MAX_AGENT_CHOICE_LENGTH,
   MAX_AGENT_DOC_ID_LENGTH,
@@ -76,6 +77,34 @@ describe('agent preferences', () => {
     expect(sanitizeAgentPreferences({ model: 3, effort: true })).toEqual({})
     expect(sanitizeAgentPreferences({ effort: 'x'.repeat(MAX_AGENT_CHOICE_LENGTH) })).toEqual({
       effort: 'x'.repeat(MAX_AGENT_CHOICE_LENGTH)
+    })
+  })
+})
+
+describe('claudeSessionMeta', () => {
+  it('gives Claude Code no built-in tools and none of the user settings', () => {
+    expect(claudeSessionMeta(false)).toEqual({
+      claudeCode: {
+        options: {
+          tools: [],
+          allowedTools: ['mcp__factorio-blueprint__*'],
+          settingSources: [],
+          strictMcpConfig: true
+        }
+      }
+    })
+  })
+
+  it('adds only the web tools when web search is allowed', () => {
+    expect(claudeSessionMeta(true)).toEqual({
+      claudeCode: {
+        options: {
+          tools: ['WebSearch', 'WebFetch'],
+          allowedTools: ['mcp__factorio-blueprint__*'],
+          settingSources: [],
+          strictMcpConfig: true
+        }
+      }
     })
   })
 })

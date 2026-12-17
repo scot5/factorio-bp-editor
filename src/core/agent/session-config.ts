@@ -69,3 +69,18 @@ export function configChange(
   if (!option.choices.some((c) => c.value === wanted)) return null
   return { configId: option.id, value: wanted }
 }
+
+/**
+ * The `session/set_config_option` that takes a session out of Claude Code's
+ * plan mode, or null. The adapter starts a session in the mode the user's own
+ * Claude Code settings name (`permissions.defaultMode`), and plan mode would
+ * block the proposal tools (07 § Session setup).
+ */
+export function leavePlanMode(
+  options: readonly AgentConfigOption[]
+): { configId: string; value: string } | null {
+  const option = options.find((o) => o.category === 'mode') ?? options.find((o) => o.id === 'mode')
+  if (option?.currentValue !== 'plan') return null
+  if (!option.choices.some((c) => c.value === 'default')) return null
+  return { configId: option.id, value: 'default' }
+}

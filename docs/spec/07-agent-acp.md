@@ -18,7 +18,7 @@ Renderer (chat UI) ⇄ IPC ⇄ Main: AgentService (ACP client) ⇄ stdio ⇄ Cla
 ### Lifecycle
 
 1. `initialize`: the client advertises its capabilities. **fs**: read and write text files limited to a per-session scratch dir only (see Permissions). **terminal**: not advertised.
-2. `session/new` with `cwd` = a per-session scratch directory, `mcpServers` = `[BlueprintToolServer]` and, when the agent advertises `sessionCapabilities.systemPrompt`, the Factorio instructions as `systemPrompt` (append mode, see § Context).
+2. `session/new` with `cwd` = a per-session scratch directory, `mcpServers` = `[BlueprintToolServer]`, the Claude Code options of § Session setup in `_meta` and, when the agent advertises `sessionCapabilities.systemPrompt`, the instructions as `systemPrompt` (see § Session setup).
 3. `session/set_config_option` for the user's model and reasoning choice, when the session reports those options (see § Model and reasoning).
 4. `session/prompt` with the user message plus a **context block** (see below).
 5. Stream `session/update` notifications into the chat UI: agent message chunks, thoughts (collapsible), tool calls with their status, and plans. `config_option_update` replaces the session's options.
@@ -29,6 +29,15 @@ Renderer (chat UI) ⇄ IPC ⇄ Main: AgentService (ACP client) ⇄ stdio ⇄ Cla
 Sessions are per document. Switching document tabs switches the active session. Sessions do not persist across restarts in v1.
 
 The process starts on the first `start` or `prompt` call, not at app start. One process serves every session. Each `session/new` gets a fresh scratch directory under `<userData>/agent-scratch/`; the whole folder is removed when the agent stops and before it starts again (stale folders after a crash). The app stops the agent when it quits. If the process exits, the status becomes `error` with the exit code and the last 4 KB of stderr, every session and pending permission request is dropped, and the next `start` or `prompt` spawns a new process.
+
+### Session setup
+
+The agent is a blueprint assistant, not a coding agent. Left to its defaults, Claude Code brings its shell, file and subagent tools, its long coding instructions and the user's own Claude Code setup (CLAUDE.md, memory, plugins, skills, other MCP servers). In practice the model then exported the blueprint string and decoded it with scripts, and spent most of a turn's tokens on context unrelated to the blueprint (user report, 2026-12-17). So every `session/new` narrows it down:
+
+- **Instructions:** `systemPrompt` in `override` mode when the agent advertises `sessionCapabilities.systemPrompt.mode.override` (the Claude adapter does), so they replace the agent's own instructions; `append` mode when it supports only that; before the first prompt otherwise. Since they are the whole system prompt, they also say that the blueprint tools (and web search, when allowed) are the only tools, that the agent cannot encode or decode blueprint strings (`propose_import` takes one only when the user gave it), to answer briefly, and to propose a plan or ask instead of a long design search (`AGENT_INSTRUCTIONS` in `src/core/agent/context.ts`).
+- **Claude Code options** (`_meta.claudeCode.options`, `claudeSessionMeta` in `src/core/agent/types.ts`; other ACP agents ignore them): `tools: []`, so no built-in tool (no shell, file, subagent or tool-search tool), or `['WebSearch', 'WebFetch']` when the user allows web search; `allowedTools: ['mcp__factorio-blueprint__*']`, so the blueprint tools run without a permission prompt whatever the user's own rules; `settingSources: []`, so none of the user's Claude Code settings, CLAUDE.md, memory or plugins load (the CLI login is not a setting and still works; auth configured in the user's `settings.json`, such as `apiKeyHelper`, does not apply here); `strictMcpConfig: true`, so the blueprint server is the only MCP server.
+- **No plan mode:** the adapter still reads the user's `permissions.defaultMode` on its own (adapter 0.113; a client cannot override it in `session/new`). A session that starts in `plan` mode, which would block the proposal tools, is set to `default` with `session/set_config_option` right after `session/new`, before the model and reasoning choices (`leavePlanMode` in `src/core/agent/session-config.ts`).
+- **Tools always loaded:** each blueprint tool carries `_meta: { "anthropic/alwaysLoad": true }`, so Claude Code puts them in the prompt instead of deferring them behind its tool search.
 
 ### Model and reasoning
 
@@ -52,7 +61,7 @@ The Claude Code ACP adapter uses the user's existing Claude Code login (subscrip
 
 ## Blueprint tools (MCP)
 
-The agent works on blueprints **only through tools**. It never receives the raw string unless it asks for it. The `BlueprintToolServer` is an MCP server run by the main process. Each call is forwarded to the renderer, which runs it against the live document store.
+The agent works on blueprints **only through tools**. It never receives the blueprint string: there is no tool that hands it out (an `export_string` tool was removed because the model decoded the string with scripts instead of using the tools; § Session setup). The `BlueprintToolServer` is an MCP server run by the main process. Each call is forwarded to the renderer, which runs it against the live document store.
 
 - **Transport:** local streamable HTTP on `127.0.0.1` (random port, stateless, JSON responses), named `factorio-blueprint`, so the model sees `mcp__factorio-blueprint__<tool>`. A stdio sub-server was rejected: it would need its own process and a channel back into main. The server is passed in `session/new` only when the agent's `initialize` reports `mcpCapabilities.http`.
 - **Auth:** each `session/new` gets its own random 256-bit bearer token, sent as an `Authorization` header in the `McpServer` entry. The token says which document the session belongs to. Requests with another `Host` than `127.0.0.1:<port>` (DNS rebinding), another path than `/mcp`, a missing or unknown token, or a body over 1 MB are refused. All tokens are revoked when the agent stops or exits.
@@ -74,7 +83,6 @@ The agent works on blueprints **only through tools**. It never receives the raw 
 | `lookup_prototype(name)` | Prototype facts from the PrototypeDb (recipes, speeds, sizes) |
 | `get_selection` | Entity numbers the user has selected right now |
 | `render_snapshot` | PNG of the canvas, when the document is the one on screen. **Only if the user enabled "Allow screenshots to the agent".** Until that setting exists (M6 step 5) it always fails with `disabled`. |
-| `export_string` | The encoded string of the current document |
 
 Limits: `query_entities` pages hold at most 500 entities (default 100; `next_offset` when more match). `get_analysis` cuts every list over 200 entries and sets `truncated`. `get_ascii_map` covers at most 150 × 150 tiles (`too-large` otherwise); characters are `A`–`Z`, `a`–`z`, digits and a few symbols per entity name, most frequent first, `#` for names beyond those, `.` empty and `,` tile only; rows run top to bottom from `origin`. `query_entities` with `type` needs game data.
 
@@ -125,7 +133,7 @@ Warnings: 3 (2 unpowered, 1 invalid-module)
 Use the factorio-blueprint tools to inspect and edit. Do not guess entity data.
 ```
 
-A short system-style instruction describes Factorio basics that matter for tool use: tile coordinates, entity centres, 16-way directions, and that edits are proposals. It is the session's `systemPrompt` (append mode, so the agent keeps its own instructions) when the agent supports it, which the Claude adapter does.
+A short system-style instruction describes Factorio basics that matter for tool use: tile coordinates, entity centres, 16-way directions, and that edits are proposals. It is the session's `systemPrompt` when the agent supports it, which the Claude adapter does (§ Session setup).
 
 How the block is built (`src/core/agent/context.ts`, filled from the stores by `src/renderer/store/agent.ts`):
 
@@ -144,7 +152,7 @@ How the block is built (`src/core/agent/context.ts`, filled from the stores by `
 
 As built (M6 step 5): the agent settings are in `settings.json` → `agent` next to the custom command: `allowScreenshots`, `allowWebSearch` and `noticeAccepted` (booleans, all `false` by default), and `model` / `effort` (§ Model and reasoning); anything else is ignored. The renderer reads and changes them through `agent.getPreferences()` / `setPreferences(patch)`; the ⚙ button on the Agent tab's status line shows the Model and Reasoning pickers and the two switches, and the Settings dialog (04 § Settings) shows the same ones.
 
-- **Web search:** while it is off, every `session/new` carries `_meta: { claudeCode: { options: { disallowedTools: ['WebSearch', 'WebFetch'] } } }`, which the Claude Code adapter merges into the tools it disallows (`NewSessionMeta` in the adapter; other ACP agents ignore `_meta`). The setting applies to new sessions, so the switch says to restart the agent.
+- **Web search:** the session's built-in tools (§ Session setup) are `WebSearch` and `WebFetch` while it is on, none while it is off. The setting applies to new sessions, so the switch says to restart the agent.
 - **Screenshots:** `render_snapshot` works only while `allowScreenshots` is on, and only for the item the user has on screen: it returns the canvas as it is (view, zoom, overlays) as an MCP image block after the JSON text. `area` is not supported. Otherwise it fails with `disabled` and suggests `get_ascii_map`.
 
 ## Privacy

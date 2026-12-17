@@ -414,6 +414,31 @@ describe('AgentService session config', () => {
     })
   })
 
+  it('takes a session out of plan mode first', async () => {
+    const mode = {
+      type: 'select',
+      id: 'mode',
+      name: 'Mode',
+      category: 'mode',
+      currentValue: 'plan',
+      options: [
+        { value: 'default', name: 'Default' },
+        { value: 'plan', name: 'Plan' }
+      ]
+    } as const
+    const { service, events } = startService(
+      {
+        ...CONFIG_SCRIPT,
+        configOptions: [...CONFIG_SCRIPT.configOptions!, { ...mode, options: [...mode.options] }]
+      },
+      { choices: () => ({ model: 'opus', effort: null }) }
+    )
+    await service.prompt('doc', 'hi')
+    expect(messages(events)).toEqual([
+      'config: {"calls":["mode=default","model=opus"],"current":{"model":"opus","effort":"medium","mode":"default"}}'
+    ])
+  })
+
   it('sends nothing for the agent default, the current value or an unlisted one', async () => {
     const { service, events } = startService(CONFIG_SCRIPT, {
       choices: () => ({ model: 'gpt-4', effort: 'medium' })
@@ -471,6 +496,21 @@ describe('AgentService instructions', () => {
       systemPrompt: { mode: 'append', content: [{ type: 'text', text: 'Be helpful.' }] }
     })
     expect(prompt).toBe('prompt: hi')
+  })
+
+  it('replaces the agent instructions when it offers override mode', async () => {
+    const { service, events } = startService(
+      {
+        sessionCapabilities: { systemPrompt: 'override' },
+        turns: [{ steps: [{ reportSession: true }] }]
+      },
+      { instructions: 'Be helpful.' }
+    )
+    await service.prompt('doc', 'hi')
+    const [session] = messages(events)
+    expect(JSON.parse(session!.replace('session: ', ''))).toMatchObject({
+      systemPrompt: { mode: 'override', content: [{ type: 'text', text: 'Be helpful.' }] }
+    })
   })
 
   it('puts them before the first prompt of a session otherwise', async () => {

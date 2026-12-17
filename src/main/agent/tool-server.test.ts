@@ -3,7 +3,13 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { TOOL_NAMES, type ToolResult } from '@core/agent'
-import { BlueprintToolServer, TOOL_SERVER_NAME, toCallToolResult, toolList } from './tool-server'
+import {
+  ALWAYS_LOAD,
+  BlueprintToolServer,
+  TOOL_SERVER_NAME,
+  toCallToolResult,
+  toolList
+} from './tool-server'
 
 let server: BlueprintToolServer | undefined
 const calls: { docId: string; tool: string; args: unknown }[] = []
@@ -62,6 +68,7 @@ describe('toolList', () => {
     expect(tools.map((t) => t.name)).toEqual(TOOL_NAMES)
     for (const tool of tools) {
       expect(tool.inputSchema.type).toBe('object')
+      expect(tool._meta).toEqual({ [ALWAYS_LOAD]: true })
       expect(tool.annotations?.readOnlyHint).toBe(
         !tool.name.startsWith('propose_') && tool.name !== 'discard_proposal'
       )

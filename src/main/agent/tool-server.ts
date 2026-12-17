@@ -27,6 +27,9 @@ import {
 /** The MCP server name; the model sees tools as `mcp__factorio-blueprint__<tool>`. */
 export const TOOL_SERVER_NAME = 'factorio-blueprint'
 
+/** MCP tool `_meta` key that keeps a tool loaded in Claude Code instead of deferring it. */
+export const ALWAYS_LOAD = 'anthropic/alwaysLoad'
+
 /** Largest MCP request body accepted. */
 export const MAX_MCP_BODY_BYTES = 1024 * 1024
 
@@ -39,7 +42,9 @@ export function toolList(): Tool[] {
     name,
     description: TOOL_DESCRIPTIONS[name],
     inputSchema: z.toJSONSchema(TOOL_INPUTS[name], { io: 'input' }) as Tool['inputSchema'],
-    annotations: { readOnlyHint: !WRITE_TOOLS.has(name) }
+    annotations: { readOnlyHint: !WRITE_TOOLS.has(name) },
+    // Claude Code: always in the prompt, never deferred behind its tool search.
+    _meta: { [ALWAYS_LOAD]: true }
   }))
 }
 
