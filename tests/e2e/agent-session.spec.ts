@@ -20,7 +20,7 @@ const report: FakeTurn = { steps: [{ reportSession: true }, { reportConfig: true
 test.beforeAll(async () => {
   ;({ app, page, userData } = await launchWithFakeAgent(
     {
-      sessionCapabilities: { systemPrompt: true, close: true },
+      sessionCapabilities: { systemPrompt: 'override', close: true },
       configOptions: [
         {
           type: 'select',
@@ -79,7 +79,7 @@ test('the chosen model reaches the new session, and the instructions go as the s
 
   await sendMessage(page, 'Hello')
   const message = page.getByTestId('agent-message').last()
-  await expect(message).toContainText('"systemPrompt":{"mode":"append"')
+  await expect(message).toContainText('"systemPrompt":{"mode":"override"')
   await expect(message).toContainText('You are helping the user with a Factorio blueprint')
   await expect(message).toContainText(
     'config: {"calls":["model=opus"],"current":{"model":"opus","effort":"medium"}}'

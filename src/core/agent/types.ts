@@ -172,8 +172,26 @@ export interface AgentConfigOption {
   choices: AgentConfigChoice[]
 }
 
-/** Claude Code tools that reach the web; disallowed unless the user allows web search. */
+/** Claude Code tools that reach the web; available only when the user allows web search. */
 export const WEB_TOOLS = ['WebSearch', 'WebFetch'] as const
+
+/**
+ * `_meta` for Claude Code's `session/new` (07 § Session setup): no built-in
+ * tools (no shell, files or subagents; the web tools only when allowed), none
+ * of the user's own Claude Code settings, CLAUDE.md, plugins or MCP servers.
+ * The agent works through the blueprint tools only.
+ */
+export function claudeSessionMeta(allowWebSearch: boolean): Record<string, unknown> {
+  return {
+    claudeCode: {
+      options: {
+        tools: allowWebSearch ? [...WEB_TOOLS] : [],
+        settingSources: [],
+        strictMcpConfig: true
+      }
+    }
+  }
+}
 
 /** Limits on renderer input, checked in the main process. */
 export const MAX_AGENT_DOC_ID_LENGTH = 64

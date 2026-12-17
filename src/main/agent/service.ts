@@ -36,8 +36,9 @@ export interface AgentServiceOptions {
   /** `_meta` for `session/new` (agent-specific options, such as tools Claude Code may not use). */
   sessionMeta?: () => Record<string, unknown> | undefined
   /**
-   * Instructions for every session: the ACP `systemPrompt` (append mode) when
-   * the agent supports it, else put before the session's first prompt.
+   * Instructions for every session: the ACP `systemPrompt` when the agent
+   * supports it (override mode, replacing the agent's own instructions, when
+   * it offers that; else append), else put before the session's first prompt.
    */
   instructions?: string
   /** The user's model and reasoning choice (`null` = the agent's default), read for each change. */
@@ -88,6 +89,8 @@ export class AgentService {
   private starting: Promise<AgentStatus> | undefined
   private mcpHttp = false
   private systemPrompt = false
+  /** The agent takes a system prompt that replaces its own (`override` mode). */
+  private systemPromptOverride = false
   private canClose = false
   private canResume = false
   /** Saved sessions to resume, by document id (08 § Agent chat); used by the next session start. */
@@ -270,6 +273,7 @@ export class AgentService {
       this.mcpHttp = response.agentCapabilities?.mcpCapabilities?.http === true
       const sessionCapabilities = response.agentCapabilities?.sessionCapabilities
       this.systemPrompt = !!sessionCapabilities?.systemPrompt
+      this.systemPromptOverride = !!sessionCapabilities?.systemPrompt?.mode?.override
       this.canClose = !!sessionCapabilities?.close
       this.canResume = !!sessionCapabilities?.resume
       const info = response.agentInfo
@@ -384,7 +388,7 @@ export class AgentService {
         ...(asSystemPrompt
           ? {
               systemPrompt: {
-                mode: 'append' as const,
+                mode: this.systemPromptOverride ? 'override' : 'append',
                 content: [{ type: 'text' as const, text: instructions }]
               }
             }

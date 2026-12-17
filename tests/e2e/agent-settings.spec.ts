@@ -51,7 +51,7 @@ test('web search and screenshots are off by default', async () => {
   // Both reports arrive as chunks of one agent message.
   const message = page.getByTestId('agent-message').last()
   await expect(message).toContainText(
-    '"_meta":{"claudeCode":{"options":{"disallowedTools":["WebSearch","WebFetch"]}}}'
+    '"_meta":{"claudeCode":{"options":{"tools":[],"settingSources":[],"strictMcpConfig":true}}}'
   )
   await expect(message).toContainText(
     'mcp error: disabled: Screenshots to the agent are turned off'

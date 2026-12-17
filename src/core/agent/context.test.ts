@@ -90,5 +90,6 @@ describe('buildPrompt', () => {
   it('explains coordinates and directions', () => {
     expect(AGENT_INSTRUCTIONS).toMatch(/0 north, 4 east, 8 south, 12 west/)
     expect(AGENT_INSTRUCTIONS).toMatch(/proposals/)
+    expect(AGENT_INSTRUCTIONS).toMatch(/no shell, files or code execution/)
   })
 })

@@ -1,7 +1,6 @@
 import { z } from 'zod'
 import type { AnalysisResult } from '../analysis'
 import {
-  encode,
   formatVersion,
   isJsonObject,
   rootKind,
@@ -184,7 +183,6 @@ export const TOOL_INPUTS = {
   lookup_prototype: z.object({ name: z.string().min(1) }),
   get_selection: z.object({}),
   render_snapshot: z.object({}),
-  export_string: z.object({}),
   propose_edits: z.object({
     ops: z.array(AGENT_OP).min(1).max(1000),
     summary: z.string().min(1).max(4000).describe('What the edits do and why, for the user')
@@ -248,7 +246,6 @@ export const TOOL_DESCRIPTIONS: Readonly<Record<ToolName, string>> = {
   get_selection: 'entity_numbers the user has selected right now.',
   render_snapshot:
     'A PNG of the canvas as the user sees it (the blueprint, current view). Only available when the user allows screenshots.',
-  export_string: 'The blueprint string of the whole document.',
   propose_edits:
     'Propose edits to the blueprint as a list of ops (place, delete, move, rotate, mirror, set_recipe, set_quality, set_modules, set_property, set_tiles, connect_wire, disconnect_wire). Entities are named by entity_number. Nothing changes until the user accepts. Calls add to the open proposal; each op is checked and the result lists refused ops, created entity_numbers, the diff and warnings before and after.',
   propose_import:
@@ -304,7 +301,6 @@ const RUNNERS: { [N in ToolName]: Runner<N> } = {
   lookup_prototype: lookupPrototype,
   get_selection: getSelection,
   render_snapshot: renderSnapshot,
-  export_string: (ctx) => ({ string: encode(ctx.envelope) }),
   propose_edits: (ctx, args) => proposalHost(ctx).edits(args.ops, args.summary),
   propose_import: (ctx, args) => proposalHost(ctx).importString(args.string, args.summary),
   discard_proposal: (ctx) => proposalHost(ctx).discard(),

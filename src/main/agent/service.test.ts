@@ -473,6 +473,21 @@ describe('AgentService instructions', () => {
     expect(prompt).toBe('prompt: hi')
   })
 
+  it('replaces the agent instructions when it offers override mode', async () => {
+    const { service, events } = startService(
+      {
+        sessionCapabilities: { systemPrompt: 'override' },
+        turns: [{ steps: [{ reportSession: true }] }]
+      },
+      { instructions: 'Be helpful.' }
+    )
+    await service.prompt('doc', 'hi')
+    const [session] = messages(events)
+    expect(JSON.parse(session!.replace('session: ', ''))).toMatchObject({
+      systemPrompt: { mode: 'override', content: [{ type: 'text', text: 'Be helpful.' }] }
+    })
+  })
+
   it('puts them before the first prompt of a session otherwise', async () => {
     const { service, events } = startService(
       {
