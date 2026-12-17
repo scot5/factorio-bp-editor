@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { BlueprintEnvelope } from '../codec'
-import type { ParameterValue, VariantDef } from '../variants'
+import type { ParameterValue, VariantDef, VariantEntityKey } from '../variants'
 import { emptyHistory, execute, redo, undo, type ExecuteResult } from './history'
 import {
   assignOrphan,
@@ -10,6 +10,8 @@ import {
   clearVariantName,
   clearVariantValue,
   clearVariantVariable,
+  excludeVariantEntities,
+  includeVariantEntities,
   setVariantEntities,
   setVariantMeta,
   setVariantName,
@@ -398,5 +400,49 @@ describe('own entity setting commands', () => {
     expect(() => run(clearVariantEntity, { at: 0, setting: 5, title: 'x' }, own)).toThrow(
       'no longer exists'
     )
+  })
+})
+
+describe('excluded entities', () => {
+  const key = (x: number): VariantEntityKey => ({
+    name: 'inserter',
+    position: { x, y: 0 },
+    hash: `h${x}`
+  })
+
+  it('exclude new keys in one step, and nothing again', () => {
+    const first = run(excludeVariantEntities, { keys: [key(1), key(2)] })
+    expect(first.links.variant?.excluded).toEqual([key(1), key(2)])
+    expect(first.history.undo[0]!.label).toBe('Exclude 2 entities')
+    expect(run(excludeVariantEntities, { keys: [key(4)] }).history.undo[0]!.label).toBe(
+      'Exclude 1 entity'
+    )
+    const again = run(excludeVariantEntities, { keys: [key(2)] }, first.links.variant)
+    expect(again.changed).toBe(false)
+    const more = run(excludeVariantEntities, { keys: [key(2), key(3)] }, first.links.variant)
+    expect(more.links.variant?.excluded).toEqual([key(1), key(2), key(3)])
+  })
+
+  it('refuse more than the limit', () => {
+    const keys = Array.from({ length: 1_001 }, (_, i) => key(i))
+    expect(() => run(excludeVariantEntities, { keys })).toThrow('at most 1,000')
+  })
+
+  it('include again, dropping the list with its last one, and undo', () => {
+    const def = { ...variant(), excluded: [key(1), key(2)] }
+    const first = run(includeVariantEntities, { at: [0] }, def)
+    expect(first.links.variant?.excluded).toEqual([key(2)])
+    expect(first.history.undo[0]!.label).toBe('Include 1 entity')
+    const all = run(includeVariantEntities, { at: [0, 1] }, def)
+    expect(all.links.variant).toEqual(variant())
+    const undone = undo(ENVELOPE, all.history, all.links)!
+    expect(undone.links.variant).toEqual(def)
+  })
+
+  it('remove orphans under their own label, and refuse one that is gone', () => {
+    const def = { ...variant(), excluded: [key(1)] }
+    const result = run(includeVariantEntities, { at: [0], orphan: true }, def)
+    expect(result.history.undo[0]!.label).toBe('Remove 1 exclusion')
+    expect(() => run(includeVariantEntities, { at: [3] }, def)).toThrow('no longer excluded')
   })
 })

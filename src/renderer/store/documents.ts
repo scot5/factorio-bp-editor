@@ -11,7 +11,9 @@ import {
   type RootKind
 } from '@core/codec'
 import {
+  deleteEntities,
   emptyHistory,
+  excludeVariantEntities,
   execute,
   isSettingCommand,
   isStateCommand,
@@ -22,6 +24,8 @@ import {
   undo,
   type Command,
   type DocumentLinks,
+  type EntitiesArgs,
+  type ExcludeVariantEntitiesArgs,
   type History,
   type SetVariantEntitiesArgs,
   type StateCommand,
@@ -31,7 +35,14 @@ import { migrateOptions } from './assets'
 import { migrate1to2, type MigrationNote } from '@core/migrate'
 import { validateEnvelope, type ValidationIssue } from '@core/model'
 import { richTextToPlain } from '@core/richtext'
-import { captureSettings, resolveEnvelope, type VariantDef } from '@core/variants'
+import {
+  captureSettings,
+  excludeKeys,
+  resolveEnvelope,
+  type ExcludedEntity,
+  type ResolveResult,
+  type VariantDef
+} from '@core/variants'
 
 /**
  * Open documents and view state. See docs/spec/05-editing.md § Document model.
@@ -63,6 +74,13 @@ export interface OpenDocument {
    * envelope is resolved from. The envelope is derived, never edited.
    */
   base?: VariantBase
+  /**
+   * Only in a variant document: for each entity of the envelope, the index of
+   * its base entity, and the entities the variant excludes, as they would have
+   * been resolved (10 § Excluded entities). Derived like the envelope.
+   */
+  baseIndexes?: number[]
+  excludedEntities?: ExcludedEntity[]
 }
 
 export interface VariantBase {
@@ -74,6 +92,9 @@ export interface VariantBase {
 /** Why an entity edit is refused on a variant document (10 § Editing a variant). */
 export const VARIANT_READ_ONLY =
   'This is a variant: change its parameters or entity settings, or edit the base.'
+
+/** Why Delete excludes nothing on a variant document. */
+const NOTHING_TO_EXCLUDE = 'These entities are already excluded from this variant.'
 
 /**
  * Opening a string as a document. A book is never a document (08 § Folders and
@@ -96,6 +117,12 @@ interface DocumentState {
   selection: number[]
   /** Wires drawn highlighted (indexes into the blueprint's `wires`): a circuit network picked in the Analysis tab. */
   wireHighlight: number[]
+  /**
+   * Excluded entities picked on a variant's canvas or in its list (10
+   * § Excluded entities), by base index. Picking clears the selection, and
+   * selecting clears the pick.
+   */
+  excludedPick: number[]
   importString(text: string, fileName?: string): OpenResult
   /** Opens an envelope made in the app (a selection extracted to a new blueprint) as a new document. */
   openEnvelope(envelope: BlueprintEnvelope): void
@@ -135,6 +162,8 @@ interface DocumentState {
   /** Selects a network's entities and highlights its wires; any other selection change clears the wires. */
   selectNetwork(indexes: number[], wires: number[]): void
   clearSelection(): void
+  /** Picks excluded entities of the active variant document (base indexes). */
+  pickExcluded(indexes: number[], mode?: SelectionMode): void
   /** Runs an edit command on the active document. */
   runCommand<A>(command: Command<A> | StateCommand<A>, args: A): CommandResult
   /** Runs an edit command on an open document, shown or not (a propagation, 11 § Propagation on save). */
@@ -158,6 +187,7 @@ export const useDocuments = create<DocumentState>()(
     activeId: null,
     selection: [],
     wireHighlight: [],
+    excludedPick: [],
 
     importString(text, fileName) {
       let decoded: BlueprintEnvelope
@@ -220,6 +250,7 @@ export const useDocuments = create<DocumentState>()(
       const doc = newDocument(resolved.envelope, encode(resolved.envelope), undefined, null)
       openDocument({
         ...doc,
+        ...variantView(resolved.result),
         title,
         links: { variant },
         base: { id: base.id, title: base.title, envelope: baseEnvelope },
@@ -239,6 +270,7 @@ export const useDocuments = create<DocumentState>()(
           if (doc.id === state.activeId) {
             state.selection = []
             state.wireHighlight = []
+            state.excludedPick = []
           }
         }
       })
@@ -256,6 +288,8 @@ export const useDocuments = create<DocumentState>()(
         if (doc.base) {
           // Its steps change a definition it no longer has.
           delete doc.base
+          delete doc.baseIndexes
+          delete doc.excludedEntities
           doc.links = NO_LINKS
           doc.history = castDraft(emptyHistory())
         }
@@ -278,6 +312,7 @@ export const useDocuments = create<DocumentState>()(
           state.activeId = state.documents[Math.min(index, state.documents.length - 1)]?.id ?? null
           state.selection = []
           state.wireHighlight = []
+          state.excludedPick = []
         }
       })
     },
@@ -288,12 +323,14 @@ export const useDocuments = create<DocumentState>()(
           state.activeId = id
           state.selection = []
           state.wireHighlight = []
+          state.excludedPick = []
         }
       })
     },
 
     select(indexes, mode = 'replace') {
       set((state) => {
+        if (indexes.length > 0 || mode === 'replace') state.excludedPick = []
         if (mode === 'replace') {
           state.selection = [...new Set(indexes)]
           state.wireHighlight = []
@@ -311,6 +348,7 @@ export const useDocuments = create<DocumentState>()(
 
     selectNetwork(indexes, wires) {
       set((state) => {
+        state.excludedPick = []
         state.selection = [...new Set(indexes)]
         state.wireHighlight = [...wires]
       })
@@ -320,6 +358,15 @@ export const useDocuments = create<DocumentState>()(
       set((state) => {
         state.selection = []
         state.wireHighlight = []
+        state.excludedPick = []
+      })
+    },
+
+    pickExcluded(indexes, mode = 'replace') {
+      set((state) => {
+        state.selection = []
+        state.wireHighlight = []
+        state.excludedPick = pickedAfter(state.excludedPick, indexes, mode)
       })
     },
 
@@ -330,6 +377,12 @@ export const useDocuments = create<DocumentState>()(
     runCommandIn(docId, command, args) {
       const doc = get().documents.find((d) => d.id === docId)
       if (!doc) return { ok: false, message: 'No document is open.' }
+      if (doc.base && command.name === deleteEntities.name) {
+        // Delete on a variant leaves the entities out of it (10 § Excluded entities).
+        const exclude = excludeArgs(doc, doc.base, (args as EntitiesArgs).indexes)
+        if (!exclude) return { ok: false, message: NOTHING_TO_EXCLUDE }
+        return get().runCommandIn(docId, excludeVariantEntities, exclude)
+      }
       if (doc.base && !isStateCommand(command)) {
         const own = ownSettings(doc, doc.base, command, args)
         if (!own.ok) return own
@@ -349,7 +402,7 @@ export const useDocuments = create<DocumentState>()(
           applyEnvelope(target, result.envelope, result.links, result.history)
           // The selection belongs to the shown document.
           if (target.id === state.activeId)
-            keepSelection(state, before, entityCount(result.envelope))
+            keepSelection(state, before, entityCount(target.envelope))
         })
       }
       return { ok: true, warnings: result.warnings }
@@ -373,6 +426,40 @@ export const useDocuments = create<DocumentState>()(
     }
   }))
 )
+
+/** A pick after picking `indexes` the way `mode` says. */
+function pickedAfter(current: readonly number[], indexes: number[], mode: SelectionMode): number[] {
+  if (mode === 'replace') return [...new Set(indexes)]
+  const picked = new Set(current)
+  for (const i of indexes) {
+    if (mode === 'toggle' && picked.has(i)) picked.delete(i)
+    else picked.add(i)
+  }
+  return [...picked]
+}
+
+/** Delete on a variant document: the keys of the selected entities' base entities. */
+export function excludeArgs(
+  doc: OpenDocument,
+  base: VariantBase,
+  indexes: readonly number[]
+): ExcludeVariantEntitiesArgs | null {
+  const variant = doc.links.variant
+  if (!variant || !('blueprint' in base.envelope)) return null
+  const baseIndexes = indexes.flatMap((i) => {
+    const index = doc.baseIndexes?.[i] ?? i
+    return index === undefined ? [] : [index]
+  })
+  const keys = excludeKeys(base.envelope.blueprint, variant, baseIndexes)
+  return keys.length > 0 ? { keys } : null
+}
+
+/** What a variant document keeps of its resolve besides the envelope. */
+function variantView(
+  result: ResolveResult
+): Required<Pick<OpenDocument, 'baseIndexes' | 'excludedEntities'>> {
+  return { baseIndexes: result.baseIndexes, excludedEntities: result.excludedEntities }
+}
 
 /**
  * An entity edit on a variant document, as own settings of the variant (10
@@ -469,7 +556,8 @@ function step(
     if (!target) return
     const before = entityCount(target.envelope)
     applyEnvelope(target, result.envelope, result.links, result.history)
-    keepSelection(state, before, entityCount(result.envelope))
+    // A variant's envelope is resolved again in applyEnvelope.
+    keepSelection(state, before, entityCount(target.envelope))
   })
   return OK
 }
@@ -490,6 +578,8 @@ function keepSelection(state: Draft<DocumentState>, before: number, after: numbe
   if (before === after) return
   state.selection = []
   state.wireHighlight = []
+  // On a variant, the excluded entities changed with them.
+  state.excludedPick = []
 }
 
 /** Stores an edited envelope and links, and refreshes what is derived from them. */
@@ -523,6 +613,9 @@ function resolveDocument(doc: Draft<OpenDocument>): void {
   if (!resolved) return
   doc.envelope = castDraft(resolved.envelope)
   doc.issues = validateEnvelope(resolved.envelope)
+  const view = variantView(resolved.result)
+  doc.baseIndexes = view.baseIndexes
+  doc.excludedEntities = castDraft(view.excludedEntities)
 }
 
 function activeDocument(state: DocumentState): OpenDocument | undefined {

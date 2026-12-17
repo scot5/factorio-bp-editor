@@ -49,6 +49,9 @@ export const BOX_SELECT_COLOR = 0xffa200
  */
 export const GHOST_COLORS = { free: 0x7bd389, replace: 0xf0b443, blocked: 0xff6b5b } as const
 
+/** Entities a variant excludes (10 § Excluded entities): drawn faded, outlined in grey. */
+export const EXCLUDED_COLOR = 0x9aa0a6
+
 /** Wire colours, close to the game's wire sprites. */
 export const WIRE_COLORS = { copper: 0xcf7c00, red: 0xc83718, green: 0x588c38 } as const
 

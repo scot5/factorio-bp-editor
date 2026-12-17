@@ -54,7 +54,8 @@ test('creates a variant of a library blueprint and opens it read-only', async ()
     await page.mouse.down()
     await page.mouse.move(box.x + box.width - 2, box.y + box.height - 2, { steps: 4 })
     await page.mouse.up()
-    await page.keyboard.press('Delete')
+    // Turning is refused (Delete excludes instead: 10 § Excluded entities).
+    await page.keyboard.press('r')
     await expect(page.getByTestId('toast')).toContainText('This is a variant')
     await expect(page.getByTestId('entity-count')).toHaveText(count)
     await expect(page.getByTestId('dirty')).toHaveCount(0)
@@ -532,5 +533,70 @@ test('gives a station a name of its own, which the base does not change', async 
     await page.getByTestId('variant-entity-select').click()
     await expect(page.getByTestId('form-station')).toHaveText('Iron pickup')
     await expect(page.getByTestId('form-station-priority')).toHaveValue('70')
+  })
+})
+
+test('excludes an entity with Delete, picks it faded, includes it again, and exports without it', async () => {
+  const userData = mkdtempSync(join(tmpdir(), 'fbe-e2e-'))
+  const chest = (n: number, x: number): JsonObject => ({
+    entity_number: n,
+    name: 'steel-chest',
+    position: { x: x + 0.5, y: 0.5 }
+  })
+  const row = encode({
+    blueprint: {
+      item: 'blueprint',
+      label: 'Row',
+      entities: [chest(1, -4), chest(2, 0), chest(3, 4)],
+      wires: [
+        [1, 1, 2, 1],
+        [2, 1, 3, 1]
+      ],
+      version: 562954250027018
+    }
+  })
+
+  await withApp(userData, async (page) => {
+    await page.getByTestId('import-button').click()
+    await page.getByTestId('import-text').fill(row)
+    await page.getByTestId('import-submit').click()
+    await page.keyboard.press('Control+s')
+    await page.getByTestId('save-submit').click()
+    await expect(page.getByTestId('save-dialog')).toBeHidden()
+    await openPanel(page, 'inspector')
+    await page.getByTestId('parameters-new-variant').click()
+    await page.getByTestId('new-variant-name').fill('Short row')
+    await page.getByTestId('new-variant-submit').click()
+    await expect(page.getByTestId('variant-bar')).toBeVisible()
+
+    // The middle chest, selected and deleted, is excluded and drawn faded.
+    const canvas = page.getByTestId('blueprint-canvas')
+    const pixi = canvas.locator('canvas')
+    const box = (await canvas.boundingBox())!
+    const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+    await page.mouse.click(middle.x, middle.y)
+    await expect(page.getByTestId('variant-exclude')).toBeVisible()
+    await page.keyboard.press('Delete')
+    await expect(pixi).toHaveAttribute('data-excluded', '1')
+    await expect(page.getByTestId('variant-excluded-select')).toHaveText('steel-chest at 0.5, 0.5')
+
+    // A click on it picks it; Include again brings it back, and undo excludes it again.
+    await page.mouse.click(middle.x, middle.y)
+    await expect(pixi).toHaveAttribute('data-excluded-picked', '1')
+    await page.getByTestId('variant-include-picked').click()
+    await expect(pixi).toHaveAttribute('data-excluded', '0')
+    await page.keyboard.press('Control+z')
+    await expect(pixi).toHaveAttribute('data-excluded', '1')
+    await page.keyboard.press('Control+s')
+    await expect(page.getByTestId('dirty')).toHaveCount(0)
+
+    // The export has the two other chests, numbered again, with no wire.
+    await page.getByTestId('export-button').click()
+    const dialog = page.getByTestId('export-dialog')
+    const exported = decode(await dialog.getByTestId('export-text').inputValue()) as {
+      blueprint: JsonObject
+    }
+    expect(exported.blueprint['entities']).toEqual([chest(1, -4), chest(2, 4)])
+    expect(exported.blueprint['wires']).toBeUndefined()
   })
 })

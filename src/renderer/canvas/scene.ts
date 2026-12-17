@@ -27,6 +27,7 @@ import {
   CATEGORY_COLORS,
   CHUNK_COLOR,
   DIFF_COLORS,
+  EXCLUDED_COLOR,
   GHOST_COLORS,
   GRID_COLOR,
   HOVER_COLOR,
@@ -98,7 +99,7 @@ export type IconSource = (entity: EntityLayout) => string | null
  * What a ghost lands on (05 § Replacing): nothing, entities it replaces, or a
  * sub-blueprint member, which stays (the new entity is left out).
  */
-export type GhostOverlap = 'none' | 'replaces' | 'kept'
+export type GhostOverlap = 'none' | 'replaces' | 'kept' | 'excluded'
 
 /** The place tool's ghost: what a click would place, and what it lands on. */
 export interface Ghost {
@@ -112,10 +113,13 @@ export interface Ghost {
 const OVERLAP_COLORS: Record<GhostOverlap, number> = {
   none: GHOST_COLORS.free,
   replaces: GHOST_COLORS.replace,
-  kept: GHOST_COLORS.blocked
+  kept: GHOST_COLORS.blocked,
+  excluded: EXCLUDED_COLOR
 }
 
 const GHOST_ALPHA = 0.6
+/** Entities a variant excludes are drawn this faded, under the others. */
+const EXCLUDED_ALPHA = 0.35
 /** Tiles around the view in which paste ghost parts are still drawn (sprites reach past footprints). */
 const GHOST_CULL_MARGIN = 4
 
@@ -216,6 +220,13 @@ export class Scene {
   private readonly ghostSprites = new Container()
   private ghost: Ghost | null = null
   private paste: PasteGhost | null = null
+  /** A variant's excluded entities (10 § Excluded entities); `layout.index` is the base index. */
+  private readonly excludedLayer = new Container()
+  private readonly excludedBox = new Graphics()
+  private readonly excludedSprites = new Container()
+  private excluded: readonly Ghost[] = []
+  private excludedIndex = new SpatialIndex<EntityLayout>()
+  private excludedPicked = new Set<number>()
   private readonly wireDraftLayer = new Graphics()
   private wireDraft: WireDraft | null = null
   /** While the wire tool is held, wires show at every zoom (spec 04). */
@@ -270,6 +281,7 @@ export class Scene {
     this.world.addChild(
       this.tiles,
       this.tilePool.container,
+      this.excludedLayer,
       this.entities,
       this.detail,
       ...[...this.pools.values()].map((p) => p.container),
@@ -288,6 +300,8 @@ export class Scene {
       this.ghostLayer
     )
     this.ghostSprites.alpha = GHOST_ALPHA
+    this.excludedLayer.alpha = EXCLUDED_ALPHA
+    this.excludedLayer.addChild(this.excludedSprites, this.excludedBox)
     this.ghostLayer.addChild(this.ghostSprites, this.ghostBox, this.wireDraftLayer)
     this.pools.get('shadow')!.container.filters = [new AlphaFilter({ alpha: SHADOW_ALPHA })]
     host.appendChild(this.app.canvas)
@@ -491,6 +505,25 @@ export class Scene {
     this.invalidate()
   }
 
+  /**
+   * A variant's excluded entities, drawn faded (10 § Excluded entities), and
+   * those picked. Each part's `layout.index` is its base index.
+   */
+  setExcluded(parts: readonly Ghost[], picked: readonly number[]): void {
+    if (parts !== this.excluded) {
+      this.excluded = parts
+      this.excludedIndex = new SpatialIndex<EntityLayout>()
+      for (const { layout } of parts) this.excludedIndex.insert(layout.box, layout)
+    }
+    this.excludedPicked = new Set(picked)
+    this.invalidate()
+  }
+
+  /** The base index of the topmost (smallest) excluded entity at a world position. */
+  hitExcluded(p: Position): number | undefined {
+    return smallest(this.excludedIndex.queryPoint(p))?.index
+  }
+
   /** The wire tool's wire in hand, or null to hide it. */
   setWireDraft(draft: WireDraft | null): void {
     this.wireDraft = draft
@@ -499,16 +532,7 @@ export class Scene {
 
   /** Topmost (smallest) entity at a world position. */
   hitTest(p: Position): EntityLayout | undefined {
-    const hits = this.index.queryPoint(p)
-    let best: EntityLayout | undefined
-    for (const h of hits) {
-      const area = (h.box.right - h.box.left) * (h.box.bottom - h.box.top)
-      const bestArea = best
-        ? (best.box.right - best.box.left) * (best.box.bottom - best.box.top)
-        : Infinity
-      if (area < bestArea) best = h
-    }
-    return best
+    return smallest(this.index.queryPoint(p))
   }
 
   /**
@@ -576,6 +600,7 @@ export class Scene {
       this.drawLabels(withIcons, withSprites)
       this.drawSim()
       this.drawOutlines()
+      this.drawExcluded()
       this.drawGhost()
       this.drawWireDraft()
       this.app.render()
@@ -920,21 +945,48 @@ export class Scene {
     }
   }
 
+  /** The excluded entities in view, faded, with the picked ones outlined. */
+  private drawExcluded(): void {
+    const g = this.excludedBox
+    g.clear()
+    const shown = this.visibleParts(this.excluded, { x: 0, y: 0 })
+    this.drawGhostParts(g, shown, this.excludedSprites)
+    const picked = this.excluded.filter((part) => this.excludedPicked.has(part.layout.index))
+    for (const { layout } of picked) {
+      const { box } = layout
+      g.rect(box.left, box.top, box.right - box.left, box.bottom - box.top)
+    }
+    if (picked.length > 0)
+      g.fill({ color: SELECTION_COLOR, alpha: 0.4 }).stroke({
+        color: SELECTION_COLOR,
+        width: 0.12,
+        alignment: 1
+      })
+    if (this.ready) {
+      this.app.canvas.dataset['excluded'] = String(this.excluded.length)
+      this.app.canvas.dataset['excludedPicked'] = String(picked.length)
+    }
+  }
+
   /**
    * The ghost's parts with their arrows; sprites past the ones used are
    * hidden. More than MAX_SPRITE_ENTITIES parts are drawn as footprints only.
    */
-  private drawGhostParts(g: Graphics, parts: readonly Ghost[]): void {
+  private drawGhostParts(
+    g: Graphics,
+    parts: readonly Ghost[],
+    container: Container = this.ghostSprites
+  ): void {
     const withSprites = parts.length <= MAX_SPRITE_ENTITIES
     let used = 0
     const arrows: EntityLayout[] = []
     for (const ghost of parts) {
-      const [count, sprites] = this.drawGhostPart(g, ghost, used, withSprites)
+      const [count, sprites] = this.drawGhostPart(g, ghost, used, withSprites, container)
       used += count
       if (sprites === 0) arrows.push(ghost.layout)
     }
     if (arrows.length && this.camera.scale >= ARROW_MIN_SCALE) strokeArrows(g, arrows)
-    const sprites = this.ghostSprites.children as Sprite[]
+    const sprites = container.children as Sprite[]
     for (let i = used; i < sprites.length; i++) {
       sprites[i]!.visible = false
       sprites[i]!.texture = Texture.EMPTY
@@ -978,15 +1030,16 @@ export class Scene {
     g: Graphics,
     ghost: Ghost,
     start: number,
-    withSprites = true
+    withSprites: boolean,
+    container: Container
   ): [number, number] {
     const { box } = ghost.layout
     const color = OVERLAP_COLORS[ghost.overlap]
     g.rect(box.left, box.top, box.right - box.left, box.bottom - box.top)
       .fill({ color, alpha: 0.18 })
       .stroke({ color, width: 0.06, alignment: 1 })
-    const spriteCount = withSprites ? this.drawGhostSprites(ghost, start) : 0
-    const used = spriteCount || (withSprites ? this.drawGhostIcon(ghost, start) : 0)
+    const spriteCount = withSprites ? this.drawGhostSprites(ghost, start, container) : 0
+    const used = spriteCount || (withSprites ? this.drawGhostIcon(ghost, start, container) : 0)
     if (used === 0) {
       // No picture: a translucent footprint in its category colour, as without game data.
       g.rect(box.left, box.top, box.right - box.left, box.bottom - box.top).fill({
@@ -1024,7 +1077,7 @@ export class Scene {
   }
 
   /** The ghost's sprites, without shadows, once its sheets are loaded; returns how many. */
-  private drawGhostSprites(ghost: Ghost, start: number): number {
+  private drawGhostSprites(ghost: Ghost, start: number, container: Container): number {
     if (!ghost.layers || this.camera.scale < SPRITE_MIN_SCALE) return 0
     const textures = ghost.layers.map((l) => this.spriteTextures.frame(l.url, l.rect))
     if (textures.includes('loading')) return 0
@@ -1040,7 +1093,7 @@ export class Scene {
     const cx = (box.left + box.right) / 2
     const cy = (box.top + box.bottom) / 2
     layers.forEach(({ layer, texture }, i) => {
-      const sprite = this.ghostSprite(start + i)
+      const sprite = this.ghostSprite(start + i, container)
       sprite.texture = texture
       sprite.position.set(cx + layer.shift[0], cy + layer.shift[1])
       const s = layer.scale / PX_PER_TILE_AT_SCALE_1
@@ -1054,11 +1107,11 @@ export class Scene {
   }
 
   /** The ghost's icon in the middle of its footprint; returns 1 when drawn. */
-  private drawGhostIcon(ghost: Ghost, start: number): number {
+  private drawGhostIcon(ghost: Ghost, start: number, container: Container): number {
     const texture = ghost.icon ? this.texture(ghost.icon) : null
     if (!texture) return 0
     const { box } = ghost.layout
-    const sprite = this.ghostSprite(start)
+    const sprite = this.ghostSprite(start, container)
     const size = Math.min(Math.min(box.right - box.left, box.bottom - box.top) * 0.72, 3)
     sprite.texture = texture
     sprite.anchor.set(0.5)
@@ -1071,10 +1124,8 @@ export class Scene {
     return 1
   }
 
-  private ghostSprite(i: number): Sprite {
-    const sprite =
-      (this.ghostSprites.children[i] as Sprite | undefined) ??
-      this.ghostSprites.addChild(new Sprite())
+  private ghostSprite(i: number, container: Container): Sprite {
+    const sprite = (container.children[i] as Sprite | undefined) ?? container.addChild(new Sprite())
     sprite.visible = true
     return sprite
   }
@@ -1321,4 +1372,18 @@ function ghostState(ghost: Ghost): string {
 
 function shortName(name: string): string {
   return name.replace(/-/g, ' ')
+}
+
+/** The smallest of the entities hit: the one on top. */
+function smallest(hits: readonly EntityLayout[]): EntityLayout | undefined {
+  let best: EntityLayout | undefined
+  let bestArea = Infinity
+  for (const h of hits) {
+    const area = (h.box.right - h.box.left) * (h.box.bottom - h.box.top)
+    if (area < bestArea) {
+      best = h
+      bestArea = area
+    }
+  }
+  return best
 }

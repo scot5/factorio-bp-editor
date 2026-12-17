@@ -25,8 +25,8 @@ export function VariantBar({
       data-testid="variant-bar"
     >
       <span>
-        This is a variant of {base?.title ?? 'a blueprint'}. Settings you change are its own; edit
-        the base to add, move or remove entities.
+        This is a variant of {base?.title ?? 'a blueprint'}. Settings you change and entities you
+        exclude are its own; edit the base to add or move entities.
       </span>
       {base && (
         <button

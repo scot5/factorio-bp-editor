@@ -38,7 +38,7 @@ function canonical(value: JsonValue): string {
 }
 
 /** The entities of a base, looked up by what keys hold. Hashes are worked out when needed. */
-class BaseEntities {
+export class BaseEntities {
   private readonly list: (JsonObject | undefined)[]
   private readonly names = new Map<string, number[]>()
   private readonly hashes = new Map<number, string>()
@@ -128,12 +128,23 @@ const RULES: readonly Rule[] = [
 
 /** The base entity (its index) each of `items` belongs to, by position in `items`. */
 function matchItems(base: BaseEntities, items: readonly VariantEntity[]): Map<number, number> {
+  return matchKeys(
+    base,
+    items.map((item) => item.key)
+  )
+}
+
+/** The base entity (its index) each of `keys` belongs to, by position in `keys`. */
+export function matchKeys(
+  base: BaseEntities,
+  keys: readonly VariantEntityKey[]
+): Map<number, number> {
   const used = new Set<number>()
   const matched = new Map<number, number>()
   for (const rule of RULES)
-    items.forEach((item, at) => {
+    keys.forEach((key, at) => {
       if (matched.has(at)) return
-      const index = rule(item.key, base, used)
+      const index = rule(key, base, used)
       if (index === undefined || used.has(index)) return
       used.add(index)
       matched.set(at, index)
@@ -299,6 +310,22 @@ export function newEntityOrphans(
   return items.filter((_, at) => was.has(at) && !is.has(at))
 }
 
+/**
+ * Where a base entity is in the resolved blueprint once `excluded` is taken
+ * out (§ Excluded entities): undefined for an excluded one.
+ */
+function resolvedIndexes(
+  base: BaseEntities,
+  excluded: readonly VariantEntityKey[]
+): (index: number) => number | undefined {
+  const out = [...matchKeys(base, excluded).values()].sort((a, b) => a - b)
+  return (index) => {
+    if (out.includes(index)) return undefined
+    const before = out.findIndex((i) => i > index)
+    return index - (before === -1 ? out.length : before)
+  }
+}
+
 /** "train-stop at 3, 5" */
 export const entityTitle = ({ name, position }: VariantEntityKey): string =>
   `${name} at ${position.x}, ${position.y}`
@@ -323,8 +350,10 @@ export interface EntitySettingRow {
 export interface EntityRow {
   /** Index in the definition's `entities`. */
   at: number
-  /** Index in the blueprint's entities. */
-  index: number
+  /** Index in the resolved blueprint's entities; undefined when the variant excludes it. */
+  index: number | undefined
+  /** Index in the base's entities. */
+  baseIndex: number
   title: string
   settings: EntitySettingRow[]
 }
@@ -351,20 +380,22 @@ export function entityOrphanText({ key, settings }: VariantEntity): Omit<EntityO
 /** What the inspector lists: the entities with own settings in base order, and the orphans. */
 export function entityRows(
   base: JsonObject,
-  variant: Pick<VariantDef, 'entities'>
+  variant: Pick<VariantDef, 'entities' | 'excluded'>
 ): { rows: EntityRow[]; orphans: EntityOrphanRow[] } {
   const items = variant.entities ?? []
   if (items.length === 0) return { rows: [], orphans: [] }
   const from = new BaseEntities(base)
   const matched = matchItems(from, items)
+  const resolvedIndex = resolvedIndexes(from, variant.excluded ?? [])
   const rows = [...matched].map(([at, index]): EntityRow => ({
     at,
-    index,
+    index: resolvedIndex(index),
+    baseIndex: index,
     title: entityTitle(from.key(index) ?? items[at]!.key),
     settings: items[at]!.settings.map(settingRow)
   }))
   return {
-    rows: rows.toSorted((a, b) => a.index - b.index),
+    rows: rows.toSorted((a, b) => a.baseIndex - b.baseIndex),
     orphans: items.flatMap((item, at) =>
       matched.has(at) ? [] : [{ at, ...entityOrphanText(item) }]
     )

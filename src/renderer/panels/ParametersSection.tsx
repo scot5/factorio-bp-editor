@@ -67,6 +67,7 @@ import { IconSlots } from './ItemForms'
 import { useParameterTarget, type ParameterTarget } from './parameter-target'
 import { RelationField } from './RelationField'
 import { EntityOrphanView, VariantEntityList } from './VariantEntities'
+import { ExcludedOrphans, VariantExcludedList } from './VariantExcluded'
 
 /**
  * The Parameters section of the inspector (docs/spec/10-variants.md § Editing
@@ -170,13 +171,12 @@ function VariantParameters({
   const db = useAssets((s) => s.db)
   const found = useMemo(() => variantRows(base, variant), [base, variant])
   const entityOrphans = useMemo(() => entityRows(base, variant).orphans, [base, variant])
-  const warnings = useMemo(
-    () =>
-      doc.base
-        ? (resolveEnvelope(doc.base.envelope, variant, db ?? undefined)?.result.warnings ?? [])
-        : [],
+  const resolved = useMemo(
+    () => (doc.base ? resolveEnvelope(doc.base.envelope, variant, db ?? undefined)?.result : null),
     [doc.base, variant, db]
   )
+  const warnings = resolved?.warnings ?? []
+  const unused = useMemo(() => new Set((resolved?.unused ?? []).map((p) => p.index)), [resolved])
 
   return (
     <>
@@ -185,14 +185,21 @@ function VariantParameters({
         base={base}
         variant={variant}
         rows={found.rows}
-        empty="The base has no parameters; this variant can still have its own entity settings, label, description and icons."
+        empty="The base has no parameters; this variant can still have its own entity settings, label, description and icons, and leave entities out."
+        unused={unused}
         onResult={onResult}
       />
       <VariantEntityList base={base} variant={variant} onResult={onResult} />
-      <Orphans found={found} more={entityOrphans.length} onResult={onResult}>
+      <VariantExcludedList base={base} variant={variant} onResult={onResult} />
+      <Orphans
+        found={found}
+        more={entityOrphans.length + (resolved?.excludedOrphans.length ?? 0)}
+        onResult={onResult}
+      >
         {entityOrphans.map((orphan) => (
           <EntityOrphanView key={`entity-${orphan.at}`} orphan={orphan} onResult={onResult} />
         ))}
+        <ExcludedOrphans base={base} variant={variant} onResult={onResult} />
       </Orphans>
       <VariantMeta doc={doc} base={base} variant={variant} onResult={onResult} />
       {warnings.length > 0 && (
@@ -241,6 +248,7 @@ function RowList({
   variant,
   rows,
   empty,
+  unused,
   onResult
 }: Readonly<{
   base: JsonObject
@@ -248,6 +256,8 @@ function RowList({
   rows: readonly ParameterRow[]
   /** Shown when there are no rows. */
   empty: string
+  /** Entries unticked because only excluded entities used them (10 § Excluded entities). */
+  unused?: ReadonlySet<number>
   onResult: Run
 }>): React.JSX.Element {
   const db = useAssets((s) => s.db)
@@ -279,6 +289,7 @@ function RowList({
           choices={row.parameter.setting ? settingChoices : choices}
           computed={computed.get(row.parameter.index)}
           formula={formulas.get(row.parameter.index)}
+          unused={unused?.has(row.parameter.index) ?? false}
           onResult={onResult}
         />
       ))}
@@ -295,6 +306,7 @@ function RowList({
               choices={row.parameter.setting ? settingChoices : choices}
               computed={computed.get(row.parameter.index)}
               formula={formulas.get(row.parameter.index)}
+              unused={unused?.has(row.parameter.index) ?? false}
               onResult={onResult}
             />
           ))}
@@ -430,6 +442,7 @@ function ValueRow({
   choices,
   computed,
   formula,
+  unused = false,
   onResult
 }: Readonly<{
   row: ParameterRow
@@ -443,6 +456,8 @@ function ValueRow({
   computed: number | undefined
   /** Its formula once resolved; absent: the base's. */
   formula: string | undefined
+  /** Unticked: only excluded entities used it. */
+  unused?: boolean
   onResult: Run
 }>): React.JSX.Element {
   const { run: runCommand, origin } = useParameterTarget()
@@ -542,6 +557,11 @@ function ValueRow({
           />
         )}
       </div>
+      {unused && (
+        <p className="m-0 text-[11px] text-ink-muted" data-testid={`parameter-unused-${p.index}`}>
+          Used only by excluded entities, so the game no longer asks for it.
+        </p>
+      )}
       {p.type === 'number' &&
         !p.setting &&
         (p.variable !== undefined || row.variableAt !== undefined) && (

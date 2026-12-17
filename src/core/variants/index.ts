@@ -40,6 +40,15 @@ export {
 } from './entities'
 export { captureSettings, takeoverMessage, type CaptureResult } from './capture'
 export {
+  excludedIndexes,
+  excludedRows,
+  excludedText,
+  excludeKeys,
+  newExcludedOrphans,
+  type ExcludedEntity,
+  type ExcludedRow
+} from './excluded'
+export {
   listText,
   RELATION_KINDS,
   relatedSignal,

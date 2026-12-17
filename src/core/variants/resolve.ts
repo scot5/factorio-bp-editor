@@ -11,6 +11,7 @@ import {
   type IdUse
 } from './fields'
 import { applyEntities } from './entities'
+import { applyExcluded, unusedEntries, type ExcludedEntity } from './excluded'
 import { matchValues, type Match } from './match'
 import { RELATION_KINDS, type Relation } from './relations'
 import { variantTargets } from './targets'
@@ -23,6 +24,7 @@ import {
   type ParameterValue,
   type VariantDef,
   type VariantEntity,
+  type VariantEntityKey,
   type VariantFormula,
   type VariantName,
   type VariantRelation,
@@ -48,6 +50,7 @@ export type VariantChanges = Pick<
   | 'formulas'
   | 'relations'
   | 'entities'
+  | 'excluded'
 >
 
 export interface ResolveResult {
@@ -76,6 +79,16 @@ export interface ResolveResult {
   entities: VariantEntity[]
   /** Own settings whose entity is no longer in the base; they are skipped. */
   entityOrphans: VariantEntity[]
+  /** The variant's exclusions in order, with out-of-date keys refreshed. */
+  excluded: VariantEntityKey[]
+  /** Exclusions whose entity is no longer in the base; they are skipped. */
+  excludedOrphans: VariantEntityKey[]
+  /** For each entity of `blueprint`, the index of its base entity. */
+  baseIndexes: number[]
+  /** The excluded entities as they would have been resolved, in base order. */
+  excludedEntities: ExcludedEntity[]
+  /** Entries unticked because only excluded entities used them, as they were. */
+  unused: BaseParameter[]
   warnings: VariantWarning[]
 }
 
@@ -158,6 +171,10 @@ export function resolveVariant(
   const variables = applyVariables(blueprint, entries, variant.variables ?? [])
   // Last, so a parameter never changes an own setting; only its placeholders follow them.
   const own = applyEntities(blueprint, base, variant.entities ?? [], placeholderSignals(collected))
+  const before = variant.excluded?.length ? copy(blueprint) : blueprint
+  const excluded = applyExcluded(blueprint, base, variant.excluded ?? [])
+  const unused = excluded.entities.length > 0 ? unusedEntries(before, blueprint) : []
+  untick(blueprint, unused)
 
   return {
     blueprint,
@@ -173,6 +190,11 @@ export function resolveVariant(
     relationOrphans: relations.orphans,
     entities: own.entities,
     entityOrphans: own.orphans,
+    excluded: excluded.excluded,
+    excludedOrphans: excluded.orphans,
+    baseIndexes: excluded.baseIndexes,
+    excludedEntities: excluded.entities,
+    unused,
     warnings: variantWarnings({
       base,
       blueprint,
@@ -192,6 +214,8 @@ export function resolveVariant(
       relationOrphans: relations.orphans,
       entitySettings: own.changes,
       entityOrphans: own.orphans,
+      excludedOrphans: excluded.orphans,
+      unused,
       ...(db ? { db } : {})
     })
   }
@@ -499,6 +523,18 @@ export function writeEntryFlag(
   else insertKey(entry, key, value, ENTRY_ORDER)
 }
 
+/** Entries only excluded entities used are listed but no longer asked (§ Excluded entities). */
+function untick(blueprint: JsonObject, entries: readonly BaseParameter[]): void {
+  const list = blueprint['parameters']
+  if (!Array.isArray(list)) return
+  for (const p of entries) {
+    const entry = list[p.index]
+    if (!isJsonObject(entry)) continue
+    if (p.type === 'id') writeEntryFlag(entry, 'parameter', false)
+    else writeEntryFlag(entry, 'not-parametrised', true)
+  }
+}
+
 /** A number entry whose base value was replaced takes the new one. */
 function replaceEntryNumber(
   entry: JsonObject,
@@ -550,7 +586,7 @@ export function formulaInBaseNames(
 export function rekeyVariant(base: BlueprintEnvelope, variant: VariantDef): VariantDef {
   const resolved = resolveEnvelope(base, variant)
   if (!resolved) return variant
-  const { values, names, variables, formulas, relations, entities } = resolved.result
+  const { values, names, variables, formulas, relations, entities, excluded } = resolved.result
   return {
     ...variant,
     values,
@@ -558,7 +594,8 @@ export function rekeyVariant(base: BlueprintEnvelope, variant: VariantDef): Vari
     ...(variant.variables ? { variables } : {}),
     ...(variant.formulas ? { formulas } : {}),
     ...(variant.relations ? { relations } : {}),
-    ...(variant.entities ? { entities } : {})
+    ...(variant.entities ? { entities } : {}),
+    ...(variant.excluded ? { excluded } : {})
   }
 }
 

@@ -3,11 +3,13 @@ import {
   MAX_FORMULA,
   MAX_PARAMETER_NAME,
   MAX_VARIANT_DESCRIPTION,
+  MAX_VARIANT_ENTITIES,
   MAX_VARIANT_LABEL,
   type ParameterKey,
   type ParameterValue,
   type VariantDef,
   type VariantEntity,
+  type VariantEntityKey,
   type VariantFormula,
   type VariantName,
   type VariantRelation,
@@ -394,6 +396,61 @@ export const clearVariantEntity = defineStateCommand<ClearVariantEntityArgs>({
   }
 })
 
+export interface ExcludeVariantEntitiesArgs {
+  /** Keys of the base entities to leave out (`excludeKeys`). */
+  keys: readonly VariantEntityKey[]
+}
+
+const entityCount = (n: number): string => `${n} ${n === 1 ? 'entity' : 'entities'}`
+
+/** Leaves entities of the base out of the variant (10 § Excluded entities). */
+export const excludeVariantEntities = defineStateCommand<ExcludeVariantEntitiesArgs>({
+  name: 'excludeVariantEntities',
+  label: (args) => `Exclude ${entityCount(args.keys.length)}`,
+  run(draft, args) {
+    const variant = variantOf(draft)
+    const had = variant.excluded ?? []
+    const known = new Set(had.map((key) => json(key)))
+    const fresh = args.keys.filter((key) => !known.has(json(key)))
+    if (fresh.length === 0) return
+    if (had.length + fresh.length > MAX_VARIANT_ENTITIES)
+      throw new CommandRejected(
+        `A variant can exclude at most ${MAX_VARIANT_ENTITIES.toLocaleString('en')} entities.`
+      )
+    if (variant.excluded) variant.excluded.push(...fresh)
+    else variant.excluded = [...fresh]
+  }
+})
+
+export interface IncludeVariantEntitiesArgs {
+  /** Positions in `excluded`. */
+  at: readonly number[]
+  /** Removing orphans, not including entities again. */
+  orphan?: boolean
+}
+
+/** Includes excluded entities again, or removes exclusions whose entity is gone. */
+export const includeVariantEntities = defineStateCommand<IncludeVariantEntitiesArgs>({
+  name: 'includeVariantEntities',
+  label: (args) => {
+    const n = new Set(args.at).size
+    return args.orphan
+      ? `Remove ${n} ${n === 1 ? 'exclusion' : 'exclusions'}`
+      : `Include ${entityCount(n)}`
+  },
+  run(draft, args) {
+    const variant = variantOf(draft)
+    const had = variant.excluded ?? []
+    const at = new Set(args.at)
+    if (at.size === 0) return
+    if ([...at].some((i) => !had[i]))
+      throw new CommandRejected('That excluded entity is no longer excluded.')
+    const left = had.filter((_, i) => !at.has(i))
+    if (left.length > 0) variant.excluded = left
+    else delete variant.excluded
+  }
+})
+
 export type VariantIcons = { index: number; signal: VariantSignal }[] | null
 
 export type SetVariantMetaArgs =
@@ -412,7 +469,8 @@ const META_ORDER = [
   'variables',
   'formulas',
   'relations',
-  'entities'
+  'entities',
+  'excluded'
 ] as const
 
 /**
