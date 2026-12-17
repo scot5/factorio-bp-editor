@@ -278,15 +278,7 @@ export function promptContext(docId: string): PromptContext | null {
   const selection =
     docs.activeId === docId && entities ? selectedNames(entities, docs.selection) : []
   const db = useAssets.getState().db
-  const analysis = useAnalysis.getState()
-  const current =
-    node.kind === 'blueprint' && analysis.blueprint === node.payload && analysis.result
-      ? analysis.result
-      : null
-  const warnings: Record<string, number> = {}
-  for (const w of current?.validation.warnings ?? []) {
-    warnings[w.code] = (warnings[w.code] ?? 0) + w.count
-  }
+  const warnings = node.kind === 'blueprint' ? currentWarnings(node.payload) : null
   const proposal = useProposals.getState().proposals[docId]
   const notes = proposal
     ? [
@@ -303,9 +295,20 @@ export function promptContext(docId: string): PromptContext | null {
     ...(typeof version === 'number' ? { gameVersion: formatVersion(unpackVersion(version)) } : {}),
     ...(db ? { mods: db.mods.map((m) => m.name).filter((m) => m !== 'base') } : {}),
     selection,
-    ...(current ? { warnings } : {}),
+    ...(warnings ? { warnings } : {}),
     ...editorFacts(doc, node.kind === 'blueprint' ? node.payload : null)
   }
+}
+
+/** Warning counts by code, when the Analysis panel's result is for this blueprint; else null. */
+function currentWarnings(blueprint: JsonObject): Record<string, number> | null {
+  const analysis = useAnalysis.getState()
+  if (analysis.blueprint !== blueprint || !analysis.result) return null
+  const warnings: Record<string, number> = {}
+  for (const w of analysis.result.validation.warnings) {
+    warnings[w.code] = (warnings[w.code] ?? 0) + w.count
+  }
+  return warnings
 }
 
 /** The names of the selected entities, one per entity. */
