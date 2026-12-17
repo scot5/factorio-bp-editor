@@ -24,6 +24,11 @@ const importEntity = z.looseObject({
 export const IMPORT_BLUEPRINT = z
   .looseObject({
     entities: z.array(importEntity).max(MAX_IMPORT_ENTITIES),
+    version: z
+      .int()
+      .nonnegative()
+      .optional()
+      .describe('Packed game version; leave it out to keep the current one.'),
     tiles: z
       .array(z.looseObject({ name: z.string().min(1), position }))
       .optional()

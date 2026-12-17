@@ -67,6 +67,8 @@ describe('blueprintFromJson', () => {
   it('needs a name and a position on every entity', () => {
     expect(IMPORT_BLUEPRINT.safeParse({ entities: [{ name: 'x' }] }).success).toBe(false)
     expect(IMPORT_BLUEPRINT.safeParse({}).success).toBe(false)
+    expect(IMPORT_BLUEPRINT.safeParse({ entities: [], version: '2.0' }).success).toBe(false)
+    expect(IMPORT_BLUEPRINT.safeParse({ entities: [], version: 1.5 }).success).toBe(false)
   })
 })
 
