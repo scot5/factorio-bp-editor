@@ -35,6 +35,7 @@ import { PanelResizer } from './components/PanelResizer'
 import { Timeline } from './components/Timeline'
 import { UpdateNotice } from './components/UpdateNotice'
 import { OrphanSaveDialog } from './components/OrphanSaveDialog'
+import { PlaceParametersDialog } from './components/PlaceParametersDialog'
 import { PropagateDialog } from './components/PropagateDialog'
 import { propagationRows, type PropagateRow } from './store/subbp-propagate'
 import { ReplaceDialog } from './components/ReplaceDialog'
@@ -58,7 +59,13 @@ import {
   VARIANT_SAVE_AS_NEW,
   type OrphanCheck
 } from './store/library'
-import { dropSubBlueprint, instanceOutlines, selectOnCanvas, useSubbpView } from './store/subbp'
+import {
+  dropSubBlueprint,
+  instanceOutlines,
+  selectOnCanvas,
+  usePlaceParameters,
+  useSubbpView
+} from './store/subbp'
 import { useCanvasPreview } from './store/subbp-changes'
 import { useSourceCheck, useStaleIds } from './store/subbp-sources'
 import { OutlinesToggle, PasteStatus } from './components/SubbpStatus'
@@ -305,7 +312,7 @@ export function App(): React.JSX.Element {
       at,
       // A sub-blueprint in hand places one instance per click.
       step: paste?.instance ? null : pasteInfo.step,
-      paste: (ghost, stroke) => reportRef.current(pasteAt(ghost, stroke))
+      paste: (ghost, stroke, shift) => reportRef.current(pasteAt(ghost, stroke, shift))
     }
   }, [paste, pasteInfo, parts, pasteWires, payload, layout, lookup, locked])
 
@@ -415,6 +422,8 @@ export function App(): React.JSX.Element {
     const onPaste = (event: ClipboardEvent): void => {
       const target = event.target as HTMLElement | null
       if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
+      // The parameters asked before placing are for the sub-blueprint in hand: keep it there.
+      if (usePlaceParameters.getState().ask) return
       const text = event.clipboardData?.getData('text/plain') ?? ''
       if (!text.trim()) return
       event.preventDefault()
@@ -931,6 +940,7 @@ export function App(): React.JSX.Element {
         <ReplaceDialog title={doc.title} onResult={report} onClose={() => setReplaceOpen(false)} />
       )}
       {doc && <ExportDialog doc={doc} open={exportOpen} onOpenChange={setExportOpen} />}
+      <PlaceParametersDialog onResult={report} />
     </div>
   )
 }

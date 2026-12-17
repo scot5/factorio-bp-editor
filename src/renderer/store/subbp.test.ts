@@ -6,11 +6,13 @@ import { useDocuments } from './documents'
 import { useLibrary } from './library'
 import { deleteSelection, moveSelection } from './selection-actions'
 import {
+  changedOwn,
   changeOwnParameters,
   detachShownInstances,
   dropSubBlueprint,
   lockedIn,
   noteFor,
+  placeHeldInstance,
   selectedIds,
   relinkChoices,
   resetOwnParameters,
@@ -20,6 +22,7 @@ import {
   selectOutsideInstances,
   takeSubBlueprint,
   updateInstances,
+  usePlaceParameters,
   useSelectionNote,
   variantChoices
 } from './subbp'
@@ -600,6 +603,41 @@ describe('own parameters (11 § Own parameters)', () => {
     expect(doc().links.instances![1]!.overrides).toBeUndefined()
     store().undo()
     expect(bars()).toEqual([7, 4])
+  })
+
+  it('asks for the parameters on Shift+click, then places with them as one step', async () => {
+    clearUses()
+    read.mockResolvedValue({
+      ok: true,
+      value: { string: encode(parametrised), history: null, links: null }
+    })
+    await takeSubBlueprint(SOURCE)
+    const ghost = { parts: [], wires: [], offset: { x: 4, y: 2 }, state: '' }
+    expect(pasteAt(ghost, undefined, true)).toEqual({ ok: true, warnings: [] })
+    // Nothing is placed until the parameters are filled in.
+    expect(entities()).toHaveLength(0)
+    const ask = usePlaceParameters.getState().ask!
+    expect(ask.offset).toEqual({ x: 4, y: 2 })
+    const filled = changedOwn(SOURCE, undefined, setVariantValue, {
+      value: { key, type: 'number', value: 4 },
+      title: 'Bar'
+    })
+    if (!filled.ok || !filled.changes) throw new Error('not filled in')
+    // A paste meanwhile does not change what the parameters were asked for.
+    useTool.getState().setPaste(null)
+    expect(placeHeldInstance(ask.offset, filled.changes, ask.instance).ok).toBe(true)
+    expect(bars()).toEqual([4])
+    expect(doc().links.instances![0]!.overrides!.values).toHaveLength(1)
+    expect(doc().history.undo).toHaveLength(1)
+    usePlaceParameters.getState().close()
+  })
+
+  it('places at once on Shift+click when there is nothing to fill in', async () => {
+    clearUses()
+    await takeSubBlueprint(SOURCE)
+    pasteAt({ parts: [], wires: [], offset: { x: 4, y: 2 }, state: '' }, undefined, true)
+    expect(usePlaceParameters.getState().ask).toBeNull()
+    expect(entities()).toHaveLength(2)
   })
 
   it('says so while the source is not read', async () => {

@@ -690,3 +690,45 @@ describe('updates', () => {
     expect(parametersOf(blueprintOf(doc))).toHaveLength(4)
   })
 })
+
+describe('filled in before placing', () => {
+  /** Places station `s<n>` at `x` with its own parameters, as one command. */
+  function placeOwn(doc: Doc, n: number, overrides: ParameterChanges): Doc {
+    const materialised = materialise({ title: 'Station', blueprint: station() })
+    const result = execute(
+      doc.envelope,
+      doc.history,
+      placeInstance,
+      {
+        id: `s${n}`,
+        source: 'src',
+        title: 'Station',
+        materialised,
+        placement: at(n * 20),
+        lookup,
+        db,
+        overrides
+      },
+      { links: doc.links }
+    )
+    if (!result.ok) throw new Error(result.message)
+    return result
+  }
+
+  it('gives what placing and then changing gives, in one undo step', () => {
+    const own: ParameterChanges = { values: [id(0, 'iron-plate'), number(1, 5)] }
+    const doc = placeOwn(grid(1), 1, own)
+    const after = change(grid(2), 1, own)
+    expect(doc.envelope).toEqual(after.envelope)
+    expect(doc.links).toEqual(after.links)
+    expect(members(doc, 1)[0]!['station']).toBe('[item=iron-plate] Load')
+    expect(doc.history.undo).toHaveLength(2)
+    expect(doc.history.undo.at(-1)!.label).toBe('Place Station')
+  })
+
+  it('places as the source when nothing is filled in', () => {
+    const doc = placeOwn(grid(1), 1, { values: [] })
+    expect(doc.envelope).toEqual(grid(2).envelope)
+    expect(doc.links.instances![1]!.overrides).toBeUndefined()
+  })
+})

@@ -282,6 +282,50 @@ test('gives one sub-blueprint a value and a formula of its own, kept over a rela
   })
 })
 
+test('asks for the parameters on Shift+click, with the cursor on the first', async () => {
+  const userData = mkdtempSync(join(tmpdir(), 'fbe-e2e-'))
+  await withApp(userData, async (page) => {
+    await importString(page, PARAMETRISED, 2)
+    await save(page, 'Loader')
+    await openPanel(page, 'library')
+    await importString(page, poles('Grid'), 2)
+    await save(page, 'Grid')
+
+    const loader = page.getByTestId('library-entry').filter({ hasText: 'Loader' })
+    await loader.hover()
+    await loader.getByTestId('library-place').click()
+    await expect(page.getByTestId('tool-status')).toContainText('Placing Loader')
+    const canvas = page.getByTestId('blueprint-canvas')
+    const box = (await canvas.boundingBox())!
+    await canvas.click({ position: { x: box.width / 2, y: box.height / 2 }, modifiers: ['Shift'] })
+
+    const dialog = page.getByTestId('place-parameters-dialog')
+    await expect(dialog).toBeVisible()
+    await expect(page.getByTestId('entity-count')).toHaveText('2 entities')
+    await expect(dialog.getByTestId('parameter-value-0')).toBeFocused()
+    await page.keyboard.type('4')
+    await dialog.getByTestId('place-parameters-submit').click()
+    await expect(dialog).toBeHidden()
+    await expect(canvas).toBeFocused()
+    await expect(page.getByTestId('entity-count')).toHaveText('4 entities')
+    // Still in hand: Escape drops it.
+    await expect(page.getByTestId('tool-status')).toContainText('Placing Loader')
+    await page.keyboard.press('Escape')
+
+    await openPanel(page, 'blueprint')
+    await expect(page.getByTestId('subbp-contents-row')).toContainText('own parameters')
+    await openPanel(page, 'inspector')
+    await page.getByTestId('subbp-contents-row').click()
+    // Open already: the instance has parameters of its own.
+    const own = page.getByTestId('subbp-parameters')
+    await expect(own.getByTestId('parameter-value-0')).toHaveValue('4')
+    // Placed and filled in as one step.
+    await page.getByTestId('blueprint-canvas').click({ position: { x: 5, y: 5 } })
+    await page.keyboard.press('Control+z')
+    await expect(page.getByTestId('entity-count')).toHaveText('2 entities')
+  })
+})
+
 const unloader = (chests: number): string =>
   encode({
     blueprint: {
