@@ -45,6 +45,18 @@ function step(node: BeltNode, from: number | undefined): TraceStep {
   return out
 }
 
+/** Where a trace goes from `node`: the next node's index, or how it ends. */
+function onward(node: BeltNode, upstream: boolean): number | TraceEnd {
+  if (upstream) {
+    if (node.prev.length === 0) return { reason: 'start' }
+    if (node.prev.length > 1) return { reason: 'merge', fed_by: node.prev }
+    return node.prev[0]!
+  }
+  if (node.halves) return { reason: 'splitter', branches: node.halves.map((h) => h.target) }
+  if (node.next.length === 0) return { reason: 'end', blocked: node.blocked }
+  return node.next[0]!
+}
+
 export function traceBelt(graph: BeltGraph, start: number, upstream = false): Trace {
   const steps: TraceStep[] = []
   const seen = new Set<number>()
@@ -55,18 +67,10 @@ export function traceBelt(graph: BeltGraph, start: number, upstream = false): Tr
     if (steps.length >= MAX_TRACE) return { steps, end: { reason: 'limit' } }
     seen.add(node.index)
     steps.push(step(node, upstream ? undefined : from))
-    if (upstream) {
-      if (node.prev.length === 0) return { steps, end: { reason: 'start' } }
-      if (node.prev.length > 1) return { steps, end: { reason: 'merge', fed_by: node.prev } }
-      from = node.index
-      node = graph.nodes.get(node.prev[0]!)
-      continue
-    }
-    if (node.halves)
-      return { steps, end: { reason: 'splitter', branches: node.halves.map((h) => h.target) } }
-    if (node.next.length === 0) return { steps, end: { reason: 'end', blocked: node.blocked } }
+    const next = onward(node, upstream)
+    if (typeof next !== 'number') return { steps, end: next }
     from = node.index
-    node = graph.nodes.get(node.next[0]!)
+    node = graph.nodes.get(next)
   }
   return { steps, end: { reason: 'end', blocked: false } }
 }

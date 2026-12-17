@@ -47,10 +47,13 @@ export const MAX_TU_CHECKS = 20_000
 const MAX_FAILURES = 5
 const EPS = 1e-9
 
+const HALVES = { left: 0, right: 1 } as const
+
 const priorityHalf = (node: BeltNode): 0 | 1 | null => {
   const p = node.entity.entity['output_priority']
   if (node.entity.entity['filter'] !== undefined) return null
-  return p === 'left' ? 0 : p === 'right' ? 1 : null
+  if (p === 'left' || p === 'right') return HALVES[p]
+  return null
 }
 
 /** Where a node's items go: another node, an output port, or nowhere (null: blocked). */
@@ -73,36 +76,9 @@ interface Ports {
  * sends everything to its other half, as in game.
  */
 function ports(graph: BeltGraph): Ports {
-  const inputs: BalancerPort[] = []
-  const outputs: BalancerPort[] = []
-  const portOf = new Map<string, number>()
   const sorted = [...graph.nodes.values()].sort((a, b) => a.index - b.index)
-  for (const node of sorted) {
-    if (node.prev.length === 0 && node.openBehind)
-      inputs.push({ id: `I${inputs.length + 1}`, node: node.index })
-    if (node.halves) {
-      if (node.halves.every((h) => h.target === null && !h.blocked)) {
-        node.halves.forEach((h, i) => {
-          portOf.set(`${node.index}:${i}`, outputs.length)
-          outputs.push({ id: `O${outputs.length + 1}`, node: node.index, tile: h.front })
-        })
-      }
-    } else if (node.next.length === 0 && !node.blocked && node.kind !== 'underground-input') {
-      portOf.set(`${node.index}:0`, outputs.length)
-      outputs.push({ id: `O${outputs.length + 1}`, node: node.index })
-    }
-  }
-  // Nodes from which an output can be reached.
-  const alive = new Set<number>()
-  const queue = [...new Set(outputs.map((o) => o.node))]
-  for (const n of queue) alive.add(n)
-  for (let q = 0; q < queue.length; q++) {
-    for (const prev of graph.nodes.get(queue[q]!)!.prev) {
-      if (alive.has(prev)) continue
-      alive.add(prev)
-      queue.push(prev)
-    }
-  }
+  const { inputs, outputs, portOf } = findPorts(sorted)
+  const alive = aliveNodes(graph, outputs)
   const outs = new Map<number, Out[]>()
   const toNode = (target: number | null): Out =>
     target !== null && alive.has(target) ? { node: target } : null
@@ -121,6 +97,46 @@ function ports(graph: BeltGraph): Ports {
   return { inputs, outputs, outs }
 }
 
+function findPorts(sorted: readonly BeltNode[]): {
+  inputs: BalancerPort[]
+  outputs: BalancerPort[]
+  portOf: Map<string, number>
+} {
+  const inputs: BalancerPort[] = []
+  const outputs: BalancerPort[] = []
+  const portOf = new Map<string, number>()
+  const addOutput = (node: BeltNode, half: number, tile?: { x: number; y: number }): void => {
+    portOf.set(`${node.index}:${half}`, outputs.length)
+    outputs.push({ id: `O${outputs.length + 1}`, node: node.index, ...(tile ? { tile } : {}) })
+  }
+  for (const node of sorted) {
+    if (node.prev.length === 0 && node.openBehind)
+      inputs.push({ id: `I${inputs.length + 1}`, node: node.index })
+    if (node.halves) {
+      if (node.halves.every((h) => h.target === null && !h.blocked)) {
+        node.halves.forEach((h, i) => addOutput(node, i, h.front))
+      }
+    } else if (node.next.length === 0 && !node.blocked && node.kind !== 'underground-input') {
+      addOutput(node, 0)
+    }
+  }
+  return { inputs, outputs, portOf }
+}
+
+/** Nodes from which an output can be reached. */
+function aliveNodes(graph: BeltGraph, outputs: readonly BalancerPort[]): Set<number> {
+  const queue = [...new Set(outputs.map((o) => o.node))]
+  const alive = new Set<number>(queue)
+  for (const n of queue) {
+    for (const prev of graph.nodes.get(n)!.prev) {
+      if (alive.has(prev)) continue
+      alive.add(prev)
+      queue.push(prev)
+    }
+  }
+  return alive
+}
+
 /** The parts of a splitter's items each half takes: its output priority, else even, over the open halves. */
 function splitParts(node: BeltNode, outs: Out[]): number[] {
   const open = outs.map((o) => o !== null)
@@ -130,6 +146,25 @@ function splitParts(node: BeltNode, outs: Out[]): number[] {
   return open.map((o) => (o ? 1 / count : 0))
 }
 
+/** Passes `amount` on from one node: to outputs (`shares`) and nodes (`next`); returns what is lost. */
+function pass(
+  node: BeltNode,
+  outs: Out[],
+  amount: number,
+  shares: number[],
+  next: Map<number, number>
+): number {
+  if (amount < 1e-14 || outs.every((o) => o === null)) return amount
+  const parts = node.halves ? splitParts(node, outs) : [1]
+  outs.forEach((o, h) => {
+    const part = amount * parts[h]!
+    if (o === null || part === 0) return
+    if ('port' in o) shares[o.port]! += part
+    else next.set(o.node, (next.get(o.node) ?? 0) + part)
+  })
+  return 0
+}
+
 /** Pushes one unit from `start` until it has all reached outputs (or is lost in a loop or a dead end). */
 function spread(graph: BeltGraph, p: Ports, start: number): { shares: number[]; lost: number } {
   const shares = new Array<number>(p.outputs.length).fill(0)
@@ -137,22 +172,8 @@ function spread(graph: BeltGraph, p: Ports, start: number): { shares: number[]; 
   let lost = 0
   for (let round = 0; round < 100_000 && pending.size > 0; round++) {
     const next = new Map<number, number>()
-    for (const [i, amount] of pending) {
-      if (amount < 1e-14) {
-        lost += amount
-        continue
-      }
-      const node = graph.nodes.get(i)!
-      const outs = p.outs.get(i)!
-      const parts = node.halves ? splitParts(node, outs) : [1]
-      if (outs.every((o) => o === null)) lost += amount
-      outs.forEach((o, h) => {
-        const part = amount * parts[h]!
-        if (o === null || part === 0) return
-        if ('port' in o) shares[o.port]! += part
-        else next.set(o.node, (next.get(o.node) ?? 0) + part)
-      })
-    }
+    for (const [i, amount] of pending)
+      lost += pass(graph.nodes.get(i)!, p.outs.get(i)!, amount, shares, next)
     pending = next
   }
   for (const amount of pending.values()) lost += amount
@@ -213,26 +234,31 @@ function flowNet(
   return { net, inOf, outOf, portBase }
 }
 
+/** A shortest path with spare capacity from s to t, as the edge into each node; null when none. */
+function augmentingPath(net: FlowNet, cap: number[], s: number, t: number): Int32Array | null {
+  const prevEdge = new Int32Array(net.size).fill(-1)
+  const seen = new Uint8Array(net.size)
+  seen[s] = 1
+  const queue = [s]
+  for (const u of queue) {
+    if (seen[t]) break
+    for (let e = net.head[u]!; e !== -1; e = net.nextEdge[e]!) {
+      const v = net.to[e]!
+      if (cap[e]! <= 0 || seen[v]) continue
+      seen[v] = 1
+      prevEdge[v] = e
+      queue.push(v)
+    }
+  }
+  return seen[t] ? prevEdge : null
+}
+
+/** Unit augmenting paths until `limit` or none is left (unit capacities: one path, one belt). */
 function maxFlow(net: FlowNet, cap: number[], s: number, t: number, limit: number): number {
   let flow = 0
-  const prevEdge = new Array<number>(net.size)
   while (flow < limit) {
-    prevEdge.fill(-1)
-    const queue = [s]
-    const seen = new Uint8Array(net.size)
-    seen[s] = 1
-    for (let q = 0; q < queue.length && !seen[t]; q++) {
-      const u = queue[q]!
-      for (let e = net.head[u]!; e !== -1; e = net.nextEdge[e]!) {
-        const v = net.to[e]!
-        if (cap[e]! > 0 && !seen[v]) {
-          seen[v] = 1
-          prevEdge[v] = e
-          queue.push(v)
-        }
-      }
-    }
-    if (!seen[t]) break
+    const prevEdge = augmentingPath(net, cap, s, t)
+    if (!prevEdge) break
     for (let v = t; v !== s; v = net.to[prevEdge[v]! ^ 1]!) {
       cap[prevEdge[v]!]! -= 1
       cap[prevEdge[v]! ^ 1]! += 1
@@ -265,6 +291,14 @@ function* tuChecks(n: number, m: number, all: boolean): Generator<[number[], num
   yield [Array.from({ length: n }, (_, i) => i), Array.from({ length: m }, (_, o) => o)]
 }
 
+function failure(p: Ports, ins: number[], outs: number[], flow: number): TuFailure {
+  return {
+    inputs: ins.map((i) => p.inputs[i]!.id),
+    outputs: outs.map((o) => p.outputs[o]!.id),
+    max_flow: flow
+  }
+}
+
 function binomial(n: number, k: number): number {
   let r = 1
   for (let i = 1; i <= k; i++) r = (r * (n - k + i)) / i
@@ -292,29 +326,25 @@ function throughputUnlimited(
   // Port edges go at the end of the edge list and are dropped after each check.
   const baseEdges = net.to.length
   const baseHead = [...net.head]
-  let stopped = false
-  for (const [ins, outs] of tuChecks(n, m, all)) {
-    if (outOfTime()) {
-      stopped = true
-      break
-    }
+  const flowFor = (ins: number[], outs: number[]): number => {
     net.to.length = baseEdges
     net.cap.length = baseEdges
     net.nextEdge.length = baseEdges
     net.head = [...baseHead]
     for (const i of ins) addEdge(net, source, inOf.get(p.inputs[i]!.node)!, 1)
     for (const o of outs) addEdge(net, portBase + o, sink, 1)
-    const want = Math.min(ins.length, outs.length)
-    const flow = maxFlow(net, [...net.cap], source, sink, want)
-    if (flow >= want) continue
-    ok = false
-    if (failures.length < MAX_FAILURES) {
-      failures.push({
-        inputs: ins.map((i) => p.inputs[i]!.id),
-        outputs: outs.map((o) => p.outputs[o]!.id),
-        max_flow: flow
-      })
+    return maxFlow(net, [...net.cap], source, sink, Math.min(ins.length, outs.length))
+  }
+  let stopped = false
+  for (const [ins, outs] of tuChecks(n, m, all)) {
+    if (outOfTime()) {
+      stopped = true
+      break
     }
+    const flow = flowFor(ins, outs)
+    if (flow >= Math.min(ins.length, outs.length)) continue
+    ok = false
+    if (failures.length < MAX_FAILURES) failures.push(failure(p, ins, outs, flow))
   }
   return {
     ok,
