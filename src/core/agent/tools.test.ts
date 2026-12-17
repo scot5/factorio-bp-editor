@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { analyse } from '../analysis'
 import { blueprintOf, powerDb } from '../analysis/test-db'
-import type { BlueprintEnvelope, JsonObject } from '../codec'
+import { encode, type BlueprintEnvelope, type JsonObject } from '../codec'
 import type { Blueprint } from '../model'
 import {
   MAX_MAP_SIDE,
@@ -199,6 +199,28 @@ describe('query_entities', () => {
     expect(await ok('query_entities', { has_warning: 'overlap' })).toMatchObject({ total: 0 })
     const any = await ok('query_entities', { has_warning: true })
     expect(any['total']).toBeGreaterThanOrEqual(1)
+  })
+
+  it('gives the whole entity JSON and the wires among the page with detail full', async () => {
+    const wired: BlueprintEnvelope = {
+      blueprint: {
+        ...(factory as unknown as JsonObject),
+        wires: [
+          [2, 1, 3, 1],
+          [3, 2, 4, 2]
+        ]
+      }
+    }
+    const result = await ok(
+      'query_entities',
+      { name: 'inserter', detail: 'full' },
+      context({ envelope: wired })
+    )
+    expect(result['entities']).toEqual(
+      factory.entities!.filter((e) => e.name === 'inserter') as unknown[]
+    )
+    expect(result['wires']).toEqual([[2, 1, 3, 1]])
+    expect(await ok('query_entities', { name: 'inserter' })).not.toHaveProperty('wires')
   })
 
   it('needs game data for type filters', async () => {
@@ -479,5 +501,66 @@ describe('sim tools', () => {
   it('sim_get_session is null when no session runs', async () => {
     const result = await runTool('sim_get_session', {}, context({ sim: host() }))
     expect(result).toEqual({ ok: true, data: null })
+  })
+})
+
+describe('propose_import', () => {
+  function importing(): { ctx: ToolContext; items: JsonObject[] } {
+    const items: JsonObject[] = []
+    const ctx = context({
+      proposals: {
+        edits: () => Promise.resolve({}),
+        importBlueprint: (item) => {
+          items.push(item)
+          return Promise.resolve({ ok: true })
+        },
+        discard: () => ({})
+      }
+    })
+    return { ctx, items }
+  }
+
+  it('builds the blueprint from plain JSON, keeping the label and version', async () => {
+    const { ctx, items } = importing()
+    const blueprint = {
+      entities: [
+        { name: 'underground-belt', position: { x: 0.5, y: 0.5 }, direction: 8, type: 'input' },
+        { name: 'splitter', position: { x: 1, y: 2.5 }, input_priority: 'left' }
+      ]
+    }
+    expect(await ok('propose_import', { blueprint, summary: 'Flatter' }, ctx)).toEqual({ ok: true })
+    expect(items[0]).toMatchObject({
+      item: 'blueprint',
+      label: factory.label,
+      version: factory.version,
+      entities: [
+        { entity_number: 1, name: 'underground-belt', type: 'input' },
+        { entity_number: 2, name: 'splitter', input_priority: 'left' }
+      ]
+    })
+    expect(items[0]).not.toHaveProperty('tiles')
+  })
+
+  it('takes a blueprint string', async () => {
+    const { ctx, items } = importing()
+    await ok('propose_import', { string: encode(document), summary: 'Same' }, ctx)
+    expect(items[0]).toEqual(factory)
+  })
+
+  it('refuses neither or both, bad strings and planners', async () => {
+    const { ctx } = importing()
+    const blueprint = { entities: [] }
+    expect(await fail('propose_import', { summary: 's' }, ctx)).toMatchObject({
+      code: 'invalid-input'
+    })
+    expect(
+      await fail('propose_import', { blueprint, string: encode(document), summary: 's' }, ctx)
+    ).toMatchObject({ code: 'invalid-input' })
+    expect(await fail('propose_import', { string: 'nope', summary: 's' }, ctx)).toMatchObject({
+      code: 'invalid-input'
+    })
+    expect(
+      await fail('propose_import', { string: encode(planner), summary: 's' }, ctx)
+    ).toMatchObject({ code: 'invalid-input', message: expect.stringContaining('not a book') })
   })
 })

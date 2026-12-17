@@ -37,6 +37,7 @@ import {
   type Watch,
   type WatchProposal
 } from '../sim'
+import { blueprintFromJson, blueprintFromString, IMPORT_BLUEPRINT, ImportRefused } from './import'
 import { AGENT_OP, type AgentOp } from './ops'
 
 /**
@@ -100,7 +101,8 @@ export interface ProposalHost {
   /** Adds ops to the proposal; resolves to the tool result (per-op results, diff, warnings). */
   edits(ops: AgentOp[], summary: string): Promise<unknown>
   /** Replaces the proposal with a whole new blueprint from a blueprint string. */
-  importString(text: string, summary: string): Promise<unknown>
+  /** Replaces the proposal with a whole new blueprint (its payload, as `propose_import` built it). */
+  importBlueprint(blueprint: JsonObject, summary: string): Promise<unknown>
   discard(): unknown
 }
 
@@ -174,6 +176,12 @@ export const TOOL_INPUTS = {
       .union([z.boolean(), z.string()])
       .optional()
       .describe('true: entities with any validation warning; a string: that warning code.'),
+    detail: z
+      .enum(['compact', 'full'])
+      .optional()
+      .describe(
+        'compact (default): number, name, position, direction, quality, recipe. full: every key of the blueprint JSON (underground type, splitter priorities, filters, control_behavior, …) and the wires between the listed entities.'
+      ),
     offset: z.int().nonnegative().optional(),
     limit: z.int().positive().max(MAX_QUERY_LIMIT).optional()
   }),
@@ -188,7 +196,13 @@ export const TOOL_INPUTS = {
     summary: z.string().min(1).max(4000).describe('What the edits do and why, for the user')
   }),
   propose_import: z.object({
-    string: z.string().min(1).max(MAX_IMPORT_LENGTH).describe('A blueprint string (0eN…)'),
+    blueprint: IMPORT_BLUEPRINT.optional(),
+    string: z
+      .string()
+      .min(1)
+      .max(MAX_IMPORT_LENGTH)
+      .optional()
+      .describe('A blueprint string (0eN…), only one the user gave you. Give blueprint or string.'),
     summary: z.string().min(1).max(4000)
   }),
   discard_proposal: z.object({}),
@@ -234,7 +248,7 @@ export const TOOL_DESCRIPTIONS: Readonly<Record<ToolName, string>> = {
   get_blueprint_summary:
     'Bounding box, entity and tile counts by name, wire count and validation warning counts of the blueprint.',
   query_entities:
-    'Entities matching all given filters (name, type, area, recipe, warning), in compact form, paged with offset and limit.',
+    'Entities matching all given filters (name, type, area, recipe, warning), paged with offset and limit. detail "full" gives their whole blueprint JSON and the wires among them in one call: use it with an area to read a layout instead of many get_entity calls.',
   get_entity:
     'One entity by entity_number: its full blueprint JSON, prototype facts (size, footprint, stats) and its warnings.',
   get_analysis:
@@ -249,7 +263,7 @@ export const TOOL_DESCRIPTIONS: Readonly<Record<ToolName, string>> = {
   propose_edits:
     'Propose edits to the blueprint as a list of ops (place, delete, move, rotate, mirror, set_recipe, set_quality, set_modules, set_property, set_tiles, connect_wire, disconnect_wire). Entities are named by entity_number. Nothing changes until the user accepts. Calls add to the open proposal; each op is checked and the result lists refused ops, created entity_numbers, the diff and warnings before and after.',
   propose_import:
-    'Propose replacing the blueprint with a whole new one from a blueprint string (for redesigns). Replaces any open proposal. Nothing changes until the user accepts.',
+    'Propose replacing the blueprint with a whole new one (for redesigns): plain blueprint JSON in blueprint, or a blueprint string the user gave you in string. Replaces any open proposal. Nothing changes until the user accepts; the result shows the diff and warnings before and after.',
   discard_proposal: 'Withdraw the open proposal.',
   sim_get_config:
     'The circuit debugger config of the blueprint: its scenarios (with the active one), breakpoints and watches.',
@@ -302,7 +316,7 @@ const RUNNERS: { [N in ToolName]: Runner<N> } = {
   get_selection: getSelection,
   render_snapshot: renderSnapshot,
   propose_edits: (ctx, args) => proposalHost(ctx).edits(args.ops, args.summary),
-  propose_import: (ctx, args) => proposalHost(ctx).importString(args.string, args.summary),
+  propose_import: proposeImport,
   discard_proposal: (ctx) => proposalHost(ctx).discard(),
   sim_get_config: (ctx) => {
     blueprintOf(ctx)
@@ -387,6 +401,22 @@ async function renderSnapshot(ctx: ToolContext): Promise<Snapshot> {
     { note: 'The canvas as the user sees it now (view, zoom and overlays included).' },
     image
   )
+}
+
+function proposeImport(ctx: ToolContext, args: Input<'propose_import'>): Promise<unknown> {
+  const host = proposalHost(ctx)
+  const { blueprint } = blueprintOf(ctx)
+  if ((args.blueprint === undefined) === (args.string === undefined))
+    throw new ToolError('invalid-input', 'Give blueprint (JSON) or string, one of them.')
+  try {
+    const item = args.blueprint
+      ? blueprintFromJson(args.blueprint, blueprint as JsonObject)
+      : blueprintFromString(args.string!)
+    return host.importBlueprint(item, args.summary)
+  } catch (error) {
+    if (error instanceof ImportRefused) throw new ToolError('invalid-input', error.message)
+    throw error
+  }
 }
 
 function proposalHost(ctx: ToolContext): ProposalHost {
@@ -538,12 +568,27 @@ async function queryEntities(ctx: ToolContext, args: Input<'query_entities'>): P
   const offset = args.offset ?? 0
   const limit = args.limit ?? 100
   const page = matches.slice(offset, offset + limit)
+  const full = args.detail === 'full'
   return compact({
     total: matches.length,
     offset,
-    entities: page.map((e) => compactEntity(e.entity)),
+    entities: page.map((e) => (full ? e.entity : compactEntity(e.entity))),
+    wires: full ? wiresAmong(blueprint, page) : undefined,
     next_offset: offset + limit < matches.length ? offset + limit : undefined
   })
+}
+
+/** The blueprint's wires with both ends among `entities`, as in blueprint JSON. */
+function wiresAmong(
+  blueprint: Blueprint,
+  entities: readonly { entity: BlueprintEntity }[]
+): unknown[] {
+  const numbers = new Set(entities.map((e) => e.entity.entity_number))
+  const wires = blueprint['wires']
+  if (!Array.isArray(wires)) return []
+  return wires.filter(
+    (w) => Array.isArray(w) && numbers.has(w[0] as number) && numbers.has(w[2] as number)
+  )
 }
 
 /** Prototype facts without the sprite data. */

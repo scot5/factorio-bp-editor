@@ -116,6 +116,40 @@ describe('runOps', () => {
     expect(entitiesOf(after).at(-1)).toMatchObject({ recipe: 'iron-gear-wheel', quality: 'rare' })
   })
 
+  it('places with other properties, and refuses keys that have their own field', () => {
+    const { envelope: after, results } = runOps(
+      envelope(),
+      [
+        {
+          op: 'place',
+          name: 'inserter',
+          position: { x: 6.5, y: 0.5 },
+          direction: 4,
+          properties: { use_filters: true, filters: [{ index: 1, name: 'coal' }] }
+        },
+        {
+          op: 'place',
+          name: 'inserter',
+          position: { x: 7.5, y: 0.5 },
+          properties: { direction: 8, recipe: 'x' }
+        }
+      ],
+      ctx
+    )
+    expect(results[0]).toMatchObject({ ok: true, created: 4 })
+    expect(entitiesOf(after).at(-1)).toMatchObject({
+      entity_number: 4,
+      direction: 4,
+      use_filters: true,
+      filters: [{ index: 1, name: 'coal' }]
+    })
+    expect(results[1]).toMatchObject({
+      ok: false,
+      error: "Set direction, recipe with the place op's own fields, not properties."
+    })
+    expect(entitiesOf(after)).toHaveLength(4)
+  })
+
   it('sets the recipe on the same entity already at the spot, as the game builds nothing', () => {
     const { envelope: after, results } = runOps(
       envelope(),
