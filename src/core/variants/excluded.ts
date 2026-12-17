@@ -134,12 +134,12 @@ function uses(parameter: BaseParameter, { ids, numbers }: Uses): boolean {
 
 /** The variables a formula reads; game variables (`p0_s`) as the placeholder they read. */
 function formulaReads(formula: string | undefined): Set<string> {
-  const parsed = formula === undefined ? null : parseFormula(formula)
-  if (!parsed) return new Set()
+  if (formula === undefined) return new Set()
+  const parsed = parseFormula(formula)
+  // A formula the parser cannot read (`min(lim,100)`) still reads every name it mentions.
+  const names = parsed ? variablesOf(parsed) : (formula.match(/[A-Za-z_]\w*/g) ?? [])
   return new Set(
-    variablesOf(parsed).map((name) =>
-      isGameVariable(name) ? `parameter-${/^p(\d+)/.exec(name)![1]}` : name
-    )
+    names.map((name) => (isGameVariable(name) ? `parameter-${/^p(\d+)/.exec(name)![1]}` : name))
   )
 }
 
@@ -223,6 +223,28 @@ export function excludeKeys(
   }
   return out
 }
+
+/**
+ * An orphan exclusion of `before` that would exclude an entity in `after`:
+ * including an entity again must not let an orphan take its place unseen (as
+ * `entityTakeover` checks for own settings).
+ */
+export function excludedTakeover(
+  base: JsonObject,
+  before: readonly VariantEntityKey[],
+  after: readonly VariantEntityKey[]
+): VariantEntityKey | undefined {
+  const was = matchExcluded(base, before).matched
+  const orphans = new Set(before.filter((_, at) => !was.has(at)))
+  if (orphans.size === 0) return undefined
+  return [...matchExcluded(base, after).matched.keys()]
+    .map((at) => after[at]!)
+    .find((key) => orphans.has(key))
+}
+
+/** Why an entity cannot be included again while `orphan` would exclude it instead. */
+export const excludedTakeoverMessage = (orphan: VariantEntityKey): string =>
+  `The exclusion of “${entityTitle(orphan)}”, which is no longer in the base, would take its place. Remove it first.`
 
 /** Exclusions with an entity in the saved base but none in the next one (§ Updating the base). */
 export function newExcludedOrphans(

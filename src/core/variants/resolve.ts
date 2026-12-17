@@ -152,7 +152,10 @@ export function resolveVariant(
 
   setMeta(blueprint, variant)
   // Fills and renames in one pass, each by the reference's original id, so neither chains.
-  replaceIds(blueprint, idSignals(collected), (name, use) => ids.get(name)?.uses.push(use))
+  const uses: { name: string; use: IdUse; entity: number | undefined }[] = []
+  replaceIds(blueprint, idSignals(collected), (name, use, entity) =>
+    uses.push({ name, use, entity })
+  )
   replaceNumbers(blueprint, new Map(numbers.map((n) => [n.from, n.to])))
   const entries = parametersOf(base)
   // Before the renames, so a formula of the variant's own follows them as the base's do.
@@ -175,6 +178,10 @@ export function resolveVariant(
   const excluded = applyExcluded(blueprint, base, variant.excluded ?? [])
   const unused = excluded.entities.length > 0 ? unusedEntries(before, blueprint) : []
   untick(blueprint, unused)
+  // What excluded entities used is no evidence for the warnings.
+  const gone = new Set(excluded.entities.map((e) => e.index))
+  for (const { name, use, entity } of uses)
+    if (entity === undefined || !gone.has(entity)) ids.get(name)?.uses.push(use)
 
   return {
     blueprint,

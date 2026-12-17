@@ -1,7 +1,12 @@
 import { useMemo } from 'react'
 import { rootPayload, type JsonObject } from '@core/codec'
 import { includeVariantEntities } from '@core/edit'
-import { excludedRows, type VariantDef } from '@core/variants'
+import {
+  excludedRows,
+  excludedTakeover,
+  excludedTakeoverMessage,
+  type VariantDef
+} from '@core/variants'
 import { useDocuments, type CommandResult, type OpenDocument } from '../store/documents'
 import { deleteSelection } from '../store/selection-actions'
 import { RemoveButton } from './FormParts'
@@ -16,6 +21,30 @@ import { SMALL_BUTTON } from './form-styles'
 type Run = (result: CommandResult) => void
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
+
+/**
+ * Includes the exclusions at `at` again, unless an orphan exclusion would
+ * then exclude one of those entities instead.
+ */
+function useInclude(
+  base: JsonObject | undefined,
+  variant: VariantDef | undefined,
+  onResult: Run
+): (at: readonly number[]) => void {
+  const runCommand = useDocuments((s) => s.runCommand)
+  return (at) => {
+    const before = variant?.excluded ?? []
+    const orphan =
+      base &&
+      excludedTakeover(
+        base,
+        before,
+        before.filter((_, i) => !at.includes(i))
+      )
+    if (orphan) onResult({ ok: false, message: excludedTakeoverMessage(orphan) })
+    else onResult(runCommand(includeVariantEntities, { at }))
+  }
+}
 
 /** Leaves the selected entities out of the variant; Delete does the same. */
 export function ExcludeFromVariant({
@@ -44,9 +73,9 @@ export function ExcludedPicked({
   picked,
   onResult
 }: Readonly<{ doc: OpenDocument; picked: readonly number[]; onResult: Run }>): React.JSX.Element {
-  const runCommand = useDocuments((s) => s.runCommand)
   const base = doc.base ? rootPayload(doc.base.envelope) : undefined
   const variant = doc.links.variant
+  const include = useInclude(base, variant, onResult)
   const rows = useMemo(
     () => (base && variant ? excludedRows(base, variant).rows : []),
     [base, variant]
@@ -69,9 +98,7 @@ export function ExcludedPicked({
         type="button"
         className="btn px-1.5 py-0"
         disabled={chosen.length === 0}
-        onClick={() =>
-          onResult(runCommand(includeVariantEntities, { at: chosen.map((r) => r.at) }))
-        }
+        onClick={() => include(chosen.map((r) => r.at))}
         data-testid="variant-include-picked"
       >
         Include again
@@ -88,7 +115,7 @@ export function VariantExcludedList({
 }: Readonly<{ base: JsonObject; variant: VariantDef; onResult: Run }>): React.JSX.Element | null {
   const { rows } = useMemo(() => excludedRows(base, variant), [base, variant])
   const pick = useDocuments((s) => s.pickExcluded)
-  const runCommand = useDocuments((s) => s.runCommand)
+  const include = useInclude(base, variant, onResult)
   if (rows.length === 0) return null
   return (
     <>
@@ -111,7 +138,7 @@ export function VariantExcludedList({
             </button>
             <RemoveButton
               label={`Include ${row.title} again`}
-              onClick={() => onResult(runCommand(includeVariantEntities, { at: [row.at] }))}
+              onClick={() => include([row.at])}
               testId="variant-include"
             />
           </li>

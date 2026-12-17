@@ -3,8 +3,11 @@ import type { BlueprintEnvelope, JsonObject } from '../codec'
 import {
   captureSettings,
   emptyVariant,
+  keyOf,
+  parametersOf,
   entityRows,
   excludedRows,
+  excludedTakeover,
   excludeKeys,
   newExcludedOrphans,
   readVariantFile,
@@ -267,5 +270,64 @@ describe('own settings and exclusions', () => {
     })
     const rows = entityRows(b, { ...variant, ...(captured.ok ? captured : {}) }).rows
     expect(rows.map((r) => [r.index, r.baseIndex])).toEqual([[1, 2]])
+  })
+})
+
+describe('review fixes', () => {
+  it('refuses to include an entity again when an orphan exclusion would take its place', () => {
+    const b: JsonObject = {
+      item: 'blueprint',
+      entities: [chest(1, 0, { bar: 1 }), chest(2, 1, { bar: 2 })]
+    }
+    const [a, kb] = [keyAt(b, 0), keyAt(b, 1)]
+    // Only B is left, moved onto A's place: B matches by its settings, A is an orphan.
+    const next: JsonObject = { item: 'blueprint', entities: [chest(1, 0, { bar: 2 })] }
+    expect(
+      resolveVariant(next, { ...emptyVariant(BASE), excluded: [a, kb] }).excludedOrphans
+    ).toEqual([a])
+    expect(excludedTakeover(next, [a, kb], [a])).toEqual(a)
+    expect(excludedTakeover(next, [a, kb], [kb])).toBeUndefined()
+    expect(excludedTakeover(b, [a, kb], [a])).toBeUndefined()
+  })
+
+  it('keeps an entry asked that a formula the parser cannot read mentions', () => {
+    const b: JsonObject = {
+      item: 'blueprint',
+      entities: [chest(1, 0, { bar: 9 }), chest(2, 2)],
+      parameters: [
+        { type: 'number', number: '9', name: 'Limit', variable: 'lim' },
+        { type: 'number', number: '100', name: 'Capped', formula: 'min(lim,100)', dependent: true }
+      ]
+    }
+    expect(resolveVariant(b, variantOf(b, 0)).unused).toEqual([])
+  })
+
+  it('drops warning evidence from excluded entities', () => {
+    const b: JsonObject = {
+      item: 'blueprint',
+      entities: [
+        inserter(1, 0, { filters: [{ index: 1, name: 'parameter-0' }] }),
+        {
+          entity_number: 2,
+          name: 'constant-combinator',
+          position: { x: 2, y: 0 },
+          control_behavior: {
+            sections: {
+              sections: [{ index: 1, filters: [{ index: 1, name: 'parameter-0', count: 1 }] }]
+            }
+          }
+        }
+      ],
+      parameters: [{ type: 'id', name: 'Provide', id: 'parameter-0' }]
+    }
+    const all = parametersOf(b)
+    const values = [
+      { key: keyOf(all[0]!, all), type: 'id' as const, value: { type: 'fluid', name: 'water' } }
+    ]
+    const message = 'Provide is used as an item filter, but water is a fluid.'
+    const messages = (variant: VariantDef): string[] =>
+      resolveVariant(b, variant).warnings.map((w) => w.message)
+    expect(messages({ ...emptyVariant(BASE), values })).toContain(message)
+    expect(messages({ ...variantOf(b, 0), values })).not.toContain(message)
   })
 })

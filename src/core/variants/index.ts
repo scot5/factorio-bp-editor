@@ -42,6 +42,8 @@ export { captureSettings, takeoverMessage, type CaptureResult } from './capture'
 export {
   excludedIndexes,
   excludedRows,
+  excludedTakeover,
+  excludedTakeoverMessage,
   excludedText,
   excludeKeys,
   newExcludedOrphans,
