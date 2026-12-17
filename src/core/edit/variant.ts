@@ -401,7 +401,8 @@ export interface ExcludeVariantEntitiesArgs {
   keys: readonly VariantEntityKey[]
 }
 
-const entityCount = (n: number): string => `${n} ${n === 1 ? 'entity' : 'entities'}`
+const counted = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
+const entityCount = (n: number): string => counted(n, 'entity', 'entities')
 
 /** Leaves entities of the base out of the variant (10 § Excluded entities). */
 export const excludeVariantEntities = defineStateCommand<ExcludeVariantEntitiesArgs>({
@@ -435,7 +436,7 @@ export const includeVariantEntities = defineStateCommand<IncludeVariantEntitiesA
   label: (args) => {
     const n = new Set(args.at).size
     return args.orphan
-      ? `Remove ${n} ${n === 1 ? 'exclusion' : 'exclusions'}`
+      ? `Remove ${counted(n, 'exclusion', 'exclusions')}`
       : `Include ${entityCount(n)}`
   },
   run(draft, args) {

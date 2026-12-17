@@ -612,14 +612,16 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
       scene.setBoxSelect(null)
       const hits = scene.queryBox(boxOf(d.startWorld, world)).map((e) => e.index)
       propsRef.current.onSelect(hits, d.mode)
-    } else {
-      const hit = scene.hitTest(world)
-      // Off every entity, a click picks an excluded one under it (10 § Excluded entities).
-      const excludedHit = hit ? undefined : scene.hitExcluded(world)
-      const pick = propsRef.current.onPickExcluded
-      if (excludedHit !== undefined && pick) pick([excludedHit], d.mode)
-      else propsRef.current.onSelect(hit ? [hit.index] : [], hit ? d.mode : 'replace', event.altKey)
-    }
+    } else clickAt(scene, world, d.mode, event.altKey)
+  }
+
+  /** A click: selects the entity hit, else picks an excluded one under it (10 § Excluded entities). */
+  const clickAt = (scene: Scene, world: Position, mode: SelectMode, alt: boolean): void => {
+    const hit = scene.hitTest(world)
+    const excludedHit = hit ? undefined : scene.hitExcluded(world)
+    const pick = propsRef.current.onPickExcluded
+    if (excludedHit !== undefined && pick) pick([excludedHit], mode)
+    else propsRef.current.onSelect(hit ? [hit.index] : [], hit ? mode : 'replace', alt)
   }
 
   const onPointerLeave = (): void => {
