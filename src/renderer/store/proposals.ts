@@ -11,7 +11,7 @@ import {
   type ProposalHost
 } from '@core/agent'
 import type { AnalysisResult } from '@core/analysis'
-import { decode, rootKind, rootPayload, type BlueprintEnvelope, type JsonObject } from '@core/codec'
+import { rootKind, type BlueprintEnvelope, type JsonObject } from '@core/codec'
 import { rootNode, type Blueprint } from '@core/model'
 import type { PrototypeDb, PrototypeLookup } from '@core/prototypes'
 import { analyseBlueprint } from '../analysis/analyse'
@@ -296,27 +296,15 @@ export function proposalHost(docId: string): ProposalHost {
       })
     },
 
-    async importString(text, summary) {
+    async importBlueprint(item, summary) {
       const doc = documentOf(docId)
       checkBlueprint(doc)
-      let envelope: BlueprintEnvelope
-      try {
-        envelope = decode(text)
-      } catch (error) {
-        throw new ToolError('invalid-input', error instanceof Error ? error.message : String(error))
-      }
-      if (rootKind(envelope) !== 'blueprint') {
-        throw new ToolError(
-          'invalid-input',
-          'propose_import takes a blueprint string, not a book or planner.'
-        )
-      }
       const p: Proposal = {
         id: nextProposal++,
         kind: 'import',
         ops: [],
         selected: [],
-        item: rootPayload(envelope),
+        item,
         summary
       }
       store(docId, p)

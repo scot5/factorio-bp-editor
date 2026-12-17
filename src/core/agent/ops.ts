@@ -68,7 +68,13 @@ export const AGENT_OP = z.discriminatedUnion('op', [
       .optional()
       .describe('16-way: 0 north, 4 east, 8 south, 12 west'),
     quality: z.string().optional(),
-    recipe: z.string().optional()
+    recipe: z.string().optional(),
+    properties: z
+      .record(z.string().min(1), z.json())
+      .optional()
+      .describe(
+        'Other entity keys to set, as in blueprint JSON: {"type":"input"} or "output" for an underground belt, {"input_priority":"left","filter":{…}} for a splitter, control_behavior, …'
+      )
   }),
   z.object({ op: z.literal('delete'), entities }),
   z.object({ op: z.literal('move'), entities, dx: z.int(), dy: z.int() }),
@@ -144,15 +150,31 @@ function placedIndex(envelope: BlueprintEnvelope, spot: BlueprintEntity): number
   return blueprintEntities(envelope).findIndex((e) => sameSpot(e, spot))
 }
 
+/** Keys a place op sets with its own fields (or never), so not through `properties`. */
+const PLACE_OWN_KEYS: ReadonlySet<string> = new Set([
+  'entity_number',
+  'name',
+  'position',
+  'direction',
+  'orientation',
+  'quality',
+  'recipe'
+])
+
 /**
- * A place op: the entity (it replaces what it lands on), then its quality and
- * recipe on the entity at that spot afterwards, wherever it now is in the list.
+ * A place op: the entity (it replaces what it lands on), then its quality,
+ * recipe and other properties on the entity at that spot afterwards, wherever it now is in the list.
  */
 const placeOp = defineCommand<{ ctx: OpContext; op: PlaceOp }>({
   name: 'placeOp',
   label: ({ op }) => `Place ${op.name}`,
   run(draft, { ctx, op }) {
     const { db, lookup } = ctx
+    const own = Object.keys(op.properties ?? {}).filter((k) => PLACE_OWN_KEYS.has(k))
+    if (own.length > 0)
+      throw new CommandRejected(
+        `Set ${own.join(', ')} with the place op's own fields, not properties.`
+      )
     const spot = placed(draft, op, ctx)
     const warnings = [
       ...(placeEntity.run(draft, {
@@ -171,6 +193,8 @@ const placeOp = defineCommand<{ ctx: OpContext; op: PlaceOp }>({
       warnings.push(...(setQuality.run(draft, { ...target, quality: op.quality })?.warnings ?? []))
     if (op.recipe)
       warnings.push(...(setRecipe.run(draft, { ...target, recipe: op.recipe })?.warnings ?? []))
+    for (const [key, value] of Object.entries(op.properties ?? {}))
+      setEntityProperty.run(draft, { ...target, key, value: value as JsonValue })
     return { warnings }
   }
 })
