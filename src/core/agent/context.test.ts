@@ -91,5 +91,7 @@ describe('buildPrompt', () => {
     expect(AGENT_INSTRUCTIONS).toMatch(/0 north, 4 east, 8 south, 12 west/)
     expect(AGENT_INSTRUCTIONS).toMatch(/proposals/)
     expect(AGENT_INSTRUCTIONS).toMatch(/no shell, files or code execution/)
+    expect(AGENT_INSTRUCTIONS).toMatch(/detail "full"/)
+    expect(AGENT_INSTRUCTIONS).toMatch(/"type": "input"/)
   })
 })
