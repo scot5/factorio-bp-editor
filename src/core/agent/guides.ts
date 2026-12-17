@@ -129,6 +129,58 @@ A balancer is a splitter network that takes N input belts to M output belts.
 3. Propose it in one propose_edits (or propose_import for a new design in an empty area), then check_balancer with draft: true.
 4. Fix failures in one follow-up: a failure lists the inputs and outputs that cannot carry full belts, which points at the stage that does not mix them. Stop after two rounds and report what is left.`
 
+const CIRCUITS = `# Circuits
+
+## Wires and networks
+- Red and green wires make separate networks. Every entity output on a network adds up; a signal whose value is 0 is absent. Values are 32-bit integers and wrap on overflow.
+- Wire connectors (connect_wire): 1 red, 2 green; on arithmetic and decider combinators 1 and 2 are the input side and 3 (red) and 4 (green) the output side, so a combinator's input and output are different networks unless a wire joins them. Poles carry red and green wires too; 5 is copper.
+- Wire reach comes from the prototypes: warnings_after reports wire-out-of-reach.
+- Every combinator adds one tick of delay: an input change shows on its output one tick later.
+
+## Combinators
+- Read an existing combinator with query_entities detail "full" before you write one, and copy its control_behavior shape: field names differ between combinator types.
+- Arithmetic: a signal or a constant, an operation (* / + - % ^ << >> AND OR XOR), a signal or a constant, and an output signal. Each as an input runs the operation per signal; Each as the output keeps every result on its own signal, a specific output sums them. Division truncates toward zero; dividing by zero gives 0.
+- Decider: a list of conditions joined with AND and OR, where AND binds tighter than OR; each condition compares a signal (or Each, Anything, Everything) with a constant or another signal, on the networks it selects. Outputs are a list: a signal with its input count, or a constant (1 by default). Everything is true without inputs, Anything is false without inputs.
+- Selector: select by index (sorted), count inputs, random input, stack size, time.
+- Constant: sections of signals, on while is_on is not false.
+- Entities with a circuit condition (inserters, belts, lamps, assemblers, train stops, rail signals, power switches) read the red and green networks summed; reading options (chest contents, hand, belt contents, train contents) put values onto their networks.
+
+## Patterns
+- **Clock:** a decider with "T < period, output T (input count)", its output wired back to its input, plus a constant combinator giving T = 1 on that input: T counts up every tick and starts again at the period.
+- **Change pulse:** wire signal X straight onto a network and also through an arithmetic "X * -1": the network shows X − (X one tick ago), so it is non-zero only in the tick X changes.
+- **Latch with two thresholds (backup power, refuelling):** one decider with "A < low OR (S > 0 AND A < high)", output S = 1, its output wired back to its input on the colour that also carries A: S turns on below low and stays on until A reaches high. Drive the switch, pump or inserter with "S > 0".
+- **Memory:** a decider with "M ≠ 0, output M (input count)", output wired back to input: it holds M. A new pulse of M adds to what it holds, so it also works as a counter; to replace the value, first send minus the held value, or add a reset condition that blocks the output for a tick.
+- **Pass one signal:** arithmetic "X * 1 → X" (or "+ 0") on its own output network, to take X off a busy network and isolate the two sides.
+
+## Checking
+- get_analysis circuits lists the networks and what each entity reads and writes.
+- sim_run runs the circuit headless from tick 0: give a scenario with sources for readings (chest contents, accumulator charge) and watches on the signals that matter, then read the change points. Run it on what you proposed before you finish, and say what it showed.
+- propose_breakpoints gives the user watches and breakpoints for their own debug session; propose_scenario a scenario to run.`
+
+const TRAINS = `# Trains
+
+## Rails, stops and signals
+- Rails sit on a 2-tile grid: copy positions from rails already in the blueprint and move them by even numbers of tiles.
+- A train stop stands beside the track on the right-hand side of the direction trains travel; a train stops with its front at the stop. Signals also go on the right-hand side of the direction they control.
+- Signal rule: chain signal into an intersection or a stacker exit, rail signal out of it. A block a train waits in must be at least as long as the train, so it does not stand across an intersection.
+- Stackers: parallel waiting lanes before a station, entered and left through chain signals, each lane a block as long as the train.
+
+## Loading and unloading
+- Measure the wagon pitch (locomotive and wagon spacing) from a station or train already in the blueprint, or from the rolling stock in lookup_prototype; build one wagon's worth and repeat it with the same spacing.
+- An inserter reaches the wagon from the tiles along its length, on both sides; one inserter per tile, with a chest behind it as a buffer, is the usual full layout.
+- Unloading onto belts: each wagon's inserters fill chests, other inserters move chests onto belts; merge the belts so every wagon feeds the output, and use trace_belt to check every chest line reaches it.
+- Even loading or unloading across wagons: each inserter should act only on its own chest compared with the average of all chests. Build it with the chests wired together into an arithmetic "Each / -N" (N = the number of chests), and wire each inserter so that it sees its own chest plus that negative average and nothing else; enable it while the item is below (loading) or above (unloading) 0. This wiring is easy to get wrong: check it with sim_run (sources for the chest contents, watches on two inserters) before you finish.
+
+## Circuit control of a station
+- Train limit: the stop's set_trains_limit takes the limit from a signal (L by default). Read the station's chests, divide by one train's load (arithmetic), and send the result to the stop as L, so trains come only when a full load is there (provider) or there is room for one (requester).
+- The stop can read the stopped train's cargo, the stopped train (T) and the trains on the way (C), and send its input signals to the train for leave conditions.
+- sim_run simulates train stops with scenario trains (arrivals, leave conditions, held trains): use it to check limits, priorities and enable conditions.
+
+## Schedules
+- A blueprint keeps train schedules in its top-level schedules list, tied to its locomotives. The tools do not show schedules yet, so you cannot read or change them: tell the user what to set.
+- propose_import replaces the whole layout, schedules included, so a redesign through it loses them. On a blueprint with trains, use propose_edits.
+- Keep station names exactly as written, rich text included: schedules and other stations refer to them.`
+
 export const GUIDES = {
   belts: {
     title: 'Belts',
@@ -139,6 +191,16 @@ export const GUIDES = {
     title: 'Balancers',
     summary: 'balanced vs throughput-unlimited, building blocks, checking with check_balancer',
     body: BALANCERS
+  },
+  circuits: {
+    title: 'Circuits',
+    summary: 'wires and connectors, combinator rules, common patterns, checking with sim_run',
+    body: CIRCUITS
+  },
+  trains: {
+    title: 'Trains',
+    summary: 'stops and signals, loading and unloading, train limits from circuits',
+    body: TRAINS
   },
   'sub-blueprints': {
     title: 'Sub-blueprints',
