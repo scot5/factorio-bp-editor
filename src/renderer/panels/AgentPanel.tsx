@@ -1,26 +1,42 @@
 import clsx from 'clsx'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   currentChoiceName,
   findChoiceOption,
+  quickActions,
   type AgentConfigOption,
   type AgentStatus,
   type TranscriptItem
 } from '@core/agent'
 import { Markdown } from '../components/Markdown'
+import { rootNode } from '@core/model'
 import { historyOf, transcriptOf, useAgent, type ArchivedChat } from '../store/agent'
+import { useAssets } from '../store/assets'
+import { useDocuments } from '../store/documents'
 import { AgentSettings } from './AgentSettings'
 import { SMALL_BUTTON } from './form-styles'
 import { ProposalCard } from './ProposalCard'
 import { ConfigProposalCard } from './ConfigProposalCard'
 
-/** Quick prompts under the input (07 § UI). */
-const QUICK_ACTIONS = [
-  'Explain this blueprint',
-  'Find bottlenecks',
-  'Suggest improvements',
-  'Explain selection'
-] as const
+const NO_SELECTION: readonly number[] = []
+
+/** Quick prompts under the input (07 § UI): the base four, plus ones that fit the selection. */
+function useQuickActions(docId: string): ReturnType<typeof quickActions> {
+  const selection = useDocuments((s) => (s.activeId === docId ? s.selection : NO_SELECTION))
+  const envelope = useDocuments((s) => s.documents.find((d) => d.id === docId)?.envelope)
+  const lookup = useAssets((s) => s.lookup)
+  return useMemo(() => {
+    const node = envelope ? rootNode(envelope) : null
+    const entities = node?.kind === 'blueprint' ? node.payload['entities'] : undefined
+    const list = Array.isArray(entities) ? (entities as { name?: unknown }[]) : []
+    const types = selection.flatMap((i) => {
+      const name = list[i]?.name
+      const type = typeof name === 'string' ? lookup(name)?.type : undefined
+      return type ? [type] : []
+    })
+    return quickActions(types)
+  }, [selection, envelope, lookup])
+}
 
 const STATUS_DOT: Record<AgentStatus['state'], string> = {
   stopped: 'bg-ink-muted',
@@ -57,6 +73,7 @@ export function AgentPanel({ docId }: Readonly<{ docId: string }>): React.JSX.El
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [view, setView] = useState<View>({ mode: 'chat' })
   const transcript = useAgent((s) => transcriptOf(s, docId))
+  const actions = useQuickActions(docId)
   const [text, setText] = useState('')
   const scroller = useRef<HTMLDivElement>(null)
   const archived = view.mode === 'archived' ? history.find((c) => c.id === view.chatId) : undefined
@@ -141,14 +158,14 @@ export function AgentPanel({ docId }: Readonly<{ docId: string }>): React.JSX.El
       >
         {!transcript.busy && (
           <div className="flex flex-wrap gap-1">
-            {QUICK_ACTIONS.map((action, i) => (
+            {actions.map((action, i) => (
               <button
-                key={action}
+                key={action.label}
                 className={SMALL_BUTTON}
-                onClick={() => send(action)}
+                onClick={() => send(action.prompt ?? action.label)}
                 data-testid={`agent-quick-${i}`}
               >
-                {action}
+                {action.label}
               </button>
             ))}
           </div>
