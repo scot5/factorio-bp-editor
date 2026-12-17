@@ -200,4 +200,26 @@ describe('checkBalancer', () => {
       [0.5, 0.5]
     ])
   })
+
+  it('settles a loop that feeds a splitter output back to its input', () => {
+    const S = { direction: 8 }
+    const W = { direction: 12 }
+    const r = checkBalancer(
+      graphOf([
+        ['transport-belt', 0.5, 3.5, N],
+        ['splitter', 1, 2.5, N],
+        ['transport-belt', 0.5, 1.5, N],
+        ['transport-belt', 0.5, 0.5, N],
+        ['transport-belt', 1.5, 1.5, E],
+        ['transport-belt', 2.5, 1.5, S],
+        ['transport-belt', 2.5, 2.5, S],
+        ['transport-belt', 2.5, 3.5, W],
+        ['transport-belt', 1.5, 3.5, N]
+      ])
+    )
+    expect(r.inputs.map((i) => i.node)).toEqual([0])
+    expect(r.outputs.map((o) => o.node)).toEqual([3])
+    expect(r.shares).toEqual([[1]])
+    expect(r.lost).toEqual([0])
+  })
 })
