@@ -103,8 +103,8 @@ export function contextBlock(ctx: PromptContext): string {
       : 'Selection: none'
   ]
   if (ctx.warnings) lines.push(warningsLine(ctx.warnings))
-  lines.push(...editorLines(ctx))
   lines.push(
+    ...editorLines(ctx),
     ...(ctx.notes ?? []),
     'Use the factorio-blueprint tools to inspect and edit. Do not guess entity data.'
   )

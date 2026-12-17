@@ -99,7 +99,7 @@ Knowledge the agent needs only for some tasks (how belts, sub-blueprints, varian
 
 - The guides are string modules in `src/core/agent/guides.ts` (`GUIDES`: `title`, `summary` for the index, `body` in markdown), so core stays pure and every process can import them. The topic is a zod enum of their keys, so an unknown topic is `invalid-input`.
 - A guide holds no game numbers (03): it says where a fact comes from (`lookup_prototype`, an analysis report). Tests check this, a size cap of 6 KB per guide, that every tool a guide names exists, and that every topic it names exists.
-- Topics: `belts` (lanes, corners and side-loading, underground pairs and weaving, splitter settings, checking a proposal), `sub-blueprints` (11: locked members, what may change around them, when to send the user to the source, shared placeholders), `variants` (10: what a variant changes, how values resolve, why the agent cannot change one), `parameters` (10 § Background: id and number parameters, placeholders, formulas, dependencies).
+- Topics: `belts` (lanes, corners and side-loading, underground pairs and weaving, splitter settings, checking a proposal from its result, since the read tools read the document and not the draft), `sub-blueprints` (11: locked members, what may change around them, when to send the user to the source, shared placeholders), `variants` (10: what a variant changes, how values resolve, why the agent cannot change one), `parameters` (10 § Background: id and number parameters, placeholders, formulas, dependencies).
 
 ### Write tools (create proposals)
 

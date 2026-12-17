@@ -276,12 +276,7 @@ export function promptContext(docId: string): PromptContext | null {
       ? (node.payload['entities'] as { name?: unknown }[])
       : undefined
   const selection =
-    docs.activeId === docId && entities
-      ? docs.selection.flatMap((i) => {
-          const name = entities[i]?.name
-          return typeof name === 'string' ? [name] : []
-        })
-      : []
+    docs.activeId === docId && entities ? selectedNames(entities, docs.selection) : []
   const db = useAssets.getState().db
   const analysis = useAnalysis.getState()
   const current =
@@ -311,6 +306,17 @@ export function promptContext(docId: string): PromptContext | null {
     ...(current ? { warnings } : {}),
     ...editorFacts(doc, node.kind === 'blueprint' ? node.payload : null)
   }
+}
+
+/** The names of the selected entities, one per entity. */
+function selectedNames(
+  entities: readonly { name?: unknown }[],
+  selection: readonly number[]
+): string[] {
+  return selection.flatMap((i) => {
+    const name = entities[i]?.name
+    return typeof name === 'string' ? [name] : []
+  })
 }
 
 /** The variant, instance and parameter facts of the context block (07 § Context sent with each prompt). */

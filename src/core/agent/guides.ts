@@ -39,8 +39,8 @@ Belt speeds, underground max_distance and every other number come from lookup_pr
 - In a balancer every input must reach every output through splitters; keep that when you change one, and trace each input's path before you propose.
 
 ## Checking a proposal
-- warnings_after lists overlap, dangling-belt, underground-unpaired and underground-too-far. Fix them in one follow-up propose_edits.
-- get_ascii_map of the area shows the new layout; query_entities with detail "full" shows underground types and splitter settings.`
+- The read tools (get_ascii_map, query_entities, get_analysis) read the document, not the proposal: they show nothing you proposed until the user accepts it.
+- Check a proposal with its result instead: results (refused ops and the entity_number each place created), the diff, and warnings_after with overlap, dangling-belt, underground-unpaired and underground-too-far. Fix them in one follow-up propose_edits.`
 
 const SUB_BLUEPRINTS = `# Sub-blueprints
 
