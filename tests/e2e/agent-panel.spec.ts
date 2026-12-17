@@ -116,3 +116,17 @@ test('the transcript belongs to the document', async () => {
   await openPanel(page, 'agent')
   await expect(page.getByTestId('agent-user')).toHaveCount(0)
 })
+
+test('quick actions follow the selection: splitters offer the balancer check', async () => {
+  await importCorpus(page, '4_4_tu_balancer.txt', '32 entities')
+  await openPanel(page, 'agent')
+  await expect(page.getByTestId('agent-quick-4')).toHaveCount(0)
+  const box = (await page.getByTestId('blueprint-canvas').boundingBox())!
+  await page.mouse.move(box.x + 2, box.y + 2)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width - 2, box.y + box.height - 2, { steps: 4 })
+  await page.mouse.up()
+  await expect(page.getByTestId('agent-quick-4')).toHaveText('Check this balancer')
+  await page.getByTestId('agent-quick-4').click()
+  await expect(page.getByTestId('agent-user').last()).toContainText('check_balancer')
+})

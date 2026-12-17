@@ -187,7 +187,7 @@ As built: the Agent tab shows the notice instead of the input until the user pre
 ## UI
 
 - Chat transcript with streamed markdown, collapsible tool-call cards (name, args, result preview) and a thinking indicator.
-- Input box with quick actions: "Explain this blueprint", "Find bottlenecks", "Suggest improvements", "Explain selection".
+- Input box with quick actions: "Explain this blueprint", "Find bottlenecks", "Suggest improvements", "Explain selection". Actions that fit the selection follow them (`quickActions` in `src/core/agent/quick-actions.ts`, by the prototype types of the selected entities): "Explain this circuit" for combinators, "Check this balancer" for splitters and "Check this station" for a train stop. Their label is short and the message they send names the tool to use (`sim_run`, `check_balancer`). The base four keep their place, so `agent-quick-0` … `agent-quick-3` stay the same.
 - Status line: agent connected / starting / error, model name if reported, and Stop button. As built: the name of the session's current model value (for example "Opus 5.5"), right of the status, once the document has a session.
 
 As built (M6 step 3):
