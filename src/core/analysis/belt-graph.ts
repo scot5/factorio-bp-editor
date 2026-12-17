@@ -98,17 +98,16 @@ function nearLane(target: BeltNode, from: { x: number; y: number }): 'left' | 'r
   return cross > 0 ? 'right' : 'left'
 }
 
-export function beltGraph(
+function collectNodes(
   layout: BlueprintLayout,
   typeOf: (name: string) => string | undefined,
   include?: (e: EntityLayout) => boolean
-): BeltGraph {
+): { nodes: Map<number, BeltNode>; at: Map<string, BeltNode> } {
   const nodes = new Map<number, BeltNode>()
   const at = new Map<string, BeltNode>()
   for (const e of layout.entities) {
     const type = typeOf(e.entity.name)
-    if (!type || !KINDS[type] || !isCardinal(e.direction)) continue
-    if (include && !include(e)) continue
+    if (!type || !KINDS[type] || !isCardinal(e.direction) || (include && !include(e))) continue
     const node: BeltNode = {
       index: e.index,
       entity: e,
@@ -123,26 +122,40 @@ export function beltGraph(
     nodes.set(e.index, node)
     for (const t of tilesOf(node)) at.set(key(t.x, t.y), node)
   }
-  const link = (from: BeltNode, to: BeltNode): void => {
-    if (!from.next.includes(to.index)) from.next.push(to.index)
-    if (!to.prev.includes(from.index)) to.prev.push(from.index)
-  }
-  for (const node of nodes.values()) {
-    const v = directionVector(node.direction)
-    node.openBehind = tilesOf(node).some((t) => !at.has(key(t.x - v.x, t.y - v.y)))
-    if (node.kind === 'underground-input') continue
-    const halves = tilesOf(node).map((t) => {
-      const tile = { x: t.x + v.x, y: t.y + v.y }
-      const front = at.get(key(tile.x, tile.y))
-      if (!front || front === node || !accepts(front, node.direction)) {
-        return { front: tile, target: null, blocked: front !== undefined && front !== node }
-      }
-      link(node, front)
-      return { front: tile, target: front.index, blocked: false }
-    })
-    if (node.kind === 'splitter') node.halves = halves
-    else node.blocked = halves[0]!.blocked
-  }
+  return { nodes, at }
+}
+
+function link(from: BeltNode, to: BeltNode): void {
+  if (!from.next.includes(to.index)) from.next.push(to.index)
+  if (!to.prev.includes(from.index)) to.prev.push(from.index)
+}
+
+/** Links a node to what its front tiles feed, and records its open back and blocked front. */
+function linkFront(node: BeltNode, at: Map<string, BeltNode>): void {
+  const v = directionVector(node.direction)
+  node.openBehind = tilesOf(node).some((t) => !at.has(key(t.x - v.x, t.y - v.y)))
+  if (node.kind === 'underground-input') return
+  const halves = tilesOf(node).map((t) => {
+    const tile = { x: t.x + v.x, y: t.y + v.y }
+    const front = at.get(key(tile.x, tile.y))
+    const other = front !== undefined && front !== node
+    if (!other || !accepts(front, node.direction)) {
+      return { front: tile, target: null, blocked: other }
+    }
+    link(node, front)
+    return { front: tile, target: front.index, blocked: false }
+  })
+  if (node.kind === 'splitter') node.halves = halves
+  else node.blocked = halves[0]!.blocked
+}
+
+export function beltGraph(
+  layout: BlueprintLayout,
+  typeOf: (name: string) => string | undefined,
+  include?: (e: EntityLayout) => boolean
+): BeltGraph {
+  const { nodes, at } = collectNodes(layout, typeOf, include)
+  for (const node of nodes.values()) linkFront(node, at)
   for (const line of undergroundLines(layout, typeOf)) {
     if (line.type !== 'underground-belt') continue
     for (const pair of line.pairs) {
