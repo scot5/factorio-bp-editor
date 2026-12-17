@@ -28,6 +28,8 @@ export function installToolHost(): () => void {
       analyse: (blueprint) => analyseBlueprint(blueprint, db),
       proposals: proposalHost(doc.id),
       sim: simToolHost(doc.id, db),
+      ...(doc.links.instances?.length ? { instances: doc.links.instances } : {}),
+      ...(doc.base ? { variantOf: doc.base.title } : {}),
       ...(useAgent.getState().preferences.allowScreenshots
         ? { snapshot: () => snapshot(call.docId) }
         : {})
