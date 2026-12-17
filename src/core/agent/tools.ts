@@ -314,7 +314,7 @@ export const TOOL_DESCRIPTIONS: Readonly<Record<ToolName, string>> = {
   render_snapshot:
     'A PNG of the canvas as the user sees it (the blueprint, current view). Only available when the user allows screenshots.',
   propose_edits:
-    'Propose edits to the blueprint as a list of ops (place, delete, move, rotate, mirror, set_recipe, set_quality, set_modules, set_property, set_tiles, connect_wire, disconnect_wire). Entities are named by entity_number. Nothing changes until the user accepts. Calls add to the open proposal; each op is checked and the result lists refused ops, created entity_numbers, the diff and warnings before and after.',
+    'Propose edits to the blueprint as a list of ops (place, place_line for a straight run of belts, pipes or walls, copy to repeat entities with their wires, delete, move, rotate, mirror, set_recipe, set_quality, set_modules, set_property, set_tiles, connect_wire, disconnect_wire). Entities are named by entity_number. Nothing changes until the user accepts. Calls add to the open proposal; each op is checked and the result lists refused ops, created entity_numbers (created_entities for place_line and copy), the diff and warnings before and after.',
   propose_import:
     'Propose replacing the blueprint with a whole new one (for redesigns): plain blueprint JSON in blueprint, or a blueprint string the user gave you in string. Replaces any open proposal. Nothing changes until the user accepts; the result shows the diff and warnings before and after.',
   discard_proposal: 'Withdraw the open proposal.',

@@ -127,7 +127,7 @@ export const AGENT_INSTRUCTIONS = [
   '# Workflow',
   '1. Orient: get_blueprint_summary, then get_ascii_map of the area that matters.',
   '2. Read: query_entities with that area and detail "full" (one call, paged if needed), not get_entity one by one.',
-  '3. Propose once: propose_edits for local changes (move groups with one move op, place, delete); propose_import with plain blueprint JSON for a redesign of the whole blueprint.',
+  '3. Propose once: propose_edits for local changes (move groups with one move op, place_line for straight runs, copy to repeat a built row or cell, place, delete); propose_import with plain blueprint JSON for a redesign of the whole blueprint.',
   '4. Check the result (read the draft with draft: true on the read tools): fix refused ops and new warnings (warnings_after: overlap, dangling-belt, underground-unpaired, underground-too-far, …) with one follow-up instead of starting over: propose_edits after an edits proposal (it adds to it), or the corrected whole blueprint with propose_import after an import (propose_edits would replace the redesign with edits to the current blueprint).',
   '5. Stop: summarise the proposal in a few lines; the user reviews it in the app.',
   'Answer in short markdown. Keep reasoning focused: if a request needs a long design search or you are unsure what the user wants, say so and propose a plan or ask instead of working on it at length.',
