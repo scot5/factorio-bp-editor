@@ -78,13 +78,15 @@ The agent works on blueprints **only through tools**. It never receives the blue
 
 | Tool | Returns |
 | --- | --- |
-| `get_document_info` | Kind (blueprint or a planner), label, description, entity count (blueprints), game version, mods |
+| `get_document_info` | Kind (blueprint or a planner), label, description, entity count (blueprints), game version, mods; `variant_of` (the base's title) for a variant document, `instance_count` when the blueprint has sub-blueprint instances |
 | `get_blueprint_summary` | Bounding box, entity counts, tiles, wire counts, warnings count |
-| `query_entities(filter, detail?)` | Entities matching name, type, area, recipe or has-warning. Paged. `detail: "compact"` (default): number, name, position, direction, quality, recipe. `detail: "full"`: each entity's whole blueprint JSON, plus `wires`, the blueprint's wires with both ends on the page, so one call reads a layout (underground `type`, splitter priorities, filters, control behaviour). |
-| `get_entity(entity_number)` | Full entity JSON plus resolved prototype facts (size, speed, …) |
+| `query_entities(filter, detail?)` | Entities matching name, type, area, recipe or has-warning. Paged. `detail: "compact"` (default): number, name, position, direction, quality, recipe. `detail: "full"`: each entity's whole blueprint JSON, plus `wires`, the blueprint's wires with both ends on the page, so one call reads a layout (underground `type`, splitter priorities, filters, control behaviour). Either way, `instances` lists the sub-blueprint instances among the page's entities (`id`, `title`, their `entities`), so the agent leaves locked members out of its ops. |
+| `get_entity(entity_number)` | Full entity JSON plus resolved prototype facts (size, speed, …), and `instance: { id, title, locked: true }` for a member of a sub-blueprint instance |
 | `get_analysis(report)` | Any report from [06](06-analysis.md): `inventory`, `production`, `logistics`, `power`, `circuits`, `validation` |
 | `get_ascii_map(area?, legend?)` | A text grid of the area (one char per tile, with legend), so the model can reason about layout cheaply |
 | `lookup_prototype(name)` | Prototype facts from the PrototypeDb (recipes, speeds, sizes) |
+| `list_instances(id?)` | The blueprint's sub-blueprint instances (11): `id`, `title`, `source` (library entry id), `placement`, `box` (members' footprints and tile cells), `entity_count`, `tile_count`, `own_parameters`. With `id`, only that instance, plus `entity_numbers` of its members; an unknown id is `invalid-input` |
+| `get_parameters` | The blueprint's parameter entries in order (10 § Background): `index`, `type`, `id`, `name`, `number`, `formula`, `variable`, `dependent`, `asked`, `depends_on`, and where each is used: `used_by` (entity_numbers whose settings hold the placeholder, in a value or in rich text, or the number as an amount, as the game matches it), `in_schedules`, `in_icons` |
 | `get_guide(topic)` | The topic guide: `{ topic, title, guide }`, markdown (§ Guides). Works for any document, planners included |
 | `get_selection` | Entity numbers the user has selected right now |
 | `render_snapshot` | PNG of the canvas, when the document is the one on screen. **Only if the user enabled "Allow screenshots to the agent".** Until that setting exists (M6 step 5) it always fails with `disabled`. |

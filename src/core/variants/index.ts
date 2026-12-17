@@ -52,13 +52,16 @@ export {
 } from './relations'
 export { matchValues, type Match, type MatchResult } from './match'
 export {
+  amountUses,
+  idUses,
   numberSlotValues,
   renameFormulaVariables,
   replaceIds,
   replaceNumbers,
   replaceRichText,
   settingSignals,
-  type IdUse
+  type IdUse,
+  type ValueUses
 } from './fields'
 export {
   formulaInBaseNames,
