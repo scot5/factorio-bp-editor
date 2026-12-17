@@ -19,6 +19,9 @@ export * from './logistics'
 export * from './power'
 export * from './production'
 export * from './validation'
+export * from './belt-graph'
+export * from './balancer'
+export * from './belt-trace'
 
 /**
  * Blueprint analysis (docs/spec/06-analysis.md). A pure function of

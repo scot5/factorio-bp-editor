@@ -272,6 +272,13 @@ function store(docId: string, p: Proposal): void {
 /** The write tools of one document (07 § Write tools). */
 export function proposalHost(docId: string): ProposalHost {
   return {
+    draft() {
+      const doc = useDocuments.getState().documents.find((d) => d.id === docId)
+      const p = useProposals.getState().proposals[docId]
+      if (!doc || !p) return null
+      const { db, lookup } = useAssets.getState()
+      return draftOf(doc, p, db, lookup)?.envelope ?? null
+    },
     async edits(ops, summary) {
       const doc = documentOf(docId)
       checkBlueprint(doc)
