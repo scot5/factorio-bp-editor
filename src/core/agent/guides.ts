@@ -32,6 +32,10 @@ Belt speeds, underground max_distance and every other number come from lookup_pr
 - Other belts and entities may stand above the gap.
 - Place both ends in one propose_edits call with place and properties: { "type": "input" } or { "type": "output" }.
 
+## Laying belts
+- place_line lays a straight run in one op, facing the way it runs from from to to (give direction to override). Corners need no special entity: the next run starts on the tile after the corner, facing its new way.
+- copy repeats entities you placed (a lane, a splitter stage, a cell) with the wires among them; created_entities in the result are the new entity_numbers.
+
 ## Splitters
 - A splitter is 2 tiles across the flow and 1 along it, so its centre is a whole number across the flow and .5 along it.
 - It takes evenly from its two inputs and spreads evenly over its two outputs; when one output is blocked, everything goes to the other. Lanes are kept: left-lane items stay on the left lane.
