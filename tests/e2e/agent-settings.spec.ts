@@ -50,9 +50,9 @@ test('web search and screenshots are off by default', async () => {
   await send('Look')
   // Both reports arrive as chunks of one agent message.
   const message = page.getByTestId('agent-message').last()
-  await expect(message).toContainText(
-    '"_meta":{"claudeCode":{"options":{"tools":[],"settingSources":[],"strictMcpConfig":true}}}'
-  )
+  // The report is shown as markdown, which takes the underscores of `_meta` and the tool pattern for emphasis.
+  await expect(message).toContainText('{"claudeCode":{"options":{"tools":[],"allowedTools":[')
+  await expect(message).toContainText('],"settingSources":[],"strictMcpConfig":true}}}')
   await expect(message).toContainText(
     'mcp error: disabled: Screenshots to the agent are turned off'
   )

@@ -4,7 +4,8 @@ import {
   choicesFor,
   configChange,
   currentChoiceName,
-  findChoiceOption
+  findChoiceOption,
+  leavePlanMode
 } from './session-config'
 import type { AgentConfigOption } from './types'
 
@@ -86,5 +87,25 @@ describe('configChange', () => {
     expect(configChange([model], 'model', 'default')).toBeNull()
     expect(configChange([model], 'model', 'haiku')).toBeNull()
     expect(configChange([model], 'effort', 'low')).toBeNull()
+  })
+})
+
+describe('leavePlanMode', () => {
+  const mode = (currentValue: string, values = ['default', 'plan']): AgentConfigOption => ({
+    id: 'mode',
+    name: 'Mode',
+    category: 'mode',
+    currentValue,
+    choices: values.map((value) => ({ value, name: value }))
+  })
+
+  it('switches plan mode to default', () => {
+    expect(leavePlanMode([model, mode('plan')])).toEqual({ configId: 'mode', value: 'default' })
+  })
+
+  it('leaves other modes, a missing option and a mode list without default alone', () => {
+    expect(leavePlanMode([mode('auto', ['default', 'auto', 'plan'])])).toBeNull()
+    expect(leavePlanMode([model])).toBeNull()
+    expect(leavePlanMode([mode('plan', ['plan', 'auto'])])).toBeNull()
   })
 })

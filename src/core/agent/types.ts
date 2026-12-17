@@ -175,17 +175,22 @@ export interface AgentConfigOption {
 /** Claude Code tools that reach the web; available only when the user allows web search. */
 export const WEB_TOOLS = ['WebSearch', 'WebFetch'] as const
 
+/** Claude Code's name pattern for every tool of the blueprint MCP server. */
+export const BLUEPRINT_TOOLS_PATTERN = 'mcp__factorio-blueprint__*'
+
 /**
  * `_meta` for Claude Code's `session/new` (07 § Session setup): no built-in
  * tools (no shell, files or subagents; the web tools only when allowed), none
- * of the user's own Claude Code settings, CLAUDE.md, plugins or MCP servers.
- * The agent works through the blueprint tools only.
+ * of the user's own Claude Code settings, CLAUDE.md, plugins or MCP servers,
+ * and the blueprint tools allowed without asking. The agent works through the
+ * blueprint tools only.
  */
 export function claudeSessionMeta(allowWebSearch: boolean): Record<string, unknown> {
   return {
     claudeCode: {
       options: {
         tools: allowWebSearch ? [...WEB_TOOLS] : [],
+        allowedTools: [BLUEPRINT_TOOLS_PATTERN],
         settingSources: [],
         strictMcpConfig: true
       }

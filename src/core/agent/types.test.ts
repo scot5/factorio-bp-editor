@@ -84,14 +84,26 @@ describe('agent preferences', () => {
 describe('claudeSessionMeta', () => {
   it('gives Claude Code no built-in tools and none of the user settings', () => {
     expect(claudeSessionMeta(false)).toEqual({
-      claudeCode: { options: { tools: [], settingSources: [], strictMcpConfig: true } }
+      claudeCode: {
+        options: {
+          tools: [],
+          allowedTools: ['mcp__factorio-blueprint__*'],
+          settingSources: [],
+          strictMcpConfig: true
+        }
+      }
     })
   })
 
   it('adds only the web tools when web search is allowed', () => {
     expect(claudeSessionMeta(true)).toEqual({
       claudeCode: {
-        options: { tools: ['WebSearch', 'WebFetch'], settingSources: [], strictMcpConfig: true }
+        options: {
+          tools: ['WebSearch', 'WebFetch'],
+          allowedTools: ['mcp__factorio-blueprint__*'],
+          settingSources: [],
+          strictMcpConfig: true
+        }
       }
     })
   })

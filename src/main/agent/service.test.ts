@@ -414,6 +414,31 @@ describe('AgentService session config', () => {
     })
   })
 
+  it('takes a session out of plan mode first', async () => {
+    const mode = {
+      type: 'select',
+      id: 'mode',
+      name: 'Mode',
+      category: 'mode',
+      currentValue: 'plan',
+      options: [
+        { value: 'default', name: 'Default' },
+        { value: 'plan', name: 'Plan' }
+      ]
+    } as const
+    const { service, events } = startService(
+      {
+        ...CONFIG_SCRIPT,
+        configOptions: [...CONFIG_SCRIPT.configOptions!, { ...mode, options: [...mode.options] }]
+      },
+      { choices: () => ({ model: 'opus', effort: null }) }
+    )
+    await service.prompt('doc', 'hi')
+    expect(messages(events)).toEqual([
+      'config: {"calls":["mode=default","model=opus"],"current":{"model":"opus","effort":"medium","mode":"default"}}'
+    ])
+  })
+
   it('sends nothing for the agent default, the current value or an unlisted one', async () => {
     const { service, events } = startService(CONFIG_SCRIPT, {
       choices: () => ({ model: 'gpt-4', effort: 'medium' })

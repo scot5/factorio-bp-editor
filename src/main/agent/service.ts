@@ -3,6 +3,7 @@ import { Readable, Writable } from 'node:stream'
 import * as acp from '@agentclientprotocol/sdk'
 import {
   configChange,
+  leavePlanMode,
   withInstructions,
   type AgentChoice,
   type AgentConfigOption,
@@ -413,6 +414,7 @@ export class AgentService {
         instructionsPending: !resumed && !!instructions && !asSystemPrompt
       }
       this.byId.set(session.id, session)
+      await this.setConfig(session, connection, leavePlanMode(session.options))
       await this.applySessionChoices(session, connection)
       this.emitSession(session)
       return session
@@ -465,19 +467,25 @@ export class AgentService {
     const wanted = this.options.choices?.()
     if (!wanted) return false
     // In this order, one after the other: the effort change needs the model's options.
-    const model = await this.applySessionChoice(session, connection, 'model', wanted.model)
-    const effort = await this.applySessionChoice(session, connection, 'effort', wanted.effort)
+    const model = await this.setConfig(
+      session,
+      connection,
+      configChange(session.options, 'model', wanted.model)
+    )
+    const effort = await this.setConfig(
+      session,
+      connection,
+      configChange(session.options, 'effort', wanted.effort)
+    )
     return model || effort
   }
 
   /** One `session/set_config_option`, when needed; resolves to whether the options changed. */
-  private async applySessionChoice(
+  private async setConfig(
     session: Session,
     connection: acp.ClientConnection,
-    choice: AgentChoice,
-    value: string | null
+    change: { configId: string; value: string } | null
   ): Promise<boolean> {
-    const change = configChange(session.options, choice, value)
     if (!change) return false
     try {
       const response = await connection.agent.request('session/set_config_option', {
