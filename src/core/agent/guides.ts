@@ -36,11 +36,15 @@ Belt speeds, underground max_distance and every other number come from lookup_pr
 - A splitter is 2 tiles across the flow and 1 along it, so its centre is a whole number across the flow and .5 along it.
 - It takes evenly from its two inputs and spreads evenly over its two outputs; when one output is blocked, everything goes to the other. Lanes are kept: left-lane items stay on the left lane.
 - input_priority and output_priority are "left" or "right". filter names an item: that item goes to the priority output side and everything else to the other.
-- In a balancer every input must reach every output through splitters; keep that when you change one, and trace each input's path before you propose.
+- For balancers, read get_guide balancers and check with check_balancer.
+
+## Following a line
+- trace_belt follows a line from one entity: every step, side-loads with the lane they fill, belts that join, and how it ends (an open end, a blocked one, a splitter with what each half feeds, a loop). Use it instead of reading belts tile by tile; upstream: true follows it back to where it starts.
 
 ## Checking a proposal
-- The read tools (get_ascii_map, query_entities, get_analysis) read the document, not the proposal: they show nothing you proposed until the user accepts it.
-- Check a proposal with its result instead: results (refused ops and the entity_number each place created), the diff, and warnings_after with overlap, dangling-belt, underground-unpaired and underground-too-far. Fix them in one follow-up propose_edits.`
+- The proposal result lists refused ops, the entity_number each place created, the diff, and warnings_after (overlap, dangling-belt, underground-unpaired, underground-too-far).
+- The read tools read the document unless you pass draft: true, which reads the document plus your open proposal: get_ascii_map, query_entities, trace_belt and check_balancer with draft: true show what you proposed.
+- Fix what is wrong in one follow-up propose_edits.`
 
 const SUB_BLUEPRINTS = `# Sub-blueprints
 
@@ -101,11 +105,40 @@ A blueprint's parameters list makes it reusable: when the user places it in the 
 - Keep placeholders when you change an entity that uses one, and keep a number setting's value when it is a parameter, or the setting stops following the parameter.
 - You cannot change the parameters list itself; the user does that in the Parameters section.`
 
+const BALANCERS = `# Balancers
+
+A balancer is a splitter network that takes N input belts to M output belts.
+- **Balanced:** every input spreads evenly over every output, so each output carries an equal share of every input.
+- **Throughput-unlimited (TU):** any k inputs can fill any k outputs completely; a balanced network can still choke when only some inputs or outputs are in use.
+
+## Always check, never reason it out alone
+- check_balancer with the balancer's area (or entity_numbers) returns its inputs and outputs, shares[i][o], all_reach_all, balanced, and throughput_unlimited with failing input and output sets. Run it on the current design first, then after each change with draft: true.
+- Report what it says, including notes and failures. Do not call a design balanced or TU unless check_balancer says so.
+- Its model: whole belts (no lanes); splitters split evenly, an output priority sends everything to its side; a splitter half with nothing in front fills up and blocks, unless both halves of a last splitter are open (two outputs). Designs that only balance when outputs back up can read uneven shares; say so rather than "fixing" them.
+
+## Building blocks
+- 2 → 2: one splitter; balanced and TU.
+- N → N for N a power of two: stages of N/2 splitters, each stage pairing belts that the stages before have not yet mixed. Belts cross between stages with underground belts; crossings of one prototype must not overlap in a line, so weave with another tier or shift a row.
+- A balanced N → N followed by another balanced N → N is the usual way to make it throughput-unlimited; check it.
+- Other sizes: build the next larger power of two and feed the unused outputs back to the unused inputs (a loop), or use fewer outputs; check the result.
+- Splitters keep lanes: a balancer does not balance lanes. Lane balancing needs side-loading (get_guide belts).
+
+## Changing a balancer (flatter, shorter, other size)
+1. get_ascii_map and query_entities detail "full" of the area; check_balancer to record the current shares and TU result.
+2. Plan the new stage layout in words first: which belts each stage pairs and where belts cross. If it needs many crossings, tell the user the trade-off and ask before you build it.
+3. Propose it in one propose_edits (or propose_import for a new design in an empty area), then check_balancer with draft: true.
+4. Fix failures in one follow-up: a failure lists the inputs and outputs that cannot carry full belts, which points at the stage that does not mix them. Stop after two rounds and report what is left.`
+
 export const GUIDES = {
   belts: {
     title: 'Belts',
     summary: 'lanes, corners and side-loading, underground pairs, splitter settings',
     body: BELTS
+  },
+  balancers: {
+    title: 'Balancers',
+    summary: 'balanced vs throughput-unlimited, building blocks, checking with check_balancer',
+    body: BALANCERS
   },
   'sub-blueprints': {
     title: 'Sub-blueprints',
