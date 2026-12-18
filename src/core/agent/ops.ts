@@ -344,8 +344,9 @@ function linePlaces(op: LineOp, lookup: PrototypeLookup): PlaceOp[] {
   const direction = op.direction ?? lineDirection(from, to)
   const info = lookup(op.name)
   const sideways = direction % 8 === 4
-  const width = info ? (sideways ? info.height : info.width) : 1
-  const height = info ? (sideways ? info.width : info.height) : 1
+  const size = info ?? { width: 1, height: 1 }
+  const width = sideways ? size.height : size.width
+  const height = sideways ? size.width : size.height
   const along = from.x === to.x ? height : width
   const distance = Math.abs(to.x - from.x) + Math.abs(to.y - from.y)
   const count = Math.floor(distance / along + 1e-9) + 1
