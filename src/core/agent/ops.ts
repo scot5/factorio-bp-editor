@@ -4,6 +4,8 @@ import type { BlueprintEnvelope, JsonObject, JsonValue } from '../codec'
 import {
   CommandRejected,
   connectWire,
+  copySelection,
+  pasteEntities,
   defineCommand,
   defineStateCommand,
   deleteEntities,
@@ -56,6 +58,18 @@ const wireEnd = z.object({
     )
 })
 
+/** At most this many entities in one place_line. */
+export const MAX_LINE = 1000
+/** At most this many copies in one copy op. */
+export const MAX_COPIES = 100
+
+const properties = z
+  .record(z.string().min(1), z.json())
+  .optional()
+  .describe(
+    'Other entity keys to set, as in blueprint JSON: {"type":"input"} or "output" for an underground belt, {"input_priority":"left","filter":{…}} for a splitter, control_behavior, …'
+  )
+
 export const AGENT_OP = z.discriminatedUnion('op', [
   z.object({
     op: z.literal('place'),
@@ -69,12 +83,36 @@ export const AGENT_OP = z.discriminatedUnion('op', [
       .describe('16-way: 0 north, 4 east, 8 south, 12 west'),
     quality: z.string().optional(),
     recipe: z.string().optional(),
-    properties: z
-      .record(z.string().min(1), z.json())
+    properties
+  }),
+  z.object({
+    op: z.literal('place_line'),
+    name: z
+      .string()
+      .min(1)
+      .describe('Entity prototype name, e.g. "transport-belt", "pipe", "stone-wall"'),
+    from: position.describe('Centre of the first entity'),
+    to: position.describe('Centre of the last entity, in the same row or column as from'),
+    direction: z
+      .int()
+      .min(0)
+      .max(15)
       .optional()
-      .describe(
-        'Other entity keys to set, as in blueprint JSON: {"type":"input"} or "output" for an underground belt, {"input_priority":"left","filter":{…}} for a splitter, control_behavior, …'
-      )
+      .describe('16-way; default: the way the line runs from → to, so belts flow from from to to'),
+    quality: z.string().optional(),
+    properties
+  }),
+  z.object({
+    op: z.literal('copy'),
+    entities,
+    dx: z.int(),
+    dy: z.int(),
+    count: z
+      .int()
+      .min(1)
+      .max(MAX_COPIES)
+      .optional()
+      .describe('How many copies, each dx, dy further than the last (default 1)')
   }),
   z.object({ op: z.literal('delete'), entities }),
   z.object({ op: z.literal('move'), entities, dx: z.int(), dy: z.int() }),
@@ -231,6 +269,10 @@ function stepsOf(envelope: BlueprintEnvelope, op: AgentOp, ctx: OpContext): Step
   switch (op.op) {
     case 'place':
       return [step(placeOp, { ctx, op })]
+    case 'place_line':
+      return linePlaces(op, lookup).map((place) => step(placeOp, { ctx, op: place }))
+    case 'copy':
+      return copySteps(envelope, op, ctx)
     case 'delete':
       return [step(deleteEntities, targets(op.entities))]
     case 'move':
@@ -281,6 +323,69 @@ function stepsOf(envelope: BlueprintEnvelope, op: AgentOp, ctx: OpContext): Step
   }
 }
 
+type Position = { x: number; y: number }
+type LineOp = Extract<AgentOp, { op: 'place_line' }>
+type CopyOp = Extract<AgentOp, { op: 'copy' }>
+
+/** The way a line runs from `from` to `to`, as a 16-way direction (north when it has one entity). */
+function lineDirection(from: Position, to: Position): number {
+  if (to.x > from.x) return 4
+  if (to.x < from.x) return 12
+  return to.y > from.y ? 8 : 0
+}
+
+/** The place ops of a line: one entity per footprint along the row or column. */
+function linePlaces(op: LineOp, lookup: PrototypeLookup): PlaceOp[] {
+  const { from, to } = op
+  if (from.x !== to.x && from.y !== to.y)
+    throw new CommandRejected(
+      'A line runs along one row or column: give from and to the same x or the same y.'
+    )
+  const direction = op.direction ?? lineDirection(from, to)
+  const info = lookup(op.name)
+  const sideways = direction % 8 === 4
+  const size = info ?? { width: 1, height: 1 }
+  const width = sideways ? size.height : size.width
+  const height = sideways ? size.width : size.height
+  const along = from.x === to.x ? height : width
+  const distance = Math.abs(to.x - from.x) + Math.abs(to.y - from.y)
+  const count = Math.floor(distance / along + 1e-9) + 1
+  if (count > MAX_LINE) throw new CommandRejected(`At most ${MAX_LINE} entities in one line.`)
+  const ux = Math.sign(to.x - from.x)
+  const uy = Math.sign(to.y - from.y)
+  return Array.from({ length: count }, (_, i) => ({
+    op: 'place' as const,
+    name: op.name,
+    position: { x: from.x + ux * along * i, y: from.y + uy * along * i },
+    direction,
+    ...(op.quality ? { quality: op.quality } : {}),
+    ...(op.properties ? { properties: op.properties } : {})
+  }))
+}
+
+/** A copy op: the entities (with the wires among them) pasted count times, dx, dy apart. */
+function copySteps(envelope: BlueprintEnvelope, op: CopyOp, ctx: OpContext): Step[] {
+  if (op.dx === 0 && op.dy === 0) throw new CommandRejected('Copy by a non-zero dx or dy.')
+  const list = blueprintEntities(envelope)
+  const indexes = indexesOf(list, op.entities)
+  const blueprint = rootBlueprint(envelope) as unknown as Blueprint
+  const clip = copySelection(blueprint, indexes, ctx.lookup)
+  // copySelection centres the clip; undo that shift so offset 0 is where they stand.
+  const first = list[Math.min(...indexes)]!.position
+  const moved = clip.entities![0]!.position
+  const base = { x: first.x - moved.x, y: first.y - moved.y }
+  return Array.from({ length: op.count ?? 1 }, (_, i): Step => [
+    pasteEntities as Command<never>,
+    {
+      clip,
+      offset: { x: base.x + op.dx * (i + 1), y: base.y + op.dy * (i + 1) },
+      lookup: ctx.lookup,
+      db: ctx.db,
+      ...(ctx.locked ? { locked: ctx.locked } : {})
+    }
+  ])
+}
+
 type SetTilesOp = Extract<AgentOp, { op: 'set_tiles' }>
 
 /** The cells a `set_tiles` op covers; refuses an unknown tile when game data is loaded. */
@@ -325,6 +430,8 @@ export interface OpResult {
   warnings?: string[]
   /** entity_number of the entity a `place` op created. */
   created?: number
+  /** entity_numbers a `place_line` or `copy` op created, in order. */
+  created_entities?: number[]
 }
 
 /**
@@ -342,6 +449,7 @@ export function runOps(
   const locked = ctx.locked ?? lockedMembers(links?.instances ?? [])
   const results = ops.map((op): OpResult => {
     const spot = op.op === 'place' ? placed(current, op, ctx) : undefined
+    const highest = Math.max(0, ...blueprintEntities(current).map((e) => e.entity_number))
     const args = { ...ctx, locked, ops: [op], label: '' }
     const result = execute(current, emptyHistory(), applyAgentOps, args, { links })
     if (!result.ok) return { ok: false, error: result.message }
@@ -351,6 +459,11 @@ export function runOps(
     if (spot) {
       const created = blueprintEntities(current)[placedIndex(current, spot)]
       if (created) out.created = created.entity_number
+    }
+    if (op.op === 'place_line' || op.op === 'copy') {
+      out.created_entities = blueprintEntities(current)
+        .map((e) => e.entity_number)
+        .filter((n) => n > highest)
     }
     return out
   })
@@ -368,6 +481,9 @@ export function opEntities(op: AgentOp, result: OpResult | undefined): number[] 
   switch (op.op) {
     case 'place':
       return result.created === undefined ? [] : [result.created]
+    case 'place_line':
+    case 'copy':
+      return result.created_entities ?? []
     case 'delete':
     case 'set_tiles':
       return []
@@ -387,6 +503,12 @@ export function describeOp(op: AgentOp): string {
     case 'place': {
       const recipe = op.recipe ? ` (${op.recipe})` : ''
       return `Place ${op.name} at ${op.position.x}, ${op.position.y}${recipe}`
+    }
+    case 'place_line':
+      return `Place ${op.name} from ${op.from.x}, ${op.from.y} to ${op.to.x}, ${op.to.y}`
+    case 'copy': {
+      const times = op.count && op.count > 1 ? ` ${op.count} times` : ''
+      return `Copy ${n(op.entities)}${times} by ${op.dx}, ${op.dy}`
     }
     case 'delete':
       return `Delete ${n(op.entities)}`
