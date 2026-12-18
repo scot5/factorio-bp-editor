@@ -192,7 +192,10 @@ function spreadAll(graph: BeltGraph, p: Ports): { shares: number[]; lost: number
   const amounts = new Map<number, Float64Array>()
   const at = (node: number): Float64Array => {
     let a = amounts.get(node)
-    if (!a) amounts.set(node, (a = new Float64Array(n)))
+    if (!a) {
+      a = new Float64Array(n)
+      amounts.set(node, a)
+    }
     return a
   }
   p.inputs.forEach((input, i) => (at(input.node)[i] = 1))
