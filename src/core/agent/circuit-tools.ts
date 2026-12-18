@@ -59,7 +59,7 @@ export function explainNetworkTool(
   const settings = new Map<number, string[]>()
   for (const row of report.entities) for (const i of row.indexes) settings.set(i, row.lines)
   const combinator = (e: EntityLayout): boolean =>
-    /-combinator$/.test(lookup(e.entity.name)?.type ?? '')
+    (lookup(e.entity.name)?.type ?? '').endsWith('-combinator')
   const describe = (index: number, network: CircuitNetwork): unknown => {
     const e = layout.entities[index]!
     const number = e.entity.entity_number
