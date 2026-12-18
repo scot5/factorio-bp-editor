@@ -99,7 +99,7 @@ export const MAX_VARIANT_DESCRIPTION = 50_000
 
 /** How deep an own entity setting reaches; changes below that are stored whole. */
 export const MAX_SETTING_DEPTH = 8
-/** The most entities a variant has own settings for. */
+/** The most entities a variant has own settings for, and the most it excludes. */
 export const MAX_VARIANT_ENTITIES = 1_000
 
 /**
@@ -164,7 +164,9 @@ export const VariantDefSchema = z.object({
   variables: z.array(VariableSchema).max(1_000).optional(),
   formulas: z.array(FormulaSchema).max(1_000).optional(),
   relations: z.array(ParameterRelationSchema).max(1_000).optional(),
-  entities: z.array(VariantEntitySchema).max(MAX_VARIANT_ENTITIES).optional()
+  entities: z.array(VariantEntitySchema).max(MAX_VARIANT_ENTITIES).optional(),
+  /** Entities of the base the variant leaves out (§ Excluded entities). */
+  excluded: z.array(EntityKeySchema).max(MAX_VARIANT_ENTITIES).optional()
 })
 
 /** How a parameter is found again (§ Matching); shared with sub-blueprint instances. */

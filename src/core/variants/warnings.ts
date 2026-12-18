@@ -2,6 +2,7 @@ import { isJsonObject, type JsonObject } from '../codec'
 import type { PrototypeDb } from '../prototypes'
 import { parseFormula, variablesOf } from '../subbp/formula'
 import { entityOrphanText, settingLabel, type EntitySettingChange } from './entities'
+import { excludedText } from './excluded'
 import { numberSlotValues, settingSignals } from './fields'
 import type { IdChange, NumberChange, NumberConflict, PlaceholderChange } from './resolve'
 import { relationKindText, relationText, type Relation } from './relations'
@@ -14,6 +15,7 @@ import {
   type BaseParameter,
   type ParameterValue,
   type VariantEntity,
+  type VariantEntityKey,
   type VariantFormula,
   type VariantName,
   type VariantRelation,
@@ -37,6 +39,7 @@ export type VariantWarningKind =
   | 'formula'
   | 'relation'
   | 'placeholder'
+  | 'unused'
 
 export interface VariantWarning {
   kind: VariantWarningKind
@@ -66,6 +69,9 @@ export interface WarningInput {
   /** The variant's own entity settings, as written. */
   entitySettings?: readonly EntitySettingChange[]
   entityOrphans?: readonly VariantEntity[]
+  excludedOrphans?: readonly VariantEntityKey[]
+  /** Entries unticked because only excluded entities used them. */
+  unused?: readonly BaseParameter[]
   db?: PrototypeDb
 }
 
@@ -92,6 +98,14 @@ export function variantWarnings(input: WarningInput): VariantWarning[] {
       const { title, detail } = entityOrphanText(e)
       return { kind: 'orphan' as const, message: `No longer in the base: ${title} (${detail}).` }
     }),
+    ...(input.excludedOrphans ?? []).map((key) => ({
+      kind: 'orphan' as const,
+      message: `No longer in the base: ${excludedText(key)}. The entity it excluded, if it is still there, is in this variant again.`
+    })),
+    ...(input.unused ?? []).map((p) => ({
+      kind: 'unused' as const,
+      message: `${parameterTitle(p)} is used only by excluded entities, so the game no longer asks for it.`
+    })),
     ...input.badNumbers.map((p) => ({
       kind: 'bad-number' as const,
       message: `${parameterTitle(p)} has no whole number in the base, so it was left as it is.`

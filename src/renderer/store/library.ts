@@ -20,7 +20,9 @@ import {
 import { richTextToPlain } from '@core/richtext'
 import {
   entityOrphanText,
+  excludedText,
   newEntityOrphans,
+  newExcludedOrphans,
   newOrphans,
   orphanText,
   rekeyVariant,
@@ -280,7 +282,8 @@ async function checkVariant(
   const lines = (saved: BlueprintEnvelope, variant: VariantDef): Omit<OrphanCheck, 'envelope'> => ({
     lines: [
       ...newOrphans(saved, next, variant).map(orphanText),
-      ...newEntityOrphans(saved, next, variant).map(entityOrphanText)
+      ...newEntityOrphans(saved, next, variant).map(entityOrphanText),
+      ...newExcludedOrphans(saved, next, variant).map((key) => ({ title: excludedText(key) }))
     ].map(({ title }) => `${entry.title} › ${title}`),
     unchecked: []
   })

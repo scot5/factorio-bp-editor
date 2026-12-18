@@ -6,7 +6,7 @@ Example: one parametrised train unloader, with variants "Iron unloader" (`Provid
 
 Decided by the user on 2026-12-07 ([00](00-overview.md#decisions-formerly-open-questions)):
 
-- **A variant changes parameter values, names and formulas, entity settings, label, description and icons.** Nothing else (names, and the values below, added 2026-12-08; formulas and entity settings 2026-12-13). Which entities there are, and where, always comes from the base: a copy that adds, removes, moves or turns entities, or changes wires or tiles, is a separate blueprint (Save as new, 08), not a variant.
+- **A variant changes parameter values, names and formulas, entity settings, label, description and icons, and can leave entities out.** Nothing else (names, and the values below, added 2026-12-08; formulas and entity settings 2026-12-13; leaving entities out 2026-12-17). Where the entities are always comes from the base, and so do the entities a variant keeps: a copy that adds, moves or turns entities, or changes wires or tiles, is a separate blueprint (Save as new, 08), not a variant.
 - **Number values stay parametrised.** A variant's number values become the parameters' values, so the game still asks for them when the blueprint is placed, with the variant's value filled in.
 - **Id values are filled in** (decided 2026-12-07, after the in-game check in § Background showed that the game cannot pre-fill an id parameter). The value is written into the entities, and the entry stays in the parameter list unticked (`parameter: false`), so the game does not ask for it and the user can tick it again in game. Id parameters the variant does not set stay parameters. Nothing is taken out of the parameter list.
 - Variants can be placed as sub-blueprints, and one parent can hold several variants of the same base ([11](11-sub-blueprints.md)).
@@ -32,7 +32,14 @@ Asked by the user on 2026-12-14 (build step 10):
 
 - **A variant can change what an id parameter depends on** (§ Dependencies): "ingredient of", "product of" and their item and fluid kinds, or independent.
 
-**Status:** the edit state (§ Edit state, build step 1), the core (matching, resolving and warnings, build step 2; `src/core/variants/`), library storage with read-only variant documents (build step 3), the Parameters section, the variant commands and Replace from string (build step 4), export (build step 5), placeholder values, set dependents, settings values and names (build step 6), qualities and formula variables (build step 7), formulas (build step 8), entity settings (build step 9), and dependencies (build step 10) are built.
+Asked by the user on 2026-12-17 (build step 11):
+
+- **A variant can exclude entities of its base** (§ Excluded entities): they are left out of its blueprint, with their wires, and a later change to the base does not bring them back. This changes the 2026-12-07 decision that the entities always come from the base.
+- **Excluded entities are drawn faded** on the variant's canvas, so they can be selected and included again. They are never exported.
+- **Parameters that only excluded entities used are unticked**, so the game does not ask for them. The entry stays listed, as filled-in ids do.
+- **Delete excludes** the selected entities, and so does the inspector's **Exclude from variant** button. Each change is one undo step.
+
+**Status:** the edit state (§ Edit state, build step 1), the core (matching, resolving and warnings, build step 2; `src/core/variants/`), library storage with read-only variant documents (build step 3), the Parameters section, the variant commands and Replace from string (build step 4), export (build step 5), placeholder values, set dependents, settings values and names (build step 6), qualities and formula variables (build step 7), formulas (build step 8), entity settings (build step 9), dependencies (build step 10), and excluded entities (build step 11) are built.
 
 ## Background: parameters in the game
 
@@ -65,7 +72,7 @@ The editor keeps `parameters` lossless as before (02). This spec adds no new key
 
 - **The variant is stored as a definition, never as a copy.** `resolveVariant(base, variant) → { blueprint, warnings, orphans }` is a pure core function (`src/core/variants/`). The library saves the definition only. The resolved blueprint is computed on open, export and placement.
 - **The base stays a normal blueprint.** Editing it, saving it, exporting it and its undo history work as before. Saving it makes no change to the variants' files.
-- **The resolved blueprint must be importable by the game.** It is the base with values substituted, so its shape is the base's shape: key order, unknown fields and entity numbers are kept.
+- **The resolved blueprint must be importable by the game.** It is the base with values substituted, so its shape is the base's shape: key order, unknown fields and entity numbers are kept. The one exception is a variant that excludes entities: what is left is numbered again (§ Excluded entities).
 - **Degrade gracefully.** Without game data, variants still resolve: substitution needs no prototype data. Only the checks in § Warnings and **Use N** (§ Editing a variant) need it.
 
 ## Variant definition
@@ -83,7 +90,10 @@ interface VariantDef {
   formulas?: ParameterFormula[]           // absent: every number entry keeps the base's formula (§ Formulas)
   relations?: ParameterRelation[]         // absent: every id entry keeps the base's dependency (§ Dependencies)
   entities?: VariantEntity[]              // absent: every entity keeps the base's settings (§ Entity settings); at most 1,000
+  excluded?: VariantEntityKey[]           // absent: every entity of the base is in the variant (§ Excluded entities); at most 1,000
 }
+
+type VariantEntityKey = VariantEntity['key']
 
 interface VariantEntity {                 // one entity's own settings
   key: {                                  // how they find the entity again (§ Entity settings)
@@ -141,7 +151,7 @@ interface ParameterKey {                  // how a value finds its parameter aga
 - Only parameters the variant sets have a value. Everything else **inherits** from the base.
 - Dependent number parameters (`dependent: true`) can be set (§ Resolving step 4). Until then the game computes them.
 - A base must be a blueprint library entry (08). A book's blueprints are entries of their folder (08 § Folders and books), so any of them can be a base.
-- A base without parameters can still have variants. They change only entity settings, the label, description and icons, which is how a sub-blueprint can show its own name in a parent (11).
+- A base without parameters can still have variants. They change only entity settings, the label, description and icons, or leave entities out, which is how a sub-blueprint can show its own name in a parent (11).
 
 ## Resolving
 
@@ -163,8 +173,9 @@ interface ParameterKey {                  // how a value finds its parameter aga
 5. **Settings values** (§ Settings values) are replaced as in steps 2 and 3 (ids filled in, amounts replaced by value). They have no entry, so the parameter list is not changed. A schedule interrupt's title is never replaced, even when it equals a signal's name.
 6. **Names** (§ Renaming) are written into the entries' `name` (added after `type` when the entry had none). **Variables** are written into the number entries' `variable` (added after `name`), and every formula in the list that reads a renamed variable reads the new one, in one pass, so two variables can swap (`renameFormulaVariables`; a function's name, as in `min(stack,100)`, is no variable). **Formulas** (§ Formulas) are written into the number entries' `formula` (added before `dependent` when the entry had none) before the renames of step 2 and this step, so they follow them. So are **dependencies** (§ Dependencies), after `quality-condition`.
 7. **Label, description, icons** are replaced when the variant has its own. The icons the base contributes go through step 2, so an icon of `parameter-0` shows the variant's item.
-8. **Entity settings** (§ Entity settings) are written last, so no parameter replaces them. Only the base's placeholders in them follow step 2.
-9. `version` stays the base's.
+8. **Entity settings** (§ Entity settings) are written after the parameters, so no parameter replaces them. Only the base's placeholders in them follow step 2.
+9. **Excluded entities** (§ Excluded entities) are taken out last, with what refers to them, and the entries that only they used are unticked.
+10. `version` stays the base's.
 
 Substitution is by value, as in the game. So the warnings in § Warnings are the only places where a variant can surprise the user, and they are shown before export.
 
@@ -231,6 +242,18 @@ When the variant fills in the recipe, the entries that depend on it stay paramet
 
 Anything else is an orphan: kept, skipped and listed, never guessed, since a name on the wrong station sends trains to the wrong place. One case can still go wrong: when a row of entities with the same settings shifts so that one lands where another was, rule 1 takes it for that one. Keys are refreshed on the next save of the variant, as for values.
 
+### Excluded entities
+
+`excluded` lists entities of the base that the variant leaves out (build step 11, asked by the user on 2026-12-17): a station variant without its fuel inserter, say.
+
+- **Each one is found again** with the key and the rules of own entity settings (§ Entity settings), matched apart from them, so an entity can be excluded and have own settings at once. Its own settings stay in the definition and apply again when it is included again.
+- **An exclusion whose entity is gone is an orphan:** kept, skipped and listed with Remove, never guessed. Its entity, if it is still in the base but changed beyond the rules, is in the variant again, and the orphan warning says so. Including an entity again is refused while an orphan exclusion would then match it and exclude it instead (`excludedTakeover`: "The exclusion of “steel-chest at 0, 0”, which is no longer in the base, would take its place. Remove it first."), as for own settings (from review).
+- **Taking them out** (§ Resolving step 9, `applyExcluded` in `excluded.ts`): the entities go, and so do the wires, train schedule locomotives and stock connections that name them, as with Delete (05 § Entity commands). What is left is numbered 1..n in order, with its references remapped, as Export does (05 § Export), so a book export and a sub-blueprint parent get the numbers the game expects. Tiles stay.
+- **Unticking.** An entry that is asked before step 9 and that the kept entities no longer use after it is unticked: an id entry (`parameter: false`) whose `id` no setting names any more (`settingSignals`; icons count), and a number entry (`"not-parametrised": true`) whose value no amount holds any more (`numberSlotValues`). An entry that an entry still asked reads (a formula's variable or `pN_` variable, or a dependency; a formula the editor cannot read, such as `min(lim,100)`, reads every name it mentions) stays asked, and that is worked out until nothing changes. An entry the base's own settings did not use is left as it is. Each unticked entry is reported (`unused`: "Train Limit is used only by excluded entities, so the game no longer asks for it.").
+- **Warnings** look only at the kept entities: a use of a parameter in an excluded entity (an item filter, say) is no evidence for a wrong-kind warning (from review).
+- **What the result also gives:** for each entity of the resolved blueprint, the index of its base entity (`baseIndexes`), and the excluded entities as they would have been resolved, with their base index (`excludedEntities`), so the canvas can draw them faded. When nothing is excluded, `baseIndexes` is every index in order and the blueprint is as before.
+- At most 1,000 exclusions (`MAX_VARIANT_ENTITIES`).
+
 ### Warnings
 
 Shown in the variant's panel and in the export dialog. None of them block the export (05 § Principles).
@@ -245,14 +268,15 @@ Shown in the variant's panel and in the export dialog. None of them block the ex
 - **Quality condition** (needs game data): the value's quality fails the entry's `quality-condition`.
 - **Ingredients:** parameters that are an ingredient or a product of an id parameter the variant fills in, and are still asked after resolving ("Ingredient 1 is an ingredient of Recipe, which this variant fills in. Check in game that the game still asks for it.").
 - **Not a number:** a number parameter whose base `number` is not a whole number is left as it is.
-- **Orphans**, as above, values, names and entity settings ("No longer in the base: Train Limit (renamed to Wagons).", "No longer in the base: train-stop at 3, 5 (station: Iron North).").
+- **Orphans**, as above, values, names, entity settings and exclusions ("No longer in the base: Train Limit (renamed to Wagons).", "No longer in the base: train-stop at 3, 5 (station: Iron North).", "No longer in the base: inserter at 3, 5 (excluded).").
+- **Unused:** an entry unticked because only excluded entities used it (§ Excluded entities).
 - **Entity settings:** an own setting holds an amount the inherited one did not, equal to an asked parameter's value (`shared-value`: "train-stop at 3, 5: priority is 8, the same as Priority Step; the game will change them together."), or a placeholder no entry of the resolved blueprint has (`placeholder`).
 - **Same placeholder:** a rename leaves two asked entries on one placeholder ("Provide and Fuel both use parameter-1; the game will ask for it once.").
 - **Same variable:** two number entries have one variable after resolving ("Stack and Wagon both have the variable wagon; formulas cannot tell them apart.").
 - **Formula:** a formula of the variant's own reads a variable no entry has ("The formula of Wagon reads stak, which is no parameter's variable."), or the editor cannot read it ("Check in game that it works."). The base's own formulas are not checked.
 - **Dependency:** a dependency of the variant's own names an id that no entry above it has ("Plate is set to ingredient of parameter-5, which is no parameter above it, so the game cannot work it out.").
 
-Warnings are `{ kind, message }` (`variantWarnings` in `warnings.ts`), with `kind` one of `orphan`, `shared-value`, `wrong-kind`, `quality`, `ingredient-of`, `bad-number`, `same-placeholder`, `same-variable`, `formula`, `relation`, `placeholder`.
+Warnings are `{ kind, message }` (`variantWarnings` in `warnings.ts`), with `kind` one of `orphan`, `shared-value`, `wrong-kind`, `quality`, `ingredient-of`, `bad-number`, `same-placeholder`, `same-variable`, `formula`, `relation`, `placeholder`, `unused`.
 
 ## Library
 
@@ -280,7 +304,8 @@ userData/library/
 Opening a variant opens a document tab whose canvas shows the resolved blueprint.
 
 - **The document** holds the definition in `links.variant` and its saved base (`OpenDocument.base`: id, title, envelope). Its envelope is derived: `resolveEnvelope(base, variant)`, worked out on open and again after every command, undo and redo, and set outside the history, so the history holds only `links` patches and a later change to the base never breaks undo. The tab shows the entry's title.
-- **The canvas is read-only.** Entity tools, paste and the palette are off (a tool in hand is dropped), with "This is a variant of Unloader. Settings you change are its own; edit the base to add, move or remove entities. [Open base]" in a bar above the canvas (`variant-bar`, `variant-open-base`). The store refuses every command that is neither a state command nor an entity setting (below) with "This is a variant: change its parameters or entity settings, or edit the base", so shortcuts and accepted agent proposals cannot change it either. The inspector shows the blueprint's own label, description, icons and grid disabled (`inspector-read-only`).
+- **The canvas is read-only.** Entity tools, paste and the palette are off (a tool in hand is dropped), with "This is a variant of Unloader. Settings you change and entities you exclude are its own; edit the base to add or move entities. [Open base]" in a bar above the canvas (`variant-bar`, `variant-open-base`). The store refuses every command that is neither a state command, an entity setting (below) nor Delete (which excludes, below) with "This is a variant: change its parameters or entity settings, or edit the base", so shortcuts and accepted agent proposals cannot change it either.
+- **Excluding entities** (§ Excluded entities, build step 11). Delete, or **Exclude from variant** in the inspector of a selection (`variant-exclude`), runs `excludeVariantEntities`: the store turns `deleteEntities` on a variant document into it, with the selected entities' keys (`excludeArgs` in `documents.ts`). The excluded entities are drawn faded under the others, with no wires (`Scene.setExcluded`); the canvas carries their count as `data-excluded`. A click on a faded entity picks it (`excludedPick`, base indexes; Shift or Ctrl adds or toggles), which clears the selection, and the inspector then shows "N excluded entities" with **Include again** (`variant-include-picked`). Picking an entity of the blueprint clears the pick. With nothing selected, **Excluded entities (N)** (`variant-excluded`) lists them in base order (`variant-excluded-row`): a click picks it (`variant-excluded-select`), × includes it again (`variant-include`). Orphans are listed with Remove (`variant-excluded-orphan`, `variant-excluded-orphan-remove`). The Parameters section marks an unticked entry "used only by excluded entities" (`parameter-unused-<index>`). The inspector shows the blueprint's own label, description, icons and grid disabled (`inspector-read-only`).
 - **Entity forms and Raw JSON set the variant's own settings** (§ Entity settings, build step 9; they were disabled before), for one entity or a selection. The commands they run (`isSettingCommand`: `setEntityProperty`, `setQuality`, `setRecipe`, `setModules`, `setControlBehavior`, `replaceEntity`) run on a copy of the resolved blueprint (`ownSettings` in `documents.ts`); what they changed goes into the definition with `setVariantEntities`, under the edit's own undo label and merge key, and the blueprint is resolved again. An edit that changes anything else (a position in Raw JSON), or that would make the definition larger than 64 KB, is refused. Above the forms of one entity are its own settings (`variant-entity-settings`, one `variant-entity-setting` each, with × `variant-entity-inherit` to follow the base again). With nothing selected, **Own entity settings (N)** (`variant-entities`) lists the entities that have them (`variant-entity-row`): a click selects the entity (`variant-entity-select`), × drops all its own settings (`variant-entity-inherit-all`). Orphans are listed with the others, with Remove (`variant-entity-orphan`, `variant-entity-orphan-remove`). Going back to the base is refused while an orphan would take the settings' place (`entityTakeover`), as for values.
 - **The rest works as on any blueprint.** Selecting, analysis, the circuit debugger and diff all work on the resolved blueprint.
 - **Its entry deleted** (with its base, say) while it is open: the document becomes an ordinary one holding the resolved blueprint, with an empty undo history, and its next Save asks for a title and folder (08 § Saving and opening).
@@ -295,8 +320,10 @@ Opening a variant opens a document tab whose canvas shows the resolved blueprint
   - `setVariantVariable({ variable, at?, title })` and `clearVariantVariable({ at, title, orphan? })`: the same for formula variables (trimmed; a name formulas cannot read, or a game variable such as `p0_s`, is refused). `variables` goes after `names`.
   - `setVariantFormula({ formula, at?, title })` and `clearVariantFormula({ at, title, orphan? })`: the same for formulas (trimmed; empty or over 1,000 characters is refused). `formulas` goes after `variables`.
   - `setVariantRelation({ relation, at?, title })` and `clearVariantRelation({ at, title, orphan? })`: the same for dependencies (a parameter that depends on itself is refused). `relations` goes after `formulas`.
-  - `setVariantEntities({ entities, label, mergeKey? })`: all own entity settings after an edit; the same ones add no undo step. `entities` goes last, and an empty one is dropped.
+  - `setVariantEntities({ entities, label, mergeKey? })`: all own entity settings after an edit; the same ones add no undo step. `entities` goes after `relations`, and an empty one is dropped.
   - `clearVariantEntity({ at, setting?, title, orphan? })`: the base's setting again (an entity goes with its last one), all of the entity's without `setting`, or Remove for an orphan.
+  - `excludeVariantEntities({ keys })`: excludes entities ("Exclude 2 entities"); keys already excluded are skipped, and an exclusion that excludes nothing new adds no undo step. More than 1,000 is refused. `excluded` goes after `entities`.
+  - `includeVariantEntities({ at, orphan? })`: includes again the exclusions at those positions in `excluded` ("Include 2 entities"), or removes orphans ("Remove 1 exclusion"); an empty `excluded` is dropped.
   - `setVariantMeta({ field, value })`: label, description or icons; `undefined` inherits, icons `null` means none. A new key goes in the schema's order. A label over 10,000 or a description over 50,000 characters (the definition's limits) is refused when it is entered, not when the variant is saved.
 - **Save** writes `<id>.variant.json` and the history. The variant is not exported as a string.
 - **The base open in another tab:** when the base is saved, open variants resolve again. Unsaved changes to the base are not seen by its variants until it is saved.
@@ -331,7 +358,7 @@ interface DocumentLinks {
 
 A base is mostly changed in the game and pasted back. So library documents get **Replace from string…** (a toolbar button shown while a library document shows a blueprint, `replace-button`, and `Ctrl+Shift+V` there; the app has no document menu): a dialog (`replace-dialog`, `replace-text`, `replace-submit`, `replace-error`) decodes a single-blueprint string (1.1 strings are migrated first) and replaces the shown blueprint with it in one undo step (`replaceItem`, 05 § Entity commands, labelled "Replace from string"; `src/renderer/store/replace-actions.ts`). A book or planner string is refused ("Paste a single blueprint, not a book or a planner."), and so is a variant document. The label, description and icons of the new string are used, and so are its snapping settings. Saving then works as for any edit, and the variants follow the new base on their next resolve, re-matched by § Matching. `replaceItem` is a state command that also re-finds the replaced blueprint's sub-blueprint instances in the new string, so a parent edited in the game keeps its links; for an instance partly removed or changed in the game, the dialog asks whether to unmark it or re-add it in full (11 § Replacing the parent). On a variant document the store refuses any command that would change the envelope, state commands included. A whole folder is replaced from a book string the same way, each matched blueprint with this step (08 § Replacing a folder).
 
-The Save of a base also checks its variants (`orphansOnSave` in `store/library.ts`, `newOrphans` in `resolve.ts`): each variant's values, and its own entity settings (`newEntityOrphans`), are matched against the saved base and against the document. A variant open in a tab is checked with the definition it holds, unsaved values included, since it is resolved again on the save. When a value that matched would become an orphan, a dialog says so before saving ("1 variant value no longer matches the base", listing "Iron unloader › Train Limit" or "Iron unloader › train-stop at 3, 5"; `orphan-save-dialog`, `orphan-save-list`), with Save anyway (`orphan-save-anyway`) and Cancel. Values that were orphans already are not listed again. A variant whose file cannot be read is listed as not checked, with the reason (`orphan-save-unchecked`), rather than passed over. The check is made on the document as it was when Save started: an edit, undo or redo before the save (while the variants are read, or while the dialog is open) runs the check again.
+The Save of a base also checks its variants (`orphansOnSave` in `store/library.ts`, `newOrphans` in `resolve.ts`): each variant's values, its own entity settings (`newEntityOrphans`) and its exclusions (`newExcludedOrphans`) are matched against the saved base and against the document. A variant open in a tab is checked with the definition it holds, unsaved values included, since it is resolved again on the save. When a value that matched would become an orphan, a dialog says so before saving ("1 variant value no longer matches the base", listing "Iron unloader › Train Limit", "Iron unloader › train-stop at 3, 5" or "Iron unloader › inserter at 3, 5 (excluded)"; `orphan-save-dialog`, `orphan-save-list`), with Save anyway (`orphan-save-anyway`) and Cancel. Values that were orphans already are not listed again. A variant whose file cannot be read is listed as not checked, with the reason (`orphan-save-unchecked`), rather than passed over. The check is made on the document as it was when Save started: an edit, undo or redo before the save (while the variants are read, or while the dialog is open) runs the check again.
 
 ## Agent access
 
@@ -342,6 +369,7 @@ Not yet. Read tools see a variant document's resolved blueprint like any other b
 - `src/core/variants/`: `types.ts` (the definition and its Zod schema, `parametersOf`, `keyOf`, `readVariantDef`, `isVariableName`), `fields.ts` (`replaceIds`, `replaceRichText`, `replaceNumbers`, `numberSlotValues`, `settingSignals`; `renameFormulaPlaceholders` and `renameFormulaVariables` for formulas), `targets.ts` (`variantTargets`, § Settings values), `match.ts` (§ Matching), `resolve.ts` (`resolveVariant`, `formulaInBaseNames`, `newOrphans`), `rows.ts` (`variantRows`, `parameterTitle`, `orphanText`), `warnings.ts`
 - `src/core/variants/relations.ts`: the dependency kinds, reading one from an entry, their texts, and the ingredient or product one stands for (`relatedSignal`)
 - `src/core/variants/entities.ts` (finding entities again, `applyEntities`, `entityRows`, `newEntityOrphans`) and `capture.ts` (`captureSettings`): § Entity settings
+- `src/core/variants/excluded.ts` (`applyExcluded`, `unusedEntries`, `excludedRows`, `excludeKeys`, `newExcludedOrphans`): § Excluded entities. `src/renderer/panels/VariantExcluded.tsx`, `store/excluded-view.ts` (the faded parts) and `Scene.setExcluded`
 - `src/core/edit/variant.ts`: the variant commands. `parameterValueChoices` in `choices.ts`. `src/core/edit/` changes for the edit state (§ Edit state)
 - `src/core/variants/file.ts`: `emptyVariant`, `variantFile`, `readVariantFile` (64 KB). `resolveEnvelope` in `resolve.ts`. `src/core/variants/book.ts`: `variantBook` (Export with variants)
 - `src/core/library/`: the `variant` kind, `base`, `variantsOf`, `entryPath`. `src/main/library/`: storage, with new `LibraryCall` names (`createVariant`, `readVariant`, `updateVariant`)
@@ -353,6 +381,7 @@ Not yet. Read tools see a variant document's resolved blueprint like any other b
 - **Amounts only:** for every corpus blueprint, a number parameter made of its most common amount changes exactly the amounts holding that value, and never a position, entity number, name, wire, tile, index, mode, id or colour.
 - **Round trip:** resolving number values and then their base values again gives back the base exactly.
 - **Matching:** renumbered, renamed, reordered, added and removed parameters, with the expected orphans (`src/core/variants/variants.test.ts`).
+- **Build step 11:** excluding, finding again, orphans, wires, schedules and stock connections dropped, renumbering, unticking (with formulas and dependencies that keep an entry asked), own settings of an excluded entity, and every corpus blueprint with one entity excluded still decodes, encodes and has no reference to a missing entity (`src/core/variants/excluded.test.ts`, `tests/unit/variants-corpus.test.ts`); capturing settings with exclusions before the entity (`excluded.test.ts`); the commands (`variant.test.ts`); Delete on a variant document (`variant-docs.test.ts`); excluding with Delete, the faded entity picked and included again, and the export without it (`tests/e2e/variants.spec.ts`).
 - **Build step 10:** each kind through export, a rename and a fill; own dependencies set, dropped, orphaned and warned about (`tests/unit/parameter-relations.test.ts`); the commands (`variant.test.ts`); changing them in the app, in the export (`tests/e2e/variants.spec.ts`).
 - **Build step 9:** capturing, resolving, matching, parameters and warnings of own entity settings (`src/core/variants/entities.test.ts`); one on every corpus blueprint changes nothing else (`variants-corpus.test.ts`); the commands (`variant.test.ts`); the store (`variant-docs.test.ts`); a station's own name kept over a changed base (`tests/e2e/variants.spec.ts`).
 - **Build step 8:** formulas replaced, following renamed variables and placeholders, typed in the variant's names, kept over a changed base, orphaned and warned about (`tests/unit/variants-formulas.test.ts`); the formula commands (`variant.test.ts`); changing a formula in the app (`tests/e2e/variants.spec.ts`).
@@ -377,6 +406,7 @@ Each step is one PR:
 8. Formulas (asked 2026-12-13).
 9. Entity settings (asked 2026-12-13).
 10. Dependencies (asked 2026-12-14).
+11. Excluded entities (asked 2026-12-17).
 
 ## Not yet
 
