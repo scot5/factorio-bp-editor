@@ -31,7 +31,7 @@ export function selectionActions(types: Iterable<string>): QuickAction[] {
     out.push({
       label: 'Explain this circuit',
       prompt:
-        'Explain what the selected circuit does, signal by signal. Check it with sim_run where it helps, and point out anything that looks wrong.'
+        'Explain what the selected circuit does, signal by signal: start with explain_network on its combinators. Check it with sim_run where it helps, and point out anything that looks wrong.'
     })
   }
   if (seen.has('splitter')) {
