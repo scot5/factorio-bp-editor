@@ -635,6 +635,29 @@ describe('sub-blueprint instances and parameters', () => {
   })
 })
 
+describe('explain_network', () => {
+  const wired = {
+    ...blueprintOf([
+      ['constant-combinator', 0.5, 0.5],
+      ['small-lamp', 2.5, 0.5]
+    ]),
+    wires: [[1, 1, 2, 1]]
+  }
+  const ctx = (): ToolContext =>
+    context({ envelope: { blueprint: wired as unknown as JsonObject }, db: null })
+
+  it('lists the networks an entity is on by entity_number', async () => {
+    const result = await ok('explain_network', { entity_number: 2 }, ctx())
+    expect(result).toMatchObject({
+      entity: { entity_number: 2, name: 'small-lamp' },
+      networks: [{ color: 'red', member_count: 2 }]
+    })
+    expect(await fail('explain_network', { entity_number: 9 }, ctx())).toMatchObject({
+      code: 'stale-entity'
+    })
+  })
+})
+
 describe('trace_belt and check_balancer', () => {
   const belts = blueprintOf([
     ['transport-belt', 0.5, 2.5, { direction: 0 }],
