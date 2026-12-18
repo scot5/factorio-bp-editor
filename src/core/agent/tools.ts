@@ -38,6 +38,7 @@ import {
   type WatchProposal
 } from '../sim'
 import type { Instance } from '../subbp'
+import { BeltToolRefused, checkBalancerTool, traceBeltTool } from './belt-tools'
 import { GUIDE_TOPICS, GUIDES } from './guides'
 import { blueprintFromJson, blueprintFromString, IMPORT_BLUEPRINT, ImportRefused } from './import'
 import { AGENT_OP, type AgentOp } from './ops'
@@ -111,6 +112,8 @@ export interface ProposalHost {
   /** Replaces the proposal with a whole new blueprint (its payload, as `propose_import` built it). */
   importBlueprint(blueprint: JsonObject, summary: string): Promise<unknown>
   discard(): unknown
+  /** The document plus the open edits or import proposal; null when none is open. */
+  draft?(): BlueprintEnvelope | null
 }
 
 export type ToolErrorCode =
@@ -169,11 +172,17 @@ const watchInput = z.object({
 
 const summary = z.string().min(1).max(4000).describe('What it is for and why, for the user')
 
+/** On read tools: read the draft (the document plus the open proposal) instead of the document. */
+const draft = z
+  .boolean()
+  .optional()
+  .describe('true: read the open proposal’s draft (the document plus your proposed edits) instead.')
+
 const REPORTS = ['inventory', 'production', 'logistics', 'power', 'circuits', 'validation'] as const
 
 export const TOOL_INPUTS = {
   get_document_info: z.object({}),
-  get_blueprint_summary: z.object({}),
+  get_blueprint_summary: z.object({ draft }),
   query_entities: z.object({
     name: z.string().optional().describe('Exact prototype name, e.g. "assembling-machine-2".'),
     type: z.string().optional().describe('Prototype type, e.g. "inserter" (needs game data).'),
@@ -190,11 +199,12 @@ export const TOOL_INPUTS = {
         'compact (default): number, name, position, direction, quality, recipe. full: every key of the blueprint JSON (underground type, splitter priorities, filters, control_behavior, …) and the wires between the listed entities.'
       ),
     offset: z.int().nonnegative().optional(),
+    draft,
     limit: z.int().positive().max(MAX_QUERY_LIMIT).optional()
   }),
-  get_entity: z.object({ entity_number: z.int().positive() }),
-  get_analysis: z.object({ report: z.enum(REPORTS) }),
-  get_ascii_map: z.object({ area: area.optional(), legend: z.boolean().optional() }),
+  get_entity: z.object({ entity_number: z.int().positive(), draft }),
+  get_analysis: z.object({ report: z.enum(REPORTS), draft }),
+  get_ascii_map: z.object({ area: area.optional(), legend: z.boolean().optional(), draft }),
   lookup_prototype: z.object({ name: z.string().min(1) }),
   get_guide: z.object({ topic: z.enum(GUIDE_TOPICS) }),
   list_instances: z.object({
@@ -206,6 +216,22 @@ export const TOOL_INPUTS = {
       .describe('One instance’s id: also lists its members’ entity_numbers.')
   }),
   get_parameters: z.object({}),
+  trace_belt: z.object({
+    entity_number: z.int().positive(),
+    upstream: z.boolean().optional().describe('Follow the line back to where it starts instead.'),
+    draft
+  }),
+  check_balancer: z.object({
+    area: area.optional(),
+    entity_numbers: z
+      .array(z.int().positive())
+      .max(10_000)
+      .optional()
+      .describe(
+        'Only these entities (with area: those in both). Omit both for the whole blueprint.'
+      ),
+    draft
+  }),
   get_selection: z.object({}),
   render_snapshot: z.object({}),
   propose_edits: z.object({
@@ -280,6 +306,10 @@ export const TOOL_DESCRIPTIONS: Readonly<Record<ToolName, string>> = {
     'The blueprint’s sub-blueprint instances: id, title, source entry, placement, bounding box, entity and tile counts, and whether it has own parameters. With id, that instance only, with its members’ entity_numbers. Members are locked (get_guide sub-blueprints).',
   get_parameters:
     'The blueprint’s parameter entries in order (id or number, placeholder, name, value, formula, variable, dependency, whether the game asks for it) and the entity_numbers whose settings use each (get_guide parameters).',
+  trace_belt:
+    'Follows a belt line from a belt, underground belt or splitter: each step (entity_number, kind, position, direction), the belts that side-load onto it with the lane they fill, belts that join it, and how it ends (open or blocked end, splitter with what each half feeds, loop; upstream: start or merge). Use it instead of reading belts tile by tile.',
+  check_balancer:
+    'Checks the splitter network in an area (or given entities): its inputs and outputs, shares[i][o] (the part of input i reaching output o), whether every input reaches every output, whether it is balanced, and whether it is throughput-unlimited (any k inputs can fill any k outputs). Whole belts, no lanes. Run it before proposing a balancer and after every change (get_guide balancers).',
   get_selection: 'entity_numbers the user has selected right now.',
   render_snapshot:
     'A PNG of the canvas as the user sees it (the blueprint, current view). Only available when the user allows screenshots.',
@@ -308,7 +338,8 @@ export async function runTool(name: string, args: unknown, ctx: ToolContext): Pr
     return { ok: false, code: 'invalid-input', message: z.prettifyError(parsed.error) }
   }
   try {
-    const data = await RUNNERS[name](ctx, parsed.data as never)
+    const target = (parsed.data as { draft?: boolean }).draft ? draftContext(ctx) : ctx
+    const data = await RUNNERS[name](target, parsed.data as never)
     if (data instanceof Snapshot) return { ok: true, data: data.info, image: data.image }
     return { ok: true, data }
   } catch (error) {
@@ -319,6 +350,18 @@ export async function runTool(name: string, args: unknown, ctx: ToolContext): Pr
       message: error instanceof Error ? error.message : String(error)
     }
   }
+}
+
+/** The context of a `draft: true` read: the draft's envelope, nothing selected. */
+function draftContext(ctx: ToolContext): ToolContext {
+  const envelope = ctx.proposals?.draft?.() ?? null
+  if (!envelope) {
+    throw new ToolError(
+      'invalid-input',
+      'No proposal is open, so there is no draft to read: leave draft out to read the blueprint.'
+    )
+  }
+  return { ...ctx, envelope, selection: [] }
 }
 
 export function isToolName(name: string): name is ToolName {
@@ -345,6 +388,12 @@ const RUNNERS: { [N in ToolName]: Runner<N> } = {
     return { instances: rows }
   },
   get_parameters: (ctx) => ({ parameters: parameterRows(blueprintOf(ctx).node.payload) }),
+  trace_belt: (ctx, { entity_number, upstream }) =>
+    beltTool(() =>
+      traceBeltTool(blueprintOf(ctx).layout, typeLookup(ctx), entity_number, upstream ?? false)
+    ),
+  check_balancer: (ctx, args) =>
+    beltTool(() => checkBalancerTool(blueprintOf(ctx).layout, typeLookup(ctx), args)),
   get_guide: (_ctx, { topic }) => ({
     topic,
     title: GUIDES[topic].title,
@@ -502,6 +551,20 @@ function lookupOf(db: PrototypeDb | null): PrototypeLookup {
 }
 
 /** The document's blueprint with its layout; a planner is refused. */
+const typeLookup =
+  (ctx: ToolContext) =>
+  (name: string): string | undefined =>
+    lookupOf(ctx.db)(name)?.type ?? fallbackPrototypeLookup(name)?.type
+
+function beltTool(run: () => unknown): unknown {
+  try {
+    return run()
+  } catch (error) {
+    if (error instanceof BeltToolRefused) throw new ToolError(error.code, error.message)
+    throw error
+  }
+}
+
 function blueprintOf(ctx: ToolContext): Target {
   const node = rootNode(ctx.envelope)
   if (node.kind !== 'blueprint') {
