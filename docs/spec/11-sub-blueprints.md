@@ -248,7 +248,7 @@ In `src/core/edit/subbp.ts`. They take `{ path, … , lookup }` like the entity 
 - **Export** is unchanged: the parent's materialised blueprint, renumbered as in 05 § Export. Links are never exported.
 - **Copy** of instance entities copies plain entities (the clipboard is a string, 05 § Copy and paste). Pasting does not make instances (§ Not yet). **New blueprint from the selection** makes plain entities too.
 - **Analysis, diff and the circuit debugger** work on the materialised blueprint, unchanged.
-- **Agent:** read tools see the materialised blueprint. Write proposals that touch members are refused when they are applied, with the lock message. Placing instances is not an agent tool yet.
+- **Agent:** read tools see the materialised blueprint. Write proposals that touch members are refused when they are applied, with the lock message. Placing instances is not an agent tool yet. The context block lists the blueprint's instances by title, and the `sub-blueprints` guide (07 § Guides) explains the lock and what to edit instead.
 
 ## Implementation layout
 

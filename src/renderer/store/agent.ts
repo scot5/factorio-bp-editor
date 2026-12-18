@@ -19,11 +19,12 @@ import {
   type PromptContext,
   type Transcript
 } from '@core/agent'
-import { formatVersion, rootKind, unpackVersion } from '@core/codec'
+import { formatVersion, rootKind, unpackVersion, type JsonObject } from '@core/codec'
 import { rootNode } from '@core/model'
+import { parametersOf } from '@core/variants'
 import { useAnalysis } from './analysis'
 import { useAssets } from './assets'
-import { useDocuments } from './documents'
+import { useDocuments, type OpenDocument } from './documents'
 import { useProposals } from './proposals'
 
 /** A chat put aside with New chat (07 § New chat and history). */
@@ -275,22 +276,9 @@ export function promptContext(docId: string): PromptContext | null {
       ? (node.payload['entities'] as { name?: unknown }[])
       : undefined
   const selection =
-    docs.activeId === docId && entities
-      ? docs.selection.flatMap((i) => {
-          const name = entities[i]?.name
-          return typeof name === 'string' ? [name] : []
-        })
-      : []
+    docs.activeId === docId && entities ? selectedNames(entities, docs.selection) : []
   const db = useAssets.getState().db
-  const analysis = useAnalysis.getState()
-  const current =
-    node.kind === 'blueprint' && analysis.blueprint === node.payload && analysis.result
-      ? analysis.result
-      : null
-  const warnings: Record<string, number> = {}
-  for (const w of current?.validation.warnings ?? []) {
-    warnings[w.code] = (warnings[w.code] ?? 0) + w.count
-  }
+  const warnings = node.kind === 'blueprint' ? currentWarnings(node.payload) : null
   const proposal = useProposals.getState().proposals[docId]
   const notes = proposal
     ? [
@@ -307,6 +295,47 @@ export function promptContext(docId: string): PromptContext | null {
     ...(typeof version === 'number' ? { gameVersion: formatVersion(unpackVersion(version)) } : {}),
     ...(db ? { mods: db.mods.map((m) => m.name).filter((m) => m !== 'base') } : {}),
     selection,
-    ...(current ? { warnings } : {})
+    ...(warnings ? { warnings } : {}),
+    ...editorFacts(doc, node.kind === 'blueprint' ? node.payload : null)
   }
+}
+
+/** Warning counts by code, when the Analysis panel's result is for this blueprint; else null. */
+function currentWarnings(blueprint: JsonObject): Record<string, number> | null {
+  const analysis = useAnalysis.getState()
+  if (analysis.blueprint !== blueprint || analysis.status !== 'done' || !analysis.result)
+    return null
+  const warnings: Record<string, number> = {}
+  for (const w of analysis.result.validation.warnings) {
+    warnings[w.code] = (warnings[w.code] ?? 0) + w.count
+  }
+  return warnings
+}
+
+/** The names of the selected entities, one per entity. */
+function selectedNames(
+  entities: readonly { name?: unknown }[],
+  selection: readonly number[]
+): string[] {
+  return selection.flatMap((i) => {
+    const name = entities[i]?.name
+    return typeof name === 'string' ? [name] : []
+  })
+}
+
+/** The variant, instance and parameter facts of the context block (07 § Context sent with each prompt). */
+function editorFacts(
+  doc: OpenDocument,
+  blueprint: JsonObject | null
+): Pick<PromptContext, 'variantOf' | 'instances' | 'parameters'> {
+  const facts: Pick<PromptContext, 'variantOf' | 'instances' | 'parameters'> = {}
+  if (doc.base) facts.variantOf = doc.base.title
+  const instances = doc.links.instances ?? []
+  if (instances.length > 0) facts.instances = instances.map((i) => i.title)
+  const params = blueprint ? parametersOf(blueprint) : []
+  if (params.length > 0) {
+    const id = params.filter((p) => p.type === 'id').length
+    facts.parameters = { id, number: params.length - id }
+  }
+  return facts
 }

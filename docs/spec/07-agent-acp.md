@@ -38,7 +38,7 @@ The agent is a blueprint assistant, not a coding agent. Left to its defaults, Cl
   - **Tools:** the blueprint tools (and web search, when allowed) are the only tools; the agent cannot encode or decode blueprint strings (`propose_import` takes one only when the user gave it); prototype facts come from `lookup_prototype`; edits are proposals.
   - **Workflow:** orient (`get_blueprint_summary`, `get_ascii_map`), read the area with `query_entities` `detail: "full"`, propose once (`propose_edits`, or `propose_import` with JSON for a redesign), fix refused ops and new warnings with one follow-up (`propose_edits` after an edits proposal, which adds to it; a corrected whole blueprint with `propose_import` after an import, since `propose_edits` replaces an import proposal with edits to the current document), then stop with a short summary. Answer briefly; propose a plan or ask instead of a long design search.
   - **Coordinates:** tiles, entity centres, axes, 16-way directions, `entity_number` and stale entities, rates per second.
-  - **Belts:** flow direction, lanes and side-loading (only onto a belt that stays straight; a belt fed from one side only becomes a corner, as in `beltShape`), underground pairs (`type` input/output, both facing the flow, nearest entrance behind the exit, `max_distance` from `lookup_prototype`), splitter footprint and settings, and that a balancer must keep every input reaching every output. No game numbers are written in the prompt (03: facts come from the data dump).
+  - **Guides:** one line per topic guide (§ Guides), with the rule to read a topic's guide with `get_guide` before working on it, and one line on belt direction. The belt rules (lanes, side-loading, underground pairs, splitters, balancers) moved from here into the `belts` guide, so a session that never touches belts does not pay for them.
 - **Claude Code options** (`_meta.claudeCode.options`, `claudeSessionMeta` in `src/core/agent/types.ts`; other ACP agents ignore them): `tools: []`, so no built-in tool (no shell, file, subagent or tool-search tool), or `['WebSearch', 'WebFetch']` when the user allows web search; `allowedTools: ['mcp__factorio-blueprint__*']`, so the blueprint tools run without a permission prompt whatever the user's own rules; `settingSources: []`, so none of the user's Claude Code settings, CLAUDE.md, memory or plugins load (the CLI login is not a setting and still works; auth configured in the user's `settings.json`, such as `apiKeyHelper`, does not apply here); `strictMcpConfig: true`, so the blueprint server is the only MCP server.
 - **No plan mode:** the adapter still reads the user's `permissions.defaultMode` on its own (adapter 0.113; a client cannot override it in `session/new`). A session that starts in `plan` mode, which would block the proposal tools, is set to `default` with `session/set_config_option` right after `session/new`, before the model and reasoning choices (`leavePlanMode` in `src/core/agent/session-config.ts`).
 - **Tools always loaded:** each blueprint tool carries `_meta: { "anthropic/alwaysLoad": true }`, so Claude Code puts them in the prompt instead of deferring them behind its tool search.
@@ -85,12 +85,21 @@ The agent works on blueprints **only through tools**. It never receives the blue
 | `get_analysis(report)` | Any report from [06](06-analysis.md): `inventory`, `production`, `logistics`, `power`, `circuits`, `validation` |
 | `get_ascii_map(area?, legend?)` | A text grid of the area (one char per tile, with legend), so the model can reason about layout cheaply |
 | `lookup_prototype(name)` | Prototype facts from the PrototypeDb (recipes, speeds, sizes) |
+| `get_guide(topic)` | The topic guide: `{ topic, title, guide }`, markdown (§ Guides). Works for any document, planners included |
 | `get_selection` | Entity numbers the user has selected right now |
 | `render_snapshot` | PNG of the canvas, when the document is the one on screen. **Only if the user enabled "Allow screenshots to the agent".** Until that setting exists (M6 step 5) it always fails with `disabled`. |
 
 Limits: `query_entities` pages hold at most 500 entities (default 100; `next_offset` when more match). `get_analysis` cuts every list over 200 entries and sets `truncated`. `get_ascii_map` covers at most 150 × 150 tiles (`too-large` otherwise); characters are `A`–`Z`, `a`–`z`, digits and a few symbols per entity name, most frequent first, `#` for names beyond those, `.` empty and `,` tile only; rows run top to bottom from `origin`. `query_entities` with `type` needs game data.
 
 The circuit debugger adds `sim_get_config`, `sim_run` and `sim_get_session` ([09](09-circuit-debugger.md#agent-access)); they fail with `disabled` where the debugger is not available, and `sim_run` with `timeout` after 25 s.
+
+### Guides
+
+Knowledge the agent needs only for some tasks (how belts, sub-blueprints, variants and parameters work, and later balancers, trains, circuits and production) is kept out of the system prompt in **topic guides**, which the agent reads with `get_guide(topic)`. The system prompt lists each topic with a one-line summary. This is the progressive disclosure of Claude Code skills, built as an MCP tool instead (user decision, 2026-12-17): it works with any ACP agent, needs no files on disk and no Skill tool (§ Session setup keeps the built-in tools off), and can be tested in Vitest. No subagents either (same decision): each one starts without the session's context and reads the blueprint again, and checking tools do a reviewer's work at no model cost.
+
+- The guides are string modules in `src/core/agent/guides.ts` (`GUIDES`: `title`, `summary` for the index, `body` in markdown), so core stays pure and every process can import them. The topic is a zod enum of their keys, so an unknown topic is `invalid-input`.
+- A guide holds no game numbers (03): it says where a fact comes from (`lookup_prototype`, an analysis report). Tests check this, a size cap of 6 KB per guide, that every tool a guide names exists, and that every topic it names exists.
+- Topics: `belts` (lanes, corners and side-loading, underground pairs and weaving, splitter settings, checking a proposal from its result, since the read tools read the document and not the draft), `sub-blueprints` (11: locked members, what may change around them, when to send the user to the source, shared placeholders), `variants` (10: what a variant changes, how values resolve, why the agent cannot change one), `parameters` (10 § Background: id and number parameters, placeholders, formulas, dependencies).
 
 ### Write tools (create proposals)
 
@@ -134,6 +143,8 @@ A small, automatically built block placed before the user's text:
 Document: "Green circuits 1.2/s" (blueprint, 342 entities, game 2.1.25, mods: space-age, quality, elevated-rails)
 Selection: 12 entities (assembling-machine-2 ×12)
 Warnings: 3 (2 unpowered, 1 invalid-module)
+Sub-blueprints: 2 instances ("Iron unloader" ×2); their entities are locked (get_guide sub-blueprints).
+Parameters: 3 (2 id, 1 number) (get_guide parameters).
 Use the factorio-blueprint tools to inspect and edit. Do not guess entity data.
 ```
 
@@ -143,6 +154,7 @@ How the block is built (`src/core/agent/context.ts`, filled from the stores by `
 
 - The title is the document title, JSON-quoted. The facts are the root kind, the open blueprint's entity count, the blueprint's own game version, and the loaded mods without `base` ("no game data loaded" when there is no DB).
 - Selection lists at most five names with counts, most frequent first, then "…". It is "none" when nothing is selected or the document is not the active one.
+- **Editor facts**, so the agent knows what is not in the string without a tool call: a variant document gets `Variant of "<base title>": the layout comes from the base, and you cannot change a variant (get_guide variants).`; a blueprint with sub-blueprint instances gets `Sub-blueprints: n instances (<titles with counts, JSON-quoted>); their entities are locked (get_guide sub-blueprints).`; a blueprint with parameter entries gets `Parameters: n (i id, m number) (get_guide parameters).` Each line is left out when it does not apply. Titles are the instances' titles when last synced (11 § Instance).
 - The Warnings line appears only when the Analysis panel's result is for the open blueprint, so the block never waits for an analysis. It totals the warning occurrences per code.
 - The renderer sends the context block and the user's text. The main process adds the instructions: as `systemPrompt` in `session/new`, or, for an agent without that capability, before the first prompt of each session. The transcript shows only what the user typed, not the block.
 
