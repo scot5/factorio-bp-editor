@@ -33,7 +33,7 @@ Belt speeds, underground max_distance and every other number come from lookup_pr
 - Place both ends in one propose_edits call with place and properties: { "type": "input" } or { "type": "output" }.
 
 ## Laying belts
-- place_line lays a straight run in one op, facing the way it runs from from to to (give direction to override). Corners need no special entity: the next run starts on the tile after the corner, facing its new way.
+- place_line lays a straight run in one op, facing the way it runs from from to to (give direction to override). Corners need no special entity, but the corner tile must face the new way: end a run one tile before the corner and start the next run on the corner tile. (A run that ends on the corner leaves it facing the old way, and it outputs past the next run.)
 - copy repeats entities you placed (a lane, a splitter stage, a cell) with the wires among them; created_entities in the result are the new entity_numbers.
 
 ## Splitters

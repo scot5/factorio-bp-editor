@@ -24,6 +24,7 @@ import {
   setTiles,
   boxCells,
   MAX_TILES_PER_EDIT,
+  nextEntityNumber,
   type Command,
   type DocumentLinks
 } from '../edit'
@@ -33,7 +34,7 @@ import { sameSpot, type LockedMembers } from '../edit/replace'
 import { rootNode, type Blueprint, type BlueprintEntity } from '../model'
 import { rootBlueprint } from '../edit/item'
 import { lockedMembers } from '../subbp/lock'
-import type { PrototypeDb, PrototypeLookup } from '../prototypes'
+import { canRotate, type PrototypeDb, type PrototypeLookup } from '../prototypes'
 
 /**
  * Edit operations the agent proposes (docs/spec/07-agent-acp.md § Write tools).
@@ -343,7 +344,8 @@ function linePlaces(op: LineOp, lookup: PrototypeLookup): PlaceOp[] {
     )
   const direction = op.direction ?? lineDirection(from, to)
   const info = lookup(op.name)
-  const sideways = direction % 8 === 4
+  // The footprint turns only as placement turns it: never for a prototype that cannot rotate.
+  const sideways = canRotate(info) && direction % 8 === 4
   const size = info ?? { width: 1, height: 1 }
   const width = sideways ? size.height : size.width
   const height = sideways ? size.width : size.height
@@ -449,7 +451,8 @@ export function runOps(
   const locked = ctx.locked ?? lockedMembers(links?.instances ?? [])
   const results = ops.map((op): OpResult => {
     const spot = op.op === 'place' ? placed(current, op, ctx) : undefined
-    const highest = Math.max(0, ...blueprintEntities(current).map((e) => e.entity_number))
+    const bulk = op.op === 'place_line' || op.op === 'copy'
+    const firstNew = bulk ? nextEntityNumber(blueprintEntities(current)) : 0
     const args = { ...ctx, locked, ops: [op], label: '' }
     const result = execute(current, emptyHistory(), applyAgentOps, args, { links })
     if (!result.ok) return { ok: false, error: result.message }
@@ -460,10 +463,10 @@ export function runOps(
       const created = blueprintEntities(current)[placedIndex(current, spot)]
       if (created) out.created = created.entity_number
     }
-    if (op.op === 'place_line' || op.op === 'copy') {
+    if (bulk) {
       out.created_entities = blueprintEntities(current)
         .map((e) => e.entity_number)
-        .filter((n) => n > highest)
+        .filter((n) => n >= firstNew)
     }
     return out
   })
