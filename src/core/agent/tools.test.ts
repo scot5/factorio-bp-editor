@@ -610,6 +610,23 @@ describe('sub-blueprint instances and parameters', () => {
     )
   })
 
+  it('draft reads use the draft’s instances, not the document’s', async () => {
+    const host = (instances?: (typeof unloader)[]): ToolContext['proposals'] => ({
+      edits: () => Promise.resolve({}),
+      importBlueprint: () => Promise.resolve({}),
+      discard: () => ({}),
+      draft: () => ({ envelope: document, ...(instances ? { instances } : {}) })
+    })
+    const read = (instances?: (typeof unloader)[]): Promise<Record<string, unknown>> =>
+      ok(
+        'get_entity',
+        { entity_number: 2, draft: true },
+        context({ instances: [unloader], proposals: host(instances) })
+      )
+    expect(await read([unloader])).toMatchObject({ instance: { id: 'i1', locked: true } })
+    expect(await read()).not.toHaveProperty('instance')
+  })
+
   it('get_document_info names a variant’s base and counts instances', async () => {
     expect(await ok('get_document_info', {}, withInstance())).toMatchObject({
       variant_of: 'Unloader',
@@ -632,5 +649,106 @@ describe('sub-blueprint instances and parameters', () => {
       ]
     })
     expect(await ok('get_parameters')).toEqual({ parameters: [] })
+  })
+})
+
+describe('trace_belt and check_balancer', () => {
+  const belts = blueprintOf([
+    ['transport-belt', 0.5, 2.5, { direction: 0 }],
+    ['transport-belt', 1.5, 2.5, { direction: 0 }],
+    ['splitter', 1, 1.5, { direction: 0 }],
+    ['transport-belt', 0.5, 0.5, { direction: 0 }],
+    ['transport-belt', 1.5, 0.5, { direction: 0 }],
+    ['wooden-chest', 5.5, 5.5]
+  ])
+  const ctx = (): ToolContext =>
+    context({ envelope: { blueprint: belts as unknown as JsonObject }, db: null })
+
+  it('trace_belt follows a line by entity_number', async () => {
+    expect(await ok('trace_belt', { entity_number: 1 }, ctx())).toEqual({
+      steps: [
+        {
+          entity_number: 1,
+          name: 'transport-belt',
+          position: { x: 0.5, y: 2.5 },
+          kind: 'belt',
+          direction: 0
+        },
+        {
+          entity_number: 3,
+          name: 'splitter',
+          position: { x: 1, y: 1.5 },
+          kind: 'splitter',
+          direction: 0,
+          joined_by: [2]
+        }
+      ],
+      end: { reason: 'splitter', branches: [4, 5] }
+    })
+    expect(await fail('trace_belt', { entity_number: 6 }, ctx())).toMatchObject({
+      code: 'invalid-input'
+    })
+    expect(await fail('trace_belt', { entity_number: 99 }, ctx())).toMatchObject({
+      code: 'stale-entity'
+    })
+  })
+
+  it('check_balancer reports ports, shares and throughput', async () => {
+    const result = await ok('check_balancer', {}, ctx())
+    expect(result).toMatchObject({
+      inputs: [
+        { id: 'I1', entity_number: 1 },
+        { id: 'I2', entity_number: 2 }
+      ],
+      outputs: [
+        { id: 'O1', entity_number: 4 },
+        { id: 'O2', entity_number: 5 }
+      ],
+      shares: [
+        [0.5, 0.5],
+        [0.5, 0.5]
+      ],
+      all_reach_all: true,
+      balanced: true,
+      throughput_unlimited: { ok: true, checked: 'all', failures: [] }
+    })
+    expect(
+      await ok('check_balancer', { area: { left: 0, top: 1, right: 2, bottom: 3 } }, ctx())
+    ).toMatchObject({ outputs: [{ id: 'O1', half_front: { x: 0.5, y: 0.5 } }, { id: 'O2' }] })
+    expect(await fail('check_balancer', { entity_numbers: [6] }, ctx())).toMatchObject({
+      code: 'invalid-input'
+    })
+  })
+})
+
+describe('draft reads', () => {
+  const draftBlueprint = blueprintOf([['transport-belt', 0.5, 0.5, { direction: 4 }]])
+  const proposals = (envelope: BlueprintEnvelope | null): ToolContext['proposals'] => ({
+    edits: () => Promise.resolve({}),
+    importBlueprint: () => Promise.resolve({}),
+    discard: () => ({}),
+    draft: () => (envelope ? { envelope } : null)
+  })
+
+  it('reads the open proposal’s draft instead of the document', async () => {
+    const ctx = context({
+      proposals: proposals({ blueprint: draftBlueprint as unknown as JsonObject })
+    })
+    expect(await ok('query_entities', { draft: true }, ctx)).toMatchObject({
+      total: 1,
+      entities: [{ name: 'transport-belt' }]
+    })
+    expect(await ok('query_entities', {}, ctx)).toMatchObject({ total: 5 })
+    expect(await ok('trace_belt', { entity_number: 1, draft: true }, ctx)).toMatchObject({
+      end: { reason: 'end', blocked: false }
+    })
+  })
+
+  it('refuses a draft read without an open proposal', async () => {
+    for (const ctx of [context(), context({ proposals: proposals(null) })]) {
+      expect(await fail('get_ascii_map', { draft: true }, ctx)).toMatchObject({
+        code: 'invalid-input'
+      })
+    }
   })
 })
