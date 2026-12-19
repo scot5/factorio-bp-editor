@@ -171,16 +171,17 @@ export function beltGraph(
 /**
  * A belt fed from a side side-loads (rather than turning) when it is also
  * fed from behind or from the other side (07 belts guide; 04 `beltShape`).
+ * Underground belts never turn, so a feed into their side always side-loads.
  */
 function markSideLoads(nodes: Map<number, BeltNode>): void {
   for (const node of nodes.values()) {
-    if (node.kind !== 'belt' && node.kind !== 'underground-input') continue
+    if (node.kind === 'splitter') continue
     const feeders = node.prev
       .map((i) => nodes.get(i)!)
       .filter((f) => f.kind !== 'underground-input')
     const side = feeders.filter((f) => perpendicular(f.direction, node.direction))
     const behind = feeders.some((f) => f.direction === node.direction)
-    const straight = node.kind === 'underground-input' || behind || side.length > 1
+    const straight = node.kind !== 'belt' || behind || side.length > 1
     if (!straight) continue
     for (const f of side) {
       node.sideLoads.push({ from: f.index, lane: nearLane(node, f.entity.entity.position) })

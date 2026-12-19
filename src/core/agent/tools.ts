@@ -112,8 +112,12 @@ export interface ProposalHost {
   /** Replaces the proposal with a whole new blueprint (its payload, as `propose_import` built it). */
   importBlueprint(blueprint: JsonObject, summary: string): Promise<unknown>
   discard(): unknown
-  /** The document plus the open edits or import proposal; null when none is open. */
-  draft?(): BlueprintEnvelope | null
+  /**
+   * The document plus the open edits or import proposal, with the sub-blueprint
+   * instances that hold in it (an edits draft keeps the document's; an import
+   * draft has none until Accept relinks them); null when none is open.
+   */
+  draft?(): { envelope: BlueprintEnvelope; instances?: readonly Instance[] } | null
 }
 
 export type ToolErrorCode =
@@ -352,16 +356,19 @@ export async function runTool(name: string, args: unknown, ctx: ToolContext): Pr
   }
 }
 
-/** The context of a `draft: true` read: the draft's envelope, nothing selected. */
+/** The context of a `draft: true` read: the draft's envelope and instances, nothing selected. */
 function draftContext(ctx: ToolContext): ToolContext {
-  const envelope = ctx.proposals?.draft?.() ?? null
-  if (!envelope) {
+  const draft = ctx.proposals?.draft?.() ?? null
+  if (!draft) {
     throw new ToolError(
       'invalid-input',
       'No proposal is open, so there is no draft to read: leave draft out to read the blueprint.'
     )
   }
-  return { ...ctx, envelope, selection: [] }
+  const next: ToolContext = { ...ctx, envelope: draft.envelope, selection: [] }
+  delete next.instances
+  if (draft.instances?.length) next.instances = draft.instances
+  return next
 }
 
 export function isToolName(name: string): name is ToolName {

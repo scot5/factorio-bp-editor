@@ -126,7 +126,7 @@ A balancer is a splitter network that takes N input belts to M output belts.
 ## Changing a balancer (flatter, shorter, other size)
 1. get_ascii_map and query_entities detail "full" of the area; check_balancer to record the current shares and TU result.
 2. Plan the new stage layout in words first: which belts each stage pairs and where belts cross. If it needs many crossings, tell the user the trade-off and ask before you build it.
-3. Propose it in one propose_edits (or propose_import for a new design in an empty area), then check_balancer with draft: true.
+3. Propose it in one propose_edits, also for a new balancer in unused space; propose_import replaces the whole blueprint, so use it only when the blueprint is empty or the user wants it replaced. Then check_balancer with draft: true.
 4. Fix failures in one follow-up: a failure lists the inputs and outputs that cannot carry full belts, which points at the stage that does not mix them. Stop after two rounds and report what is left.`
 
 export const GUIDES = {
