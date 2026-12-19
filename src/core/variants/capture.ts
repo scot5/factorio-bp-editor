@@ -124,8 +124,10 @@ export function captureSettings(
 
   const items = variant.entities ?? []
   const was = entitiesOf(before.blueprint)
-  const bare = { ...variant, entities: [] }
-  const inherited = entitiesOf(resolveVariant(base.blueprint, bare).blueprint)
+  const bare = resolveVariant(base.blueprint, { ...variant, entities: [] })
+  const inherited = entitiesOf(bare.blueprint)
+  // Excluded entities are not in the resolved blueprint, so its indexes can differ from the base's.
+  const { baseIndexes } = bare
   const baseEntities = entitiesOf(base.blueprint)
   const placeholders = variantPlaceholders(base.blueprint, variant)
   const finder = entityFinder(base.blueprint, items)
@@ -133,8 +135,9 @@ export function captureSettings(
   const next: (VariantEntity | undefined)[] = [...items]
   for (const [index, to] of entitiesOf(after.blueprint).entries()) {
     const from = was[index]
-    if (!to || from === to) continue
-    const at = finder.itemOf(index)
+    const baseIndex = baseIndexes[index]
+    if (!to || from === to || baseIndex === undefined) continue
+    const at = finder.itemOf(baseIndex)
     const item = at === undefined ? undefined : items[at]
     const fresh = diffSettings(inherited[index] ?? {}, to, FIXED_ENTITY_KEYS)
     const kept = (item?.settings ?? []).filter(
@@ -144,9 +147,9 @@ export function captureSettings(
     )
     const added = fresh
       .filter((s) => !kept.some((k) => isWithin(s.path, k.path)))
-      .map((s) => inBaseNames(s, baseEntities[index], placeholders))
+      .map((s) => inBaseNames(s, baseEntities[baseIndex], placeholders))
     const settings = [...kept, ...added]
-    const key = item?.key ?? finder.keyOf(index)
+    const key = item?.key ?? finder.keyOf(baseIndex)
     if (!key) return { ok: false }
     next[at ?? next.length] = settings.length > 0 ? { key, settings } : undefined
   }

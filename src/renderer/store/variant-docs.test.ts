@@ -210,7 +210,7 @@ describe('own entity settings of a variant document', () => {
     })
   })
 
-  it('take Raw JSON, but not a move, a delete or a rejected edit', () => {
+  it('take Raw JSON, but not a move or a rejected edit', () => {
     openStations()
     const entity = {
       entity_number: 2,
@@ -227,10 +227,68 @@ describe('own entity settings of a variant document', () => {
       ok: false,
       message: expect.stringContaining('entity number')
     })
-    expect(store().runCommand(deleteEntities, { indexes: [1], lookup })).toEqual({
-      ok: false,
-      message: VARIANT_READ_ONLY
-    })
     expect(variantDoc().history.undo).toHaveLength(1)
+  })
+
+  describe('excluded entities (10 § Excluded entities)', () => {
+    const stationNames = (): unknown =>
+      (
+        variantDoc().envelope as { blueprint: { entities: { station?: string }[] } }
+      ).blueprint.entities.map((e) => e.station)
+
+    it('exclude on Delete, keep the base indexes, and undo', () => {
+      openStations()
+      store().select([0])
+      expect(store().runCommand(deleteEntities, { indexes: [0], lookup })).toEqual({
+        ok: true,
+        warnings: []
+      })
+      expect(stationNames()).toEqual(['South'])
+      expect(variantDoc().baseIndexes).toEqual([1])
+      expect(variantDoc().excludedEntities?.map((e) => [e.index, e.entity['station']])).toEqual([
+        [0, 'North']
+      ])
+      expect(store().selection).toEqual([])
+      const [step] = variantDoc().history.undo
+      expect(step!.label).toBe('Exclude 1 entity')
+      expect(step!.patches.every((p) => p.path[0] === 'links')).toBe(true)
+      // Resolved index 0 is now base entity 1.
+      store().runCommand(deleteEntities, { indexes: [0], lookup })
+      expect(stationNames()).toEqual([])
+      store().undo()
+      store().undo()
+      expect(stationNames()).toEqual(['North', 'South'])
+      expect(variantDoc().excludedEntities).toEqual([])
+    })
+
+    it('set own settings on the entity a resolved index names', () => {
+      openStations()
+      store().runCommand(deleteEntities, { indexes: [0], lookup })
+      expect(
+        store().runCommand(setEntityProperty, {
+          indexes: [0],
+          lookup,
+          key: 'station',
+          value: 'Iron South',
+          label: 'Set station name'
+        })
+      ).toMatchObject({ ok: true })
+      expect(stationNames()).toEqual(['Iron South'])
+      expect(variantDoc().links.variant?.entities?.[0]!.key.position).toEqual({ x: 3, y: 1 })
+    })
+
+    it('pick excluded entities apart from the selection', () => {
+      openStations()
+      store().runCommand(deleteEntities, { indexes: [0], lookup })
+      store().select([0])
+      store().pickExcluded([0])
+      expect(store().excludedPick).toEqual([0])
+      expect(store().selection).toEqual([])
+      store().pickExcluded([0], 'toggle')
+      expect(store().excludedPick).toEqual([])
+      store().pickExcluded([0])
+      store().select([0])
+      expect(store().excludedPick).toEqual([])
+    })
   })
 })

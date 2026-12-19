@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { JsonObject } from '../codec'
 import type { PrototypeDb } from '../prototypes'
 import {
+  idUses,
   keyOf,
   inheritBlocker,
   matchValues,
@@ -1078,5 +1079,39 @@ describe('inheritBlocker for names and variables', () => {
     expect(inheritBlocker(gone, variables, 0, { entries: true })).toEqual(variables[1])
     // Without a competing orphan, clearing is fine.
     expect(inheritBlocker(base, variables, 0, { entries: true })).toBeUndefined()
+  })
+})
+
+describe('idUses', () => {
+  it('finds tags, not text that only looks like one, nor interrupt titles', () => {
+    const blueprint: JsonObject = {
+      entities: [
+        { entity_number: 1, name: 'train-stop', station: 'Load [item=parameter-0,quality=rare]' },
+        { entity_number: 2, name: 'train-stop', station: 'ratio =parameter-0, ok' }
+      ],
+      schedules: [
+        {
+          schedule: {
+            interrupts: [
+              {
+                name: 'Refuel [item=parameter-0]',
+                conditions: [
+                  { type: 'item_count', condition: { first_signal: { name: 'parameter-0' } } }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+    expect(idUses(blueprint, 'parameter-0')).toEqual({
+      entities: [0],
+      schedules: true,
+      icons: false
+    })
+    const titleOnly: JsonObject = {
+      schedules: [{ schedule: { interrupts: [{ name: 'parameter-0', conditions: [] }] } }]
+    }
+    expect(idUses(titleOnly, 'parameter-0').schedules).toBe(false)
   })
 })

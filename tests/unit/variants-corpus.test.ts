@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { decode, type JsonObject, type JsonValue } from '@core/codec'
+import { decode, encode, type JsonObject, type JsonValue } from '@core/codec'
 import { migrate1to2 } from '@core/migrate'
 import { findAll } from '@core/model'
 import {
   captureSettings,
   emptyVariant,
+  excludeKeys,
   keyOf,
   numberSlotValues,
   parametersOf,
@@ -150,4 +151,38 @@ describe('variants over the corpus', () => {
     expect(recipes).toContain('iron-gear-wheel')
     expect(result.warnings.map((w) => w.kind)).toContain('ingredient-of')
   })
+})
+
+/** The entity numbers a blueprint's wires, schedules and stock connections name. */
+function references(blueprint: JsonObject): number[] {
+  const wires = ((blueprint['wires'] as number[][] | undefined) ?? []).flatMap((w) => [
+    w[0]!,
+    w[2]!
+  ])
+  const schedules = ((blueprint['schedules'] as JsonObject[] | undefined) ?? []).flatMap(
+    (s) => (s['locomotives'] as number[] | undefined) ?? []
+  )
+  const stock = ((blueprint['stock_connections'] as JsonObject[] | undefined) ?? []).flatMap((c) =>
+    ['stock', 'front', 'back'].flatMap((k) => (typeof c[k] === 'number' ? [c[k]] : []))
+  )
+  return [...wires, ...schedules, ...stock]
+}
+
+describe('excluded entities over the corpus (10 § Excluded entities)', () => {
+  it.each(blueprints.filter((b) => ((b.blueprint['entities'] as unknown[]) ?? []).length > 1))(
+    '$name: the first entity left out, the rest numbered with no reference to it',
+    ({ blueprint }) => {
+      const variant = { ...emptyVariant('x'), excluded: excludeKeys(blueprint, {}, [0]) }
+      const result = resolveVariant(blueprint, variant)
+      const entities = result.blueprint['entities'] as JsonObject[]
+      const count = (blueprint['entities'] as unknown[]).length
+      expect(entities).toHaveLength(count - 1)
+      expect(entities.map((e) => e['entity_number'])).toEqual(entities.map((_, i) => i + 1))
+      expect(references(result.blueprint).every((n) => n >= 1 && n <= entities.length)).toBe(true)
+      expect(result.baseIndexes).toEqual(entities.map((_, i) => i + 1))
+      expect(decode(encode({ blueprint: result.blueprint }))).toEqual({
+        blueprint: result.blueprint
+      })
+    }
+  )
 })

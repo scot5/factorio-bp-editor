@@ -56,7 +56,7 @@ A sub-blueprint **instance** is a library blueprint (or one of its variants) pla
 
 ## Finding them
 - list_instances gives each instance's id, title, bounding box and placement; list_instances with an id adds its members' entity_numbers.
-- query_entities lists the instances among the entities of the page (instances: id, title, entity_numbers), and get_entity gives an entity's instance. Leave those entities out of your ops.
+- query_entities lists the instances among the entities of the page (instances: id, title, entities, the members' entity_numbers on that page), and get_entity gives an entity's instance. Leave those entities out of your ops.
 - Allowed: a wire between a member and an entity outside the instance, and any edit to the blueprint's own entities. A place over an instance keeps the members, and the new entity is left out where they stand.
 
 ## Working with instances

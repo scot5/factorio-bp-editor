@@ -303,7 +303,8 @@ export function promptContext(docId: string): PromptContext | null {
 /** Warning counts by code, when the Analysis panel's result is for this blueprint; else null. */
 function currentWarnings(blueprint: JsonObject): Record<string, number> | null {
   const analysis = useAnalysis.getState()
-  if (analysis.blueprint !== blueprint || !analysis.result) return null
+  if (analysis.blueprint !== blueprint || analysis.status !== 'done' || !analysis.result)
+    return null
   const warnings: Record<string, number> = {}
   for (const w of analysis.result.validation.warnings) {
     warnings[w.code] = (warnings[w.code] ?? 0) + w.count

@@ -132,6 +132,7 @@ export function VariantEntityList({
 }: Readonly<{ base: JsonObject; variant: VariantDef; onResult: Run }>): React.JSX.Element | null {
   const { rows } = useMemo(() => entityRows(base, variant), [base, variant])
   const select = useDocuments((s) => s.select)
+  const pick = useDocuments((s) => s.pickExcluded)
   const inherit = useInherit(base, variant, onResult)
   if (rows.length === 0) return null
   return (
@@ -140,18 +141,24 @@ export function VariantEntityList({
       <ul className="m-0 px-3 text-[12px]" data-testid="variant-entities">
         {rows.map((row) => (
           <li
-            key={row.index}
+            key={row.baseIndex}
             className="flex list-none items-start gap-1 py-px"
             data-testid="variant-entity-row"
           >
             <button
               type="button"
               className="min-w-0 flex-1 rounded px-1 text-left hover:bg-white/5"
-              onClick={() => select([row.index])}
-              title="Select this entity"
+              // An excluded entity is picked: it is drawn faded (10 § Excluded entities).
+              onClick={() =>
+                row.index === undefined ? pick([row.baseIndex]) : select([row.index])
+              }
+              title={row.index === undefined ? 'Excluded from this variant' : 'Select this entity'}
               data-testid="variant-entity-select"
             >
-              <span className="block truncate">{row.title}</span>
+              <span className="block truncate">
+                {row.title}
+                {row.index === undefined && <span className="text-ink-muted"> (excluded)</span>}
+              </span>
               {textKeys(row.settings.map((s) => `${s.label}: ${s.text}`)).map(({ key, text }) => (
                 <span key={key} className="block truncate text-[11px] text-ink-muted">
                   {text}
