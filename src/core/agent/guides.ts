@@ -48,7 +48,11 @@ A sub-blueprint **instance** is a library blueprint (or one of its variants) pla
 
 ## Locked
 - The entities of an instance (its members) are locked. An op that changes a member is refused with "Part of sub-blueprint <title>. Edit the source, or detach it.": settings, recipe, modules, quality, moving, turning or deleting it, a wire between two members of one instance, and tiles on the cells the instance placed.
-- An instance moves, turns, mirrors and is deleted only as a whole, by the user. Your tools cannot do that yet, and they do not list which entities belong to an instance yet: a refused op tells you that an entity is a member.
+- An instance moves, turns, mirrors and is deleted only as a whole, by the user; your tools cannot do that yet.
+
+## Finding them
+- list_instances gives each instance's id, title, bounding box and placement; list_instances with an id adds its members' entity_numbers.
+- query_entities lists the instances among the entities of the page (instances: id, title, entities, the members' entity_numbers on that page), and get_entity gives an entity's instance. Leave those entities out of your ops.
 - Allowed: a wire between a member and an entity outside the instance, and any edit to the blueprint's own entities. A place over an instance keeps the members, and the new entity is left out where they stand.
 
 ## Working with instances
@@ -59,14 +63,14 @@ A sub-blueprint **instance** is a library blueprint (or one of its variants) pla
 
 ## Parameters
 - Placeholders are shared: an instance's parameter-1 is this blueprint's parameter-1, so the game asks for it once for every instance that uses it. A variant that renames the placeholder, or own parameters the user sets on one instance, give an instance a parameter of its own.
-- The blueprint lists the parameters of its instances like its own. See get_guide parameters.`
+- The blueprint lists the parameters of its instances like its own (get_parameters). See get_guide parameters.`
 
 const VARIANTS = `# Variants
 
 A **variant** is a library blueprint worked out from a **base** blueprint. It stores only what it changes: parameter values, parameter names, formulas, formula variables and dependencies, settings of specific entities (a station name, say), and its own label, description and icons. Which entities there are, where they stand, their wires and tiles always come from the base, so a fix to the base reaches every variant. The context block says when the document is a variant and names its base.
 
 ## What you can do
-- The read tools show the resolved blueprint: the base with the variant's values filled in.
+- The read tools show the resolved blueprint: the base with the variant's values filled in. get_document_info gives the base's title in variant_of; get_parameters shows the entries as the variant resolves them.
 - Write tools are refused on a variant ("This is a variant: change its parameters or entity settings, or edit the base."). Explain instead, and tell the user what to change:
   - a value, name or formula: the variant's Parameters section;
   - a layout change (entities, positions, wires, tiles): open the base ("Open base" in the bar above the canvas), change it and save; every variant follows;
@@ -81,7 +85,7 @@ A **variant** is a library blueprint worked out from a **base** blueprint. It st
 
 const PARAMETERS = `# Parameters
 
-A blueprint's parameters list makes it reusable: when the user places it in the game, the game asks for the parameter values. See get_guide variants and get_guide sub-blueprints for how the editor builds on them.
+A blueprint's parameters list makes it reusable: when the user places it in the game, the game asks for the parameter values. get_parameters lists the entries in order and the entity_numbers whose settings use each. See get_guide variants and get_guide sub-blueprints for how the editor builds on them.
 
 ## Id parameters
 - They stand for a signal, item, fluid or recipe. In the entity settings a placeholder, parameter-0 to parameter-9, takes the real name's place: a recipe, a filter, a circuit condition's signal, rich text such as a station name [item=parameter-0].

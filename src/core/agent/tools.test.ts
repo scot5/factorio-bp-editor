@@ -564,3 +564,73 @@ describe('propose_import', () => {
     ).toMatchObject({ code: 'invalid-input', message: expect.stringContaining('not a book') })
   })
 })
+
+describe('sub-blueprint instances and parameters', () => {
+  const unloader = {
+    id: 'i1',
+    source: 'entry-1',
+    title: 'Iron unloader',
+    placement: { turns: 0 as const, mirror: false, offset: { x: 0, y: 0 } },
+    members: [
+      { entity: 2, src: 1, name: 'inserter', at: { x: 0, y: 0 } },
+      { entity: 3, src: 2, name: 'inserter', at: { x: 0, y: 2 } }
+    ],
+    tiles: [],
+    parameters: [],
+    hash: 'h'
+  }
+  const withInstance = (): ToolContext => context({ instances: [unloader], variantOf: 'Unloader' })
+
+  it('list_instances lists them, and one with its members', async () => {
+    const all = await ok('list_instances', {}, withInstance())
+    expect(all).toEqual({
+      instances: [expect.objectContaining({ id: 'i1', title: 'Iron unloader', entity_count: 2 })]
+    })
+    expect(await ok('list_instances', { id: 'i1' }, withInstance())).toMatchObject({
+      instances: [{ id: 'i1', entity_numbers: [2, 3] }]
+    })
+    expect(await fail('list_instances', { id: 'nope' }, withInstance())).toMatchObject({
+      code: 'invalid-input'
+    })
+    expect(await ok('list_instances')).toEqual({ instances: [] })
+    expect(await fail('list_instances', {}, context({ envelope: planner }))).toMatchObject({
+      code: 'not-a-blueprint'
+    })
+  })
+
+  it('query_entities and get_entity say which entities are locked members', async () => {
+    const page = await ok('query_entities', {}, withInstance())
+    expect(page['instances']).toEqual([{ id: 'i1', title: 'Iron unloader', entities: [2, 3] }])
+    expect(await ok('query_entities')).not.toHaveProperty('instances')
+    expect(await ok('get_entity', { entity_number: 2 }, withInstance())).toMatchObject({
+      instance: { id: 'i1', title: 'Iron unloader', locked: true }
+    })
+    expect(await ok('get_entity', { entity_number: 1 }, withInstance())).not.toHaveProperty(
+      'instance'
+    )
+  })
+
+  it('get_document_info names a variant’s base and counts instances', async () => {
+    expect(await ok('get_document_info', {}, withInstance())).toMatchObject({
+      variant_of: 'Unloader',
+      instance_count: 1
+    })
+    const plain = await ok('get_document_info')
+    expect(plain).not.toHaveProperty('variant_of')
+    expect(plain).not.toHaveProperty('instance_count')
+  })
+
+  it('get_parameters lists the entries with their uses', async () => {
+    const params = {
+      ...factory,
+      parameters: [{ type: 'id', id: 'iron-gear-wheel', name: 'Product' }]
+    }
+    const envelope: BlueprintEnvelope = { blueprint: params as unknown as JsonObject }
+    expect(await ok('get_parameters', {}, context({ envelope }))).toEqual({
+      parameters: [
+        { index: 0, type: 'id', id: 'iron-gear-wheel', name: 'Product', asked: true, used_by: [1] }
+      ]
+    })
+    expect(await ok('get_parameters')).toEqual({ parameters: [] })
+  })
+})

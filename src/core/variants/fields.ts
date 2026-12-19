@@ -360,3 +360,56 @@ function renamedName(object: JsonObject, signal: VariantSignal, type: string | u
     signal.quality !== undefined && !('quality' in object) ? [['quality', signal.quality]] : []
   return [...before, ['name', signal.name], ...after]
 }
+
+/** Where a blueprint's settings use one value: entity indexes, and whether schedules or icons do. */
+export interface ValueUses {
+  entities: number[]
+  schedules: boolean
+  icons: boolean
+}
+
+function recordUse(uses: ValueUses, path: Path): void {
+  const [top, index] = path
+  if (top === 'entities' && typeof index === 'number') {
+    if (uses.entities.at(-1) !== index) uses.entities.push(index)
+  } else if (top === 'schedules') uses.schedules = true
+  else if (top === 'icons') uses.icons = true
+}
+
+const usesIn = (): ValueUses => ({ entities: [], schedules: false, icons: false })
+
+/** Whether rich text holds a signal tag naming `id` (`[item=parameter-0,quality=rare]`). */
+const tagNames = (text: string, id: string): boolean =>
+  text.includes('[') && [...text.matchAll(TAG)].some((m) => m[2] === id)
+
+/**
+ * Where an id is used in the settings: a value equal to it (`recipe`, a
+ * signal's `name`), or rich text that names it (`[item=parameter-0]`). A
+ * schedule interrupt's `name` is its title, not a use; its conditions are.
+ */
+export function idUses(blueprint: JsonObject, id: string): ValueUses {
+  const uses = usesIn()
+  walkSettings(
+    blueprint,
+    (_, key, value, path) => {
+      if (typeof value !== 'string') return
+      if (key === 'name' && path.at(-3) === 'interrupts') return
+      if (value === id || tagNames(value, id)) recordUse(uses, path)
+    },
+    () => false
+  )
+  return uses
+}
+
+/** Where a whole-number amount is used in the settings (what a number parameter replaces). */
+export function amountUses(blueprint: JsonObject, amount: number): ValueUses {
+  const uses = usesIn()
+  walkSettings(
+    blueprint,
+    (_, __, value, path) => {
+      if (isInteger(value) && value === amount) recordUse(uses, path)
+    },
+    isNotAmount
+  )
+  return uses
+}

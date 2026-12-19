@@ -37,9 +37,11 @@ import {
   type Watch,
   type WatchProposal
 } from '../sim'
+import type { Instance } from '../subbp'
 import { GUIDE_TOPICS, GUIDES } from './guides'
 import { blueprintFromJson, blueprintFromString, IMPORT_BLUEPRINT, ImportRefused } from './import'
 import { AGENT_OP, type AgentOp } from './ops'
+import { instanceRows, instancesAmong, memberIndex, parameterRows } from './structures'
 
 /**
  * The read tools of the blueprint MCP server (docs/spec/07-agent-acp.md § Blueprint tools).
@@ -69,6 +71,10 @@ export interface ToolContext {
   snapshot?: () => Promise<ToolImage>
   /** The circuit debugger (09 § Agent access); absent where it is not available. */
   sim?: SimToolHost
+  /** The blueprint's sub-blueprint instances (11 § Instance); absent when it has none. */
+  instances?: readonly Instance[]
+  /** Only for a variant document: its base's title (10). */
+  variantOf?: string
 }
 
 /** What the `sim_*` tools see of the circuit debugger. */
@@ -191,6 +197,15 @@ export const TOOL_INPUTS = {
   get_ascii_map: z.object({ area: area.optional(), legend: z.boolean().optional() }),
   lookup_prototype: z.object({ name: z.string().min(1) }),
   get_guide: z.object({ topic: z.enum(GUIDE_TOPICS) }),
+  list_instances: z.object({
+    id: z
+      .string()
+      .min(1)
+      .max(100)
+      .optional()
+      .describe('One instance’s id: also lists its members’ entity_numbers.')
+  }),
+  get_parameters: z.object({}),
   get_selection: z.object({}),
   render_snapshot: z.object({}),
   propose_edits: z.object({
@@ -261,6 +276,10 @@ export const TOOL_DESCRIPTIONS: Readonly<Record<ToolName, string>> = {
     'Prototype facts from the loaded game data: entity size and stats, item, recipe ingredients and results.',
   get_guide:
     'The guide for one topic of the index in your instructions: the rules and editor features for working on it. Read it once per session before working on that topic.',
+  list_instances:
+    'The blueprint’s sub-blueprint instances: id, title, source entry, placement, bounding box, entity and tile counts, and whether it has own parameters. With id, that instance only, with its members’ entity_numbers. Members are locked (get_guide sub-blueprints).',
+  get_parameters:
+    'The blueprint’s parameter entries in order (id or number, placeholder, name, value, formula, variable, dependency, whether the game asks for it) and the entity_numbers whose settings use each (get_guide parameters).',
   get_selection: 'entity_numbers the user has selected right now.',
   render_snapshot:
     'A PNG of the canvas as the user sees it (the blueprint, current view). Only available when the user allows screenshots.',
@@ -317,6 +336,15 @@ const RUNNERS: { [N in ToolName]: Runner<N> } = {
   get_analysis: getAnalysis,
   get_ascii_map: asciiMap,
   lookup_prototype: lookupPrototype,
+  list_instances: (ctx, { id }) => {
+    const { blueprint } = blueprintOf(ctx)
+    const rows = instanceRows(blueprint, ctx.instances ?? [], lookupOf(ctx.db), id)
+    if (id !== undefined && rows.length === 0) {
+      throw new ToolError('invalid-input', `No instance ${id}. Call list_instances without id.`)
+    }
+    return { instances: rows }
+  },
+  get_parameters: (ctx) => ({ parameters: parameterRows(blueprintOf(ctx).node.payload) }),
   get_guide: (_ctx, { topic }) => ({
     topic,
     title: GUIDES[topic].title,
@@ -454,6 +482,8 @@ function documentInfo(ctx: ToolContext): unknown {
     label: plain(root.payload['label']),
     description: plain(root.payload['description']),
     entity_count: root.kind === 'blueprint' ? count : undefined,
+    variant_of: ctx.variantOf,
+    instance_count: ctx.instances?.length || undefined,
     game_version: versionOf(root.payload),
     game_data: ctx.db ? { version: ctx.db.gameVersion, mods: ctx.db.mods.map((m) => m.name) } : null
   })
@@ -583,6 +613,10 @@ async function queryEntities(ctx: ToolContext, args: Input<'query_entities'>): P
     offset,
     entities: page.map((e) => (full ? e.entity : compactEntity(e.entity))),
     wires: full ? wiresAmong(blueprint, page) : undefined,
+    instances: instancesAmong(
+      page.map((e) => e.entity.entity_number),
+      ctx.instances ?? []
+    ),
     next_offset: offset + limit < matches.length ? offset + limit : undefined
   })
 }
@@ -631,8 +665,10 @@ async function getEntity(ctx: ToolContext, args: Input<'get_entity'>): Promise<u
   const warnings = analysis.validation.warnings
     .filter((w) => w.indexes.includes(found.index))
     .map((w) => compact({ code: w.code, severity: w.severity, detail: w.detail }))
+  const instance = memberIndex(ctx.instances ?? []).get(args.entity_number)
   return compact({
     entity: found.entity,
+    instance: instance ? { id: instance.id, title: instance.title, locked: true } : undefined,
     footprint: found.box,
     prototype: entityFacts(ctx.db, found.entity.name),
     warnings
