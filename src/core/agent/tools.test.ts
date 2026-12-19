@@ -431,6 +431,31 @@ describe('sim tools', () => {
     expect(runs[0]!.watches).toEqual([{ id: 'w', target, color: 0 }])
   })
 
+  it('sim_run with draft: true runs the open proposal’s draft', async () => {
+    const blueprints: unknown[] = []
+    const sim = host()
+    const draftBlueprint = blueprintOf([['constant-combinator', 0.5, 0.5]])
+    const ctx = context({
+      sim: {
+        ...sim,
+        run: (blueprint, request) => {
+          blueprints.push(blueprint)
+          return sim.run(blueprint, request)
+        }
+      },
+      proposals: {
+        edits: () => Promise.resolve({}),
+        importBlueprint: () => Promise.resolve({}),
+        discard: () => ({}),
+        draft: () => ({ envelope: { blueprint: draftBlueprint as unknown as JsonObject } })
+      }
+    })
+    await ok('sim_run', { ticks: 1, draft: true }, ctx)
+    await ok('sim_run', { ticks: 1 }, ctx)
+    expect(blueprints[0]).toBe(draftBlueprint)
+    expect(blueprints[1]).not.toBe(draftBlueprint)
+  })
+
   it('sim_run takes a whole scenario and checks it', async () => {
     const runs: HeadlessRequest[] = []
     await ok('sim_run', { scenario, ticks: 1 }, context({ sim: host(runs) }))
