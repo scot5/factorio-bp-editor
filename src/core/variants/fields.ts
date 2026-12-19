@@ -378,18 +378,23 @@ function recordUse(uses: ValueUses, path: Path): void {
 
 const usesIn = (): ValueUses => ({ entities: [], schedules: false, icons: false })
 
+/** Whether rich text holds a signal tag naming `id` (`[item=parameter-0,quality=rare]`). */
+const tagNames = (text: string, id: string): boolean =>
+  text.includes('[') && [...text.matchAll(TAG)].some((m) => m[2] === id)
+
 /**
  * Where an id is used in the settings: a value equal to it (`recipe`, a
- * signal's `name`), or rich text that names it (`[item=parameter-0]`).
+ * signal's `name`), or rich text that names it (`[item=parameter-0]`). A
+ * schedule interrupt's `name` is its title, not a use; its conditions are.
  */
 export function idUses(blueprint: JsonObject, id: string): ValueUses {
   const uses = usesIn()
-  const escaped = id.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)
-  const inText = new RegExp(String.raw`=${escaped}[\],]`)
   walkSettings(
     blueprint,
-    (_, __, value, path) => {
-      if (typeof value === 'string' && (value === id || inText.test(value))) recordUse(uses, path)
+    (_, key, value, path) => {
+      if (typeof value !== 'string') return
+      if (key === 'name' && path.at(-3) === 'interrupts') return
+      if (value === id || tagNames(value, id)) recordUse(uses, path)
     },
     () => false
   )
