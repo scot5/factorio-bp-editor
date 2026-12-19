@@ -129,6 +129,13 @@ interface Props {
   onDropEntry?(id: string, world: Position): void
   /** The world box in view, after each camera change. */
   onView?(box: Box): void
+  /**
+   * A variant's excluded entities, drawn faded (10 § Excluded entities); each
+   * part's `layout.index` is its base index. A click on one picks it.
+   */
+  excluded?: readonly Ghost[]
+  excludedPick?: readonly number[]
+  onPickExcluded?(indexes: number[], mode: SelectMode): void
 }
 
 interface MoveDrag {
@@ -166,6 +173,8 @@ interface TileDrag {
 const BRUSH_STEP = 0.5
 
 const NO_OUTLINES: readonly InstanceOutline[] = []
+const NO_GHOSTS: readonly Ghost[] = []
+const NO_INDEXES: readonly number[] = []
 
 const DRAG_THRESHOLD = 4 // px before a press becomes a drag
 const PAN_STEP = 0.15 // fraction of the view per arrow key press
@@ -194,7 +203,9 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
     tileTool,
     sim = null,
     outlines = NO_OUTLINES,
-    showOutlines = true
+    showOutlines = true,
+    excluded = NO_GHOSTS,
+    excludedPick = NO_INDEXES
   } = props
   const hostRef = useRef<HTMLDivElement>(null)
   const sceneRef = useRef<Scene | null>(null)
@@ -253,6 +264,10 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
   useEffect(() => {
     if (ready) sceneRef.current?.setSelection(selection)
   }, [ready, selection])
+
+  useEffect(() => {
+    if (ready) sceneRef.current?.setExcluded(excluded, excludedPick)
+  }, [ready, excluded, excludedPick])
 
   useEffect(() => {
     if (ready) sceneRef.current?.setIconSource(iconSource)
@@ -597,10 +612,16 @@ export function BlueprintCanvas(props: Props): React.JSX.Element {
       scene.setBoxSelect(null)
       const hits = scene.queryBox(boxOf(d.startWorld, world)).map((e) => e.index)
       propsRef.current.onSelect(hits, d.mode)
-    } else {
-      const hit = scene.hitTest(world)
-      propsRef.current.onSelect(hit ? [hit.index] : [], hit ? d.mode : 'replace', event.altKey)
-    }
+    } else clickAt(scene, world, d.mode, event.altKey)
+  }
+
+  /** A click: selects the entity hit, else picks an excluded one under it (10 § Excluded entities). */
+  const clickAt = (scene: Scene, world: Position, mode: SelectMode, alt: boolean): void => {
+    const hit = scene.hitTest(world)
+    const excludedHit = hit ? undefined : scene.hitExcluded(world)
+    const pick = propsRef.current.onPickExcluded
+    if (excludedHit !== undefined && pick) pick([excludedHit], mode)
+    else propsRef.current.onSelect(hit ? [hit.index] : [], hit ? mode : 'replace', alt)
   }
 
   const onPointerLeave = (): void => {

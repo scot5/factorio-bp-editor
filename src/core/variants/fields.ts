@@ -147,18 +147,21 @@ function referenceKind(path: Path): IdUse {
  * quality, also over one it had (asked by the user on 2026-12-08: the station
  * strings write `quality: 'normal'` on every reference); a signal without one
  * leaves it. A plain string equal to a name (`recipe`, `ingredient-of`)
- * becomes the new name. `onUse` hears of every replaced reference.
+ * becomes the new name. `onUse` hears of every replaced reference, with the
+ * index of the entity it is in (undefined in schedules and icons).
  */
 export function replaceIds(
   blueprint: JsonObject,
   map: ReadonlyMap<string, VariantSignal>,
-  onUse: (name: string, use: IdUse) => void = () => {}
+  onUse: (name: string, use: IdUse, entity: number | undefined) => void = () => {}
 ): void {
   walkSettings(
     blueprint,
     (parent, key, value, path) => {
-      if (typeof value === 'string') replaceString(parent, key, value, map, onUse)
-      else if (isJsonObject(value)) replaceSignal(value, path, map, onUse)
+      const entity = path[0] === 'entities' && typeof path[1] === 'number' ? path[1] : undefined
+      const heard = (name: string, use: IdUse): void => onUse(name, use, entity)
+      if (typeof value === 'string') replaceString(parent, key, value, map, heard)
+      else if (isJsonObject(value)) replaceSignal(value, path, map, heard)
     },
     () => false
   )

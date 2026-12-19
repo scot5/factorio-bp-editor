@@ -18,6 +18,7 @@ import { installToolHost } from './agent/tool-host'
 import { startSimPersistence } from './store/sim-persist'
 import type { DiffOverlay, IconSource } from './canvas/scene'
 import { spriteResolverFor, spriteSourceFor } from './canvas/sprite-source'
+import { excludedParts } from './store/excluded-view'
 import { GameDataStatus } from './components/GameDataStatus'
 import { SettingsButton } from './components/SettingsDialog'
 import { Icon } from './components/Icon'
@@ -143,6 +144,8 @@ export function App(): React.JSX.Element {
   const selection = useDocuments((s) => s.selection)
   const select = useDocuments((s) => s.select)
   const wireHighlight = useDocuments((s) => s.wireHighlight)
+  const excludedPick = useDocuments((s) => s.excludedPick)
+  const pickExcluded = useDocuments((s) => s.pickExcluded)
   const selectNetwork = useDocuments((s) => s.selectNetwork)
   const setActiveDocument = useDocuments((s) => s.setActiveDocument)
   const closeDocument = useDocuments((s) => s.closeDocument)
@@ -194,6 +197,18 @@ export function App(): React.JSX.Element {
     [spriteResolver, layout]
   )
   const wires = useMemo(() => (layout ? wireSegments(db, layout) : []), [db, layout])
+  // A variant's excluded entities, drawn faded (10 § Excluded entities).
+  const excludedEntities = doc?.excludedEntities
+  const excluded = useMemo(
+    () =>
+      excludedParts(
+        excludedEntities,
+        lookup,
+        spriteResolver,
+        hasGameData ? (name) => icon('entity', name) : null
+      ),
+    [excludedEntities, lookup, spriteResolver, hasGameData, icon]
+  )
   // Sub-blueprint outlines (11 § Canvas and UI).
   const libraryIndex = useLibrary((s) => s.index)
   const showOutlines = useSubbpView((s) => s.outlines)
@@ -409,7 +424,10 @@ export function App(): React.JSX.Element {
         onDropEntry: (id: string, world: Position) => {
           void dropSubBlueprint(id, world).then(report)
         },
-        onSelect: selectOnCanvas
+        onSelect: selectOnCanvas,
+        excluded,
+        excludedPick,
+        onPickExcluded: doc?.base ? pickExcluded : undefined
       }
 
   const doImport = (text: string, fileName?: string): void => {

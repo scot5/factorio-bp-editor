@@ -24,6 +24,7 @@ import { PlannerSettings } from './PlannerForms'
 import { RawJsonEditor } from './RawJsonEditor'
 import { InstanceInspector } from './InstanceInspector'
 import { EntityOwnSettings } from './VariantEntities'
+import { ExcludedPicked, ExcludeFromVariant } from './VariantExcluded'
 import { noteFor, selectionParts, useSelectionNote } from '../store/subbp'
 
 const DIRECTION_NAMES = [
@@ -68,6 +69,7 @@ export function Inspector({
     [selection, layout]
   )
 
+  const picked = useDocuments((s) => s.excludedPick)
   const rawNote = useSelectionNote()
   const note = noteFor(rawNote, selection)
   const parts = useMemo(() => selectionParts(doc, selection, note.ids), [doc, selection, note.ids])
@@ -81,10 +83,26 @@ export function Inspector({
   const readOnly =
     parts.whole.length + parts.partial.length > 0 &&
     'Part of a sub-blueprint: edit the source, or detach it.'
+  // A variant leaves entities out (10 § Excluded entities).
+  const exclude = doc.base && selected.length > 0 && (
+    <ExcludeFromVariant count={selected.length} onResult={onResult} />
+  )
   if (selected.length === 1)
-    return <EntityDetails entity={selected[0]!} doc={doc} readOnly={readOnly} onResult={onResult} />
+    return (
+      <>
+        {exclude}
+        <EntityDetails entity={selected[0]!} doc={doc} readOnly={readOnly} onResult={onResult} />
+      </>
+    )
   if (selected.length > 1)
-    return <SelectionSummary entities={selected} readOnly={readOnly} onResult={onResult} />
+    return (
+      <>
+        {exclude}
+        <SelectionSummary entities={selected} readOnly={readOnly} onResult={onResult} />
+      </>
+    )
+  if (doc.base && picked.length > 0)
+    return <ExcludedPicked doc={doc} picked={picked} onResult={onResult} />
   if (!node) return <p className="p-3 text-ink-muted">Nothing selected.</p>
   return <NodeDetails doc={doc} node={node} layout={layout} onResult={onResult} />
 }

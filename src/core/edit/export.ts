@@ -62,6 +62,11 @@ function stampedVersion(item: JsonObject, stamp: number): number | undefined {
   return same ? undefined : stamp
 }
 
+/** `renumberDraft` on a plain blueprint, in place (10 § Excluded entities). */
+export function renumberEntities(blueprint: JsonObject): void {
+  renumberDraft(blueprint as unknown as Draft<Blueprint>)
+}
+
 /**
  * Numbers the entities 1..n in array order and remaps the references to them.
  * References to numbers no entity has are dropped, as they would point at a
