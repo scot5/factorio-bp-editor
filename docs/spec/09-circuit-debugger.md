@@ -488,7 +488,7 @@ Additions to 07's tools. Simulation results are derived from the blueprint, so t
 | Tool | Kind | Effect |
 | --- | --- | --- |
 | `sim_get_config` | read | The blueprint's scenarios, breakpoints and watches |
-| `sim_run({ scenario \| scenario_id, ticks, watches?, breakpoints?, overrides? })` | read | Runs a **separate headless session** in the worker, starting at tick 0, for at most 36,000 ticks. Returns the watch series as change points, the breakpoint hits, the train events, any entities not simulated and the final tick. Each list is capped at 2,000 entries (`truncated`). It must finish within the 30 s tool timeout (07), or it fails with `timeout`. |
+| `sim_run({ scenario \| scenario_id, ticks, watches?, breakpoints?, overrides?, draft? })` | read | Runs a **separate headless session** in the worker, starting at tick 0, for at most 36,000 ticks, on the document or, with `draft: true`, on the open proposal's draft (07 § Draft reads). Returns the watch series as change points, the breakpoint hits, the train events, any entities not simulated and the final tick. Each list is capped at 2,000 entries (`truncated`). It must finish within the 30 s tool timeout (07), or it fails with `timeout`. |
 | `sim_get_session` | read | The user's session, if one is running: tick, pause reason, breakpoint hits, and the values of the watched and probed targets |
 | `propose_scenario(scenario, summary)` | write | A proposal to add or replace a scenario in the blueprint's config. The user accepts it like an edit proposal (07 § Proposal review) |
 | `propose_breakpoints(breakpoints, watches?, summary)` | write | A proposal to add breakpoints and watches |

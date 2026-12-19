@@ -263,7 +263,8 @@ export const TOOL_INPUTS = {
     ticks: z.int().positive().max(MAX_HEADLESS_TICKS).describe('Ticks to run (60 per second).'),
     watches: z.array(watchInput).max(32).optional(),
     breakpoints: z.array(BreakpointSchema).max(32).optional(),
-    overrides: z.array(OverrideSchema).max(1000).optional()
+    overrides: z.array(OverrideSchema).max(1000).optional(),
+    draft
   }),
   sim_get_session: z.object({}),
   propose_scenario: z.object({
@@ -325,7 +326,7 @@ export const TOOL_DESCRIPTIONS: Readonly<Record<ToolName, string>> = {
   sim_get_config:
     'The circuit debugger config of the blueprint: its scenarios (with the active one), breakpoints and watches.',
   sim_run:
-    'Runs the circuit simulation headless from tick 0 (never the user’s session), at most 36,000 ticks, with a scenario (scenario or scenario_id), watches, breakpoints and extra overrides. Returns watch change points [tick, value], breakpoint hits (pausing ones do not stop the run; tracepoints carry their log line), train events, entities not simulated, unbound scenario parts and the final tick. Lists are cut at 2,000 and flagged truncated.',
+    'Runs the circuit simulation headless from tick 0 (never the user’s session), at most 36,000 ticks, with a scenario (scenario or scenario_id), watches, breakpoints and extra overrides. Returns watch change points [tick, value], breakpoint hits (pausing ones do not stop the run; tracepoints carry their log line), train events, entities not simulated, unbound scenario parts and the final tick. Lists are cut at 2,000 and flagged truncated. draft: true runs the open proposal’s draft instead of the document.',
   sim_get_session:
     'The user’s circuit debug session of this document, if one is running: its tick, why it paused, the breakpoint hits that paused it, the watch values and the probed entity’s signals. null when none runs.',
   propose_scenario:
