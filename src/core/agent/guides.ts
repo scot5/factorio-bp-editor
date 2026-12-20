@@ -120,6 +120,11 @@ A balancer is a splitter network that takes N input belts to M output belts.
 - Report what it says, including notes and failures. Do not call a design balanced or TU unless check_balancer says so.
 - Its model: whole belts (no lanes); splitters split evenly, an output priority sends everything to its side; a splitter half with nothing in front fills up and blocks, unless both halves of a last splitter are open (two outputs). Designs that only balance when outputs back up can read uneven shares; say so rather than "fixing" them.
 
+## Start from a template
+- find_balancer gives a known-good layout for inputs → outputs (tu: true for throughput-unlimited; max_width, max_length; belt for the tier) at an origin and flow direction. It returns place ops, the area, the input and output belts, and its check_balancer result.
+- Check the area is free (get_ascii_map), then propose its ops in one propose_edits together with the belts that join its inputs and outputs, and run check_balancer with draft: true on the area.
+- found: false lists the sizes there are. Then use a larger template and leave inputs or outputs unused only if the user agrees, or build it by hand as below.
+
 ## Building blocks
 - 2 → 2: one splitter; balanced and TU.
 - N → N for N a power of two: stages of N/2 splitters, each stage pairing belts that the stages before have not yet mixed. Belts cross between stages with underground belts; crossings of one prototype must not overlap in a line, so weave with another tier or shift a row.
@@ -129,7 +134,7 @@ A balancer is a splitter network that takes N input belts to M output belts.
 
 ## Changing a balancer (flatter, shorter, other size)
 1. get_ascii_map and query_entities detail "full" of the area; check_balancer to record the current shares and TU result.
-2. Plan the new stage layout in words first: which belts each stage pairs and where belts cross. If it needs many crossings, tell the user the trade-off and ask before you build it.
+2. If find_balancer has a template of the new size that fits, use it. Otherwise plan the new stage layout in words first: which belts each stage pairs and where belts cross. If it needs many crossings, tell the user the trade-off and ask before you build it.
 3. Propose it in one propose_edits, also for a new balancer in unused space; propose_import replaces the whole blueprint, so use it only when the blueprint is empty or the user wants it replaced. Then check_balancer with draft: true.
 4. Fix failures in one follow-up: a failure lists the inputs and outputs that cannot carry full belts, which points at the stage that does not mix them. Stop after two rounds and report what is left.`
 
@@ -194,7 +199,8 @@ export const GUIDES = {
   },
   balancers: {
     title: 'Balancers',
-    summary: 'balanced vs throughput-unlimited, building blocks, checking with check_balancer',
+    summary:
+      'balanced vs throughput-unlimited, find_balancer templates, building blocks, check_balancer',
     body: BALANCERS
   },
   circuits: {
