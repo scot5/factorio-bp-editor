@@ -38,7 +38,7 @@ import {
   type WatchProposal
 } from '../sim'
 import type { Instance } from '../subbp'
-import { BeltToolRefused, checkBalancerTool, traceBeltTool } from './belt-tools'
+import { BeltToolRefused, checkBalancerTool, findBalancerTool, traceBeltTool } from './belt-tools'
 import { GUIDE_TOPICS, GUIDES } from './guides'
 import { blueprintFromJson, blueprintFromString, IMPORT_BLUEPRINT, ImportRefused } from './import'
 import { AGENT_OP, type AgentOp } from './ops'
@@ -236,6 +236,27 @@ export const TOOL_INPUTS = {
       ),
     draft
   }),
+  find_balancer: z.object({
+    inputs: z.int().positive().max(64),
+    outputs: z.int().positive().max(64),
+    tu: z.boolean().optional().describe('true: only throughput-unlimited designs.'),
+    max_width: z.int().positive().optional().describe('Most tiles across the flow.'),
+    max_length: z.int().positive().optional().describe('Most tiles along the flow.'),
+    belt: z
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        'Transport belt name for the tier, e.g. "fast-transport-belt" (default "transport-belt"); the underground belt and splitter follow it.'
+      ),
+    origin: z
+      .object({ x: z.int(), y: z.int() })
+      .describe('Top-left tile of the area the balancer takes.'),
+    direction: z
+      .union([z.literal(0), z.literal(4), z.literal(8), z.literal(12)])
+      .optional()
+      .describe('Which way items flow through it: 0 north (default), 4 east, 8 south, 12 west.')
+  }),
   get_selection: z.object({}),
   render_snapshot: z.object({}),
   propose_edits: z.object({
@@ -315,6 +336,8 @@ export const TOOL_DESCRIPTIONS: Readonly<Record<ToolName, string>> = {
     'Follows a belt line from a belt, underground belt or splitter: each step (entity_number, kind, position, direction), the belts that side-load onto it with the lane they fill, belts that join it, and how it ends (open or blocked end, splitter with what each half feeds, loop; upstream: start or merge). Use it instead of reading belts tile by tile.',
   check_balancer:
     'Checks the splitter network in an area (or given entities): its inputs and outputs, shares[i][o] (the part of input i reaching output o), whether every input reaches every output, whether it is balanced, and whether it is throughput-unlimited (any k inputs can fill any k outputs). Whole belts, no lanes. Run it before proposing a balancer and after every change (get_guide balancers).',
+  find_balancer:
+    'A known-good balancer layout for inputs → outputs (optionally throughput-unlimited and within a width and length), in the belt tier you name, placed at origin and turned to the flow direction. Returns place ops for propose_edits, the area it takes, its input and output belts, and its check_balancer result. found: false lists the sizes there are. Use it before building a balancer by hand.',
   get_selection: 'entity_numbers the user has selected right now.',
   render_snapshot:
     'A PNG of the canvas as the user sees it (the blueprint, current view). Only available when the user allows screenshots.',
@@ -402,6 +425,19 @@ const RUNNERS: { [N in ToolName]: Runner<N> } = {
     ),
   check_balancer: (ctx, args) =>
     beltTool(() => checkBalancerTool(blueprintOf(ctx).layout, typeLookup(ctx), args)),
+  find_balancer: (ctx, args) =>
+    beltTool(() =>
+      findBalancerTool(ctx.db, lookupOf(ctx.db), typeLookup(ctx), {
+        inputs: args.inputs,
+        outputs: args.outputs,
+        origin: args.origin,
+        ...(args.tu === undefined ? {} : { tu: args.tu }),
+        ...(args.max_width === undefined ? {} : { maxWidth: args.max_width }),
+        ...(args.max_length === undefined ? {} : { maxLength: args.max_length }),
+        ...(args.belt === undefined ? {} : { belt: args.belt }),
+        ...(args.direction === undefined ? {} : { direction: args.direction })
+      })
+    ),
   get_guide: (_ctx, { topic }) => ({
     topic,
     title: GUIDES[topic].title,

@@ -16,6 +16,7 @@ import {
   type ToolContext,
   type ToolResult
 } from './tools'
+import { AGENT_OP } from './ops'
 import { parseScenario, type HeadlessRequest, type HeadlessResult } from '../sim'
 
 /**
@@ -743,6 +744,74 @@ describe('trace_belt and check_balancer', () => {
     expect(await fail('check_balancer', { entity_numbers: [6] }, ctx())).toMatchObject({
       code: 'invalid-input'
     })
+  })
+})
+
+describe('find_balancer', () => {
+  const ctx = (): ToolContext => context({ db: null })
+
+  it('returns a checked template as place ops at the origin', async () => {
+    const result = (await ok(
+      'find_balancer',
+      { inputs: 2, outputs: 2, origin: { x: 4, y: 10 }, direction: 4 },
+      ctx()
+    )) as { ops: unknown[] }
+    expect(result).toMatchObject({
+      found: true,
+      template: { id: '2-2', inputs: 2, outputs: 2, tu: true, width: 2, length: 3 },
+      belts: { belt: 'transport-belt', underground: 'underground-belt', splitter: 'splitter' },
+      area: { left: 4, top: 10, right: 7, bottom: 12 },
+      inputs: [{ id: 'I1', direction: 4 }, { id: 'I2' }],
+      outputs: [{ id: 'O1' }, { id: 'O2' }],
+      check: { balanced: true, all_reach_all: true, throughput_unlimited: true }
+    })
+    expect(result.ops).toContainEqual({
+      op: 'place',
+      name: 'splitter',
+      position: { x: 5.5, y: 11 },
+      direction: 4
+    })
+    for (const op of result.ops) expect(AGENT_OP.safeParse(op).success).toBe(true)
+  })
+
+  it('names the underground type and follows the belt tier', async () => {
+    const result = (await ok(
+      'find_balancer',
+      { inputs: 4, outputs: 4, tu: true, belt: 'fast-transport-belt', origin: { x: 0, y: 0 } },
+      ctx()
+    )) as { ops: { name: string; properties?: unknown }[] }
+    expect(result).toMatchObject({
+      template: { id: '4-4-tu' },
+      check: { throughput_unlimited: true }
+    })
+    expect(result.ops.filter((o) => o.properties)).toHaveLength(4)
+    expect(new Set(result.ops.map((o) => o.name))).toEqual(
+      new Set(['fast-transport-belt', 'fast-underground-belt', 'fast-splitter'])
+    )
+  })
+
+  it('lists the sizes there are when nothing fits', async () => {
+    const result = await ok(
+      'find_balancer',
+      { inputs: 5, outputs: 7, origin: { x: 0, y: 0 } },
+      ctx()
+    )
+    expect(result).toMatchObject({
+      found: false,
+      available: expect.arrayContaining([
+        { id: '2-2', inputs: 2, outputs: 2, tu: true, width: 2, length: 3 }
+      ])
+    })
+    expect(
+      await fail(
+        'find_balancer',
+        { inputs: 2, outputs: 2, belt: 'conveyor', origin: { x: 0, y: 0 } },
+        ctx()
+      )
+    ).toMatchObject({ code: 'invalid-input' })
+    expect(
+      await fail('find_balancer', { inputs: 2, outputs: 2, origin: { x: 0.5, y: 0 } }, ctx())
+    ).toMatchObject({ code: 'invalid-input' })
   })
 })
 
