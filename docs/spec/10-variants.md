@@ -362,7 +362,7 @@ The Save of a base also checks its variants (`orphansOnSave` in `store/library.t
 
 ## Agent access
 
-Not yet. Read tools see a variant document's resolved blueprint like any other blueprint, and write tools are refused on it with "This is a variant: change its parameters or entity settings, or edit the base". The context block and `get_document_info` (`variant_of`) name the base, and the `variants` and `parameters` guides (07 § Guides) tell the agent what a variant can change and what to tell the user instead.
+Not yet (#141). Read tools see a variant document's resolved blueprint like any other blueprint, and write tools are refused on it with "This is a variant: change its parameters or entity settings, or edit the base". The context block and `get_document_info` (`variant_of`) name the base, and the `variants` and `parameters` guides (07 § Guides) tell the agent what a variant can change and what to tell the user instead.
 
 ## Implementation layout
 
@@ -413,14 +413,14 @@ Each step is one PR:
 - Variants of variants.
 - Setting a parameter's "ask in game" flag in a variant, or turning a settings value into a parameter.
 - Giving a variable, in the Parameters section, to a number entry that has none in the base (the definition allows it).
-- Giving a formula, in the Parameters section, to a plain number entry.
+- Giving a formula, in the Parameters section, to a plain number entry (#150).
 - Setting a reference back to normal quality over a base's other quality (the picker leaves `normal` out, so the references keep theirs).
 - Assigning orphaned entity settings to another entity (they can only be removed), and marking entities with own settings on the canvas.
-- Agent tools.
+- Agent tools (#141).
 
 ## Open questions
 
 - Answered in game on 2026-12-07: id parameters cannot be pre-filled (hence the decision to fill id values in), every number setting holding the value is replaced, and the formula variables (§ Background).
-- **(verify)** Whether `pN_t` (crafting time) is in seconds or ticks.
-- **(verify)** What the game asks for when an `ingredient-of` (or `product-of`, …) parameter's recipe parameter has been filled in (the variant points the entry at the filled recipe, and warns).
-- **(verify)** Whether the game fills `[item=parameter-0]` in a blueprint's own label and description on placement. Variants leave them as they are for now.
+- **(verify)** Whether `pN_t` (crafting time) is in seconds or ticks (#165).
+- **(verify)** What the game asks for when an `ingredient-of` (or `product-of`, …) parameter's recipe parameter has been filled in (the variant points the entry at the filled recipe, and warns) (#165).
+- **(verify)** Whether the game fills `[item=parameter-0]` in a blueprint's own label and description on placement. Variants leave them as they are for now (#165).
