@@ -10,6 +10,10 @@ files:
   - '!{.eslintcache,eslint.config.mjs,.prettierignore,.prettierrc.yaml,dev-app-update.yml,CHANGELOG.md,README.md}'
   - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
   - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
+# The licence next to the executable, as Electron's own LICENSE.electron.txt is.
+extraFiles:
+  - from: LICENSE
+    to: LICENSE.txt
 asarUnpack:
   - resources/**
   # The Claude Code binary: no process can run a file inside app.asar (src/main/agent/command.ts).
@@ -25,6 +29,8 @@ win:
   target:
     - nsis
 nsis:
+  # Licence page on a fresh install (skipped on updates).
+  license: LICENSE
   artifactName: ${name}-${version}-setup.${ext}
   shortcutName: ${productName}
   uninstallDisplayName: ${productName}
