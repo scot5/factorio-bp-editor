@@ -28,7 +28,15 @@ const NODE_BUILTINS = [
 
 export default defineConfig(
   {
-    ignores: ['**/node_modules', '**/dist', '**/out', 'test-results', 'playwright-report']
+    // .claude holds Claude Code skills and their helper scripts, not app code
+    ignores: [
+      '**/node_modules',
+      '**/dist',
+      '**/out',
+      'test-results',
+      'playwright-report',
+      '.claude'
+    ]
   },
   tseslint.configs.recommended,
   eslintPluginReact.configs.flat.recommended,
