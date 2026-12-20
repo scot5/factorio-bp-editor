@@ -228,9 +228,10 @@ export function findBalancerTool(
 function notFound(args: FindBalancerArgs, tier: BeltTier): unknown {
   const unlimited = { belt: tier.belt, underground: tier.underground, splitter: tier.splitter }
   const reachable = pickTemplate(args, unlimited)
+  const kind = args.tu ? ' throughput-unlimited' : ''
   const message = reachable
     ? `The ${reachable.id} template needs undergrounds that reach farther than ${tier.underground} (${tier.maxDistance} tiles). Try a faster belt.`
-    : `No ${args.inputs} → ${args.outputs}${args.tu ? ' throughput-unlimited' : ''} template fits. Pick one of the available sizes, or build it by hand (get_guide balancers).`
+    : `No ${args.inputs} → ${args.outputs}${kind} template fits. Pick one of the available sizes, or build it by hand (get_guide balancers).`
   return { found: false, message, available: templateSizes() }
 }
 

@@ -88,7 +88,7 @@ export function pickTemplate(
       (tier.maxDistance === undefined || longestUnderground <= tier.maxDistance)
     )
   })
-  return fits.sort((a, b) => bySize(templateSize(a), templateSize(b)))[0]
+  return fits.toSorted((a, b) => bySize(templateSize(a), templateSize(b)))[0]
 }
 
 /**
@@ -159,7 +159,7 @@ export function resolveTier(db: PrototypeDb | null, belt: string = BELT_SUFFIX):
       (n) => db.entities[n]!.type === type && db.entities[n]!.stats?.beltSpeed === speed
     )
     const named = names.find((n) => prefix !== undefined && n === `${prefix}${type}`)
-    const found = named ?? names.sort()[0]
+    const found = named ?? names.toSorted((a, b) => a.localeCompare(b))[0]
     if (!found) throw new TierRefused(`No ${type} has the speed of ${belt}.`)
     return found
   }

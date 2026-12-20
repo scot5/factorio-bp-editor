@@ -50,33 +50,43 @@ export function parseGrid(rows: readonly string[]): ParsedGrid {
   for (let y = 0; y < cells.length; y++) {
     for (let x = 0; x < width; x++) {
       const token = cell(x, y)
-      if (token === '..' || taken.has(`${x},${y}`)) continue
-      const role = ROLES[token[0]!]
-      const direction = DIRECTIONS[token[1]!]
-      if (!role || direction === undefined || token.length !== 2) {
-        throw new Error(`Bad cell "${token}" at ${x},${y}`)
-      }
-      if (role !== 'splitter') {
-        entities.push({
-          role,
-          position: { x: x + 0.5, y: y + 0.5 },
-          direction,
-          ...(role === 'underground' ? { type: token[0] === 'i' ? 'input' : 'output' } : {})
-        } as TemplateEntity)
-        continue
-      }
-      const across = direction % 8 === 0
-      const [ox, oy] = across ? [x + 1, y] : [x, y + 1]
-      if (cell(ox, oy) !== token) throw new Error(`Splitter at ${x},${y} has no second half`)
-      taken.add(`${ox},${oy}`)
-      entities.push({
-        role,
-        position: across ? { x: x + 1, y: y + 0.5 } : { x: x + 0.5, y: y + 1 },
-        direction
-      })
+      if (token !== '..' && !taken.has(`${x},${y}`))
+        entities.push(parseCell(token, x, y, cell, taken))
     }
   }
   return { width, length: cells.length, entities, longestUnderground: longestPair(entities) }
+}
+
+/** One grid token at x,y; a splitter also takes its second half, which it marks in `taken`. */
+function parseCell(
+  token: string,
+  x: number,
+  y: number,
+  cell: (x: number, y: number) => string,
+  taken: Set<string>
+): TemplateEntity {
+  const role = ROLES[token[0]!]
+  const direction = DIRECTIONS[token[1]!]
+  if (!role || direction === undefined || token.length !== 2) {
+    throw new Error(`Bad cell "${token}" at ${x},${y}`)
+  }
+  if (role !== 'splitter') {
+    return {
+      role,
+      position: { x: x + 0.5, y: y + 0.5 },
+      direction,
+      ...(role === 'underground' ? { type: token.startsWith('i') ? 'input' : 'output' } : {})
+    } as TemplateEntity
+  }
+  const across = direction % 8 === 0
+  const [ox, oy] = across ? [x + 1, y] : [x, y + 1]
+  if (cell(ox, oy) !== token) throw new Error(`Splitter at ${x},${y} has no second half`)
+  taken.add(`${ox},${oy}`)
+  return {
+    role,
+    position: across ? { x: x + 1, y: y + 0.5 } : { x: x + 0.5, y: y + 1 },
+    direction
+  }
 }
 
 /** Pairs each entrance with the nearest exit ahead of it facing the same way. */
