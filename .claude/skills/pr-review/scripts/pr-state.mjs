@@ -9,6 +9,7 @@
 //                                         thread got a human comment after <lastCommentId>
 //   node pr-state.mjs comment <pr> <ref> <text|->         PR comment; ref = review:<id> | comment:<id> | note
 //   node pr-state.mjs request-review <pr>                 ask CodeRabbit for a review (re-checks the slot first)
+//   node pr-state.mjs resolve <threadId>                  resolve a thread (bot acknowledgement, nothing to do)
 //   node pr-state.mjs worktree <pr> [--discard]           check out the PR head in its own review worktree
 //   node pr-state.mjs prune                               remove clean review worktrees of PRs that are no longer open
 //   node pr-state.mjs shutdown [--delay-minutes 5]        shut the PC down (refuses with uncommitted or unpushed work)
@@ -207,8 +208,11 @@ async function sonarIssues(n) {
   }))
 }
 
-const listPrs = (state, fields, extra = []) =>
-  ghJson([
+const PR_LIST_LIMIT = 1000
+
+// Every matching PR; fails instead of silently working from a truncated list.
+function listPrs(state, fields, extra = []) {
+  const prs = ghJson([
     'pr',
     'list',
     '--repo',
@@ -216,16 +220,23 @@ const listPrs = (state, fields, extra = []) =>
     '--state',
     state,
     '--limit',
-    '1000',
+    String(PR_LIST_LIMIT),
     '--json',
     fields,
     ...extra
   ])
+  if (prs.length >= PR_LIST_LIMIT)
+    throw new Error(`more than ${PR_LIST_LIMIT - 1} ${state} PRs match: the list may be truncated`)
+  return prs
+}
 
 // ---------- analysis ----------
 
 function coderabbitState(reviews, comments, runs, now) {
-  const crReviews = reviews.filter((r) => isCodeRabbit(r.author?.login) && r.submittedAt)
+  // CodeRabbit's replies in threads also show up as reviews, with an empty body: only real reviews count.
+  const crReviews = reviews.filter(
+    (r) => isCodeRabbit(r.author?.login) && r.submittedAt && r.body?.trim()
+  )
   // CodeRabbit's own notices quote the command ("invoke the `@coderabbitai review` command"): only humans request.
   const lastRequest = maxOrNull(
     comments
@@ -284,8 +295,9 @@ function pendingThreads(threads, me, skip) {
     cs.forEach((c, i) => {
       if (c.author?.login === me && isAgentText(c.body)) lastAgent = i
     })
-    // After our reply, only a human follow-up reopens the thread (bot acknowledgements do not).
-    const pending = lastAgent < 0 || cs.slice(lastAgent + 1).some((c) => !isBot(c.author?.login))
+    // Any later comment on a still unresolved thread reopens it. CodeRabbit resolves the threads whose
+    // fix it accepts, so its reply on an unresolved thread means it disagrees.
+    const pending = lastAgent < cs.length - 1
     if (!pending) continue
     out.push({
       threadId: t.id,
@@ -617,17 +629,25 @@ async function wait(rest) {
   const maxMinutes = option(rest, '--max-minutes', 120)
   const interval = option(rest, '--interval', 4) * 60000
   const deadline = Date.now() + maxMinutes * 60000
+  let last // the latest state, or the latest error
   for (;;) {
+    // Never start another poll after the deadline: return what the last one saw.
+    if (last && Date.now() >= deadline) {
+      if (last instanceof Error) throw last
+      last.timedOut = true
+      console.log(JSON.stringify(last, null, 2))
+      return
+    }
     let s
     try {
       s = await collect(rest[0], skip)
     } catch (e) {
       log(`poll failed: ${e.message.split('\n')[0]}`)
-      const left = deadline - Date.now()
-      if (left <= 0) throw e
-      await sleep(Math.min(interval, left))
+      last = e
+      await sleep(Math.max(0, Math.min(interval, deadline - Date.now())))
       continue
     }
+    last = s
     const left = deadline - Date.now()
     if (s.next !== 'wait' || left <= 0) {
       if (s.next === 'wait') s.timedOut = true
@@ -720,6 +740,16 @@ async function main() {
         `${readText(text)}\n\n<!-- ${MARKER} ${ref} -->`
       )
       console.log(r.html_url)
+      break
+    }
+    case 'resolve': {
+      // For a bot acknowledgement left on an unresolved thread: nothing to change or answer.
+      const id = rest[0]
+      if (!/^PRRT_/.test(id ?? '')) throw new Error('pass the threadId (PRRT_…) from the state')
+      graphql('mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}', {
+        id
+      })
+      console.log(`resolved ${id}`)
       break
     }
     case 'request-review': {

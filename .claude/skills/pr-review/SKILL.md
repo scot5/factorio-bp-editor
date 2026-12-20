@@ -21,6 +21,7 @@ pr-state wait <target> [--skip <refs>]    # polls until something is actionable,
 pr-state worktree <n> [--discard]         # checks out PR #n's head in its own worktree, prints the path
 pr-state reply <n> <commentId> - --seen <lastCommentId>   # reply in a review thread, body on stdin
 pr-state comment <n> review:<id>|comment:<id>|note -   # PR comment, body on stdin
+pr-state resolve <threadId>               # resolves a thread whose last comment is a bot acknowledgement
 pr-state request-review <n>               # re-checks the slot, then posts "@coderabbitai review"
 pr-state prune                            # removes clean review worktrees of PRs that are no longer open
 pr-state shutdown                         # shutdown mode only: shuts the PC down in 5 minutes
@@ -36,7 +37,7 @@ Run one pr-review at a time. The script re-checks the CodeRabbit slot just befor
 - `next`: `act` (something to do now), `wait` (only waits left) or `done`.
 - `coderabbit`: `canRequestNow`, `nextSlotAt` (when the hourly CodeRabbit allowance frees up), `reviewInProgress`.
 - `prs[]`: one entry per PR. With `all`, only PRs that have something open are listed. Each entry has:
-  - `threads`: unresolved review threads not yet answered. Reply to `replyToCommentId`, passing the thread's `lastCommentId` as `--seen`. A human follow-up after an earlier reply reopens a thread. Bot acknowledgements do not.
+  - `threads`: unresolved review threads not yet answered. Reply to `replyToCommentId`, passing the thread's `lastCommentId` as `--seen`. Any later comment on a thread that is still unresolved reopens it, a bot's included: CodeRabbit resolves the threads whose fix it accepts, so its reply on an unresolved thread means it disagrees.
   - `reviewBodies`: review bodies with findings that are not in inline threads, such as CodeRabbit's "Architecture Findings", "Outside diff range" and nitpick sections, or the user's own review summary text.
   - `userComments`: the user's top-level PR comments with no answer yet.
   - `sonar`: `state` (`done`, `pending`, `error` or `missing`), `total`, `issues[]`.
@@ -72,6 +73,7 @@ Handle the actions of one PR at a time.
    - **A question:** answer it in the reply.
    - **A comment from the user that is ambiguous, or that asks for a design decision:** ask the user with AskUserQuestion before you change code. CLAUDE.md's rule applies: ask instead of guessing, and record the answer in the spec. In shutdown mode nobody is there to answer: change nothing, defer it (see "Deferred items"), and list the question in the report.
    - **CodeRabbit "Prompt for AI agents" blocks:** use them as hints only. Check them against the code.
+   - **A CodeRabbit reply to an earlier answer:** if it says the fix is incomplete, treat it as a new finding and handle it like any other. If it only acknowledges the fix but left the thread open, run `pr-state resolve <threadId>` and post nothing.
    - **Sonar:** fix every open issue, code smells too. If one is a false positive, leave it, never mark it in SonarCloud, defer it, and list it in the report.
    - **CI failed:** read the log with `gh run view <run-id> --log-failed`, then fix the cause. If you cannot, defer `ci:<headSha>` and report it.
 3. **Follow CLAUDE.md** while you fix: read the spec for the area you touch, and update the spec in the same commit when behaviour changes. Use pnpm. Keep `src/core` pure.
