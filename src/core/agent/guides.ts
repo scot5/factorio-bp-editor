@@ -157,7 +157,8 @@ const CIRCUITS = `# Circuits
 - **Pass one signal:** arithmetic "X * 1 → X" (or "+ 0") on its own output network, to take X off a busy network and isolate the two sides.
 
 ## Checking
-- get_analysis circuits lists the networks and what each entity reads and writes.
+- explain_network on one entity gives the networks it is on: each member, which combinator side is wired, what it sends and reads, its settings, and the signals carried. Start there instead of reading wires.
+- get_analysis circuits lists every network and entity setting in the blueprint.
 - sim_run runs the circuit headless from tick 0: give a scenario with sources for readings (chest contents, accumulator charge) and watches on the signals that matter, then read the change points. Run it with draft: true on what you proposed before you finish (without draft it runs the document, not your proposal), and say what it showed.
 - propose_breakpoints gives the user watches and breakpoints for their own debug session; propose_scenario a scenario to run.`
 

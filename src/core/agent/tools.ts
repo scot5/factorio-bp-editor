@@ -39,6 +39,7 @@ import {
 } from '../sim'
 import type { Instance } from '../subbp'
 import { BeltToolRefused, checkBalancerTool, traceBeltTool } from './belt-tools'
+import { CircuitToolRefused, explainNetworkTool } from './circuit-tools'
 import { GUIDE_TOPICS, GUIDES } from './guides'
 import { blueprintFromJson, blueprintFromString, IMPORT_BLUEPRINT, ImportRefused } from './import'
 import { AGENT_OP, type AgentOp } from './ops'
@@ -225,6 +226,7 @@ export const TOOL_INPUTS = {
     upstream: z.boolean().optional().describe('Follow the line back to where it starts instead.'),
     draft
   }),
+  explain_network: z.object({ entity_number: z.int().positive(), draft }),
   check_balancer: z.object({
     area: area.optional(),
     entity_numbers: z
@@ -313,6 +315,8 @@ export const TOOL_DESCRIPTIONS: Readonly<Record<ToolName, string>> = {
     'The blueprint’s parameter entries in order (id or number, placeholder, name, value, formula, variable, dependency, whether the game asks for it) and the entity_numbers whose settings use each (get_guide parameters).',
   trace_belt:
     'Follows a belt line from a belt, underground belt or splitter: each step (entity_number, kind, position, direction), the belts that side-load onto it with the lane they fill, belts that join it, and how it ends (open or blocked end, splitter with what each half feeds, loop; upstream: start or merge). Use it instead of reading belts tile by tile.',
+  explain_network:
+    'The red and green circuit networks an entity is on: per network its members (entity_number, name, which side of a combinator is wired, the signals each sends, whether it reads the network, its settings as text) and the signals it carries with their senders. Use it instead of rebuilding networks from wires (get_guide circuits).',
   check_balancer:
     'Checks the splitter network in an area (or given entities): its inputs and outputs, shares[i][o] (the part of input i reaching output o), whether every input reaches every output, whether it is balanced, and whether it is throughput-unlimited (any k inputs can fill any k outputs). Whole belts, no lanes. Run it before proposing a balancer and after every change (get_guide balancers).',
   get_selection: 'entity_numbers the user has selected right now.',
@@ -400,6 +404,17 @@ const RUNNERS: { [N in ToolName]: Runner<N> } = {
     beltTool(() =>
       traceBeltTool(blueprintOf(ctx).layout, typeLookup(ctx), entity_number, upstream ?? false)
     ),
+  explain_network: async (ctx, { entity_number }) => {
+    const { blueprint, layout } = blueprintOf(ctx)
+    // The circuits report comes from the analysis worker, as for get_analysis.
+    const report = (await ctx.analyse(blueprint)).circuits
+    try {
+      return explainNetworkTool(layout, lookupOf(ctx.db), report, entity_number)
+    } catch (error) {
+      if (error instanceof CircuitToolRefused) throw new ToolError(error.code, error.message)
+      throw error
+    }
+  },
   check_balancer: (ctx, args) =>
     beltTool(() => checkBalancerTool(blueprintOf(ctx).layout, typeLookup(ctx), args)),
   get_guide: (_ctx, { topic }) => ({
