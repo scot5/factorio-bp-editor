@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { circuits } from '../analysis'
 import { layoutBlueprint, type Blueprint, type BlueprintLayout } from '../model'
 import type { PrototypeLookup } from '../prototypes'
 import { CircuitToolRefused, explainNetworkTool, MAX_MEMBERS } from './circuit-tools'
@@ -12,6 +13,10 @@ const TYPES: Record<string, string> = {
 }
 const lookup: PrototypeLookup = (name) =>
   TYPES[name] ? { type: TYPES[name], width: 1, height: 1 } : undefined
+
+/** explain_network with the circuits report the analysis worker would give. */
+const explain = (layout: BlueprintLayout, entityNumber: number): unknown =>
+  explainNetworkTool(layout, lookup, circuits(layout, lookup), entityNumber)
 
 const A = { type: 'virtual', name: 'signal-A' }
 const B = { type: 'virtual', name: 'signal-B' }
@@ -71,7 +76,7 @@ const circuit = layoutOf(
 
 describe('explain_network', () => {
   it('gives a combinator’s networks with the side wired and each member’s part', () => {
-    const result = explainNetworkTool(circuit, lookup, 2) as {
+    const result = explain(circuit, 2) as {
       entity: { settings: string[] }
       networks: Record<string, unknown>[]
     }
@@ -86,7 +91,7 @@ describe('explain_network', () => {
           expect.objectContaining({
             entity_number: 1,
             name: 'constant-combinator',
-            sides: ['input'],
+            sides: ['output'],
             sends: ['[virtual-signal=signal-A]'],
             reads: false
           }),
@@ -114,7 +119,7 @@ describe('explain_network', () => {
   })
 
   it('gives other entities their settings and no sides', () => {
-    const result = explainNetworkTool(circuit, lookup, 3) as {
+    const result = explain(circuit, 3) as {
       networks: { members: Record<string, unknown>[] }[]
     }
     expect(result.networks).toHaveLength(1)
@@ -124,11 +129,11 @@ describe('explain_network', () => {
   })
 
   it('says when the entity is on no wire, and refuses an unknown one', () => {
-    expect(explainNetworkTool(circuit, lookup, 4)).toMatchObject({
+    expect(explain(circuit, 4)).toMatchObject({
       networks: [],
       note: 'Not on a red or green wire.'
     })
-    expect(() => explainNetworkTool(circuit, lookup, 99)).toThrow(CircuitToolRefused)
+    expect(() => explain(circuit, 99)).toThrow(CircuitToolRefused)
   })
 
   it('cuts a large network', () => {
@@ -137,7 +142,7 @@ describe('explain_network', () => {
     const wires = poles
       .slice(1)
       .map((_, i): [number, number, number, number] => [i + 1, 1, i + 2, 1])
-    const result = explainNetworkTool(layoutOf(poles, wires), lookup, 1) as {
+    const result = explain(layoutOf(poles, wires), 1) as {
       networks: { member_count: number; members: unknown[]; truncated?: boolean }[]
     }
     expect(result.networks[0]).toMatchObject({ member_count: count, truncated: true })

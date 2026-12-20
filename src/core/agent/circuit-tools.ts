@@ -1,10 +1,11 @@
-import { circuits, signalTag, type CarriedSignal, type CircuitNetwork } from '../analysis'
+import { signalTag, type CarriedSignal, type CircuitNetwork, type CircuitReport } from '../analysis'
 import { WireConnectorId, type BlueprintLayout, type EntityLayout, type Wire } from '../model'
 import type { PrototypeLookup } from '../prototypes'
 
 /**
  * The `explain_network` tool (docs/spec/07-agent-acp.md § Read tools): the
- * circuit networks one entity is on, from the circuits report (06), with
+ * circuit networks one entity is on, from the circuits report (06; the
+ * caller passes the analysis worker's), with
  * layout indexes turned into entity_numbers and each member's part in words.
  */
 
@@ -28,15 +29,22 @@ const COMBINATOR_OUTPUTS: ReadonlySet<number> = new Set([
   WireConnectorId.CombinatorOutputGreen
 ])
 
-const sideOf = (connector: number): Side => (COMBINATOR_OUTPUTS.has(connector) ? 'output' : 'input')
+/** A constant combinator only writes, on 1/2; the others read on 1/2 and write on 3/4 (sim/graph.ts). */
+const sideOf = (type: string, connector: number): Side =>
+  type === 'constant-combinator' || COMBINATOR_OUTPUTS.has(connector) ? 'output' : 'input'
 
 /** The sides an entity's wire ends on this network use (combinators have two). */
-function sidesOn(network: CircuitNetwork, wires: readonly Wire[], entity: number): Set<Side> {
+function sidesOn(
+  network: CircuitNetwork,
+  wires: readonly Wire[],
+  entity: number,
+  type: string
+): Set<Side> {
   const sides = new Set<Side>()
   for (const i of network.wires) {
     const w = wires[i]
     if (!w) continue
-    for (const end of [w.a, w.b]) if (end.entity === entity) sides.add(sideOf(end.connector))
+    for (const end of [w.a, w.b]) if (end.entity === entity) sides.add(sideOf(type, end.connector))
   }
   return sides
 }
@@ -46,6 +54,7 @@ const signalText = (s: CarriedSignal): string => (s.signal ? signalTag(s.signal)
 export function explainNetworkTool(
   layout: BlueprintLayout,
   lookup: PrototypeLookup,
+  report: CircuitReport,
   entityNumber: number
 ): unknown {
   const target = layout.entities.find((e) => e.entity.entity_number === entityNumber)
@@ -55,16 +64,15 @@ export function explainNetworkTool(
       `No entity ${entityNumber}. Read the blueprint again.`
     )
   }
-  const report = circuits(layout, lookup)
   const settings = new Map<number, string[]>()
   for (const row of report.entities) for (const i of row.indexes) settings.set(i, row.lines)
-  const combinator = (e: EntityLayout): boolean =>
-    (lookup(e.entity.name)?.type ?? '').endsWith('-combinator')
+  const typeOf = (e: EntityLayout): string => lookup(e.entity.name)?.type ?? ''
+  const combinator = (e: EntityLayout): boolean => typeOf(e).endsWith('-combinator')
   const describe = (index: number, network: CircuitNetwork): unknown => {
     const e = layout.entities[index]!
     const number = e.entity.entity_number
     const sends = network.signals.filter((s) => s.sources.includes(index)).map(signalText)
-    const sides = combinator(e) ? [...sidesOn(network, layout.wires, number)] : undefined
+    const sides = combinator(e) ? [...sidesOn(network, layout.wires, number, typeOf(e))] : undefined
     return {
       entity_number: number,
       name: e.entity.name,
@@ -81,7 +89,7 @@ export function explainNetworkTool(
       color: n.color,
       id: n.id,
       ...(combinator(target)
-        ? { side: [...sidesOn(n, layout.wires, entityNumber)].join(' and ') }
+        ? { side: [...sidesOn(n, layout.wires, entityNumber, typeOf(target))].join(' and ') }
         : {}),
       member_count: n.members.length,
       members: n.members.slice(0, MAX_MEMBERS).map((i) => describe(i, n)),

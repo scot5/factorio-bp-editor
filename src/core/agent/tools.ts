@@ -404,9 +404,12 @@ const RUNNERS: { [N in ToolName]: Runner<N> } = {
     beltTool(() =>
       traceBeltTool(blueprintOf(ctx).layout, typeLookup(ctx), entity_number, upstream ?? false)
     ),
-  explain_network: (ctx, { entity_number }) => {
+  explain_network: async (ctx, { entity_number }) => {
+    const { blueprint, layout } = blueprintOf(ctx)
+    // The circuits report comes from the analysis worker, as for get_analysis.
+    const report = (await ctx.analyse(blueprint)).circuits
     try {
-      return explainNetworkTool(blueprintOf(ctx).layout, lookupOf(ctx.db), entity_number)
+      return explainNetworkTool(layout, lookupOf(ctx.db), report, entity_number)
     } catch (error) {
       if (error instanceof CircuitToolRefused) throw new ToolError(error.code, error.message)
       throw error
