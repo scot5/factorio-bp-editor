@@ -1,0 +1,91 @@
+# Parsed by .claude/skills/file-issue/scripts/issues.mjs: keep one key per line, and keep the `area`, `found` and `source` fields.
+name: Bug
+description: Something does not work as the spec says, or crashes.
+labels: [bug]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happens
+      description: The wrong behaviour, in one or two sentences.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Numbered steps from a fresh start. Mention whether game data was loaded.
+      placeholder: |
+        1. Import the blueprint below
+        2. Select the inserter
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected
+      description: What should happen instead. Link the spec section if there is one.
+    validations:
+      required: true
+  - type: textarea
+    id: where
+    attributes:
+      label: Where
+      description: Code paths or spec sections involved, if known.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: App version, or the commit for a dev build.
+      placeholder: 0.1.0
+  - type: textarea
+    id: blueprint
+    attributes:
+      label: Blueprint string
+      description: A string that shows the problem. Only share strings you have the right to share.
+      render: text
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Error messages, stack traces, test output.
+      render: shell
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: The part of the app, with the spec that covers it. Gets the matching `area:` label.
+      options:
+        - 'app: shell, IPC, settings, packaging, updates (spec 01)'
+        - 'codec: decoding, encoding, model, migrations (spec 02)'
+        - 'assets: install detection, data dump, sprites, icons (spec 03)'
+        - 'canvas: rendering, overlays, layout (spec 04)'
+        - 'editor: edit commands, undo, inspector, export (spec 05)'
+        - 'analysis: rates, power, validation, diff (spec 06)'
+        - 'agent: ACP client, MCP tools, agent UI (spec 07)'
+        - 'library: entries, folders, books (spec 08)'
+        - 'circuit: circuit simulation and debugger (spec 09)'
+        - 'variants: variants and parameters (spec 10)'
+        - 'sub-blueprints: sub-blueprint instances (spec 11)'
+        - 'tooling: tests, CI, scripts, skills'
+    validations:
+      required: true
+  - type: dropdown
+    id: found
+    attributes:
+      label: Found during
+      options:
+        - Development
+        - PR review
+        - Testing
+        - Using the app
+        - Playing the game
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: Found in
+      description: Link to the PR, review comment or commit where this came up.
+      placeholder: 'https://github.com/scot5/factorio-bp-editor/pull/123#discussion_r1'

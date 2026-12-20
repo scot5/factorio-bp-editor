@@ -6,7 +6,7 @@ Guidance for working in this repository. Read this first, then the spec section 
 
 An Electron + React (Vite) desktop app to analyse, visualise and edit Factorio blueprint strings, with an optional Claude agent connected over ACP. The spec in [docs/spec/](docs/spec/README.md) is the source of truth for behaviour and architecture.
 
-Status: 0.1.0 is released. M1–M8 are done: codec, viewer with game data and sprites, analysis reports and blueprint diff, the editor (commands with undo/redo in `src/core/edit`), the Claude agent with proposal review, the library, and packaging with auto-update. Work is now fixes and the remaining "Not yet" items in the specs. Releases: bump `version` in `package.json`, merge, push the tag `vX.Y.Z`, then publish the draft release that the release workflow creates ([01 § Packaging and updates](docs/spec/01-architecture.md#packaging-and-updates)). **Start with `docs/plan/remaining-work.md`** if it exists: a local handoff plan with the current state, environment facts, lessons learned, and the remaining work as PR-sized steps (history is in `docs/plan/implementation-plan.md`). Update both as work lands. **`docs/plan/` is local only and gitignored: never commit it.** Only specs (`docs/spec/`) are committed. Work **one PR per step**: push, open the PR, and wait for the user to merge before starting the next step.
+Status: 0.1.0 is released. M1–M8 are done: codec, viewer with game data and sprites, analysis reports and blueprint diff, the editor (commands with undo/redo in `src/core/edit`), the Claude agent with proposal review, the library, and packaging with auto-update. Work is now fixes and the remaining "Not yet" items in the specs. Releases: bump `version` in `package.json`, merge, push the tag `vX.Y.Z`, then publish the draft release that the release workflow creates ([01 § Packaging and updates](docs/spec/01-architecture.md#packaging-and-updates)). **Start with `docs/plan/remaining-work.md`** if it exists: a local handoff plan with the current state, environment facts, lessons learned, and the remaining work as PR-sized steps (history is in `docs/plan/implementation-plan.md`). Update both as work lands. Gaps and follow-ups found along the way go to GitHub issues, not the plan (see [Gaps and follow-ups](#gaps-and-follow-ups)). **`docs/plan/` is local only and gitignored: never commit it.** Only specs (`docs/spec/`) are committed. Work **one PR per step**: push, open the PR, and wait for the user to merge before starting the next step.
 
 ## Read the spec before you change code
 
@@ -101,6 +101,19 @@ From [07-agent-acp.md](docs/spec/07-agent-acp.md):
 - PixiJS code stays in `src/renderer/canvas`. React components do not hold Pixi objects in state.
 - Put unit tests next to the code (`*.test.ts`). Every `core` module needs tests, and the codec and edit commands need thorough ones.
 - Prefer small, focused modules. Name things after Factorio terms (entity, prototype, recipe, insert plan, wire connector) as the game and API docs use them.
+
+## Gaps and follow-ups
+
+Track every gap you find and do not fix in the current change as a **GitHub issue**, with the `file-issue` skill ([.claude/skills/file-issue](.claude/skills/file-issue/SKILL.md)). Never in `docs/plan/`, and never as a bare `TODO` in code. You may file issues without asking: use the skill on your own while you work.
+
+- **During development:** a spec "Not yet" item you add, a bug you notice nearby (also one that predates your change), a shortcut you take, a flaky test, a game behaviour or format to check in game. Add `(#<n>)` to a "Not yet" item, and list the issues under `Follow-ups` in the PR description.
+- **During review:** a valid finding that is out of scope for the PR. Reply `Not changed here: tracked in #<n>.` Findings you fix, or judge wrong, get no issue.
+- **Before filing,** search for a duplicate. Comment on an open one instead of filing a second.
+- **Types** follow the issue forms in `.github/ISSUE_TEMPLATE/`: `bug`, `gap`, `tech-debt`, `verify-in-game`, `feature` (label `enhancement`). Each issue also gets one `area: <key>` label that matches a spec. Blank issues are off.
+- **Report** the issues you filed in your final message.
+- The repository is public: no secrets, local paths, Factorio files or blueprint strings the user has not cleared.
+
+The user can run `/file-issue <description>` to have an issue written with follow-up questions. When you pick up an issue, reference it in the PR (`Fixes #<n>`).
 
 ## Git
 

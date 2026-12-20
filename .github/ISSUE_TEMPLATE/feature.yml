@@ -1,0 +1,67 @@
+# Parsed by .claude/skills/file-issue/scripts/issues.mjs: keep one key per line, and keep the `area`, `found` and `source` fields.
+name: Feature request
+description: A new capability that is not in the spec yet.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Need
+      description: What you want to do, and why the app does not let you today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: How it could work, from the user's side.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: Workarounds, or other designs you considered.
+  - type: textarea
+    id: where
+    attributes:
+      label: Spec impact
+      description: Which spec sections would change or be added.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: The part of the app, with the spec that covers it. Gets the matching `area:` label.
+      options:
+        - 'app: shell, IPC, settings, packaging, updates (spec 01)'
+        - 'codec: decoding, encoding, model, migrations (spec 02)'
+        - 'assets: install detection, data dump, sprites, icons (spec 03)'
+        - 'canvas: rendering, overlays, layout (spec 04)'
+        - 'editor: edit commands, undo, inspector, export (spec 05)'
+        - 'analysis: rates, power, validation, diff (spec 06)'
+        - 'agent: ACP client, MCP tools, agent UI (spec 07)'
+        - 'library: entries, folders, books (spec 08)'
+        - 'circuit: circuit simulation and debugger (spec 09)'
+        - 'variants: variants and parameters (spec 10)'
+        - 'sub-blueprints: sub-blueprint instances (spec 11)'
+        - 'tooling: tests, CI, scripts, skills'
+    validations:
+      required: true
+  - type: dropdown
+    id: found
+    attributes:
+      label: Found during
+      options:
+        - Development
+        - PR review
+        - Testing
+        - Using the app
+        - Playing the game
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: Found in
+      description: Link to the PR, review comment or commit where this came up.
+      placeholder: 'https://github.com/scot5/factorio-bp-editor/pull/123#discussion_r1'

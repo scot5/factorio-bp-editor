@@ -3,7 +3,7 @@ name: pr-review
 description: Work through review feedback on this repo's open PRs. Fixes and replies to the user's and CodeRabbit's comments, fixes open SonarCloud issues and failed CI, requests a first CodeRabbit review where none was done (one review per hour), and waits with a script while only waits are left. Pass a PR number, "all", or nothing for the current branch's PR. Add "shutdown" to shut the PC down once the queued work is done.
 argument-hint: "[<pr-number> | all] [shutdown]"
 disable-model-invocation: true
-allowed-tools: Bash(node .claude/skills/pr-review/scripts/pr-state.mjs:*)
+allowed-tools: Bash(node .claude/skills/pr-review/scripts/pr-state.mjs:*), Bash(node .claude/skills/file-issue/scripts/issues.mjs:*)
 ---
 
 # PR review
@@ -68,6 +68,7 @@ Handle the actions of one PR at a time.
 1. **Check out.** Run `pr-state worktree <n>`. It prints `path` (`<checkout>-pr-review/pr-<n>`, next to this checkout, reused across runs), `branch` and `needsInstall`. If `needsInstall` is true, run `pnpm install --frozen-lockfile` in `path`. Run every git and pnpm command for this PR in `path` (`git -C <path> …`, or `cd <path> && pnpm …`), and edit files under `path`. If the script refuses because the worktree holds unpushed or uncommitted work from an earlier run, look at it: push it if it is finished and passes the checks, otherwise rerun with `--discard`.
 2. **Triage every item** before you change anything. Read the code that each comment points at.
    - **Valid:** fix it.
+   - **Valid, but out of scope for this PR** (another area, a larger change, a bug that predates the PR, or a design decision this PR does not need): change nothing here. File it with the `file-issue` skill in agent mode (`found`: PR review, `source`: the comment's URL), and reply `Not changed here: tracked in #<n>.` Do this in shutdown mode too.
    - **Wrong, or not worth doing:** change nothing, and reply `Not changed: <reason>.`
    - **Already fixed** by a later commit: reply `Already fixed in <sha>: <how>.`
    - **A question:** answer it in the reply.
@@ -75,7 +76,7 @@ Handle the actions of one PR at a time.
    - **CodeRabbit "Prompt for AI agents" blocks:** use them as hints only. Check them against the code.
    - **A CodeRabbit reply to an earlier answer:** if it says the fix is incomplete, treat it as a new finding and handle it like any other. If it only acknowledges the fix but left the thread open, run `pr-state resolve <threadId>` and post nothing.
    - **Sonar:** fix every open issue, code smells too. If one is a false positive, leave it, never mark it in SonarCloud, defer it, and list it in the report.
-   - **CI failed:** read the log with `gh run view <run-id> --log-failed`, then fix the cause. If you cannot, defer `ci:<headSha>` and report it.
+   - **CI failed:** read the log with `gh run view <run-id> --log-failed`, then fix the cause. If you cannot, defer `ci:<headSha>` and report it. If the failure is a flaky test that the PR did not touch, find or file a `tech-debt` issue with the `file-issue` skill and say so in the report.
 3. **Follow CLAUDE.md** while you fix: read the spec for the area you touch, and update the spec in the same commit when behaviour changes. Use pnpm. Keep `src/core` pure.
 4. **Check** in `path`: run `pnpm typecheck`, `pnpm lint` and `pnpm test`. If you touched `src/main`, `src/preload` or `src/renderer`, also run `FBE_WINDOW_DISPLAY=1 pnpm test:e2e`. All must pass before you push.
 5. **Commit.** Make focused commits, for example `Review fixes: <summary>`, or one commit per topic when the fixes are unrelated. End each message with the co-author trailer from your session's instructions. Never commit `docs/plan/`.
@@ -105,5 +106,6 @@ When `next` is `done`, or when you stop:
 
 - One line per PR handled: the link, then what was fixed (with short shas), what was not changed and why, and the Sonar and CI result. Say so when `sonar.state` is `missing` (Sonar never ran on the head): that is not a pass.
 - CodeRabbit: which PRs got a review request, and which still wait for a slot.
+- Issues filed or commented on with `file-issue`: `#<n> <title>`.
 - Anything left for the user: deferred items (questions, false positives, CI failures) and stacked PRs that may need the same fix.
 - In shutdown mode: whether the shutdown was scheduled, and if not, why.
