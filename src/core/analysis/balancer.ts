@@ -190,6 +190,76 @@ function spread(
   return { shares, lost, unfinished }
 }
 
+/**
+ * Every input's shares. A network without loops takes one pass in
+ * topological order, carrying every input's amount at once; one with loops
+ * spreads each input until it settles.
+ */
+function spreadAll(
+  graph: BeltGraph,
+  p: Ports
+): { shares: number[]; lost: number; unfinished: number }[] {
+  const order = topologicalOrder(graph, p)
+  if (!order) return p.inputs.map((input) => spread(graph, p, input.node))
+  const n = p.inputs.length
+  // Per node, only the inputs that reach it (input index -> amount), dropped
+  // once the node is passed on: storage follows the flow, not nodes × inputs.
+  const amounts = new Map<number, Map<number, number>>()
+  const add = (node: number, input: number, amount: number): void => {
+    let here = amounts.get(node)
+    if (!here) {
+      here = new Map()
+      amounts.set(node, here)
+    }
+    here.set(input, (here.get(input) ?? 0) + amount)
+  }
+  p.inputs.forEach((input, i) => add(input.node, i, 1))
+  const shares = p.inputs.map(() => new Array<number>(p.outputs.length).fill(0))
+  const lost = new Array<number>(n).fill(0)
+  for (const index of order) {
+    const here = amounts.get(index)
+    if (!here) continue
+    amounts.delete(index)
+    const node = graph.nodes.get(index)!
+    const outs = p.outs.get(index)!
+    const blocked = outs.every((o) => o === null)
+    const parts = node.halves && !blocked ? splitParts(node, outs) : [1]
+    for (const [i, amount] of here) {
+      if (blocked) {
+        lost[i]! += amount
+        continue
+      }
+      outs.forEach((o, h) => {
+        const part = amount * parts[h]!
+        if (o === null || part === 0) return
+        if ('port' in o) shares[i]![o.port]! += part
+        else add(o.node, i, part)
+      })
+    }
+  }
+  return shares.map((row, i) => ({ shares: row, lost: lost[i]!, unfinished: 0 }))
+}
+
+/** The nodes in an order where each comes after everything that passes items to it; null with a loop. */
+function topologicalOrder(graph: BeltGraph, p: Ports): number[] | null {
+  const targets = (index: number): number[] =>
+    p.outs.get(index)!.flatMap((o) => (o !== null && 'node' in o ? [o.node] : []))
+  const incoming = new Map<number, number>()
+  for (const index of graph.nodes.keys()) incoming.set(index, 0)
+  for (const index of graph.nodes.keys()) {
+    for (const t of new Set(targets(index))) incoming.set(t, incoming.get(t)! + 1)
+  }
+  const order = [...graph.nodes.keys()].filter((i) => incoming.get(i) === 0)
+  for (const index of order) {
+    for (const t of new Set(targets(index))) {
+      const left = incoming.get(t)! - 1
+      incoming.set(t, left)
+      if (left === 0) order.push(t)
+    }
+  }
+  return order.length === graph.nodes.size ? order : null
+}
+
 // ---------------------------------------------------------------- max flow
 
 interface FlowNet {
@@ -382,8 +452,7 @@ export function checkBalancer(graph: BeltGraph, options: BalancerOptions = {}): 
   const exact: number[][] = []
   const lost: number[] = []
   let unfinished = 0
-  for (const input of p.inputs) {
-    const result = spread(graph, p, input.node)
+  for (const result of spreadAll(graph, p)) {
     exact.push(result.shares)
     lost.push(round(result.lost))
     unfinished = Math.max(unfinished, result.unfinished)
