@@ -33,7 +33,7 @@ Belt speeds, underground max_distance and every other number come from lookup_pr
 - Place both ends in one propose_edits call with place and properties: { "type": "input" } or { "type": "output" }.
 
 ## Laying belts
-- place_line lays a straight run in one op, facing the way it runs from from to to (give direction to override). Corners need no special entity: the next run starts on the tile after the corner, facing its new way.
+- place_line lays a straight run in one op, facing the way it runs from from to to (give direction to override). Corners need no special entity, but the corner tile must face the new way: end a run one tile before the corner and start the next run on the corner tile. (A run that ends on the corner leaves it facing the old way, and it outputs past the next run.)
 - copy repeats entities you placed (a lane, a splitter stage, a cell) with the wires among them; created_entities in the result are the new entity_numbers.
 
 ## Splitters
@@ -130,7 +130,7 @@ A balancer is a splitter network that takes N input belts to M output belts.
 ## Changing a balancer (flatter, shorter, other size)
 1. get_ascii_map and query_entities detail "full" of the area; check_balancer to record the current shares and TU result.
 2. Plan the new stage layout in words first: which belts each stage pairs and where belts cross. If it needs many crossings, tell the user the trade-off and ask before you build it.
-3. Propose it in one propose_edits (or propose_import for a new design in an empty area), then check_balancer with draft: true.
+3. Propose it in one propose_edits, also for a new balancer in unused space; propose_import replaces the whole blueprint, so use it only when the blueprint is empty or the user wants it replaced. Then check_balancer with draft: true.
 4. Fix failures in one follow-up: a failure lists the inputs and outputs that cannot carry full belts, which points at the stage that does not mix them. Stop after two rounds and report what is left.`
 
 const CIRCUITS = `# Circuits
@@ -158,7 +158,7 @@ const CIRCUITS = `# Circuits
 
 ## Checking
 - get_analysis circuits lists the networks and what each entity reads and writes.
-- sim_run runs the circuit headless from tick 0: give a scenario with sources for readings (chest contents, accumulator charge) and watches on the signals that matter, then read the change points. Run it on what you proposed before you finish, and say what it showed.
+- sim_run runs the circuit headless from tick 0: give a scenario with sources for readings (chest contents, accumulator charge) and watches on the signals that matter, then read the change points. Run it with draft: true on what you proposed before you finish (without draft it runs the document, not your proposal), and say what it showed.
 - propose_breakpoints gives the user watches and breakpoints for their own debug session; propose_scenario a scenario to run.`
 
 const TRAINS = `# Trains
@@ -170,13 +170,13 @@ const TRAINS = `# Trains
 - Stackers: parallel waiting lanes before a station, entered and left through chain signals, each lane a block as long as the train.
 
 ## Loading and unloading
-- Measure the wagon pitch (locomotive and wagon spacing) from a station or train already in the blueprint, or from the rolling stock in lookup_prototype; build one wagon's worth and repeat it with the same spacing.
+- Measure the wagon pitch (locomotive and wagon spacing) from a station or train already in the blueprint; the tools do not give it otherwise, so with nothing to measure ask the user (7 tiles in the base game). Build one wagon's worth and repeat it with the same spacing.
 - An inserter reaches the wagon from the tiles along its length, on both sides; one inserter per tile, with a chest behind it as a buffer, is the usual full layout.
 - Unloading onto belts: each wagon's inserters fill chests, other inserters move chests onto belts; merge the belts so every wagon feeds the output, and use trace_belt to check every chest line reaches it.
-- Even loading or unloading across wagons: each inserter should act only on its own chest compared with the average of all chests. Build it with the chests wired together into an arithmetic "Each / -N" (N = the number of chests), and wire each inserter so that it sees its own chest plus that negative average and nothing else; enable it while the item is below (loading) or above (unloading) 0. This wiring is easy to get wrong: check it with sim_run (sources for the chest contents, watches on two inserters) before you finish.
+- Even loading or unloading across wagons: each inserter should act only on its own chest compared with the average of all chests. Build it with the chests wired together into an arithmetic "Each / -N" (N = the number of chests), and wire each inserter so that it sees its own chest plus that negative average and nothing else; enable it while the item is ≤ 0 (loading: its chest holds no more than the average) or ≥ 0 (unloading: no less). Use ≤ and ≥, not < and >: with strict tests every inserter stops when all chests are equal. This wiring is easy to get wrong: check it with sim_run draft: true (sources for the chest contents, watches on two inserters) before you finish.
 
 ## Circuit control of a station
-- Train limit: the stop's set_trains_limit takes the limit from a signal (L by default). Read the station's chests, divide by one train's load (arithmetic), and send the result to the stop as L, so trains come only when a full load is there (provider) or there is room for one (requester).
+- Train limit: the stop's set_trains_limit takes the limit from a signal (L by default). A provider reads its chests and divides the contents by one train's load; a requester subtracts the contents from the buffer's capacity first and divides that free space by one train's load. Send the result (arithmetic combinators) to the stop as L, so trains come only when a full load is there (provider) or there is room for one (requester).
 - The stop can read the stopped train's cargo, the stopped train (T) and the trains on the way (C), and send its input signals to the train for leave conditions.
 - sim_run simulates train stops with scenario trains (arrivals, leave conditions, held trains): use it to check limits, priorities and enable conditions.
 

@@ -165,19 +165,29 @@ function pass(
   return 0
 }
 
-/** Pushes one unit from `start` until it has all reached outputs (or is lost in a loop or a dead end). */
-function spread(graph: BeltGraph, p: Ports, start: number): { shares: number[]; lost: number } {
+/**
+ * Pushes one unit from `start` until it has all reached outputs (or is lost in
+ * a dead end). Rounds: one per node for a path through every node, plus room
+ * for loops to converge; flow still moving after them is `unfinished`, not lost.
+ */
+function spread(
+  graph: BeltGraph,
+  p: Ports,
+  start: number
+): { shares: number[]; lost: number; unfinished: number } {
   const shares = new Array<number>(p.outputs.length).fill(0)
   let pending = new Map<number, number>([[start, 1]])
   let lost = 0
-  for (let round = 0; round < 100_000 && pending.size > 0; round++) {
+  const rounds = graph.nodes.size + 100_000
+  for (let round = 0; round < rounds && pending.size > 0; round++) {
     const next = new Map<number, number>()
     for (const [i, amount] of pending)
       lost += pass(graph.nodes.get(i)!, p.outs.get(i)!, amount, shares, next)
     pending = next
   }
-  for (const amount of pending.values()) lost += amount
-  return { shares, lost }
+  let unfinished = 0
+  for (const amount of pending.values()) unfinished += amount
+  return { shares, lost, unfinished }
 }
 
 /**
@@ -185,7 +195,10 @@ function spread(graph: BeltGraph, p: Ports, start: number): { shares: number[]; 
  * topological order, carrying every input's amount at once; one with loops
  * spreads each input until it settles.
  */
-function spreadAll(graph: BeltGraph, p: Ports): { shares: number[]; lost: number }[] {
+function spreadAll(
+  graph: BeltGraph,
+  p: Ports
+): { shares: number[]; lost: number; unfinished: number }[] {
   const order = topologicalOrder(graph, p)
   if (!order) return p.inputs.map((input) => spread(graph, p, input.node))
   const n = p.inputs.length
@@ -223,7 +236,7 @@ function spreadAll(graph: BeltGraph, p: Ports): { shares: number[]; lost: number
       })
     }
   }
-  return shares.map((row, i) => ({ shares: row, lost: lost[i]! }))
+  return shares.map((row, i) => ({ shares: row, lost: lost[i]!, unfinished: 0 }))
 }
 
 /** The nodes in an order where each comes after everything that passes items to it; null with a loop. */
@@ -430,18 +443,27 @@ export interface BalancerOptions {
 
 export function checkBalancer(graph: BeltGraph, options: BalancerOptions = {}): BalancerReport {
   const now = options.now ?? Date.now
-  const deadline = now() + (options.budgetMs ?? 2000)
   const p = ports(graph)
   const notes: string[] = [
     'Whole belts only: lanes are not modelled, so a side-load counts as a full merge.'
   ]
-  const raw = spreadAll(graph, p)
-  const shares = raw.map((r) => r.shares.map(round))
-  const lost = raw.map((r) => round(r.lost))
+  // Unrounded for the verdicts: a share after many splits can round to 0 and still arrive.
+  const exact: number[][] = []
+  const lost: number[] = []
+  let unfinished = 0
+  for (const result of spreadAll(graph, p)) {
+    exact.push(result.shares)
+    lost.push(round(result.lost))
+    unfinished = Math.max(unfinished, result.unfinished)
+  }
+  if (unfinished > EPS)
+    notes.push(
+      'The shares did not settle within the round limit: they leave out items still on their way.'
+    )
   const m = p.outputs.length
-  const all_reach_all = m > 0 && shares.every((row) => row.every((s) => s > EPS))
+  const all_reach_all = m > 0 && exact.every((row) => row.every((s) => s > EPS))
   const balanced =
-    all_reach_all && shares.every((row) => row.every((s) => Math.abs(s - 1 / m) < 1e-3))
+    all_reach_all && exact.every((row) => row.every((s) => Math.abs(s - 1 / m) < 1e-3))
   const filtered = [...graph.nodes.values()].some(
     (n) =>
       n.kind === 'splitter' &&
@@ -451,6 +473,8 @@ export function checkBalancer(graph: BeltGraph, options: BalancerOptions = {}): 
     notes.push(
       'Splitter filters and input priorities are ignored; output priorities send everything to their side.'
     )
+  // The budget covers the throughput check only; the shares above have none (06 § 8).
+  const deadline = now() + (options.budgetMs ?? 2000)
   const tu = throughputUnlimited(graph, p, () => now() > deadline)
   if (tu?.stopped) {
     notes.push('The throughput check ran out of time: it covers only the combinations it reached.')
@@ -462,7 +486,7 @@ export function checkBalancer(graph: BeltGraph, options: BalancerOptions = {}): 
   return {
     inputs: p.inputs,
     outputs: p.outputs,
-    shares,
+    shares: exact.map((row) => row.map(round)),
     lost,
     all_reach_all,
     balanced,

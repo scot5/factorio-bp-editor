@@ -431,6 +431,31 @@ describe('sim tools', () => {
     expect(runs[0]!.watches).toEqual([{ id: 'w', target, color: 0 }])
   })
 
+  it('sim_run with draft: true runs the open proposal’s draft', async () => {
+    const blueprints: unknown[] = []
+    const sim = host()
+    const draftBlueprint = blueprintOf([['constant-combinator', 0.5, 0.5]])
+    const ctx = context({
+      sim: {
+        ...sim,
+        run: (blueprint, request) => {
+          blueprints.push(blueprint)
+          return sim.run(blueprint, request)
+        }
+      },
+      proposals: {
+        edits: () => Promise.resolve({}),
+        importBlueprint: () => Promise.resolve({}),
+        discard: () => ({}),
+        draft: () => ({ envelope: { blueprint: draftBlueprint as unknown as JsonObject } })
+      }
+    })
+    await ok('sim_run', { ticks: 1, draft: true }, ctx)
+    await ok('sim_run', { ticks: 1 }, ctx)
+    expect(blueprints[0]).toBe(draftBlueprint)
+    expect(blueprints[1]).not.toBe(draftBlueprint)
+  })
+
   it('sim_run takes a whole scenario and checks it', async () => {
     const runs: HeadlessRequest[] = []
     await ok('sim_run', { scenario, ticks: 1 }, context({ sim: host(runs) }))
@@ -610,6 +635,23 @@ describe('sub-blueprint instances and parameters', () => {
     )
   })
 
+  it('draft reads use the draft’s instances, not the document’s', async () => {
+    const host = (instances?: (typeof unloader)[]): ToolContext['proposals'] => ({
+      edits: () => Promise.resolve({}),
+      importBlueprint: () => Promise.resolve({}),
+      discard: () => ({}),
+      draft: () => ({ envelope: document, ...(instances ? { instances } : {}) })
+    })
+    const read = (instances?: (typeof unloader)[]): Promise<Record<string, unknown>> =>
+      ok(
+        'get_entity',
+        { entity_number: 2, draft: true },
+        context({ instances: [unloader], proposals: host(instances) })
+      )
+    expect(await read([unloader])).toMatchObject({ instance: { id: 'i1', locked: true } })
+    expect(await read()).not.toHaveProperty('instance')
+  })
+
   it('get_document_info names a variant’s base and counts instances', async () => {
     expect(await ok('get_document_info', {}, withInstance())).toMatchObject({
       variant_of: 'Unloader',
@@ -710,7 +752,7 @@ describe('draft reads', () => {
     edits: () => Promise.resolve({}),
     importBlueprint: () => Promise.resolve({}),
     discard: () => ({}),
-    draft: () => envelope
+    draft: () => (envelope ? { envelope } : null)
   })
 
   it('reads the open proposal’s draft instead of the document', async () => {

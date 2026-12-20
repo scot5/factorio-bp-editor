@@ -58,6 +58,16 @@ describe('beltGraph', () => {
     ])
   })
 
+  it('records a feed into the side of an underground exit as a side-load', () => {
+    const g = graphOf([
+      ['underground-belt', 1.5, 3.5, { direction: 0, type: 'input' }],
+      ['underground-belt', 1.5, 0.5, { direction: 0, type: 'output' }],
+      ['transport-belt', 0.5, 0.5, E]
+    ])
+    expect(node(g, 3).next).toEqual([1])
+    expect(node(g, 2).sideLoads).toEqual([{ from: 2, lane: 'left' }])
+  })
+
   it('pairs underground belts and splits at splitters', () => {
     const g = graphOf([
       ['underground-belt', 0.5, 5.5, { direction: 0, type: 'input' }],
@@ -188,6 +198,21 @@ describe('checkBalancer', () => {
       ok: false,
       failures: [{ inputs: ['I1', 'I2'], outputs: ['O1', 'O2'], max_flow: 1 }]
     })
+  })
+
+  it('judges reach before rounding: a tiny share still arrives', () => {
+    // 16 splitters in a column, each sending half its items out to the east; the
+    // last one's open half backs up, so its east belt gets 1/32768.
+    const spec: Spec = [['transport-belt', 0.5, 33.5, N]]
+    for (let i = 0; i < 16; i++) {
+      const y = 32.5 - 2 * i
+      spec.push(['splitter', 1, y, N], ['transport-belt', 1.5, y - 1, E])
+      if (i < 15) spec.push(['transport-belt', 0.5, y - 1, N])
+    }
+    const r = checkBalancer(graphOf(spec))
+    expect(r.outputs).toHaveLength(16)
+    expect(r.shares[0]!.some((s) => s === 0)).toBe(true)
+    expect(r.all_reach_all).toBe(true)
   })
 
   it('stops the throughput check at the time budget', () => {

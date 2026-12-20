@@ -3,7 +3,7 @@ import { blueprintOf, powerDb } from '../analysis/test-db'
 import type { BlueprintEnvelope, JsonObject } from '../codec'
 import { emptyHistory, execute, undo } from '../edit'
 import type { Blueprint, BlueprintEntity } from '../model'
-import { dbPrototypeLookup, fallbackPrototypeLookup } from '../prototypes'
+import { dbPrototypeLookup, fallbackPrototypeLookup, type PrototypeLookup } from '../prototypes'
 import {
   AGENT_OP,
   applyAgentOps,
@@ -434,6 +434,23 @@ describe('place_line and copy', () => {
       noData
     )
     expect(diagonal.results[0]).toMatchObject({ ok: false, error: /one row or column/ })
+  })
+
+  it('place_line keeps the footprint of a prototype that cannot rotate', () => {
+    const wideLookup: PrototypeLookup = (name) =>
+      name === 'wide-chest'
+        ? { type: 'container', width: 3, height: 1, rotatable: false }
+        : fallbackPrototypeLookup(name)
+    const { envelope: out } = runOps(
+      empty(),
+      [{ op: 'place_line', name: 'wide-chest', from: { x: 1.5, y: 0.5 }, to: { x: 7.5, y: 0.5 } }],
+      { db: null, lookup: wideLookup }
+    )
+    expect(entitiesOf(out).map((e) => [e.position.x, e.direction])).toEqual([
+      [1.5, undefined],
+      [4.5, undefined],
+      [7.5, undefined]
+    ])
   })
 
   it('copy repeats entities with the wires among them', () => {

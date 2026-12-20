@@ -277,7 +277,11 @@ export function proposalHost(docId: string): ProposalHost {
       const p = useProposals.getState().proposals[docId]
       if (!doc || !p) return null
       const { db, lookup } = useAssets.getState()
-      return draftOf(doc, p, db, lookup)?.envelope ?? null
+      const envelope = draftOf(doc, p, db, lookup)?.envelope
+      if (!envelope) return null
+      // An import replaces every entity: the document's members do not carry over by number.
+      const instances = p.kind === 'edits' ? doc.links.instances : undefined
+      return { envelope, ...(instances?.length ? { instances } : {}) }
     },
     async edits(ops, summary) {
       const doc = documentOf(docId)
