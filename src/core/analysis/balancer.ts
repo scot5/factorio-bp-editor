@@ -202,28 +202,29 @@ function spreadAll(
   const order = topologicalOrder(graph, p)
   if (!order) return p.inputs.map((input) => spread(graph, p, input.node))
   const n = p.inputs.length
-  const amounts = new Map<number, Float64Array>()
-  const at = (node: number): Float64Array => {
-    let a = amounts.get(node)
-    if (!a) {
-      a = new Float64Array(n)
-      amounts.set(node, a)
+  // Per node, only the inputs that reach it (input index -> amount), dropped
+  // once the node is passed on: storage follows the flow, not nodes × inputs.
+  const amounts = new Map<number, Map<number, number>>()
+  const add = (node: number, input: number, amount: number): void => {
+    let here = amounts.get(node)
+    if (!here) {
+      here = new Map()
+      amounts.set(node, here)
     }
-    return a
+    here.set(input, (here.get(input) ?? 0) + amount)
   }
-  p.inputs.forEach((input, i) => (at(input.node)[i] = 1))
+  p.inputs.forEach((input, i) => add(input.node, i, 1))
   const shares = p.inputs.map(() => new Array<number>(p.outputs.length).fill(0))
   const lost = new Array<number>(n).fill(0)
   for (const index of order) {
     const here = amounts.get(index)
     if (!here) continue
+    amounts.delete(index)
     const node = graph.nodes.get(index)!
     const outs = p.outs.get(index)!
     const blocked = outs.every((o) => o === null)
     const parts = node.halves && !blocked ? splitParts(node, outs) : [1]
-    for (let i = 0; i < n; i++) {
-      const amount = here[i]!
-      if (amount === 0) continue
+    for (const [i, amount] of here) {
       if (blocked) {
         lost[i]! += amount
         continue
@@ -232,7 +233,7 @@ function spreadAll(
         const part = amount * parts[h]!
         if (o === null || part === 0) return
         if ('port' in o) shares[i]![o.port]! += part
-        else at(o.node)[i]! += part
+        else add(o.node, i, part)
       })
     }
   }

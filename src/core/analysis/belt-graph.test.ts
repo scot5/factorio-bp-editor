@@ -247,4 +247,17 @@ describe('checkBalancer', () => {
     expect(r.shares).toEqual([[1]])
     expect(r.lost).toEqual([0])
   })
+
+  it('loses every input of many dead-end entrances without per-input vectors', () => {
+    const entrances: Spec = Array.from({ length: 3000 }, (_, i) => [
+      'underground-belt',
+      i * 2 + 0.5,
+      0.5,
+      { direction: 0, type: 'input' }
+    ])
+    const r = checkBalancer(graphOf(entrances))
+    expect(r.inputs).toHaveLength(3000)
+    expect(r.outputs).toHaveLength(0)
+    expect(r.lost.every((l) => l === 1)).toBe(true)
+  })
 })
