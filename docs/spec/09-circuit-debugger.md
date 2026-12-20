@@ -22,7 +22,7 @@ Decided by the user on 2026-11-30 ([00](00-overview.md#decisions-formerly-open-q
   - `inputs` is the active scenario bound to the graph (`bindScenario`, § Scenarios): its sources and injections, and from § Trains its trains. Without one, `step(state, graph)` runs the circuits alone.
 - **It runs in a Web Worker** (`src/renderer/sim/`), like analysis (01 § Architecture rules), so a long run never blocks the canvas. The renderer only receives the state of the ticks it shows.
 - **The document is never changed by the simulator.** Scenario values, overrides and injections live in the debug session and its config, never in the blueprint string. Edits to the blueprint still go through commands (05).
-- **The reference is the game.** Every rule in § Circuit semantics has a golden unit test. Rules marked **(verify)** have not been confirmed in game yet. Each one needs an in-game check before the step that builds it lands, and the result is recorded here.
+- **The reference is the game.** Every rule in § Circuit semantics has a golden unit test. Rules marked **(verify)** have not been confirmed in game yet. Each one needs an in-game check before the step that builds it lands, and the result is recorded here. Tracked in #167.
 - **Degrade gracefully.** Without game data, entity types come from the built-in size table, as in 06 § 5. Entities the simulator does not model still join their networks. They output nothing, and the Debug tool window lists them as "not simulated".
 
 ## Tick model
@@ -387,7 +387,7 @@ type SignalAt = {
 - **Pause:** when a breakpoint hits, the tool window shows which ones hit and why ("[item=iron-plate] on red network #4 crossed 1000 upwards: 950 → 1010"). The canvas highlights the entities and networks involved.
 - **Creating:** from the Breakpoints section of the tool window, or with right-click on an entity or wire in debug mode ("Break when …"), which fills in the target.
   - Built: **Break when…** in the Probe section opens the form for the probed entity, with its largest output signal (or input signal) and its first state filled in. The form makes one condition on one place: the entity's output, its input (both, red or green), or the network on one of its connectors. It also sets the hit mode, a log message and a label. Rows have an enable toggle, the hit count, Edit and remove.
-  - **Not yet:** right-click "Break when …" on the canvas, and `all` / `any` groups in the form (they are valid in the config and shown in the list, but the form cannot edit them).
+  - **Not yet:** right-click "Break when …" on the canvas, and `all` / `any` groups in the form (they are valid in the config and shown in the list, but the form cannot edit them). Tracked in #160, #159.
 - Breakpoints are kept per blueprint (its document) for the app session, also when debug mode ends. Library entries save them (§ Persistence).
 
 ## Watches and the timeline
@@ -557,6 +557,6 @@ Each step is one PR:
 
 ## Open questions
 
-- The **(verify)** points above, which need in-game checks by the user.
+- The **(verify)** points above, which need in-game checks by the user. Tracked in #167.
 - Whether the game's RNG for the selector combinator's random mode can be matched. Today it is out of scope.
 - Unpowered entities: should a scenario be able to switch an entity's power off (it freezes in game)? Not in v1.

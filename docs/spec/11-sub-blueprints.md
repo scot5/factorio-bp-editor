@@ -290,13 +290,13 @@ Each step is one PR. 10's step 1 (the edit state) comes first.
 
 ## Not yet
 
-- Per-instance changes of a member's settings that are no parameter value (a station name, say; a variant can, 10 § Entity settings).
-- Setting own parameters on several selected instances at once.
-- Pasting instances, duplicating an instance with a shortcut, and agent tools for sub-blueprints.
+- Per-instance changes of a member's settings that are no parameter value (a station name, say; a variant can, 10 § Entity settings) (#153).
+- Setting own parameters on several selected instances at once (#152).
+- Pasting instances, duplicating an instance with a shortcut, and agent tools for sub-blueprints. Agent tools: #141.
 - An analysis breakdown per sub-blueprint.
 
 ## Open questions
 
 - Whether formula values can always be computed from the data dump. 10 § Open questions has the in-game checks.
-- **(verify)** That `pN` in a formula is the parameter whose placeholder is `parameter-N`, and not the one at position N of the list (in every corpus blueprint they agree; a parent of several sources is where they differ), and that the game rounds a fractional result toward zero.
+- **(verify)** That `pN` in a formula is the parameter whose placeholder is `parameter-N`, and not the one at position N of the list (in every corpus blueprint they agree; a parent of several sources is where they differ), and that the game rounds a fractional result toward zero (#165).
 - Whether a parent should take over a source's `snap-to-grid` when the parent has none (for example, a grid built from fixed-size cells).
