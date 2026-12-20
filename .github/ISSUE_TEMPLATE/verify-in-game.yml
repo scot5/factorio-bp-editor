@@ -1,0 +1,74 @@
+# Parsed by .claude/skills/file-issue/scripts/issues.mjs: keep one key per line, and keep the `area`, `found` and `source` fields.
+name: Check in game
+description: A game behaviour or blueprint format to confirm in Factorio, or a game export we need.
+labels: [verify-in-game]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Question
+      description: What to find out in the game.
+    validations:
+      required: true
+  - type: textarea
+    id: assumption
+    attributes:
+      label: Current assumption
+      description: What the code or spec assumes today, and where (spec sections marked "(verify)", code paths).
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to check
+      description: Steps in the game, or the export to make (entity, settings, Ctrl+C or blueprint library).
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      placeholder: |
+        - [ ] Answer recorded in the spec
+        - [ ] Export added to tests/corpus/ with a round-trip test
+        - [ ] Code follows the answer
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: The part of the app, with the spec that covers it. Gets the matching `area:` label.
+      options:
+        - 'app: shell, IPC, settings, packaging, updates (spec 01)'
+        - 'codec: decoding, encoding, model, migrations (spec 02)'
+        - 'assets: install detection, data dump, sprites, icons (spec 03)'
+        - 'canvas: rendering, overlays, layout (spec 04)'
+        - 'editor: edit commands, undo, inspector, export (spec 05)'
+        - 'analysis: rates, power, validation, diff (spec 06)'
+        - 'agent: ACP client, MCP tools, agent UI (spec 07)'
+        - 'library: entries, folders, books (spec 08)'
+        - 'circuit: circuit simulation and debugger (spec 09)'
+        - 'variants: variants and parameters (spec 10)'
+        - 'sub-blueprints: sub-blueprint instances (spec 11)'
+        - 'tooling: tests, CI, scripts, skills'
+    validations:
+      required: true
+  - type: dropdown
+    id: found
+    attributes:
+      label: Found during
+      options:
+        - Development
+        - PR review
+        - Testing
+        - Using the app
+        - Playing the game
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: Found in
+      description: Link to the PR, review comment or commit where this came up.
+      placeholder: 'https://github.com/scot5/factorio-bp-editor/pull/123#discussion_r1'
