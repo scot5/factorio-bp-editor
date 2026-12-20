@@ -3,7 +3,7 @@ import { blueprintOf, powerDb } from '../analysis/test-db'
 import type { BlueprintEnvelope, JsonObject } from '../codec'
 import { emptyHistory, execute, undo } from '../edit'
 import type { Blueprint, BlueprintEntity } from '../model'
-import { dbPrototypeLookup } from '../prototypes'
+import { dbPrototypeLookup, fallbackPrototypeLookup, type PrototypeLookup } from '../prototypes'
 import {
   AGENT_OP,
   applyAgentOps,
@@ -382,5 +382,108 @@ describe('proposalDiff', () => {
     expect(diff.added).toEqual([2]) // the new inserter, after the delete
     expect(diff.changed).toEqual([0])
     expect(diff.removed).toEqual([{ left: 4, top: 1, right: 5, bottom: 2 }])
+  })
+})
+
+describe('place_line and copy', () => {
+  const noData: OpContext = { db: null, lookup: fallbackPrototypeLookup }
+  const empty = (): BlueprintEnvelope => ({ blueprint: blueprintOf([]) as unknown as JsonObject })
+
+  it('place_line lays a straight run facing the way it goes', () => {
+    const op: AgentOp = {
+      op: 'place_line',
+      name: 'transport-belt',
+      from: { x: 0.5, y: 0.5 },
+      to: { x: 3.5, y: 0.5 }
+    }
+    expect(AGENT_OP.safeParse(op).success).toBe(true)
+    const { envelope: out, results } = runOps(empty(), [op], noData)
+    expect(results).toEqual([{ ok: true, created_entities: [1, 2, 3, 4] }])
+    expect(entitiesOf(out).map((e) => [e.position.x, e.direction])).toEqual([
+      [0.5, 4],
+      [1.5, 4],
+      [2.5, 4],
+      [3.5, 4]
+    ])
+    expect(opEntities(op, results[0])).toEqual([1, 2, 3, 4])
+    expect(describeOp(op)).toBe('Place transport-belt from 0.5, 0.5 to 3.5, 0.5')
+  })
+
+  it('place_line steps by the footprint, takes a direction and refuses a diagonal', () => {
+    const { envelope: out } = runOps(
+      empty(),
+      [
+        {
+          op: 'place_line',
+          name: 'assembling-machine-3',
+          from: { x: 1.5, y: 1.5 },
+          to: { x: 1.5, y: 7.5 },
+          direction: 4
+        }
+      ],
+      noData
+    )
+    expect(entitiesOf(out).map((e) => [e.position.y, e.direction])).toEqual([
+      [1.5, 4],
+      [4.5, 4],
+      [7.5, 4]
+    ])
+    const diagonal = runOps(
+      empty(),
+      [{ op: 'place_line', name: 'pipe', from: { x: 0.5, y: 0.5 }, to: { x: 2.5, y: 2.5 } }],
+      noData
+    )
+    expect(diagonal.results[0]).toMatchObject({ ok: false, error: /one row or column/ })
+  })
+
+  it('place_line keeps the footprint of a prototype that cannot rotate', () => {
+    const wideLookup: PrototypeLookup = (name) =>
+      name === 'wide-chest'
+        ? { type: 'container', width: 3, height: 1, rotatable: false }
+        : fallbackPrototypeLookup(name)
+    const { envelope: out } = runOps(
+      empty(),
+      [{ op: 'place_line', name: 'wide-chest', from: { x: 1.5, y: 0.5 }, to: { x: 7.5, y: 0.5 } }],
+      { db: null, lookup: wideLookup }
+    )
+    expect(entitiesOf(out).map((e) => [e.position.x, e.direction])).toEqual([
+      [1.5, undefined],
+      [4.5, undefined],
+      [7.5, undefined]
+    ])
+  })
+
+  it('copy repeats entities with the wires among them', () => {
+    const wired: BlueprintEnvelope = {
+      blueprint: blueprintOf(
+        [
+          ['assembling-machine-3', 1.5, 1.5],
+          ['inserter', 3.5, 0.5],
+          ['small-electric-pole', 4.5, 1.5]
+        ],
+        { wires: [[2, 1, 3, 1]] }
+      ) as unknown as JsonObject
+    }
+    const op: AgentOp = { op: 'copy', entities: [2, 3], dx: 0, dy: 4, count: 2 }
+    const { envelope: out, results } = runOps(wired, [op], ctx)
+    expect(results).toEqual([{ ok: true, created_entities: [4, 5, 6, 7] }])
+    const list = entitiesOf(out)
+    expect(list.slice(3).map((e) => [e.name, e.position.x, e.position.y])).toEqual([
+      ['inserter', 3.5, 4.5],
+      ['small-electric-pole', 4.5, 5.5],
+      ['inserter', 3.5, 8.5],
+      ['small-electric-pole', 4.5, 9.5]
+    ])
+    expect((out as { blueprint: Blueprint }).blueprint.wires).toEqual([
+      [2, 1, 3, 1],
+      [4, 1, 5, 1],
+      [6, 1, 7, 1]
+    ])
+    expect(describeOp(op)).toBe('Copy 2 entities 2 times by 0, 4')
+    expect(
+      runOps(wired, [{ op: 'copy', entities: [2], dx: 0, dy: 0 }], ctx).results[0]
+    ).toMatchObject({
+      ok: false
+    })
   })
 })
