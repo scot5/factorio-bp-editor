@@ -19,14 +19,16 @@ Everything about PR state comes from one script, `.claude/skills/pr-review/scrip
 pr-state state <target> [--skip <refs>]   # JSON state; omit <target> for the current branch's PR
 pr-state wait <target> [--skip <refs>]    # polls until something is actionable, then prints the same JSON
 pr-state worktree <n> [--discard]         # checks out PR #n's head in its own worktree, prints the path
-pr-state reply <n> <commentId> -          # reply in a review thread, body on stdin
+pr-state reply <n> <commentId> - --seen <lastCommentId>   # reply in a review thread, body on stdin
 pr-state comment <n> review:<id>|comment:<id>|note -   # PR comment, body on stdin
-pr-state request-review <n>               # posts "@coderabbitai review"
+pr-state request-review <n>               # re-checks the slot, then posts "@coderabbitai review"
 pr-state prune                            # removes clean review worktrees of PRs that are no longer open
 pr-state shutdown                         # shutdown mode only: shuts the PC down in 5 minutes
 ```
 
 Replies post under the user's own GitHub account. `reply` and `comment` add a hidden `<!-- pr-review-skill … -->` marker, and that marker is how later runs tell answered comments from new ones. **Always post through the script, never with `gh` directly.**
+
+Run one pr-review at a time. The script re-checks the CodeRabbit slot just before it posts a request, but two runs at the same moment could still both take it.
 
 ## State JSON
 
@@ -34,11 +36,11 @@ Replies post under the user's own GitHub account. `reply` and `comment` add a hi
 - `next`: `act` (something to do now), `wait` (only waits left) or `done`.
 - `coderabbit`: `canRequestNow`, `nextSlotAt` (when the hourly CodeRabbit allowance frees up), `reviewInProgress`.
 - `prs[]`: one entry per PR. With `all`, only PRs that have something open are listed. Each entry has:
-  - `threads`: unresolved review threads not yet answered. Reply to `replyToCommentId`. A human follow-up after an earlier reply reopens a thread. Bot acknowledgements do not.
+  - `threads`: unresolved review threads not yet answered. Reply to `replyToCommentId`, passing the thread's `lastCommentId` as `--seen`. A human follow-up after an earlier reply reopens a thread. Bot acknowledgements do not.
   - `reviewBodies`: review bodies with findings that are not in inline threads, such as CodeRabbit's "Architecture Findings", "Outside diff range" and nitpick sections, or the user's own review summary text.
   - `userComments`: the user's top-level PR comments with no answer yet.
   - `sonar`: `state` (`done`, `pending`, `error` or `missing`), `total`, `issues[]`.
-  - `ci`: `pending` and `failed` check runs on the head commit.
+  - `ci`: `pending` and `failed` check runs on the head commit. A head committed less than 20 minutes ago with no check runs yet counts as pending.
   - `coderabbit.state`: `reviewed`, `not-requested`, `in-progress`, `rate-limited` or `stalled`.
   - `actions`: what to do now (`review-threads`, `review-bodies`, `user-comments`, `sonar`, `ci-failed`, `request-coderabbit`).
   - `waitingOn`: `ci`, `sonar`, `coderabbit-review` or `coderabbit-slot`.
@@ -77,7 +79,7 @@ Handle the actions of one PR at a time.
 5. **Commit.** Make focused commits, for example `Review fixes: <summary>`, or one commit per topic when the fixes are unrelated. End each message with the co-author trailer from your session's instructions. Never commit `docs/plan/`.
 6. **Push.** `git -C <path> push origin HEAD:refs/heads/<branch>`. Never force-push. If the push is rejected because the branch moved, fetch it, rebase your commits onto `origin/<branch>`, check again and push.
 7. **Reply.** Reply only after the push, so that every sha you cite exists on GitHub. Pass the body on stdin with a quoted heredoc, for example `node .claude/skills/pr-review/scripts/pr-state.mjs reply <n> <id> - <<'EOF'` followed by the text and `EOF`.
-   - **Thread:** `pr-state reply <n> <replyToCommentId> -`, with `Fixed in <short-sha>: <what changed and where>.`
+   - **Thread:** `pr-state reply <n> <replyToCommentId> - --seen <lastCommentId>`, with `Fixed in <short-sha>: <what changed and where>.` If it refuses because the thread got a new comment, run `state` again and handle that comment too before replying.
    - **Review body:** `pr-state comment <n> review:<reviewId> -`. Write one line per finding, each with a short title and then `fixed in <sha>: …`, `not changed: …` or `already fixed in <sha>: …`.
    - **User comment:** `pr-state comment <n> comment:<commentId> -`, with what you did and the sha.
    - Sonar issues and CI failures get no reply. They are listed in the report.
@@ -99,7 +101,7 @@ Only when `shutdown` is in the arguments. The user is away, so the run must not 
 
 When `next` is `done`, or when you stop:
 
-- One line per PR handled: the link, then what was fixed (with short shas), what was not changed and why, and the Sonar and CI result.
+- One line per PR handled: the link, then what was fixed (with short shas), what was not changed and why, and the Sonar and CI result. Say so when `sonar.state` is `missing` (Sonar never ran on the head): that is not a pass.
 - CodeRabbit: which PRs got a review request, and which still wait for a slot.
 - Anything left for the user: deferred items (questions, false positives, CI failures) and stacked PRs that may need the same fix.
 - In shutdown mode: whether the shutdown was scheduled, and if not, why.

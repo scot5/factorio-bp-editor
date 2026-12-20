@@ -4,9 +4,11 @@
 //   node pr-state.mjs state [<pr>|all] [--skip <ref>,...]   JSON: what is open, what to do now, what we wait for
 //   node pr-state.mjs wait  [<pr>|all] [--skip <ref>,...] [--max-minutes 120] [--interval 4]
 //                                         poll until something is actionable (or nothing is left), then print state
-//   node pr-state.mjs reply <pr> <commentId> <text|->     reply in a review thread (marked as handled)
+//   node pr-state.mjs reply <pr> <commentId> <text|-> --seen <lastCommentId>
+//                                         reply in a review thread (marked as handled); refuses if the
+//                                         thread got a human comment after <lastCommentId>
 //   node pr-state.mjs comment <pr> <ref> <text|->         PR comment; ref = review:<id> | comment:<id> | note
-//   node pr-state.mjs request-review <pr>                 ask CodeRabbit for a review
+//   node pr-state.mjs request-review <pr>                 ask CodeRabbit for a review (re-checks the slot first)
 //   node pr-state.mjs worktree <pr> [--discard]           check out the PR head in its own review worktree
 //   node pr-state.mjs prune                               remove clean review worktrees of PRs that are no longer open
 //   node pr-state.mjs shutdown [--delay-minutes 5]        shut the PC down (refuses with uncommitted or unpushed work)
@@ -24,6 +26,7 @@ const MARKER = 'pr-review-skill'
 const CR_SLOT_MINUTES = 60 // CodeRabbit: one included review per hour, shared by the repository
 const CR_STALL_MINUTES = 45 // a request with no review, no limit notice and no running check after this is lost
 const RECENT_CLOSED_MS = 2 * 3600000 // closed PRs whose reviews can still hold the slot
+const CHECKS_GRACE_MS = 20 * 60000 // a fresh head may not have its check runs registered yet
 const BODY_LIMIT = 8000
 const FAILED = new Set(['failure', 'timed_out', 'cancelled', 'action_required', 'startup_failure'])
 
@@ -105,6 +108,7 @@ function parseWait(body) {
 const COMMENT_FIELDS = 'databaseId author{login} body createdAt url'
 const PR_QUERY = `query($owner:String!,$name:String!,$n:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$n){
   number title url isDraft state headRefName baseRefName headRefOid author{login}
+  commits(last:1){nodes{commit{committedDate}}}
   reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{id isResolved isOutdated path line originalLine
     comments(first:100){pageInfo{hasNextPage endCursor} nodes{${COMMENT_FIELDS}}}}}
 }}}`
@@ -286,6 +290,7 @@ function pendingThreads(threads, me, skip) {
     out.push({
       threadId: t.id,
       replyToCommentId: cs[0].databaseId,
+      lastCommentId: cs.at(-1).databaseId,
       path: t.path,
       line: t.line ?? t.originalLine,
       isOutdated: t.isOutdated,
@@ -359,9 +364,13 @@ async function analyse(n, now, skip) {
           .map((r) => ({ name: r.name, url: r.html_url })),
     skipped: ciSkipped
   }
+  // GitHub can show a fresh head before its check runs exist: no runs is not "all passed".
+  const committedAt = Date.parse(pr.commits.nodes[0]?.commit.committedDate ?? 0)
+  const fresh = now - committedAt < CHECKS_GRACE_MS
+  if (!ciRuns.length && fresh) ci.pending.push('(check runs not registered yet)')
 
   let sonar
-  if (!sonarRun) sonar = { state: ci.pending.length ? 'pending' : 'missing' }
+  if (!sonarRun) sonar = { state: ci.pending.length || fresh ? 'pending' : 'missing' }
   else if (sonarRun.status !== 'completed') sonar = { state: 'pending' }
   else {
     const found = await sonarIssues(n)
@@ -679,7 +688,22 @@ async function main() {
       await wait(rest)
       break
     case 'reply': {
+      const seen = option(rest, '--seen', null)
       const [pr, commentId, text] = rest
+      if (!seen) throw new Error('pass --seen <lastCommentId> from the state you handled')
+      // Refuse if someone added to the thread after the state we worked from: our reply would bury it.
+      const me = viewer()
+      const newer = ghPaged(`repos/${REPO}/pulls/${pr}/comments?per_page=100`).filter(
+        (c) =>
+          (c.id === Number(commentId) || c.in_reply_to_id === Number(commentId)) &&
+          c.id > seen &&
+          !isBot(c.user?.login) &&
+          !(c.user?.login === me && isAgentText(c.body))
+      )
+      if (newer.length)
+        throw new Error(
+          `thread has ${newer.length} new comment(s) after ${seen}: run state again and handle them first`
+        )
       const r = post(
         `repos/${REPO}/pulls/${pr}/comments/${commentId}/replies`,
         `${readText(text)}\n\n<!-- ${MARKER} -->`
@@ -699,6 +723,13 @@ async function main() {
       break
     }
     case 'request-review': {
+      // Re-check right before posting: the slot may have been taken since the state was read.
+      const s = await collect(rest[0], new Set())
+      const p = s.prs.find((x) => x.number === Number(rest[0]))
+      if (!p?.actions.includes('request-coderabbit'))
+        throw new Error(
+          `no CodeRabbit request for #${rest[0]} now (${p?.coderabbit.state}; waiting on ${p?.waitingOn.join(', ') || 'nothing'}; next slot ${s.coderabbit.nextSlotAt ?? 'free'})`
+        )
       const r = post(`repos/${REPO}/issues/${rest[0]}/comments`, '@coderabbitai review')
       console.log(r.html_url)
       break
