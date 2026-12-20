@@ -790,6 +790,21 @@ describe('find_balancer', () => {
     )
   })
 
+  it('checks a tier the lookup does not know as the base game parts', async () => {
+    const result = await ok(
+      'find_balancer',
+      { inputs: 2, outputs: 2, belt: 'custom-transport-belt', origin: { x: 0, y: 0 } },
+      ctx()
+    )
+    expect(result).toMatchObject({
+      found: true,
+      belts: { underground: 'custom-underground-belt', splitter: 'custom-splitter' },
+      inputs: [{ id: 'I1', name: 'custom-transport-belt' }, { id: 'I2' }],
+      outputs: [{ id: 'O1' }, { id: 'O2' }],
+      check: { balanced: true, all_reach_all: true, throughput_unlimited: true }
+    })
+  })
+
   it('lists the sizes there are when nothing fits', async () => {
     const result = await ok(
       'find_balancer',

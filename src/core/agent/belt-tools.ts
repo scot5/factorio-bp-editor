@@ -186,7 +186,8 @@ export function findBalancerTool(
   const direction: Direction = args.direction ?? 0
   const { origin } = args
   const placed = placeTemplate(template, tier, origin, direction)
-  const report = checkPlaced(placed.entities, lookup, typeOf)
+  const report = checkPlaced(placed.entities, tier, lookup, typeOf)
+  const tu = report.throughput_unlimited
   const port = (p: BalancerPort): unknown => {
     const e = placed.entities[p.node]!
     return {
@@ -212,7 +213,10 @@ export function findBalancerTool(
     check: {
       balanced: report.balanced,
       all_reach_all: report.all_reach_all,
-      throughput_unlimited: report.throughput_unlimited?.ok ?? false
+      throughput_unlimited: tu?.ok ?? false,
+      ...(tu?.checked === 'partial' ? { throughput_checked: 'partial' } : {}),
+      ...(tu?.stopped ? { throughput_stopped: true } : {}),
+      notes: report.notes
     },
     ops: placed.entities.map((e) => ({
       op: 'place',
@@ -235,12 +239,32 @@ function notFound(args: FindBalancerArgs, tier: BeltTier): unknown {
   return { found: false, message, available: templateSizes() }
 }
 
-/** check_balancer's core on placed template entities. */
+/** The base-game name of each part of a tier, for tier names the lookup does not know. */
+const BASE_TIER: BeltTier = {
+  belt: 'transport-belt',
+  underground: 'underground-belt',
+  splitter: 'splitter'
+}
+
+/**
+ * check_balancer's core on placed template entities. A tier name the lookup
+ * does not know (a modded belt without game data) is checked as the base
+ * game's entity of the same part, so the ports are still found.
+ */
 function checkPlaced(
   entities: readonly PlacedEntity[],
-  lookup: PrototypeLookup,
-  typeOf: TypeOf
+  tier: BeltTier,
+  baseLookup: PrototypeLookup,
+  baseTypeOf: TypeOf
 ): ReturnType<typeof checkBalancer> {
+  const base = new Map<string, string>([
+    [tier.belt, BASE_TIER.belt],
+    [tier.underground, BASE_TIER.underground],
+    [tier.splitter, BASE_TIER.splitter]
+  ])
+  const asBase = (name: string): string => base.get(name) ?? name
+  const lookup: PrototypeLookup = (name) => baseLookup(name) ?? baseLookup(asBase(name))
+  const typeOf: TypeOf = (name) => baseTypeOf(name) ?? baseTypeOf(asBase(name))
   const blueprint = {
     item: 'blueprint',
     version: 0,
