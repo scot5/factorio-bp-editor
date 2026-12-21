@@ -9,8 +9,13 @@ import { cadicalSolver } from './cadical-solver'
 const template = (id: string): SplitterNetwork =>
   networkOfGrid(BALANCER_TEMPLATES.find((t) => t.id === id)!.grid)
 
-const lay = (network: SplitterNetwork, width: number, length: number): Promise<LayoutResult> =>
-  layoutNetwork(network, { width, length, maxDistance: 5 }, cadicalSolver, 30_000)
+const lay = (
+  network: SplitterNetwork,
+  width: number,
+  length: number,
+  edgeSplitters?: boolean
+): Promise<LayoutResult> =>
+  layoutNetwork(network, { width, length, maxDistance: 5, edgeSplitters }, cadicalSolver, 30_000)
 
 const verdict = (r: LayoutResult): unknown => ({
   status: r.status,
@@ -65,5 +70,19 @@ describe('SAT balancer layout', () => {
       lost: true
     })
     expect(r.rows!.join(' ')).toMatch(/i\^/)
+  })
+
+  it('lays out the 4 → 4 butterfly with edge splitters: behind the inputs and at the outputs', async () => {
+    const r = await lay(butterflyNetwork(4), 4, 9, true)
+    expect(verdict(r)).toMatchObject({ status: 'satisfiable', balanced: true })
+    const splitterRows = r.rows!.flatMap((row, y) => (row.includes('s^') ? [y] : []))
+    expect(splitterRows).toEqual([0, 7])
+    // The per-edge network (no colours) lays out the same.
+    const plain = { ...butterflyNetwork(4), colours: undefined }
+    expect(verdict(await lay(plain, 4, 9))).toMatchObject({ status: 'satisfiable', balanced: true })
+  })
+
+  it('keeps a splitter fed by inputs and feeding outputs free with edge splitters', async () => {
+    expect((await lay(template('2-2'), 2, 3, true)).status).toBe('satisfiable')
   })
 })

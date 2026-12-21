@@ -64,6 +64,45 @@ export class CnfBuilder {
     this.atMostOne(lits)
   }
 
+  /**
+   * Exactly k of the literals, as a sequential counter: `atLeast[j]` after
+   * literal i means at least j + 1 of the literals up to i are true, both ways,
+   * so the counter propagates the lower bound as well as the upper one.
+   */
+  exactly(lits: readonly number[], k: number): void {
+    const live = lits.filter((l) => l !== FALSE)
+    if (k < 0 || k > live.length) {
+      this.add()
+      return
+    }
+    if (k === 0 || k === live.length) {
+      for (const l of live) this.add(k === 0 ? -l : l)
+      return
+    }
+    if (k === 1) {
+      this.exactlyOne(live)
+      return
+    }
+    let atLeast: number[] = []
+    for (const [i, x] of live.entries()) {
+      // A literal past the k-th true one would make k + 1.
+      if (i >= k) this.add(-x, -atLeast[k - 1]!)
+      const next: number[] = []
+      for (let j = 0; j <= Math.min(i, k - 1); j++) {
+        const v = this.newVar()
+        const same = atLeast[j] ?? FALSE
+        const below = j === 0 ? TRUE : atLeast[j - 1]!
+        this.add(-same, v)
+        this.add(-x, -below, v)
+        this.add(-v, same, x)
+        this.add(-v, same, below)
+        next.push(v)
+      }
+      atLeast = next
+    }
+    this.add(atLeast[k - 1]!)
+  }
+
   /** v ↔ (l1 ∨ l2 ∨ …) */
   orEquals(v: number, lits: readonly number[]): void {
     this.add(-v, ...lits)

@@ -3,6 +3,7 @@ import { BALANCER_TEMPLATES } from '../templates'
 import {
   butterflyNetwork,
   checkGrid,
+  edgeColours,
   edgesFrom,
   edgesTo,
   networkOfGrid,
@@ -28,6 +29,30 @@ describe('splitter networks', () => {
   it('builds the 8 → 8 butterfly with 12 splitters', () => {
     expect(butterflyNetwork(8)).toMatchObject({ splitters: 12 })
     expect(() => butterflyNetwork(6)).toThrow(/power of 2/)
+  })
+
+  it('colours the butterfly by sub-balancer: one input and one output colour', () => {
+    const n = butterflyNetwork(8)
+    const colours = edgeColours(n)
+    expect(new Set(colours).size).toBe(8)
+    const inColours = new Set(colours.filter((_, e) => 'input' in n.edges[e]!.from))
+    const outColours = new Set(colours.filter((_, e) => 'output' in n.edges[e]!.to))
+    expect([...inColours, ...outColours]).toEqual([0, 7])
+    // Layer 1 sends one belt into each half-size balancer: colours 1 and 2.
+    expect(edgesFrom(n, { splitter: 0 }).map((e) => colours[e])).toEqual([1, 2])
+    // Layer 2 takes two belts of one colour, from different layer-1 splitters.
+    const ins = edgesTo(n, { splitter: 4 })
+    expect(ins.map((e) => colours[e])).toEqual([1, 1])
+    expect(new Set(ins.map((e) => JSON.stringify(n.edges[e]!.from))).size).toBe(2)
+    expect(edgeColours(butterflyNetwork(2))).toEqual([0, 0, 1, 1])
+  })
+
+  it('gives each edge its own colour without colours, and checks colours', () => {
+    const n = butterflyNetwork(4)
+    const plain = { ...n, colours: undefined }
+    expect(edgeColours(plain)).toEqual(n.edges.map((_, i) => i))
+    expect(() => validateNetwork({ ...n, colours: [0] })).toThrow(/colours/)
+    expect(() => validateNetwork({ ...n, colours: n.edges.map(() => 0.5) })).toThrow(/colours/)
   })
 
   it('reads the network of a template', () => {

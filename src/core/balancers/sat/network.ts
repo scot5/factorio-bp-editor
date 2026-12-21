@@ -23,7 +23,17 @@ export interface SplitterNetwork {
   outputs: number
   splitters: number
   edges: NetworkEdge[]
+  /**
+   * A colour per edge. Edges of the same colour are interchangeable: a layout
+   * may connect any of them where the network has one, so splitters with the
+   * same colours in and out are one splitter type, and inputs and outputs of
+   * one colour may come in any order. Without it, each edge has its own colour.
+   */
+  colours?: number[]
 }
+
+/** Each edge's colour: the network's `colours`, or the edge's own index. */
+export const edgeColours = (n: SplitterNetwork): number[] => n.colours ?? n.edges.map((_, i) => i)
 
 const sameEnd = (a: NetworkEnd, b: NetworkEnd): boolean =>
   ('input' in a && 'input' in b && a.input === b.input) ||
@@ -57,6 +67,8 @@ export function validateNetwork(n: SplitterNetwork): void {
     if (!validTarget(n, e.to))
       throw new Error(`Edge ${i} ends at ${JSON.stringify(e.to)}, not a splitter or output.`)
   })
+  if (n.colours && (n.colours.length !== n.edges.length || !n.colours.every(Number.isInteger)))
+    throw new Error('colours needs one integer per edge.')
   const count = (what: string, k: number, lo: number, hi: number): void => {
     if (k < lo || k > hi) throw new Error(`${what} has ${k} edges; it needs ${lo} to ${hi}.`)
   }
@@ -72,16 +84,28 @@ export function validateNetwork(n: SplitterNetwork): void {
  * The 2^k → 2^k butterfly: k layers of 2^(k−1) splitters, where layer j
  * pairs the belts whose numbers differ in bit j. Balanced; TU only for 2 → 2
  * (one splitter).
+ *
+ * Coloured as a recursive balancer: a layer of splitters feeds one output of
+ * each into one half-size balancer and the other into a second. So all inputs
+ * share a colour, all outputs share one, and an edge out of layer j < k − 1
+ * at belt p is coloured by (j, p mod 2^(j+1)): its sub-balancer. Any layout
+ * that keeps those colours is balanced (2^k colours in all, against
+ * k · 2^k + 2^k edges one each).
  */
 export function butterflyNetwork(size: number): SplitterNetwork {
   const layers = Math.log2(size)
   if (!Number.isInteger(layers) || layers < 1) throw new Error('size must be a power of 2, ≥ 2')
   const edges: NetworkEdge[] = []
+  const colours: number[] = []
   let line: NetworkEnd[] = Array.from({ length: size }, (_, i) => ({ input: i }))
+  /** The colour of the edge leaving each belt of the line. */
+  let lineColour: number[] = line.map(() => 0)
+  const outColour = size - 1
   let splitters = 0
   for (let j = 0; j < layers; j++) {
     const bit = 1 << j
     const nextLine = [...line]
+    const nextColour = [...lineColour]
     for (let i = 0; i < size; i++) {
       if (i & bit) continue
       const s = splitters++
@@ -89,13 +113,22 @@ export function butterflyNetwork(size: number): SplitterNetwork {
         { from: line[i]!, to: { splitter: s } },
         { from: line[i | bit]!, to: { splitter: s } }
       )
+      colours.push(lineColour[i]!, lineColour[i | bit]!)
       nextLine[i] = { splitter: s }
       nextLine[i | bit] = { splitter: s }
+      for (const p of [i, i | bit]) {
+        // Colours 1 to 2^k − 2 for the sub-balancers: 2^(j+1) − 1 + p mod 2^(j+1).
+        nextColour[p] = j === layers - 1 ? outColour : 2 * bit - 1 + (p % (2 * bit))
+      }
     }
     line = nextLine
+    lineColour = nextColour
   }
-  line.forEach((from, o) => edges.push({ from, to: { output: o } }))
-  return { inputs: size, outputs: size, splitters, edges }
+  line.forEach((from, o) => {
+    edges.push({ from, to: { output: o } })
+    colours.push(outColour)
+  })
+  return { inputs: size, outputs: size, splitters, edges, colours }
 }
 
 /** The belt graph of a grid in the template format (grid.ts), built with the base tier. */

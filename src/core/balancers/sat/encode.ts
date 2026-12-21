@@ -1,10 +1,12 @@
 import { CnfBuilder, FALSE, type Cnf } from './cnf'
-import { edgesFrom, edgesTo, validateNetwork, type SplitterNetwork } from './network'
+import { edgeColours, edgesFrom, edgesTo, validateNetwork, type SplitterNetwork } from './network'
 
 /**
  * Encodes laying out a splitter network on a grid as CNF
  * (docs/spec/06-analysis.md § 9 Balancer generation, SAT layout). Written
- * from the belt rules of 06 § 8, not ported from Factorio-SAT.
+ * from the belt rules of 06 § 8, not ported. Colour classes, edge splitters
+ * and the two pruning rules are ideas from Factorio-SAT (GPL-3.0, as is this
+ * app), written anew here.
  *
  * The grid is `width` tiles across and `length` tiles along the flow, items
  * flowing north (y = 0 is the top row). The inputs enter the bottom row from
@@ -14,7 +16,7 @@ import { edgesFrom, edgesTo, validateNetwork, type SplitterNetwork } from './net
  *   (each facing one of four ways), or the left or right half of a splitter.
  *   Splitters face north only.
  * - A flow is one belt of items from a tile into a neighbour. It carries one
- *   colour: the network edge it belongs to.
+ *   colour: that of the network edge it belongs to.
  * - A belt sends a flow ahead and takes exactly one flow, from behind or
  *   from one side (a turn); two flows in would be a side-load, which a
  *   network has no place for. A splitter half sends north whenever the tile
@@ -23,8 +25,13 @@ import { edgesFrom, edgesTo, validateNetwork, type SplitterNetwork } from './net
  *   first exit ahead facing the same way, within `maxDistance`. No other
  *   underground on that axis may sit over a channel, so the pairing the game
  *   makes cannot differ from the encoded one.
- * - The splitter assigned to a place takes the colours of its network edges
- *   in and sends the colours of its edges out, on either half.
+ * - Layouts with a simpler twin are left out, so no shortest layout is lost:
+ *   an underground over empty tiles only (straight belts would do), and a
+ *   splitter fed by two straight belts (it could sit one row back).
+ * - Colours are the network's edge colours (`SplitterNetwork.colours`).
+ *   Splitters with the same colours in and out are one type, placed as often
+ *   as the network has them; a splitter takes its type's colours in and
+ *   sends its type's colours out, on either half.
  */
 
 export interface LayoutSize {
@@ -34,6 +41,12 @@ export interface LayoutSize {
   length: number
   /** Most tiles from an underground entrance to its exit (the tier's max_distance). */
   maxDistance: number
+  /**
+   * Edge splitters, as Factorio-SAT's `--edge-splitters`: a splitter fed only
+   * by inputs sits in the row behind them, and one feeding only outputs in the
+   * top row. Prunes the search a lot; it can miss a shorter layout in theory.
+   */
+  edgeSplitters?: boolean
 }
 
 export interface Encoding {
@@ -87,7 +100,11 @@ class Encoder {
   private readonly channelAny: number[][] = []
   private readonly inPort: number[] = []
   private readonly outPort: number[] = []
-  /** place[s][tile]: splitter s has its left half on the tile. */
+  /** Each edge's colour, numbered from 0. */
+  private readonly edgeColour: number[]
+  /** Splitters with the same colours in and out, and how many the network has. */
+  private readonly types: SplitterType[]
+  /** place[type][tile]: a splitter of the type has its left half on the tile. */
   private readonly place: number[][] = []
 
   constructor(
@@ -96,7 +113,13 @@ class Encoder {
   ) {
     this.w = size.width
     this.h = size.length
-    this.colours = network.edges.length
+    const ids = new Map<number, number>()
+    this.edgeColour = edgeColours(network).map((c) => {
+      if (!ids.has(c)) ids.set(c, ids.size)
+      return ids.get(c)!
+    })
+    this.colours = ids.size
+    this.types = splitterTypes(network, this.edgeColour)
   }
 
   private tile(x: number, y: number): number {
@@ -132,6 +155,7 @@ class Encoder {
       this.undergrounds(t)
     }
     this.splitters()
+    this.gluedSplitters()
     return { cnf: this.cnf.build(), decode: (model) => this.decode(model) }
   }
 
@@ -175,31 +199,28 @@ class Encoder {
         })
       )
     }
-    for (let s = 0; s < this.network.splitters; s++) {
-      this.place.push(
+    this.place.push(
+      ...this.types.map(() =>
         Array.from({ length: this.w * this.h }, (_, t) =>
           t % this.w < this.w - 1 ? cnf.newVar() : FALSE
         )
       )
-    }
+    )
   }
 
-  /** Input and output ports: a run of adjacent columns each, carrying their edges' colours once each. */
+  /** Input and output ports: a run of adjacent columns each, carrying their edges' colours. */
   private ports(): void {
-    const inColours = new Set(
-      Array.from(
-        { length: this.network.inputs },
-        (_, i) => edgesFrom(this.network, { input: i })[0]!
-      )
+    const { network, edgeColour } = this
+    const inColours = Array.from(
+      { length: network.inputs },
+      (_, i) => edgeColour[edgesFrom(network, { input: i })[0]!]!
     )
-    const outColours = new Set(
-      Array.from(
-        { length: this.network.outputs },
-        (_, o) => edgesTo(this.network, { output: o })[0]!
-      )
+    const outColours = Array.from(
+      { length: network.outputs },
+      (_, o) => edgeColour[edgesTo(network, { output: o })[0]!]!
     )
-    this.portRun(this.inPort, this.network.inputs, inColours)
-    this.portRun(this.outPort, this.network.outputs, outColours)
+    this.portRun(this.inPort, inColours)
+    this.portRun(this.outPort, outColours)
     // An input enters a belt or entrance facing north, as check_balancer finds
     // inputs: a splitter fed from outside counts as one input there, not two.
     for (let x = 0; x < this.w; x++) {
@@ -208,22 +229,31 @@ class Encoder {
     }
   }
 
-  private portRun(ports: readonly number[], count: number, colours: ReadonlySet<number>): void {
+  /** The ports carry each colour as often as `colours` lists it. */
+  private portRun(ports: readonly number[], colours: readonly number[]): void {
     const { cnf } = this
+    const count = colours.length
     const starts = Array.from({ length: this.w - count + 1 }, () => cnf.newVar())
     if (starts.length === 0) {
       cnf.add()
       return
     }
     cnf.exactlyOne(starts)
+    const times = countOf(colours)
     ports.forEach((port, x) => {
       const covering = starts.filter((_, s) => s <= x && x < s + count)
       cnf.orEquals(port, covering)
       for (let c = 0; c < this.colours; c++) {
-        if (!colours.has(c)) cnf.add(-this.colour(port, c))
+        if (!times.has(c)) cnf.add(-this.colour(port, c))
+        // One colour on every port: say so directly, the counter only implies it.
+        else if (times.size === 1) cnf.implies(port, this.colour(port, c))
       }
     })
-    for (const c of colours) cnf.exactlyOne(ports.map((p) => this.colour(p, c)))
+    for (const [c, k] of times)
+      cnf.exactly(
+        ports.map((p) => this.colour(p, c)),
+        k
+      )
   }
 
   /** Which ways a tile sends flows. */
@@ -342,8 +372,14 @@ class Encoder {
       cnf.add(-r[entrance(d)]!, -this.colour(inFlow, c), this.channel[ahead]![d]![c]!)
     }
     const exits: number[] = []
+    /** Not every tile between the entrance and `at` is empty. */
+    const between: number[] = []
     for (let k = 1, at = ahead; k <= this.size.maxDistance && at >= 0; k++) {
-      exits.push(this.role[at]![exit(d)]!)
+      const ex = this.role[at]![exit(d)]!
+      exits.push(ex)
+      // Straight belts would do the same over empty tiles.
+      cnf.add(-r[entrance(d)]!, -ex, ...between)
+      between.push(-this.role[at]![EMPTY]!)
       at = this.neighbour(at, d)
     }
     cnf.implies(r[entrance(d)]!, ...exits)
@@ -364,26 +400,76 @@ class Encoder {
       cnf.implies(r[LEFT]!, ...here)
       for (const p of here) cnf.implies(p, r[LEFT]!)
     }
-    for (let s = 0; s < this.network.splitters; s++) {
-      cnf.exactlyOne(this.place[s]!)
-      const ins = edgesTo(this.network, { splitter: s })
-      const outs = edgesFrom(this.network, { splitter: s })
+    const rows = this.splitterRows()
+    this.types.forEach((type, k) => {
+      cnf.exactly(this.place[k]!, type.count)
       for (let t = 0; t < this.w * this.h; t++) {
-        const p = this.place[s]![t]!
+        const p = this.place[k]![t]!
         if (p === FALSE) continue
+        const row = rows[k]
+        if (row !== undefined && Math.floor(t / this.w) !== row) {
+          cnf.add(-p)
+          continue
+        }
         const right = this.neighbour(t, E)
-        this.halfColours(p, [this.flowIn(t, S), this.flowIn(right, S)], ins)
-        this.halfColours(p, [this.flowOut[t]![N]!, this.flowOut[right]![N]!], outs)
+        this.halfColours(p, [this.flowIn(t, S), this.flowIn(right, S)], type.ins)
+        this.halfColours(p, [this.flowOut[t]![N]!, this.flowOut[right]![N]!], type.outs)
+      }
+    })
+  }
+
+  /**
+   * A splitter fed by straight belts on both halves, sending on both, could
+   * sit one row back with straight belts after it: leave it out. Not in the
+   * rows behind the input belts, where it cannot move back, nor with
+   * edgeSplitters in the top row, where those rules hold splitters.
+   */
+  private gluedSplitters(): void {
+    const top = this.size.edgeSplitters ? 1 : 0
+    for (let y = top; y <= this.h - 3; y++) {
+      for (let x = 0; x < this.w - 1; x++) {
+        const t = this.tile(x, y)
+        const halves = [t, t + 1]
+        const straight = halves.flatMap((h) => {
+          const below = this.neighbour(h, S)
+          return [-this.role[below]![belt(N)]!, -this.flowIn(below, S)]
+        })
+        const sends = halves.map((h) => -this.flowOut[h]![N]!)
+        this.cnf.add(-this.role[t]![LEFT]!, ...straight, ...sends)
       }
     }
   }
 
-  /** With splitter place p: the two flows carry exactly the edges' colours, one each. */
-  private halfColours(p: number, flows: readonly number[], edges: readonly number[]): void {
+  /** With edgeSplitters: the row each splitter type must sit in, if any. */
+  private splitterRows(): (number | undefined)[] {
+    if (!this.size.edgeSplitters) return this.types.map(() => undefined)
+    const { network, edgeColour } = this
+    const inputColours = new Set(edgeColour.filter((_, e) => 'input' in network.edges[e]!.from))
+    const outputColours = new Set(edgeColour.filter((_, e) => 'output' in network.edges[e]!.to))
+    // Only when no splitter also sends an input colour or takes an output colour.
+    const sent = new Set(this.types.flatMap((t) => t.outs))
+    const taken = new Set(this.types.flatMap((t) => t.ins))
+    const inputsOnly = [...inputColours].every((c) => !sent.has(c))
+    const outputsOnly = [...outputColours].every((c) => !taken.has(c))
+    return this.types.map((type) => {
+      const fedByInputs = inputsOnly && type.ins.every((c) => inputColours.has(c))
+      const feedsOutputs = outputsOnly && type.outs.every((c) => outputColours.has(c))
+      if (fedByInputs === feedsOutputs) return undefined
+      return fedByInputs ? this.h - 2 : 0
+    })
+  }
+
+  /** With splitter place p: the two flows carry exactly the colours listed, one each. */
+  private halfColours(p: number, flows: readonly number[], colours: readonly number[]): void {
     const { cnf } = this
     const [a, b] = flows as [number, number]
+    const times = countOf(colours)
     for (let c = 0; c < this.colours; c++) {
-      if (edges.includes(c)) {
+      const k = times.get(c) ?? 0
+      if (k === 2) {
+        cnf.add(-p, this.colour(a, c))
+        cnf.add(-p, this.colour(b, c))
+      } else if (k === 1) {
         cnf.add(-p, this.colour(a, c), this.colour(b, c))
         cnf.add(-p, -this.colour(a, c), -this.colour(b, c))
       } else {
@@ -391,7 +477,7 @@ class Encoder {
         cnf.add(-p, -this.colour(b, c))
       }
     }
-    if (edges.length === 1) {
+    if (colours.length === 1) {
       // The other half stays empty.
       cnf.add(-p, -a, -b)
     }
@@ -411,6 +497,34 @@ class Encoder {
     }
     return rows
   }
+}
+
+interface SplitterType {
+  /** Colours in and out, sorted: one or two each. */
+  ins: number[]
+  outs: number[]
+  count: number
+}
+
+function splitterTypes(network: SplitterNetwork, edgeColour: readonly number[]): SplitterType[] {
+  const types = new Map<string, SplitterType>()
+  const coloursOf = (edges: readonly number[]): number[] =>
+    edges.map((e) => edgeColour[e]!).sort((a, b) => a - b)
+  for (let s = 0; s < network.splitters; s++) {
+    const ins = coloursOf(edgesTo(network, { splitter: s }))
+    const outs = coloursOf(edgesFrom(network, { splitter: s }))
+    const key = `${ins.join(',')}|${outs.join(',')}`
+    const type = types.get(key)
+    if (type) type.count++
+    else types.set(key, { ins, outs, count: 1 })
+  }
+  return [...types.values()]
+}
+
+function countOf(colours: readonly number[]): Map<number, number> {
+  const times = new Map<number, number>()
+  for (const c of colours) times.set(c, (times.get(c) ?? 0) + 1)
+  return times
 }
 
 function cellToken(roleIndex: number): string {
