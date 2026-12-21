@@ -85,4 +85,14 @@ describe('SAT balancer layout', () => {
   it('keeps a splitter fed by inputs and feeding outputs free with edge splitters', async () => {
     expect((await lay(template('2-2'), 2, 3, true)).status).toBe('satisfiable')
   })
+
+  it('keeps a splitter with one output free with edge splitters: the top row needs two', async () => {
+    expect(verdict(await lay(template('4-1'), 4, 4, true))).toEqual({
+      status: 'satisfiable',
+      inputs: 4,
+      outputs: 1,
+      balanced: true,
+      lost: true
+    })
+  })
 })

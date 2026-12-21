@@ -43,8 +43,8 @@ export interface LayoutSize {
   maxDistance: number
   /**
    * Edge splitters, as Factorio-SAT's `--edge-splitters`: a splitter fed only
-   * by inputs sits in the row behind them, and one feeding only outputs in the
-   * top row. Prunes the search a lot; it can miss a shorter layout in theory.
+   * by inputs sits in the row behind them, and one feeding only outputs on
+   * both halves in the top row. Prunes the search a lot; it can miss a shorter layout in theory.
    */
   edgeSplitters?: boolean
 }
@@ -453,7 +453,9 @@ class Encoder {
     const outputsOnly = [...outputColours].every((c) => !taken.has(c))
     return this.types.map((type) => {
       const fedByInputs = inputsOnly && type.ins.every((c) => inputColours.has(c))
-      const feedsOutputs = outputsOnly && type.outs.every((c) => outputColours.has(c))
+      // A splitter with one output cannot sit in the top row, where both halves are outputs.
+      const feedsOutputs =
+        outputsOnly && type.outs.length === 2 && type.outs.every((c) => outputColours.has(c))
       if (fedByInputs === feedsOutputs) return undefined
       return fedByInputs ? this.h - 2 : 0
     })
