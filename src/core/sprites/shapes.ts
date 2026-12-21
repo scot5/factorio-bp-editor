@@ -41,8 +41,13 @@ export interface Shape {
 
 // TransportBeltAnimationSet indexes (1-based in the game), by facing 0/4/8/12 → N/E/S/W.
 const STRAIGHT = [3, 1, 4, 2]
-const STARTING = [17, 19, 13, 15]
-const ENDING = [18, 20, 14, 16]
+/**
+ * Caps come in pairs per tile edge: 13/14 north, 15/16 east, 17/18 south,
+ * 19/20 west. The first of a pair ends the belt moving toward that edge, the
+ * second starts the belt moving away from it (checked against the sheet).
+ */
+const STARTING = [18, 20, 14, 16]
+const ENDING = [13, 15, 17, 19]
 /**
  * Curves, by facing and the side the feeding belt is on. The game names them
  * `<side>_to_<facing>`: `east_to_north` (5) faces north and is fed from the
@@ -208,18 +213,28 @@ function feeds(at: TileQuery, tile: [number, number], fromDir: number): boolean 
   return at(source[0], source[1]).some((n) => outputsInto(n, tile))
 }
 
+/** The side feeding a belt facing `f` on `tile` when it curves, or null when it is straight. */
+function curveSide(at: TileQuery, tile: [number, number], f: number): number | null {
+  if (feeds(at, tile, (f + 8) % 16)) return null
+  const left = (f + 12) % 16
+  const right = (f + 4) % 16
+  const fromLeft = feeds(at, tile, left)
+  if (fromLeft === feeds(at, tile, right)) return null
+  return fromLeft ? left : right
+}
+
+const curves = (at: TileQuery, tile: [number, number], f: number): boolean =>
+  curveSide(at, tile, f) !== null
+
 function beltShape(e: EntityLayout, at: TileQuery): Shape {
   const f = facing4(e)
   const i = f / 4
   const tile = tileOf(e)
   const fromBehind = feeds(at, tile, (f + 8) % 16)
-  const left = (f + 12) % 16
-  const right = (f + 4) % 16
-  const fromLeft = feeds(at, tile, left)
-  const fromRight = feeds(at, tile, right)
+  const side = curveSide(at, tile, f)
   const belts: { index: number }[] = []
-  if (!fromBehind && fromLeft !== fromRight) {
-    belts.push({ index: CURVE[f]![fromLeft ? left : right]! - 1 })
+  if (side !== null) {
+    belts.push({ index: CURVE[f]![side]! - 1 })
   } else {
     belts.push({ index: STRAIGHT[i]! - 1 })
     if (!fromBehind) belts.push({ index: STARTING[i]! - 1 })
@@ -238,20 +253,29 @@ function undergroundShape(e: EntityLayout, at: TileQuery): Shape {
   const i = f / 4
   const tile = tileOf(e)
   const belts = [{ index: STRAIGHT[i]! - 1 }]
+  // The side-loading sheets only have east and west frames (north and south are empty).
+  const horizontal = f % 8 === 4
   if (undergroundType(e) === 'input') {
     const fromBehind = feeds(at, tile, (f + 8) % 16)
     const fromSide = feeds(at, tile, (f + 4) % 16) || feeds(at, tile, (f + 12) % 16)
     if (!fromBehind && !fromSide) belts.push({ index: STARTING[i]! - 1 })
     return {
       belts,
-      picture: !fromBehind && fromSide ? 'direction_in_side_loading' : 'direction_in'
+      picture: horizontal && !fromBehind && fromSide ? 'direction_in_side_loading' : 'direction_in'
     }
   }
   const front = neighbourTile(tile, f)
   const ahead = at(front[0], front[1])
-  const sideLoading = ahead.some(
-    (n) => n.proto.type === 'transport-belt' && facing4(n.layout) % 8 !== f % 8
-  )
+  // Side-loading only onto a perpendicular belt that stays straight: one that
+  // curves turns out of the underground instead.
+  const sideLoading =
+    horizontal &&
+    ahead.some(
+      (n) =>
+        n.proto.type === 'transport-belt' &&
+        facing4(n.layout) % 8 !== f % 8 &&
+        !curves(at, front, facing4(n.layout))
+    )
   if (!ahead.some((n) => acceptsFrom(n, f))) belts.push({ index: ENDING[i]! - 1 })
   return {
     belts,
