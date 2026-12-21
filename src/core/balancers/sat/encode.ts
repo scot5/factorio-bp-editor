@@ -453,11 +453,11 @@ class Encoder {
     const outputsOnly = [...outputColours].every((c) => !taken.has(c))
     return this.types.map((type) => {
       const fedByInputs = inputsOnly && type.ins.every((c) => inputColours.has(c))
-      // A splitter with one output cannot sit in the top row, where both halves are outputs.
-      const feedsOutputs =
-        outputsOnly && type.outs.length === 2 && type.outs.every((c) => outputColours.has(c))
+      const feedsOutputs = outputsOnly && type.outs.every((c) => outputColours.has(c))
       if (fedByInputs === feedsOutputs) return undefined
-      return fedByInputs ? this.h - 2 : 0
+      if (fedByInputs) return this.h - 2
+      // A splitter with one output cannot sit in the top row, where both halves are outputs.
+      return type.outs.length === 2 ? 0 : undefined
     })
   }
 

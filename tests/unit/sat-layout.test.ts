@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { BALANCER_TEMPLATES } from '@core/balancers'
+import { encodeLayout } from '@core/balancers/sat/encode'
 import { layoutNetwork, type LayoutResult } from '@core/balancers/sat/layout'
 import { butterflyNetwork, networkOfGrid, type SplitterNetwork } from '@core/balancers/sat/network'
 import { cadicalSolver } from './cadical-solver'
@@ -84,6 +85,21 @@ describe('SAT balancer layout', () => {
 
   it('keeps a splitter fed by inputs and feeding outputs free with edge splitters', async () => {
     expect((await lay(template('2-2'), 2, 3, true)).status).toBe('satisfiable')
+  })
+
+  it('pins no splitter fed by inputs and feeding outputs with edge splitters, one output or two', () => {
+    // Pinning a type to a row rules its other places out with one-literal clauses.
+    const units = (network: SplitterNetwork, edgeSplitters: boolean): number =>
+      encodeLayout(network, {
+        width: 4,
+        length: 5,
+        maxDistance: 5,
+        edgeSplitters
+      }).cnf.clauses.filter((c) => c.length === 1).length
+    for (const id of ['2-1', '2-2']) {
+      expect(units(template(id), true), id).toBe(units(template(id), false))
+    }
+    expect(units(butterflyNetwork(4), true)).toBeGreaterThan(units(butterflyNetwork(4), false))
   })
 
   it('keeps a splitter with one output free with edge splitters: the top row needs two', async () => {
