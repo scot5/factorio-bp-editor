@@ -87,20 +87,28 @@ export class CnfBuilder {
     for (const [i, x] of live.entries()) {
       // A literal past the k-th true one would make k + 1.
       if (i >= k) this.add(-x, -atLeast[k - 1]!)
-      const next: number[] = []
-      for (let j = 0; j <= Math.min(i, k - 1); j++) {
-        const v = this.newVar()
-        const same = atLeast[j] ?? FALSE
-        const below = j === 0 ? TRUE : atLeast[j - 1]!
-        this.add(-same, v)
-        this.add(-x, -below, v)
-        this.add(-v, same, x)
-        this.add(-v, same, below)
-        next.push(v)
-      }
-      atLeast = next
+      atLeast = this.counterStep(atLeast, x, Math.min(i, k - 1))
     }
     this.add(atLeast[k - 1]!)
+  }
+
+  /**
+   * One step of the sequential counter in `exactly`: the counter after literal
+   * x, from the counter before it, for the counts 1 to top + 1.
+   */
+  private counterStep(atLeast: readonly number[], x: number, top: number): number[] {
+    const next: number[] = []
+    for (let j = 0; j <= top; j++) {
+      const v = this.newVar()
+      const same = atLeast[j] ?? FALSE
+      const below = j === 0 ? TRUE : atLeast[j - 1]!
+      this.add(-same, v)
+      this.add(-x, -below, v)
+      this.add(-v, same, x)
+      this.add(-v, same, below)
+      next.push(v)
+    }
+    return next
   }
 
   /** v ↔ (l1 ∨ l2 ∨ …) */
