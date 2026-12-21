@@ -395,6 +395,15 @@ describe('underground belts', () => {
     ])
     expect(out?.picture).toBe('direction_out')
     expect(belts(out!)).toEqual([row.north])
+    // The belt ahead fed from behind stays straight, so only the facing rules
+    // side-loading out.
+    const [straightOut] = shapesOf([
+      { name: 'underground-belt', x: 0.5, y: 0.5, type: 'output' },
+      belt(0, -1, E_),
+      belt(-1, -1, E_)
+    ])
+    expect(straightOut?.picture).toBe('direction_out')
+    expect(belts(straightOut!)).toEqual([row.north])
     const [, input] = shapesOf([
       belt(-1, 0, E_),
       { name: 'underground-belt', x: 0.5, y: 0.5, type: 'input', direction: S }
