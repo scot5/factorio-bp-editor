@@ -1,6 +1,6 @@
 ---
 name: prepare-issue
-description: Prepare a GitHub issue in this repo for development. Reads the issue and its comments, puts it in context (spec, code, related issues and PRs, git history), works out what is still unclear, asks the user about it, then rewrites the issue so /implement-issue can build it without guessing. Pass an issue number, or nothing for the oldest open issue that is not `ready` yet. Never adds the `ready` label unless the user says so.
+description: Prepare a GitHub issue in this repo for development. Reads the issue and its comments, puts it in context (spec, code, related issues and PRs, git history), works out what is still unclear, asks the user about it, then rewrites the issue so /implement-issue can build it without guessing. Pass an issue number, or nothing for the oldest open issue that is not `ready` yet. At the end it asks which priority to set and whether to add the `ready` label.
 argument-hint: "[<issue-number>]"
 disable-model-invocation: true
 allowed-tools: Bash(gh issue list:*), Bash(gh issue view:*), Bash(gh issue edit:*), Bash(gh issue comment:*), Bash(gh pr list:*), Bash(gh pr view:*), Bash(git log:*), Bash(node .claude/skills/file-issue/scripts/issues.mjs:*)
@@ -51,8 +51,9 @@ Sort what you found into:
   - a design choice the spec does not settle (behaviour, UI, where a setting lives);
   - for a bug: the expected result, when the spec is silent, or reproduction steps you could not find;
   - for `verify-in-game`: what exactly to check in Factorio, and whether the user has done so;
-  - whether it should be split, merged with a related issue, or closed as fixed, duplicate or not worth doing;
-  - priority, when it has none and it clearly blocks or is blocked by other work.
+  - whether it should be split, merged with a related issue, or closed as fixed, duplicate or not worth doing.
+
+  Priority and the `ready` label are not asked here: step 6 asks them at the end.
 - **Too big:** if it would need several unrelated PRs, propose a split.
 
 If the issue is already fixed on main or is a duplicate, say so and ask whether to close it (with a comment that links the fix or the other issue). Do not close it without the user's OK.
@@ -83,7 +84,7 @@ gh issue edit <n> --body-file - <<'EOF'
 EOF
 ```
 
-Fix labels if needed: `gh issue edit <n> --add-label … --remove-label …` (type, `area:`, `priority:`). If the issue should be split, file the parts with the `file-issue` skill (agent mode), narrow this issue to the first part, and link the others.
+Fix the type and `area:` labels if needed: `gh issue edit <n> --add-label … --remove-label …`. If the issue should be split, file the parts with the `file-issue` skill (agent mode), narrow this issue to the first part, and link the others.
 
 Then add one comment that records the preparation, so the history stays readable:
 
@@ -97,9 +98,14 @@ Prepared for development.
 EOF
 ```
 
-## 6. Ready label
+## 6. Priority and ready label
 
-Ask the user, in the same AskUserQuestion call as your last questions when you can, whether to add the `ready` label. Add it (`gh issue edit <n> --add-label ready`) only if they say yes. If questions remain that they chose not to answer now, do not offer the label: list the questions in the comment instead.
+Once the issue is updated, ask the user one AskUserQuestion call with two questions:
+
+- **Priority:** `priority: high`, `priority: medium` or `priority: low` (`/implement-issue` picks high first; no label counts as medium). Show the current priority label, if any, and recommend one from what you found (what it blocks, what it depends on, how much it hurts users).
+- **Ready:** whether to add the `ready` label, so `/implement-issue` can pick it up. If questions remain that the user chose not to answer, say so in the question and recommend not adding it yet.
+
+Apply only what they choose: replace any other `priority:` label (`gh issue edit <n> --add-label "priority: high" --remove-label "priority: medium"`), and add `ready` with `gh issue edit <n> --add-label ready`. If a `priority:` or `ready` label is missing in the repo, create it as `/implement-issue` describes. If questions remain open, list them in the preparation comment.
 
 ## Report
 
@@ -113,4 +119,4 @@ In your final message:
 
 ## Safety
 
-The repository is public. Never put in an issue or comment: secrets or tokens, the user's local paths (`C:\Users\…`) or user name, content of Factorio files (sprites, the data dump, locale text), Claude credentials, or a blueprint string the user has not said can be shared. Never close an issue, or add `ready`, without the user's OK.
+The repository is public. Never put in an issue or comment: secrets or tokens, the user's local paths (`C:\Users\…`) or user name, content of Factorio files (sprites, the data dump, locale text), Claude credentials, or a blueprint string the user has not said can be shared. Never close an issue, or set a priority or `ready`, without the user's OK.
