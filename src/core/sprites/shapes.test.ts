@@ -277,10 +277,12 @@ const row = {
   eastToNorth: 4,
   westToNorth: 6,
   southToEast: 8,
-  startNorth: 16,
-  endNorth: 17,
-  startEast: 18,
-  endEast: 19
+  // Caps: rows 13/14 sit on the north edge, 15/16 east, 17/18 south, 19/20 west.
+  // A belt starts at its back edge and ends at its front edge.
+  endNorth: 12,
+  endEast: 14,
+  startNorth: 17,
+  startEast: 19
 }
 const belts = (shape: Shape | null): number[] => shape?.belts?.map((b) => b.index) ?? []
 const belt = (x: number, y: number, direction = N): E => ({
@@ -358,15 +360,6 @@ describe('underground belts', () => {
     })
   })
 
-  it('input fed from a side uses the side-loading structure', () => {
-    const [, ug] = shapesOf([
-      belt(-1, 0, E_),
-      { name: 'underground-belt', x: 0.5, y: 0.5, type: 'input' }
-    ])
-    expect(ug?.picture).toBe('direction_in_side_loading')
-    expect(belts(ug!)).toEqual([row.north])
-  })
-
   it('output: the structure sheet takes the opposite facing, and side-loading onto a belt', () => {
     const [ug] = shapesOf([
       { name: 'underground-belt', x: 0.5, y: 0.5, type: 'output', direction: E_ }
@@ -376,12 +369,46 @@ describe('underground belts', () => {
       picture: 'direction_out',
       pictureDirection: W
     })
+    // East-facing output onto a north-moving belt that is also fed from behind.
     const [side] = shapesOf([
+      { name: 'underground-belt', x: 0.5, y: 0.5, type: 'output', direction: E_ },
+      belt(1, 0, N),
+      belt(1, 1, N)
+    ])
+    expect(side?.picture).toBe('direction_out_side_loading')
+    expect(belts(side!)).toEqual([row.east])
+  })
+
+  it('output into a belt that curves away is not side-loading', () => {
+    const [ug, ahead] = shapesOf([
+      { name: 'underground-belt', x: 0.5, y: 0.5, type: 'output', direction: E_ },
+      belt(1, 0, N)
+    ])
+    expect(belts(ahead!)).toEqual([row.westToNorth, row.endNorth])
+    expect(ug?.picture).toBe('direction_out')
+  })
+
+  it('north and south undergrounds never use the side-loading sheets (their frames are empty)', () => {
+    const [out] = shapesOf([
       { name: 'underground-belt', x: 0.5, y: 0.5, type: 'output' },
       belt(0, -1, E_)
     ])
-    expect(side?.picture).toBe('direction_out_side_loading')
-    expect(belts(side!)).toEqual([row.north])
+    expect(out?.picture).toBe('direction_out')
+    expect(belts(out!)).toEqual([row.north])
+    const [, input] = shapesOf([
+      belt(-1, 0, E_),
+      { name: 'underground-belt', x: 0.5, y: 0.5, type: 'input', direction: S }
+    ])
+    expect(input?.picture).toBe('direction_in')
+  })
+
+  it('input fed from a side, facing east, uses the side-loading structure', () => {
+    const [, ug] = shapesOf([
+      belt(0, -1, S),
+      { name: 'underground-belt', x: 0.5, y: 0.5, type: 'input', direction: E_ }
+    ])
+    expect(ug?.picture).toBe('direction_in_side_loading')
+    expect(belts(ug!)).toEqual([row.east])
   })
 
   it('resolves the structure sheet frame from pictureDirection', () => {
