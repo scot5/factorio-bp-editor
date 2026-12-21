@@ -1,5 +1,5 @@
 import { Cadical, createModule } from 'cadical-wasm'
-import { it } from 'vitest'
+import { expect, it } from 'vitest'
 import type { Cnf } from '@core/balancers/sat/cnf'
 import { layoutNetwork, type SatResult, type SatSolver } from '@core/balancers/sat/layout'
 import { butterflyNetwork, networkOfGrid, type SplitterNetwork } from '@core/balancers/sat/network'
@@ -59,6 +59,8 @@ it('SAT balancer layout timings', async () => {
   const lines = ['| network | grid | result | solve ms | vars | clauses | heap MB | check |']
   lines.push('| --- | --- | --- | --- | --- | --- | --- | --- |')
   const layouts: string[] = []
+  /** Layouts check_balancer does not confirm: the encoding would be wrong. */
+  const wrong: string[] = []
   for (const c of CASES) {
     let found = 0
     for (let length = c.from; found < 2 && length <= c.from + 20; length++) {
@@ -80,10 +82,16 @@ it('SAT balancer layout timings', async () => {
       console.log(lines.at(-1))
       if (r.rows) {
         found++
+        const ok =
+          rep?.balanced &&
+          rep.inputs.length === c.network.inputs &&
+          rep.outputs.length === c.network.outputs
+        if (!ok) wrong.push(`${c.name}, ${c.width} × ${length}`)
         layouts.push(`${c.name}, ${c.width} × ${length}:\n${r.rows.join('\n')}`)
       }
       if (r.status === 'unknown') break
     }
   }
   console.log(['', ...lines, '', ...layouts].join('\n'))
+  expect(wrong).toEqual([])
 })
