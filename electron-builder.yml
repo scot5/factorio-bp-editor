@@ -22,15 +22,25 @@ publish:
   releaseType: draft
 win:
   executableName: factorio-bp-editor
+  # The licence next to the executable, as Electron's own LICENSE.electron.txt is.
+  extraFiles:
+    - from: LICENSE
+      to: LICENSE.txt
   target:
     - nsis
 nsis:
+  # Licence page on a fresh install (skipped on updates).
+  license: LICENSE
   artifactName: ${name}-${version}-setup.${ext}
   shortcutName: ${productName}
   uninstallDisplayName: ${productName}
   createDesktopShortcut: always
 mac:
   category: public.app-category.developer-tools
+  # extraFiles land in .app/Contents and MacOS/ holds only code, so the licence goes in Resources/.
+  extraResources:
+    - from: LICENSE
+      to: LICENSE.txt
   entitlementsInherit: build/entitlements.mac.plist
   # No certificate (user decision): unsigned, not notarised. Users open it with right-click > Open.
   identity: null
@@ -42,6 +52,10 @@ mac:
 dmg:
   artifactName: ${name}-${version}-${arch}.${ext}
 linux:
+  # The licence next to the executable, as on Windows.
+  extraFiles:
+    - from: LICENSE
+      to: LICENSE.txt
   target:
     - AppImage
     - deb

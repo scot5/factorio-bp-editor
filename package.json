@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "Analyse, visualise and edit Factorio blueprints",
+  "license": "GPL-3.0-or-later",
   "main": "./out/main/index.js",
   "packageManager": "pnpm@12.14.0",
   "engines": {

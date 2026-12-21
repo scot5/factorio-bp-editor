@@ -222,8 +222,8 @@ User decision, 2026-12-20. The agent checks balancers with `check_balancer` (§ 
     Heap: 16 MB up to 4 belts, 58 MB at 8 × 10. Up to 4 belts the layouts are shorter than the templates for the same networks (4 × 7 and 4 × 9 against 4 × 9 and 4 × 10). Tried without effect: forcing a fed splitter into a higher row than its feeder (8 × 9 unsat in 38 s). Faster 8 → 8: #210.
   - **Decision** (user, 2026-12-21): `generate_balancer` runs in the app, in a Web Worker, for up to 4 belts per side, with a time budget (#200). Larger balancers come from templates (#203), which the encoder can help produce offline with long budgets.
   - **Checked in game:** not yet; SAT layouts follow the same rules as the templates (#204).
-- **Licence:** Factorio-SAT (R-O-C-K-E-T/Factorio-SAT), which made this approach known, is GPL-3.0. Porting its code or encoding makes the app a derived work. The app will be GPL-3.0 (user decision, 2026-12-20, #202). Until that licence is in the repository, no Factorio-SAT code is ported. The spike's encoding is written from the rules in this spec (clean room), so it does not depend on that licence. Spawning Factorio-SAT (Python) from the app is out: users would need Python and native solvers.
-- **Order:** templates first, then `generate_balancer` for small sizes (#200).
+- **Licence:** Factorio-SAT (R-O-C-K-E-T/Factorio-SAT), which made this approach known, is GPL-3.0. Porting its code or encoding makes the app a derived work. The app is GPL-3.0-or-later (user decision, 2026-12-20, #202; see 01 § Packaging and updates), so porting is allowed. Ported code keeps Factorio-SAT's copyright notice and says where it came from. Spawning Factorio-SAT (Python) from the app is out: users would need Python and native solvers.
+- **Order:** templates first. The spike decides whether `generate_balancer` runs in the app, or whether SAT is used only offline to produce templates.
 
 ## Data used
 

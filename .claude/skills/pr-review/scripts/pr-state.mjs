@@ -15,7 +15,8 @@
 //   node pr-state.mjs shutdown [--delay-minutes 5]        shut the PC down (refuses with uncommitted or unpushed work)
 //
 // No target means the PR of the current branch. Text "-" reads the body from stdin.
-// --skip refs (deferred for this run): thread:<replyToCommentId>, review:<id>, comment:<id>, sonar:<key>, ci:<headSha>.
+// --skip refs (deferred for this run): thread:<replyToCommentId>, review:<id>, comment:<id>, sonar:<key>, ci:<headSha>,
+// merge:<headSha>.
 // Every reply posted through this script carries a hidden marker, so a later run knows which
 // comments are answered even though replies post under the user's own GitHub account.
 
@@ -108,7 +109,7 @@ function parseWait(body) {
 
 const COMMENT_FIELDS = 'databaseId author{login} body createdAt url'
 const PR_QUERY = `query($owner:String!,$name:String!,$n:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$n){
-  number title url isDraft state headRefName baseRefName headRefOid author{login}
+  number title url isDraft state headRefName baseRefName headRefOid mergeable author{login}
   commits(last:1){nodes{commit{committedDate}}}
   reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{id isResolved isOutdated path line originalLine
     comments(first:100){pageInfo{hasNextPage endCursor} nodes{${COMMENT_FIELDS}}}}}
@@ -381,6 +382,12 @@ async function analyse(n, now, skip) {
   const fresh = now - committedAt < CHECKS_GRACE_MS
   if (!ciRuns.length && fresh) ci.pending.push('(check runs not registered yet)')
 
+  // GitHub computes mergeability lazily: UNKNOWN right after a push to the PR or its base, until a re-poll.
+  // A conflicting PR gets no pull_request workflow runs, so CI and Sonar stay missing until it is fixed.
+  const mergeSkipped = skip.has(`merge:${pr.headRefOid}`)
+  const mergeState = { MERGEABLE: 'clean', CONFLICTING: 'conflicting' }[pr.mergeable] ?? 'unknown'
+  const merge = { state: mergeState, skipped: mergeSkipped && mergeState === 'conflicting' }
+
   let sonar
   if (!sonarRun) sonar = { state: ci.pending.length || fresh ? 'pending' : 'missing' }
   else if (sonarRun.status !== 'completed') sonar = { state: 'pending' }
@@ -406,6 +413,7 @@ async function analyse(n, now, skip) {
     threads: pendingThreads(threads, me, skip),
     reviewBodies: pendingReviewBodies(reviews, comments, me, skip),
     userComments: pendingUserComments(comments, me, skip),
+    merge,
     sonar,
     ci,
     coderabbit: coderabbitState(reviews, comments, runs, now)
@@ -423,6 +431,10 @@ function decide(prs, slot, now) {
   for (const p of [...prs].sort((a, b) => a.number - b.number)) {
     p.actions = []
     p.waitingOn = []
+    // First: until the conflict is merged away, CI and Sonar do not run on the PR.
+    if (p.state === 'OPEN' && p.merge.state === 'conflicting' && !p.merge.skipped)
+      p.actions.push('merge-conflicts')
+    if (p.state === 'OPEN' && p.merge.state === 'unknown') p.waitingOn.push('mergeable')
     if (p.threads.length) p.actions.push('review-threads')
     if (p.reviewBodies.length) p.actions.push('review-bodies')
     if (p.userComments.length) p.actions.push('user-comments')
@@ -529,11 +541,21 @@ const unpushed = (dir) =>
   Number(git('-C', dir, 'rev-list', '--count', 'HEAD', '--not', '--remotes'))
 
 function worktree(n, discard) {
-  const pr = ghJson(['pr', 'view', n, '--repo', REPO, '--json', 'headRefName,isCrossRepository'])
+  const pr = ghJson([
+    'pr',
+    'view',
+    n,
+    '--repo',
+    REPO,
+    '--json',
+    'headRefName,baseRefName,isCrossRepository'
+  ])
   if (pr.isCrossRepository) throw new Error(`PR #${n} comes from a fork: not handled`)
   const branch = pr.headRefName
   const dir = join(worktreeRoot(), `pr-${n}`)
-  git('fetch', '--quiet', 'origin', branch)
+  const base = pr.baseRefName
+  // The base too, so that origin/<base> is current for merging it in (merge-conflicts).
+  git('fetch', '--quiet', 'origin', branch, base)
   let needsInstall = true
   if (existsSync(dir)) {
     const dirty = git('-C', dir, 'status', '--porcelain')
@@ -543,7 +565,9 @@ function worktree(n, discard) {
         `review worktree ${dir} has ${dirty ? 'uncommitted changes' : `${ahead} unpushed commit(s)`}: ` +
           'push or drop them, or pass --discard'
       )
-    if (dirty) git('-C', dir, 'reset', '--hard', '--quiet')
+    // A merge left half-done by an earlier run: reset --hard also drops its MERGE_HEAD.
+    if (dirty || existsSync(join(git('-C', dir, 'rev-parse', '--absolute-git-dir'), 'MERGE_HEAD')))
+      git('-C', dir, 'reset', '--hard', '--quiet')
     const before = git('-C', dir, 'rev-parse', 'HEAD')
     git('-C', dir, 'switch', '--quiet', '--detach', `origin/${branch}`)
     const lockChanged = git(
@@ -560,7 +584,7 @@ function worktree(n, discard) {
   } else {
     git('worktree', 'add', '--quiet', '--detach', dir, `origin/${branch}`)
   }
-  return { path: dir, branch, head: git('-C', dir, 'rev-parse', 'HEAD'), needsInstall }
+  return { path: dir, branch, base, head: git('-C', dir, 'rev-parse', 'HEAD'), needsInstall }
 }
 
 function reviewWorktrees() {
