@@ -36,8 +36,27 @@ export const edgesFrom = (n: SplitterNetwork, end: NetworkEnd): number[] =>
 export const edgesTo = (n: SplitterNetwork, end: NetworkEnd): number[] =>
   n.edges.flatMap((e, i) => (sameEnd(e.to, end) ? [i] : []))
 
+const inRange = (k: unknown, size: number): boolean =>
+  typeof k === 'number' && Number.isInteger(k) && k >= 0 && k < size
+
+/** Where an edge may start: a declared input or splitter. */
+const validSource = (n: SplitterNetwork, e: NetworkEnd): boolean =>
+  ('input' in e && inRange(e.input, n.inputs)) ||
+  ('splitter' in e && inRange(e.splitter, n.splitters))
+
+/** Where an edge may end: a declared splitter or output. */
+const validTarget = (n: SplitterNetwork, e: NetworkEnd): boolean =>
+  ('splitter' in e && inRange(e.splitter, n.splitters)) ||
+  ('output' in e && inRange(e.output, n.outputs))
+
 /** Throws when the network is not one a layout can carry. */
 export function validateNetwork(n: SplitterNetwork): void {
+  n.edges.forEach((e, i) => {
+    if (!validSource(n, e.from))
+      throw new Error(`Edge ${i} starts at ${JSON.stringify(e.from)}, not an input or splitter.`)
+    if (!validTarget(n, e.to))
+      throw new Error(`Edge ${i} ends at ${JSON.stringify(e.to)}, not a splitter or output.`)
+  })
   const count = (what: string, k: number, lo: number, hi: number): void => {
     if (k < lo || k > hi) throw new Error(`${what} has ${k} edges; it needs ${lo} to ${hi}.`)
   }
@@ -51,7 +70,8 @@ export function validateNetwork(n: SplitterNetwork): void {
 
 /**
  * The 2^k → 2^k butterfly: k layers of 2^(k−1) splitters, where layer j
- * pairs the belts whose numbers differ in bit j. Balanced, not TU.
+ * pairs the belts whose numbers differ in bit j. Balanced; TU only for 2 → 2
+ * (one splitter).
  */
 export function butterflyNetwork(size: number): SplitterNetwork {
   const layers = Math.log2(size)

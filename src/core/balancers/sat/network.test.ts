@@ -55,6 +55,51 @@ describe('splitter networks', () => {
     expect(() => validateNetwork(bad)).toThrow(/Input 0/)
   })
 
+  it('refuses an edge that starts at an output or ends at an input', () => {
+    const backwards: SplitterNetwork = {
+      inputs: 1,
+      outputs: 1,
+      splitters: 0,
+      edges: [
+        { from: { input: 0 }, to: { output: 0 } },
+        { from: { output: 0 }, to: { input: 0 } }
+      ]
+    }
+    expect(() => validateNetwork(backwards)).toThrow(/Edge 1 starts/)
+    const intoInput: SplitterNetwork = {
+      ...backwards,
+      edges: [{ from: { input: 0 }, to: { input: 0 } }]
+    }
+    expect(() => validateNetwork(intoInput)).toThrow(/Edge 0 ends/)
+  })
+
+  it('refuses an edge to an undeclared or fractional index', () => {
+    const base = { inputs: 1, outputs: 1, splitters: 1 }
+    const at = (to: SplitterNetwork['edges'][number]['to']): SplitterNetwork => ({
+      ...base,
+      edges: [{ from: { input: 0 }, to }]
+    })
+    expect(() => validateNetwork(at({ splitter: 1 }))).toThrow(/Edge 0 ends/)
+    expect(() => validateNetwork(at({ output: 0.5 }))).toThrow(/Edge 0 ends/)
+  })
+
+  it('keeps two parallel edges between splitters', () => {
+    const n: SplitterNetwork = {
+      inputs: 2,
+      outputs: 2,
+      splitters: 2,
+      edges: [
+        { from: { input: 0 }, to: { splitter: 0 } },
+        { from: { input: 1 }, to: { splitter: 0 } },
+        { from: { splitter: 0 }, to: { splitter: 1 } },
+        { from: { splitter: 0 }, to: { splitter: 1 } },
+        { from: { splitter: 1 }, to: { output: 0 } },
+        { from: { splitter: 1 }, to: { output: 1 } }
+      ]
+    }
+    expect(() => validateNetwork(n)).not.toThrow()
+  })
+
   it('checks a grid with check_balancer', () => {
     expect(checkGrid(grid('2-2'))).toMatchObject({ balanced: true })
   })

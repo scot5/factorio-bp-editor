@@ -8,7 +8,8 @@ import { BALANCER_TEMPLATES } from '@core/balancers'
 /**
  * The SAT layout spike's measurements (#199, docs/spec/06-analysis.md § 9):
  * for each network, every length from `from` up to the first layout and one
- * longer, at a fixed width. Prints solve times, CNF size and the WASM heap.
+ * longer, at a fixed width. A timeout ends the case, unless the length is
+ * still below `to`. Prints solve times, CNF size and the WASM heap.
  * Run with `pnpm bench`; not part of `pnpm test` or CI.
  */
 
@@ -24,11 +25,13 @@ const CASES: {
   network: SplitterNetwork
   width: number
   from: number
+  /** Keep going after a timeout up to this length. */
+  to?: number
 }[] = [
   { name: '2 → 2', network: template('2-2'), width: 2, from: 1 },
   { name: '4 → 4 (butterfly)', network: butterflyNetwork(4), width: 4, from: 4 },
   { name: '4 → 4 TU', network: template('4-4-tu'), width: 4, from: 5 },
-  { name: '8 → 8 (butterfly)', network: butterflyNetwork(8), width: 8, from: 5 }
+  { name: '8 → 8 (butterfly)', network: butterflyNetwork(8), width: 8, from: 5, to: 14 }
 ]
 
 /** A fresh WASM module per solve, so its heap size is this solve's peak. */
@@ -89,9 +92,10 @@ it('SAT balancer layout timings', async () => {
         if (!ok) wrong.push(`${c.name}, ${c.width} × ${length}`)
         layouts.push(`${c.name}, ${c.width} × ${length}:\n${r.rows.join('\n')}`)
       }
-      if (r.status === 'unknown') break
+      if (r.status === 'unknown' && length >= (c.to ?? 0)) break
     }
   }
   console.log(['', ...lines, '', ...layouts].join('\n'))
   expect(wrong).toEqual([])
-})
+  // 8 → 8 alone can run 8 × 10 to 8 × 14 to the 120 s budget.
+}, 1_800_000)
