@@ -85,6 +85,14 @@ Contributor guidance is in [`CLAUDE.md`](CLAUDE.md) and the [specification](docs
 
 - [Specification index](docs/spec/README.md)
 
+## Licence
+
+Copyright (C) 2026 the Factorio Blueprint Editor contributors.
+
+This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See [`LICENSE`](LICENSE) for the full text.
+
+The licence covers this project's own code. The installers also bundle third-party components under their own licences, among them the Claude Code binary used by the optional agent, which is Anthropic's proprietary software and is run as a separate program.
+
 ## Legal
 
 Factorio is a trademark of Wube Software Ltd. This project is not affiliated with or endorsed by Wube Software. Game assets are loaded from the user's own licensed copy and are never redistributed.
