@@ -113,7 +113,7 @@ Track every gap you find and do not fix in the current change as a **GitHub issu
 - **Report** the issues you filed in your final message.
 - The repository is public: no secrets, local paths, Factorio files or blueprint strings the user has not cleared.
 
-The user can run `/file-issue <description>` to have an issue written with follow-up questions. When you pick up an issue, reference it in the PR (`Fixes #<n>`). An issue labelled `ready` is ready for development: the user can run `/implement-issue [<n> | all] [<duration>] [shutdown]` to have them implemented, one PR per issue, each branched from main. With `all` it does not wait for merges between issues; a duration stops it starting new issues after that time, and `shutdown` shuts the PC down at the end ([.claude/skills/implement-issue](.claude/skills/implement-issue/SKILL.md)).
+The user can run `/file-issue <description>` to have an issue written with follow-up questions. When you pick up an issue, reference it in the PR (`Fixes #<n>`). An issue labelled `ready` is ready for development: the user can run `/implement-issue [<n> | all] [<duration>] [shutdown]` to have them implemented, one PR per issue, each branched from main, highest `priority: high|medium|low` label first (no label counts as medium), then oldest first. With `all` it does not wait for merges between issues; a duration stops it starting new issues after that time, and `shutdown` shuts the PC down at the end ([.claude/skills/implement-issue](.claude/skills/implement-issue/SKILL.md)).
 
 ## Git
 
