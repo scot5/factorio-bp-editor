@@ -59,6 +59,7 @@ tests/
 | Compression | fflate | Fast, works in both renderer and Node. |
 | ACP | `@agentclientprotocol/sdk` (TypeScript ACP library, 2.x) | The client side of the protocol. The agent is `@agentclientprotocol/claude-agent-acp` (07). |
 | MCP | `@modelcontextprotocol/sdk` | Blueprint tool server. |
+| SAT solver | `cadical-wasm` (CaDiCaL, MIT) | Balancer layout (06 § 9), behind a port in core. A dev dependency until `generate_balancer` runs it in a Web Worker (#200). |
 | Tests | Vitest, Playwright (`_electron`) | |
 | Packaging | electron-builder, electron-updater | All platforms, unsigned, auto-update from GitHub Releases (§ Packaging and updates). |
 
