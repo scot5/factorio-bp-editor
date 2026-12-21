@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { BALANCER_TEMPLATES } from '@core/balancers'
+import { encodeLayout } from '@core/balancers/sat/encode'
 import { layoutNetwork, type LayoutResult } from '@core/balancers/sat/layout'
 import { butterflyNetwork, networkOfGrid, type SplitterNetwork } from '@core/balancers/sat/network'
 import { cadicalSolver } from './cadical-solver'
@@ -9,8 +10,13 @@ import { cadicalSolver } from './cadical-solver'
 const template = (id: string): SplitterNetwork =>
   networkOfGrid(BALANCER_TEMPLATES.find((t) => t.id === id)!.grid)
 
-const lay = (network: SplitterNetwork, width: number, length: number): Promise<LayoutResult> =>
-  layoutNetwork(network, { width, length, maxDistance: 5 }, cadicalSolver, 30_000)
+const lay = (
+  network: SplitterNetwork,
+  width: number,
+  length: number,
+  edgeSplitters?: boolean
+): Promise<LayoutResult> =>
+  layoutNetwork(network, { width, length, maxDistance: 5, edgeSplitters }, cadicalSolver, 30_000)
 
 const verdict = (r: LayoutResult): unknown => ({
   status: r.status,
@@ -65,5 +71,44 @@ describe('SAT balancer layout', () => {
       lost: true
     })
     expect(r.rows!.join(' ')).toMatch(/i\^/)
+  })
+
+  it('lays out the 4 → 4 butterfly with edge splitters: behind the inputs and at the outputs', async () => {
+    const r = await lay(butterflyNetwork(4), 4, 9, true)
+    expect(verdict(r)).toMatchObject({ status: 'satisfiable', balanced: true })
+    const splitterRows = r.rows!.flatMap((row, y) => (row.includes('s^') ? [y] : []))
+    expect(splitterRows).toEqual([0, 7])
+    // The per-edge network (no colours) lays out the same.
+    const plain = { ...butterflyNetwork(4), colours: undefined }
+    expect(verdict(await lay(plain, 4, 9))).toMatchObject({ status: 'satisfiable', balanced: true })
+  })
+
+  it('keeps a splitter fed by inputs and feeding outputs free with edge splitters', async () => {
+    expect((await lay(template('2-2'), 2, 3, true)).status).toBe('satisfiable')
+  })
+
+  it('pins no splitter fed by inputs and feeding outputs with edge splitters, one output or two', () => {
+    // Pinning a type to a row rules its other places out with one-literal clauses.
+    const units = (network: SplitterNetwork, edgeSplitters: boolean): number =>
+      encodeLayout(network, {
+        width: 4,
+        length: 5,
+        maxDistance: 5,
+        edgeSplitters
+      }).cnf.clauses.filter((c) => c.length === 1).length
+    for (const id of ['2-1', '2-2']) {
+      expect(units(template(id), true), id).toBe(units(template(id), false))
+    }
+    expect(units(butterflyNetwork(4), true)).toBeGreaterThan(units(butterflyNetwork(4), false))
+  })
+
+  it('keeps a splitter with one output free with edge splitters: the top row needs two', async () => {
+    expect(verdict(await lay(template('4-1'), 4, 4, true))).toEqual({
+      status: 'satisfiable',
+      inputs: 4,
+      outputs: 1,
+      balanced: true,
+      lost: true
+    })
   })
 })

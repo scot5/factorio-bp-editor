@@ -13,6 +13,32 @@ function satisfiable(cnf: Cnf, fixed: readonly boolean[]): boolean {
   return false
 }
 
+/**
+ * Unit propagation from the first `fixed` values: true when it assigns every
+ * variable without a conflict and satisfies every clause, false on a conflict.
+ */
+function propagates(cnf: Cnf, fixed: readonly boolean[]): boolean {
+  const value = new Map<number, boolean>(fixed.map((v, i) => [i + 1, v]))
+  const holds = (l: number): boolean | undefined => {
+    const v = value.get(Math.abs(l))
+    return v === undefined ? undefined : v === l > 0
+  }
+  for (let changed = true; changed;) {
+    changed = false
+    for (const clause of cnf.clauses) {
+      const open = clause.filter((l) => holds(l) === undefined)
+      if (clause.some((l) => holds(l) === true)) continue
+      if (open.length === 0) return false
+      if (open.length === 1) {
+        value.set(Math.abs(open[0]!), open[0]! > 0)
+        changed = true
+      }
+    }
+  }
+  expect(value.size).toBe(cnf.numVars)
+  return true
+}
+
 const countTrue = (xs: readonly boolean[]): number => xs.filter(Boolean).length
 
 function assignments(n: number): boolean[][] {
@@ -37,6 +63,25 @@ describe('CnfBuilder', () => {
       }
     })
   }
+
+  for (const n of [1, 3, 5, 7]) {
+    it(`exactly k of ${n} literals, for every k`, () => {
+      for (let k = -1; k <= n + 1; k++) {
+        const b = new CnfBuilder()
+        const lits = Array.from({ length: n }, () => b.newVar())
+        b.exactly(lits, k)
+        const cnf = b.build()
+        for (const a of assignments(n)) expect(propagates(cnf, a)).toBe(countTrue(a) === k)
+      }
+    })
+  }
+
+  it('exactly skips FALSE literals', () => {
+    const b = new CnfBuilder()
+    const x = b.newVar()
+    b.exactly([x, FALSE], 1)
+    expect(b.build().clauses).toEqual([[x]])
+  })
 
   it('orEquals ties a variable to a disjunction', () => {
     const b = new CnfBuilder()
