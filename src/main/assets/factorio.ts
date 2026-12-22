@@ -60,7 +60,7 @@ export function enabledMods(install: FactorioInstall, writeData: string): Enable
     const builtin = readInfoVersion(join(install.path, 'data', name))
     if (builtin !== null) return { name, version: builtin }
     const candidates = modCandidates(name, modsDir, modFiles)
-    const best = candidates.sort(compareCandidates).at(-1)
+    const best = candidates.toSorted(compareCandidates).at(-1)
     return best
       ? { name, version: best.version, downloaded: true, location: best.location }
       : { name, version: 'unknown', downloaded: true }
@@ -73,8 +73,8 @@ interface Candidate {
 }
 
 function modCandidates(name: string, modsDir: string, modFiles: readonly string[]): Candidate[] {
-  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const versioned = new RegExp(`^${escaped}_(\\d+\\.\\d+\\.\\d+)(\\.zip)?$`)
+  const escaped = name.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)
+  const versioned = new RegExp(String.raw`^${escaped}_(\d+\.\d+\.\d+)(\.zip)?$`)
   const candidates: Candidate[] = []
   for (const file of modFiles) {
     const path = join(modsDir, file)
@@ -99,7 +99,8 @@ function compareCandidates(a: Candidate, b: Candidate): number {
   if (unknown !== 0) return unknown
   const byVersion = a.version.localeCompare(b.version, undefined, { numeric: true })
   if (byVersion !== 0) return byVersion
-  return a.location.kind === b.location.kind ? 0 : a.location.kind === 'folder' ? 1 : -1
+  // a folder before a zip of the same version
+  return Number(a.location.kind === 'folder') - Number(b.location.kind === 'folder')
 }
 
 function isDirectory(path: string): boolean {
@@ -120,6 +121,11 @@ function readInfoVersion(folder: string): string | null {
   } catch {
     return null
   }
+}
+
+/** Locale files are read in name order. */
+function byName(a: string, b: string): number {
+  return a.localeCompare(b)
 }
 
 /** Largest locale file read. */
@@ -148,7 +154,7 @@ export async function readLocale(
     } catch {
       return // no locale folder, or not readable
     }
-    for (const name of files.filter((f) => f.endsWith('.cfg')).sort()) {
+    for (const name of files.filter((f) => f.endsWith('.cfg')).sort(byName)) {
       try {
         const file = realpathSync(join(root, 'locale', 'en', name))
         const rel = relative(realRoot, file)
@@ -174,7 +180,7 @@ export async function readLocale(
     for (const file of zip
       .list('locale/en')
       .filter((f) => f.endsWith('.cfg'))
-      .sort()) {
+      .sort(byName)) {
       const bytes = await zips.read(location.path, file, MAX_LOCALE_BYTES)
       if (bytes) parseLocaleCfg(bytes.toString('utf8'), locale)
     }
