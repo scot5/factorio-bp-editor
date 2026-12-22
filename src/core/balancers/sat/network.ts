@@ -80,57 +80,6 @@ export function validateNetwork(n: SplitterNetwork): void {
   }
 }
 
-/**
- * The 2^k → 2^k butterfly: k layers of 2^(k−1) splitters, where layer j
- * pairs the belts whose numbers differ in bit j. Balanced; TU only for 2 → 2
- * (one splitter).
- *
- * Coloured as a recursive balancer: a layer of splitters feeds one output of
- * each into one half-size balancer and the other into a second. So all inputs
- * share a colour, all outputs share one, and an edge out of layer j < k − 1
- * at belt p is coloured by (j, p mod 2^(j+1)): its sub-balancer. Any layout
- * that keeps those colours is balanced (2^k colours in all, against
- * k · 2^k + 2^k edges one each).
- */
-export function butterflyNetwork(size: number): SplitterNetwork {
-  const layers = Math.log2(size)
-  if (!Number.isInteger(layers) || layers < 1) throw new Error('size must be a power of 2, ≥ 2')
-  const edges: NetworkEdge[] = []
-  const colours: number[] = []
-  let line: NetworkEnd[] = Array.from({ length: size }, (_, i) => ({ input: i }))
-  /** The colour of the edge leaving each belt of the line. */
-  let lineColour: number[] = line.map(() => 0)
-  const outColour = size - 1
-  let splitters = 0
-  for (let j = 0; j < layers; j++) {
-    const bit = 1 << j
-    const nextLine = [...line]
-    const nextColour = [...lineColour]
-    for (let i = 0; i < size; i++) {
-      if (i & bit) continue
-      const s = splitters++
-      edges.push(
-        { from: line[i]!, to: { splitter: s } },
-        { from: line[i | bit]!, to: { splitter: s } }
-      )
-      colours.push(lineColour[i]!, lineColour[i | bit]!)
-      nextLine[i] = { splitter: s }
-      nextLine[i | bit] = { splitter: s }
-      for (const p of [i, i | bit]) {
-        // Colours 1 to 2^k − 2 for the sub-balancers: 2^(j+1) − 1 + p mod 2^(j+1).
-        nextColour[p] = j === layers - 1 ? outColour : 2 * bit - 1 + (p % (2 * bit))
-      }
-    }
-    line = nextLine
-    lineColour = nextColour
-  }
-  line.forEach((from, o) => {
-    edges.push({ from, to: { output: o } })
-    colours.push(outColour)
-  })
-  return { inputs: size, outputs: size, splitters, edges, colours }
-}
-
 /** The belt graph of a grid in the template format (grid.ts), built with the base tier. */
 export function gridGraph(rows: readonly string[]): BeltGraph {
   const names = { belt: 'transport-belt', underground: 'underground-belt', splitter: 'splitter' }

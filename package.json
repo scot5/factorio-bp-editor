@@ -29,7 +29,8 @@
     "build:mac": "pnpm build && electron-builder --mac",
     "build:linux": "pnpm build && electron-builder --linux",
     "postinstall": "install-electron && electron-builder install-app-deps",
-    "gen:sizes": "node scripts/gen-entity-sizes.ts"
+    "gen:sizes": "node scripts/gen-entity-sizes.ts",
+    "gen:balancers": "node --experimental-transform-types --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/ts-resolve.mts scripts/gen-balancers.mts"
   },
   "dependencies": {
     "@agentclientprotocol/claude-agent-acp": "^0.113.0",

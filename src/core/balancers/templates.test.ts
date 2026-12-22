@@ -20,7 +20,13 @@ function checkPlaced(entities: readonly PlacedEntity[]): BalancerReport {
     }))
   } as unknown as Blueprint
   const layout = layoutBlueprint(blueprint, fallbackPrototypeLookup)
-  return checkBalancer(beltGraph(layout, (n) => fallbackPrototypeLookup(n)?.type))
+  // A long budget: `tu` must come from every combination, not a stopped check.
+  return checkBalancer(
+    beltGraph(layout, (n) => fallbackPrototypeLookup(n)?.type),
+    {
+      budgetMs: 60_000
+    }
+  )
 }
 
 const tier = resolveTier(null)
@@ -35,6 +41,17 @@ describe('balancer templates', () => {
     expect(new Set(ids).size).toBe(ids.length)
   })
 
+  it('have at most one plain and one TU template per size, the plain one first', () => {
+    for (const t of BALANCER_TEMPLATES) {
+      const size = `${t.inputs}-${t.outputs}`
+      expect([size, `${size}-tu`]).toContain(t.id)
+      if (t.id === size) continue
+      // A -tu template is TU, and exists only when the size's plain one is not.
+      expect(t.tu).toBe(true)
+      expect(BALANCER_TEMPLATES.find((p) => p.id === size)?.tu).not.toBe(true)
+    }
+  })
+
   for (const t of BALANCER_TEMPLATES) {
     it(`${t.id}${t.tu ? ' tu' : ''} is a balancer facing every way`, () => {
       for (const direction of [0, 4, 8, 12] as const) {
@@ -45,7 +62,8 @@ describe('balancer templates', () => {
           outputs: report.outputs.length,
           lost: report.lost.every((l) => l === 0),
           balanced: report.balanced,
-          tu: report.throughput_unlimited?.ok
+          tu: report.throughput_unlimited?.ok,
+          checked: report.throughput_unlimited?.checked
         }
         expect(summary).toEqual({
           direction,
@@ -53,7 +71,8 @@ describe('balancer templates', () => {
           outputs: t.outputs,
           lost: true,
           balanced: true,
-          tu: t.tu
+          tu: t.tu,
+          checked: 'all'
         })
       }
     })

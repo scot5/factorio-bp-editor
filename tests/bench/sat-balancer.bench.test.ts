@@ -1,9 +1,9 @@
 import { Cadical, createModule } from 'cadical-wasm'
 import { expect, it } from 'vitest'
 import type { Cnf } from '@core/balancers/sat/cnf'
+import { balancerNetwork, benesNetwork, butterflyNetwork } from '@core/balancers/sat/families'
 import { layoutNetwork, type SatResult, type SatSolver } from '@core/balancers/sat/layout'
-import { butterflyNetwork, networkOfGrid, type SplitterNetwork } from '@core/balancers/sat/network'
-import { BALANCER_TEMPLATES } from '@core/balancers'
+import type { SplitterNetwork } from '@core/balancers/sat/network'
 
 /**
  * The SAT layout measurements (#199, #210, docs/spec/06-analysis.md § 9):
@@ -18,9 +18,6 @@ const BUDGET_MS = 120_000
 /** underground-belt's max_distance: ends at most 5 tiles apart, centre to centre. */
 const MAX_DISTANCE = 5
 
-const template = (id: string): SplitterNetwork =>
-  networkOfGrid(BALANCER_TEMPLATES.find((t) => t.id === id)!.grid)
-
 const CASES: {
   name: string
   network: SplitterNetwork
@@ -32,9 +29,9 @@ const CASES: {
   /** The case must find a layout. */
   mustFind?: boolean
 }[] = [
-  { name: '2 → 2', network: template('2-2'), width: 2, from: 1 },
+  { name: '2 → 2', network: balancerNetwork(2, 2), width: 2, from: 1 },
   { name: '4 → 4 (butterfly)', network: butterflyNetwork(4), width: 4, from: 4 },
-  { name: '4 → 4 TU', network: template('4-4-tu'), width: 4, from: 5 },
+  { name: '4 → 4 Beneš (TU)', network: benesNetwork(4), width: 4, from: 5 },
   {
     name: '8 → 8 (butterfly)',
     network: butterflyNetwork(8),
