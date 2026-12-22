@@ -16,8 +16,12 @@ import {
   type ToolContext,
   type ToolResult
 } from './tools'
-import { AGENT_OP } from './ops'
+import { AGENT_OP, runOps } from './ops'
 import { parseScenario, type HeadlessRequest, type HeadlessResult } from '../sim'
+import type { LibraryEntry, LibraryIndex } from '../library'
+import { fallbackPrototypeLookup } from '../prototypes'
+import { materialise, type SyncSource } from '../subbp'
+import type { LibraryToolHost } from './library-search'
 
 /**
  * Contract tests for the blueprint read tools (docs/spec/07-agent-acp.md § Testing):
@@ -882,5 +886,137 @@ describe('draft reads', () => {
         code: 'invalid-input'
       })
     }
+  })
+})
+
+describe('search_library and instance drafts', () => {
+  const BASE = '00000000-0000-4000-8000-000000000001'
+  const VARIANT = '00000000-0000-4000-8000-000000000002'
+  const BOOK = '00000000-0000-4000-8000-000000000003'
+  const SELF = '00000000-0000-4000-8000-000000000004'
+  const BROKEN = '00000000-0000-4000-8000-000000000005'
+  const FOLDER = '00000000-0000-4000-8000-000000000006'
+  const entry = (id: string, title: string, extra: Partial<LibraryEntry> = {}): LibraryEntry => ({
+    id,
+    title,
+    kind: 'blueprint',
+    folder: null,
+    createdAt: '2026-12-01T00:00:00.000Z',
+    updatedAt: '2026-12-01T00:00:00.000Z',
+    ...extra
+  })
+  const index: LibraryIndex = {
+    version: 2,
+    folders: [{ id: FOLDER, name: 'Trains', parent: null, slot: 0 }],
+    entries: [
+      entry(BASE, 'Station', { folder: FOLDER, description: 'Loads one wagon' }),
+      entry(VARIANT, 'Iron station', { kind: 'variant', base: BASE }),
+      entry(BOOK, 'Book', { kind: 'blueprint_book' }),
+      entry(SELF, 'This one', { uses: [BASE] }),
+      entry(BROKEN, 'Broken')
+    ]
+  }
+  const station: JsonObject = {
+    item: 'blueprint',
+    entities: [
+      { entity_number: 1, name: 'train-stop', position: { x: 1, y: 1 }, manual_trains_limit: 3 },
+      { entity_number: 2, name: 'small-electric-pole', position: { x: 3.5, y: 0.5 } }
+    ],
+    parameters: [{ type: 'number', number: '3', name: 'Max Trains' }],
+    version: 562954250027018
+  }
+  const source = (title: string): SyncSource => ({
+    title,
+    materialised: materialise({ title, blueprint: station })
+  })
+  const reads: string[] = []
+  const library: LibraryToolHost = {
+    index,
+    parent: SELF,
+    source: (e) => {
+      reads.push(e.id)
+      return Promise.resolve(
+        e.id === BROKEN
+          ? { ok: false, message: 'Broken is empty.' }
+          : { ok: true, value: source(e.title) }
+      )
+    }
+  }
+
+  it('lists the blueprints and variants, with a summary read from each, never a string', async () => {
+    const result = await ok('search_library', {}, context({ library }))
+    expect(result['total']).toBe(4)
+    const rows = result['entries'] as Record<string, unknown>[]
+    expect(rows.map((r) => r['title'])).toEqual(['Broken', 'Iron station', 'Station', 'This one'])
+    expect(rows[2]).toEqual({
+      id: BASE,
+      title: 'Station',
+      kind: 'blueprint',
+      folder: 'Trains',
+      description: 'Loads one wagon',
+      entity_count: 2,
+      tile_count: 0,
+      box: { left: 0, top: 0, right: 4, bottom: 2 },
+      size: { width: 4, height: 2 },
+      entities: [
+        { name: 'small-electric-pole', count: 1 },
+        { name: 'train-stop', count: 1 }
+      ],
+      parameters: [{ index: 0, type: 'number', name: 'Max Trains', number: '3' }]
+    })
+    expect(rows[1]).toMatchObject({ kind: 'variant', variant_of: 'Station' })
+    expect(rows[0]).toMatchObject({ problem: 'Broken is empty.' })
+    expect(rows[0]).not.toHaveProperty('entity_count')
+    expect(rows[3]).toMatchObject({ is_document: true, cannot_place: 'It is this document.' })
+    expect(JSON.stringify(result)).not.toContain('0eN')
+  })
+
+  it('filters by text and kind, pages, and marks cycles', async () => {
+    const byText = await ok('search_library', { query: 'TRAINS' }, context({ library }))
+    expect((byText['entries'] as { id: string }[]).map((r) => r.id)).toEqual([BASE])
+    const variants = await ok('search_library', { kind: 'variant' }, context({ library }))
+    expect((variants['entries'] as { id: string }[]).map((r) => r.id)).toEqual([VARIANT])
+    reads.length = 0
+    const page = await ok('search_library', { limit: 1, offset: 1 }, context({ library }))
+    expect(page).toMatchObject({ total: 4, offset: 1, next_offset: 2 })
+    expect(reads).toEqual([VARIANT])
+    const inside = { ...library, parent: BASE }
+    const cycle = await ok('search_library', { query: 'this' }, context({ library: inside }))
+    expect((cycle['entries'] as Record<string, unknown>[])[0]).toMatchObject({
+      cannot_place: 'This one already uses Station, so it cannot go inside Station.'
+    })
+    expect(await ok('search_library')).toEqual({ total: 0, entries: [] })
+    expect(await fail('search_library', { limit: 500 }, context({ library }))).toMatchObject({
+      code: 'invalid-input'
+    })
+  })
+
+  it('draft reads show an instance the proposal places', async () => {
+    const env: BlueprintEnvelope = {
+      blueprint: { item: 'blueprint', entities: [], version: 562954250027018 }
+    }
+    const ops = AGENT_OP.array().parse([{ op: 'place_instance', entry: BASE, x: 10, y: 0 }])
+    const draft = runOps(env, ops, {
+      db: null,
+      lookup: fallbackPrototypeLookup,
+      library: { index, sources: { [BASE]: source('Station') } }
+    })
+    const ctx = context({
+      envelope: env,
+      proposals: {
+        edits: () => Promise.resolve({}),
+        importBlueprint: () => Promise.resolve({}),
+        discard: () => ({}),
+        draft: () => ({ envelope: draft.envelope, instances: draft.links.instances! })
+      }
+    })
+    expect(await ok('list_instances', {}, ctx)).toEqual({ instances: [] })
+    expect(await ok('list_instances', { draft: true }, ctx)).toMatchObject({
+      instances: [{ id: 'agent-1', title: 'Station', source: BASE, entity_count: 2 }]
+    })
+    expect(await ok('query_entities', { draft: true }, ctx)).toMatchObject({
+      total: 2,
+      instances: [{ id: 'agent-1', entities: [1, 2] }]
+    })
   })
 })

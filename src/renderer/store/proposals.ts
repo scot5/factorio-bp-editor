@@ -6,18 +6,23 @@ import {
   replaceItem,
   runOps,
   type AgentOp,
+  type OpContext,
   type OpResult,
+  type PlaceInstanceOp,
   type ProposalDiff,
   type ProposalHost
 } from '@core/agent'
+import type { DocumentLinks } from '@core/edit'
 import type { AnalysisResult } from '@core/analysis'
 import { rootKind, type BlueprintEnvelope, type JsonObject } from '@core/codec'
 import { rootNode, type Blueprint } from '@core/model'
 import type { PrototypeDb, PrototypeLookup } from '@core/prototypes'
+import type { SyncSource } from '@core/subbp'
 import { analyseBlueprint } from '../analysis/analyse'
 import { useAssets } from './assets'
 import { useDocuments, type CommandResult, type OpenDocument } from './documents'
-import { lockedIn } from './subbp'
+import { loadedLibrary, useLibrary } from './library'
+import { freshSource } from './subbp-sources'
 
 /**
  * Agent proposals (docs/spec/07-agent-acp.md § Write tools, § Proposal review).
@@ -34,6 +39,12 @@ export interface Proposal {
   /** `propose_import`: the replacement item. */
   item?: JsonObject
   summary: string
+  /**
+   * Library entries the instance ops use, read and materialised when they
+   * were proposed (07 § Write tools), and why others could not be, by entry id.
+   */
+  sources: Record<string, SyncSource>
+  problems: Record<string, string>
 }
 
 interface ProposalState {
@@ -104,13 +115,12 @@ export const useProposals = create<ProposalState>()((set, get) => ({
       return result
     }
     const chosen = p.ops.filter((_, i) => !onlySelected || p.selected[i])
-    const { results } = runOps(doc.envelope, chosen, { db, lookup }, doc.links)
+    const ctx = opContext(doc, p, db, lookup)
+    const { results } = runOps(doc.envelope, chosen, ctx, doc.links)
     const ops = chosen.filter((_, i) => results[i]?.ok)
     if (ops.length === 0) return { ok: false, message: 'None of the chosen edits can be applied.' }
     const result = useDocuments.getState().runCommand(applyAgentOps, {
-      db,
-      lookup,
-      locked: lockedIn(doc),
+      ...ctx,
       ops,
       label: `Agent: ${ops.length} edit${ops.length === 1 ? '' : 's'}`
     })
@@ -160,8 +170,42 @@ export function noteOutcome(docId: string, outcome: string): void {
   })
 }
 
+/** The id each `place_instance` op gives its instance, the same in every draft and at Accept. */
+const instanceIds = new WeakMap<PlaceInstanceOp, string>()
+
+function instanceId(op: PlaceInstanceOp): string {
+  let id = instanceIds.get(op)
+  if (id === undefined) {
+    id = crypto.randomUUID()
+    instanceIds.set(op, id)
+  }
+  return id
+}
+
+/** What a proposal's ops run with: the game data, and the library for instance ops. */
+function opContext(
+  doc: OpenDocument,
+  p: Proposal,
+  db: PrototypeDb | null,
+  lookup: PrototypeLookup
+): OpContext {
+  return {
+    db,
+    lookup,
+    instanceId,
+    library: {
+      index: useLibrary.getState().index,
+      ...(doc.libraryId ? { parent: doc.libraryId } : {}),
+      sources: p.sources,
+      problems: p.problems
+    }
+  }
+}
+
 export interface Draft {
   envelope: BlueprintEnvelope
+  /** The document's links plus the proposal: instances placed, moved or removed (edits). */
+  links: DocumentLinks
   /** One result per op (edits proposals). */
   results: OpResult[]
   before: Blueprint
@@ -198,15 +242,19 @@ export function draftOf(
   const beforeNode = rootNode(doc.envelope)
   if (beforeNode.kind !== 'blueprint') return null
   let envelope: BlueprintEnvelope
+  // An import replaces every entity: the document's members do not carry over by number.
+  let links: DocumentLinks = {}
   let results: OpResult[] = []
   if (p.kind === 'import') {
     envelope = withItem(doc.envelope, p.item!)
   } else {
-    ;({ envelope, results } = runOps(doc.envelope, p.ops, { db, lookup }, doc.links))
+    const ctx = opContext(doc, p, db, lookup)
+    ;({ envelope, links, results } = runOps(doc.envelope, p.ops, ctx, doc.links))
   }
   const after = rootNode(envelope).payload as Blueprint
   const before = beforeNode.payload as Blueprint
-  const draft = { envelope, results, before, after, diff: proposalDiff(before, after, lookup) }
+  const diff = proposalDiff(before, after, lookup)
+  const draft = { envelope, links, results, before, after, diff }
   byLookup.set(lookup, { links: doc.links, draft })
   return draft
 }
@@ -269,6 +317,36 @@ function store(docId: string, p: Proposal): void {
   })
 }
 
+/**
+ * Reads the library entries instance ops use (the entry of a place or swap,
+ * the source of an instance an op names), once each, as Update and swap in
+ * the inspector read them (`freshSource`). An entry that is not in the
+ * library is left to the op to refuse.
+ */
+async function readSources(
+  ops: readonly AgentOp[],
+  instances: readonly { id: string; source: string }[]
+): Promise<{ sources: Record<string, SyncSource>; problems: Record<string, string> }> {
+  const wanted = new Set<string>()
+  for (const op of ops) {
+    if (op.op === 'place_instance' || op.op === 'swap_instance') wanted.add(op.entry)
+    if (op.op === 'update_instance' || op.op === 'set_instance_parameters')
+      for (const i of instances) if (i.id === op.id) wanted.add(i.source)
+  }
+  if (!wanted.size) return { sources: {}, problems: {} }
+  const index = await loadedLibrary()
+  const entries = index.entries.filter((e) => wanted.has(e.id))
+  const loaded = await Promise.all(entries.map((entry) => freshSource(entry)))
+  const sources: Record<string, SyncSource> = {}
+  const problems: Record<string, string> = {}
+  entries.forEach((entry, i) => {
+    const result = loaded[i]!
+    if (result.ok) sources[entry.id] = result.value
+    else problems[entry.id] = result.message
+  })
+  return { sources, problems }
+}
+
 /** The write tools of one document (07 § Write tools). */
 export function proposalHost(docId: string): ProposalHost {
   return {
@@ -277,29 +355,33 @@ export function proposalHost(docId: string): ProposalHost {
       const p = useProposals.getState().proposals[docId]
       if (!doc || !p) return null
       const { db, lookup } = useAssets.getState()
-      const envelope = draftOf(doc, p, db, lookup)?.envelope
-      if (!envelope) return null
-      // An import replaces every entity: the document's members do not carry over by number.
-      const instances = p.kind === 'edits' ? doc.links.instances : undefined
-      return { envelope, ...(instances?.length ? { instances } : {}) }
+      const draft = draftOf(doc, p, db, lookup)
+      if (!draft) return null
+      const instances = draft.links.instances
+      return { envelope: draft.envelope, ...(instances?.length ? { instances } : {}) }
     },
     async edits(ops, summary) {
       const doc = documentOf(docId)
       checkBlueprint(doc)
       const old = useProposals.getState().proposals[docId]
       const keep = old?.kind === 'edits' ? old : undefined
+      const { db, lookup } = useAssets.getState()
+      const earlier = keep ? draftOf(doc, keep, db, lookup)?.links.instances : undefined
+      const read = await readSources(ops, [...(doc.links.instances ?? []), ...(earlier ?? [])])
+      const now = documentOf(docId)
       const p: Proposal = {
         id: nextProposal++,
         kind: 'edits',
         ops: [...(keep?.ops ?? []), ...ops],
         selected: [...(keep?.selected ?? []), ...ops.map(() => true)],
-        summary: keep ? `${keep.summary}\n\n${summary}` : summary
+        summary: keep ? `${keep.summary}\n\n${summary}` : summary,
+        sources: { ...keep?.sources, ...read.sources },
+        problems: { ...keep?.problems, ...read.problems }
       }
       store(docId, p)
-      const { db, lookup } = useAssets.getState()
       const first = keep?.ops.length ?? 0
-      const results = draftOf(doc, p, db, lookup)?.results.slice(first) ?? []
-      return report(doc, p, {
+      const results = draftOf(now, p, db, lookup)?.results.slice(first) ?? []
+      return report(now, p, {
         results: results.map((r, i) => ({ op: first + i, ...r })),
         ...(old && !keep
           ? { replaced: 'The earlier proposal, a replacement blueprint, was replaced.' }
@@ -316,7 +398,9 @@ export function proposalHost(docId: string): ProposalHost {
         ops: [],
         selected: [],
         item,
-        summary
+        summary,
+        sources: {},
+        problems: {}
       }
       store(docId, p)
       return report(doc, p, {})

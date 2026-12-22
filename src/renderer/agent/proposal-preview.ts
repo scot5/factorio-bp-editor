@@ -46,7 +46,7 @@ export function useProposalPreview(
   const selection = useMemo(() => {
     const op = focus === null ? undefined : proposal?.ops[focus]
     if (!op || !layout || !shown) return NONE
-    const numbers = new Set(opEntities(op, shown.results[focus!]))
+    const numbers = new Set(opEntities(op, shown.results[focus!], shown.links.instances))
     return layout.entities.flatMap((e, i) => (numbers.has(e.entity.entity_number) ? [i] : []))
   }, [focus, proposal, layout, shown])
 

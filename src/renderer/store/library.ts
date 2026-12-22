@@ -174,6 +174,15 @@ export interface EntryState {
 }
 
 /** Reads an entry's state: its open tab's (not a variant's), else its saved string, history and links. */
+/**
+ * The library index, read first when nothing has read it yet (the Library
+ * panel reads it when it opens; the agent's tools may come first).
+ */
+export async function loadedLibrary(): Promise<LibraryIndex> {
+  if (!useLibrary.getState().loaded) await useLibrary.getState().refresh()
+  return useLibrary.getState().index
+}
+
 export async function readEntryState(
   id: string
 ): Promise<({ ok: true } & EntryState) | { ok: false; message: string }> {

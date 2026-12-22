@@ -28,13 +28,24 @@ import {
   type Command,
   type DocumentLinks
 } from '../edit'
+import { NO_LINKS } from '../edit/state'
 import { relinkReplaced, type RelinkChoices } from '../edit/subbp'
 import { copy } from '../edit/properties'
 import { sameSpot, type LockedMembers } from '../edit/replace'
 import { rootNode, type Blueprint, type BlueprintEntity } from '../model'
 import { rootBlueprint } from '../edit/item'
-import { lockedMembers } from '../subbp/lock'
+import { lockedMembers, lockProblem } from '../subbp/lock'
+import type { Instance } from '../subbp'
 import { canRotate, type PrototypeDb, type PrototypeLookup } from '../prototypes'
+import {
+  describeInstanceOp,
+  INSTANCE_OPS,
+  isInstanceOp,
+  runInstanceOp,
+  type InstanceOp,
+  type InstanceOpContext,
+  type OpNames
+} from './instance-ops'
 
 /**
  * Edit operations the agent proposes (docs/spec/07-agent-acp.md § Write tools).
@@ -161,17 +172,22 @@ export const AGENT_OP = z.discriminatedUnion('op', [
       .describe('Tile prototype name, e.g. "refined-concrete"; null removes the tiles there')
   }),
   z.object({ op: z.literal('connect_wire'), from: wireEnd, to: wireEnd }),
-  z.object({ op: z.literal('disconnect_wire'), from: wireEnd, to: wireEnd })
+  z.object({ op: z.literal('disconnect_wire'), from: wireEnd, to: wireEnd }),
+  ...INSTANCE_OPS
 ])
 
 export type AgentOp = z.infer<typeof AGENT_OP>
 
-export interface OpContext {
-  db: PrototypeDb | null
-  lookup: PrototypeLookup
-  /** Members of the blueprint's sub-blueprint instances, which a place keeps (05 § Replacing). */
+export interface OpContext extends InstanceOpContext {
+  /**
+   * Members of the blueprint's sub-blueprint instances, which a place keeps
+   * (05 § Replacing). `applyAgentOps` sets it from the instances at each op.
+   */
   locked?: LockedMembers
 }
+
+/** An op on entities, tiles and wires: everything but the instance ops. */
+type EntityOp = Exclude<AgentOp, InstanceOp>
 
 type PlaceOp = Extract<AgentOp, { op: 'place' }>
 
@@ -259,7 +275,7 @@ function indexesOf(list: BlueprintEntity[], numbers: readonly number[]): number[
   })
 }
 
-function stepsOf(envelope: BlueprintEnvelope, op: AgentOp, ctx: OpContext): Step[] {
+function stepsOf(envelope: BlueprintEnvelope, op: EntityOp, ctx: OpContext): Step[] {
   const list = blueprintEntities(envelope)
   const { db, lookup } = ctx
   const step = <A>(command: Command<A>, args: A): Step => [command as Command<never>, args]
@@ -410,16 +426,33 @@ export interface ApplyOpsArgs extends OpContext {
   label: string
 }
 
-/** All ops as one command, so accepting a proposal is one undo step (05 § Undo history). */
-export const applyAgentOps = defineCommand<ApplyOpsArgs>({
+/**
+ * All ops as one command, so accepting a proposal is one undo step (05 § Undo
+ * history). It runs on the whole edit state, since instance ops change the
+ * links too. Instance ops run the sub-blueprint commands; every other op is
+ * checked against the lock here, as `execute` checks other commands (11 §
+ * Locking), with the instances as they are at that op.
+ */
+export const applyAgentOps = defineStateCommand<ApplyOpsArgs>({
   name: 'applyAgentOps',
   label: (args) => args.label,
+  ownsInstances: true,
   run(draft, args) {
     const warnings: string[] = []
     for (const op of args.ops) {
-      for (const [command, stepArgs] of stepsOf(draft, op, args)) {
-        warnings.push(...(command.run(draft, stepArgs as never)?.warnings ?? []))
+      if (isInstanceOp(op)) {
+        warnings.push(...(runInstanceOp(draft, op, args)?.warnings ?? []))
+        continue
       }
+      const instances = plain(draft.links.instances ?? [])
+      const envelope = draft.envelope as BlueprintEnvelope
+      const before = instances.length ? plain(envelope) : undefined
+      const ctx = { ...args, locked: lockedMembers(instances) }
+      for (const [command, stepArgs] of stepsOf(envelope, op, ctx)) {
+        warnings.push(...(command.run(envelope, stepArgs as never)?.warnings ?? []))
+      }
+      const problem = before && lockProblem(before, plain(envelope), instances)
+      if (problem) throw new CommandRejected(problem)
     }
     return { warnings }
   }
@@ -427,37 +460,49 @@ export const applyAgentOps = defineCommand<ApplyOpsArgs>({
 
 export interface OpResult {
   ok: boolean
+  /** The id of the instance a `place_instance` op placed. */
+  instance?: string
   /** Why the op was refused (it is left out of the draft). */
   error?: string
   warnings?: string[]
   /** entity_number of the entity a `place` op created. */
   created?: number
-  /** entity_numbers a `place_line` or `copy` op created, in order. */
+  /** entity_numbers a `place_line`, `copy` or `place_instance` op created, in order. */
   created_entities?: number[]
 }
 
 /**
  * Applies the ops one by one: refused ops are skipped and reported, the rest
- * build the draft. Never throws for a refused op. With the document's links,
- * an op that changes the inside of a sub-blueprint is refused (11 § Locking).
+ * build the draft, the envelope and the links (07 § Write tools). Never
+ * throws for a refused op. With the document's links, an op that changes the
+ * inside of a sub-blueprint is refused (11 § Locking).
  */
 export function runOps(
   envelope: BlueprintEnvelope,
   ops: readonly AgentOp[],
   ctx: OpContext,
-  links?: DocumentLinks
-): { envelope: BlueprintEnvelope; results: OpResult[] } {
+  links: DocumentLinks = NO_LINKS
+): { envelope: BlueprintEnvelope; links: DocumentLinks; results: OpResult[] } {
   let current = envelope
-  const locked = ctx.locked ?? lockedMembers(links?.instances ?? [])
+  let currentLinks = links
   const results = ops.map((op): OpResult => {
     const spot = op.op === 'place' ? placed(current, op, ctx) : undefined
     const bulk = op.op === 'place_line' || op.op === 'copy'
     const firstNew = bulk ? nextEntityNumber(blueprintEntities(current)) : 0
-    const args = { ...ctx, locked, ops: [op], label: '' }
-    const result = execute(current, emptyHistory(), applyAgentOps, args, { links })
+    const before = op.op === 'place_instance' ? new Set(instanceIds(currentLinks)) : undefined
+    const args = { ...ctx, ops: [op], label: '' }
+    const result = execute(current, emptyHistory(), applyAgentOps, args, { links: currentLinks })
     if (!result.ok) return { ok: false, error: result.message }
     current = result.envelope
+    currentLinks = result.links
     const out: OpResult = { ok: true }
+    if (before) {
+      const made = currentLinks.instances?.find((i) => !before.has(i.id))
+      if (made) {
+        out.instance = made.id
+        out.created_entities = made.members.map((m) => m.entity)
+      }
+    }
     if (result.warnings.length > 0) out.warnings = result.warnings
     if (spot) {
       const created = blueprintEntities(current)[placedIndex(current, spot)]
@@ -470,26 +515,46 @@ export function runOps(
     }
     return out
   })
-  return { envelope: current, results }
+  return { envelope: current, links: currentLinks, results }
 }
+
+const instanceIds = (links: DocumentLinks): string[] => (links.instances ?? []).map((i) => i.id)
 
 /**
  * The entity_numbers an op touches in the draft, for highlighting it on the
  * canvas (07 § Proposal review): the entity a `place` created, both ends of a
- * wire, the listed entities otherwise. Nothing for a refused op or a delete
- * (deleted entities are not in the draft).
+ * wire, the members of the instance an instance op placed or changed (in the
+ * draft's `instances`), the listed entities otherwise. Nothing for a refused
+ * op, a delete (deleted entities are not in the draft) or a detach (its
+ * entities are no instance's any more).
  */
-export function opEntities(op: AgentOp, result: OpResult | undefined): number[] {
+export function opEntities(
+  op: AgentOp,
+  result: OpResult | undefined,
+  instances: readonly Instance[] = []
+): number[] {
   if (!result?.ok) return []
   switch (op.op) {
     case 'place':
       return result.created === undefined ? [] : [result.created]
     case 'place_line':
     case 'copy':
+    case 'place_instance':
       return result.created_entities ?? []
     case 'delete':
     case 'set_tiles':
+    case 'delete_instance':
+    case 'detach_instance':
       return []
+    case 'move_instance':
+    case 'rotate_instance':
+    case 'mirror_instance':
+    case 'swap_instance':
+    case 'update_instance':
+    case 'set_instance_parameters': {
+      const instance = instances.find((i) => i.id === op.id)
+      return instance ? instance.members.map((m) => m.entity) : []
+    }
     case 'connect_wire':
     case 'disconnect_wire':
       return [op.from.entity, op.to.entity]
@@ -498,8 +563,9 @@ export function opEntities(op: AgentOp, result: OpResult | undefined): number[] 
   }
 }
 
-/** A short description of an op for the proposal list. */
-export function describeOp(op: AgentOp): string {
+/** A short description of an op for the proposal list; `names` gives titles for instance ops. */
+export function describeOp(op: AgentOp, names?: OpNames): string {
+  if (isInstanceOp(op)) return describeInstanceOp(op, names)
   const n = (list: readonly number[]): string =>
     list.length === 1 ? `entity ${list[0]}` : `${list.length} entities`
   switch (op.op) {

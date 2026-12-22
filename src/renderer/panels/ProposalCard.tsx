@@ -1,11 +1,14 @@
 import clsx from 'clsx'
 import { useEffect, useState } from 'react'
-import { describeOp, type AgentOp } from '@core/agent'
+import { describeOp, type AgentOp, type OpNames } from '@core/agent'
+import type { LibraryIndex } from '@core/library'
+import type { Instance } from '@core/subbp'
 import { Markdown } from '../components/Markdown'
 import { useAnalysis } from '../store/analysis'
 import { useAssets } from '../store/assets'
 import { useProposalDeltas } from '../store/diff'
 import { useDocuments } from '../store/documents'
+import { useLibrary } from '../store/library'
 import { draftOf, useProposals } from '../store/proposals'
 import { DeltaSections } from './DeltaSections'
 import { SMALL_BUTTON } from './form-styles'
@@ -18,6 +21,7 @@ export function ProposalCard({ docId }: Readonly<{ docId: string }>): React.JSX.
   const db = useAssets((s) => s.db)
   const lookup = useAssets((s) => s.lookup)
   const settings = useAnalysis((s) => s.settings)
+  const index = useLibrary((s) => s.index)
   const [error, setError] = useState<string | null>(null)
   const draft = proposal && doc ? draftOf(doc, proposal, db, lookup) : null
   const before = draft?.before ?? null
@@ -33,6 +37,7 @@ export function ProposalCard({ docId }: Readonly<{ docId: string }>): React.JSX.
   const okCount = draft?.results.filter((r) => r.ok).length ?? 0
   const selectedCount = proposal.selected.filter(Boolean).length
   const keys = opKeys(proposal.ops)
+  const names = opNames(index, [...(doc.links.instances ?? []), ...(draft?.links.instances ?? [])])
   const focusOp = (index: number | null): void => useProposals.getState().setFocus(index)
   const accept = (onlySelected: boolean): void => {
     const result = useProposals.getState().accept(docId, onlySelected)
@@ -96,7 +101,7 @@ export function ProposalCard({ docId }: Readonly<{ docId: string }>): React.JSX.
                 />
                 <div className="min-w-0 flex-1">
                   <div className={clsx(result && !result.ok && 'text-ink-muted line-through')}>
-                    {describeOp(op)}
+                    {describeOp(op, names)}
                   </div>
                   {result && !result.ok && (
                     <div className="text-[11px] text-danger">Cannot apply: {result.error}</div>
@@ -165,4 +170,12 @@ function opKeys(ops: readonly AgentOp[]): string[] {
     seen.set(text, n)
     return `${text}#${n}`
   })
+}
+
+/** Titles for instance ops: library entries, and instances of the document or the draft. */
+function opNames(index: LibraryIndex, instances: readonly Instance[]): OpNames {
+  return {
+    entry: (id) => index.entries.find((e) => e.id === id)?.title,
+    instance: (id) => instances.find((i) => i.id === id)?.title
+  }
 }
