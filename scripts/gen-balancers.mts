@@ -9,7 +9,8 @@
  * is laid out too. It prints, per template, the size found, the solve times
  * and the smallest design of that size in the community book
  * (tests/corpus/balancer_book.txt, a benchmark only: nothing is copied from it),
- * and the sizes it could not lay out.
+ * and the sizes it could not lay out. A size and kind it could not lay out
+ * keeps its previous template.
  *
  * Usage (Node 24):
  *   pnpm gen:balancers                    # every size
@@ -45,8 +46,23 @@ const argValue = (flag: string): string | undefined => {
   const i = args.indexOf(flag)
   return i >= 0 ? args[i + 1] : undefined
 }
-const budgetMs = Number(argValue('--budget') ?? 120) * 1000
-const giveUpAfter = Number(argValue('--give-up') ?? 15)
+/** A flag's positive number (a whole one when `whole`), or `fallback` when absent. */
+const positiveArg = (flag: string, fallback: number, whole: boolean): number => {
+  const raw = argValue(flag)
+  if (raw === undefined) return fallback
+  const value = Number(raw)
+  if (!Number.isFinite(value) || value <= 0 || (whole && !Number.isInteger(value))) {
+    throw new Error(`${flag} needs a positive ${whole ? 'whole ' : ''}number, not '${raw}'`)
+  }
+  return value
+}
+const budgetMs = positiveArg('--budget', 120, false) * 1000
+const giveUpAfter = positiveArg('--give-up', 15, true)
+const jobs = positiveArg(
+  '--jobs',
+  Math.max(1, Math.min(16, Math.floor(availableParallelism() / 2))),
+  true
+)
 
 interface Layout {
   rows: string[]
@@ -153,7 +169,6 @@ function runWorker(n: number, m: number): Promise<SizeResult> {
 }
 
 async function runAll(sizes: [number, number][]): Promise<SizeResult[]> {
-  const jobs = Number(argValue('--jobs') ?? Math.min(16, Math.floor(availableParallelism() / 2)))
   const results: SizeResult[] = []
   const queue = [...sizes]
   const work = async (): Promise<void> => {
@@ -161,7 +176,7 @@ async function runAll(sizes: [number, number][]): Promise<SizeResult[]> {
       results.push(await runWorker(...next))
     }
   }
-  await Promise.all(Array.from({ length: Math.max(1, jobs) }, work))
+  await Promise.all(Array.from({ length: jobs }, work))
   return results
 }
 
@@ -230,6 +245,27 @@ function templatesOf(r: SizeResult): BalancerTemplate[] {
   return out
 }
 
+/**
+ * The new templates, plus the previous ones the run did not replace: those of
+ * sizes not run, and of a size and kind whose search found no layout, so a
+ * rerun that runs out of budget keeps what it had.
+ */
+function merge(
+  previous: readonly BalancerTemplate[],
+  results: SizeResult[]
+): { templates: BalancerTemplate[]; retained: string[] } {
+  const byKey = new Map(results.map((r) => [key(r.n, r.m), r]))
+  const retained: string[] = []
+  const keep = (t: BalancerTemplate): boolean => {
+    const r = byKey.get(key(t.inputs, t.outputs))
+    if (!r) return true
+    const kept = t.id.endsWith('-tu') ? !r.tu && !r.plain?.tu : !r.plain
+    if (kept) retained.push(t.id)
+    return kept
+  }
+  return { templates: [...previous.filter(keep), ...results.flatMap(templatesOf)], retained }
+}
+
 async function existing(): Promise<readonly BalancerTemplate[]> {
   if (!existsSync(target)) return []
   const mod = (await import('../src/core/generated/balancer-templates.ts')) as {
@@ -292,15 +328,15 @@ async function main(): Promise<void> {
   const sizes = allSizes()
   const started = Date.now()
   const results = await runAll(sizes)
-  const redone = new Set(sizes.map(([n, m]) => key(n, m)))
-  const kept = (await existing()).filter((t) => !redone.has(key(t.inputs, t.outputs)))
-  await write([...kept, ...results.flatMap(templatesOf)])
+  const { templates, retained } = merge(await existing(), results)
+  await write(templates)
   console.log(`\n${table(results)}`)
   console.log('\n* a solve ran out of budget: a smaller layout may exist.')
   const missing = results.flatMap((r) => r.missing.map((why) => `${r.n} → ${r.m}: ${why}`))
   console.log(
     missing.length > 0 ? `\nNot laid out:\n${missing.join('\n')}` : '\nEvery size laid out.'
   )
+  if (retained.length > 0) console.log(`\nKept the previous templates: ${retained.join(', ')}`)
   console.log(`\nWrote ${target} in ${seconds(Date.now() - started)} s.`)
 }
 

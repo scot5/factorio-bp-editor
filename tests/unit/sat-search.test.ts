@@ -100,4 +100,21 @@ describe('smallestLayout', () => {
     expect(r.gaveUp).toBe(false)
     expect(r.found).toBeDefined()
   })
+
+  it('counts each solve, not each size, towards giving up', async () => {
+    // Each size: unsatisfiable with edge splitters, then out of budget without them.
+    let calls = 0
+    const solver: SatSolver = {
+      solve: async () => ({ status: ++calls % 2 === 1 ? 'unsatisfiable' : 'unknown' })
+    }
+    const r = await smallestLayout(balancerNetwork(2, 2), solver, {
+      ...options,
+      extraWidth: 0,
+      maxLength: 3,
+      giveUpAfter: 2
+    })
+    expect(r.steps).toHaveLength(6)
+    expect(r.gaveUp).toBe(false)
+    expect(r.timedOut).toBe(true)
+  })
 })

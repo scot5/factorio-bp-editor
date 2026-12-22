@@ -78,17 +78,23 @@ export async function smallestLayout(
   let inRow = 0
   for (const { width, length } of sizes) {
     if (tooSmall.some((u) => width <= u.width && length <= u.length)) continue
+    const solved = steps.length
     const r = await trySize(network, solver, options, edgeSplitters, width, length, steps)
+    inRow = timeoutsInRow(inRow, steps.slice(solved))
     if (r === 'unsat') {
       tooSmall.push({ width, length })
-      inRow = 0
       continue
     }
     if (r !== 'unknown') return { found: r, steps, timedOut, gaveUp: false }
     timedOut = true
-    if (++inRow >= giveUpAfter) return { steps, timedOut, gaveUp: true }
+    if (inRow >= giveUpAfter) return { steps, timedOut, gaveUp: true }
   }
   return { steps, timedOut, gaveUp: false }
+}
+
+/** The count of solves in a row that ran out of budget, after these solves. */
+function timeoutsInRow(inRow: number, solves: readonly SearchStep[]): number {
+  return solves.reduce((n, s) => (s.status === 'unknown' ? n + 1 : 0), inRow)
 }
 
 /** Every width × length to try, smallest area first, then narrowest. */
