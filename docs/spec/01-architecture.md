@@ -57,6 +57,7 @@ tests/
 | State | Zustand + Immer | Immer patches drive undo/redo and tell the canvas what changed. |
 | Validation | Zod | Runtime schema for imported JSON. Lenient: unknown keys pass through. |
 | Compression | fflate | Fast, works in both renderer and Node. |
+| Mod zips | `yauzl` | Main process only: reads single entries of downloaded mods' zips by random access (03 § Asset protocol). |
 | ACP | `@agentclientprotocol/sdk` (TypeScript ACP library, 2.x) | The client side of the protocol. The agent is `@agentclientprotocol/claude-agent-acp` (07). |
 | MCP | `@modelcontextprotocol/sdk` | Blueprint tool server. |
 | SAT solver | `cadical-wasm` (CaDiCaL, MIT) | Balancer layout (06 § 9), behind a port in core. A dev dependency until `generate_balancer` runs it in a Web Worker (#200). |

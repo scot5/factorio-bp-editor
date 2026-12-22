@@ -1,3 +1,4 @@
+import { modVersionKeys, versionedDataUrl } from '@core/assets'
 import type { BlueprintLayout, EntityLayout } from '@core/model'
 import type { EntityProto, PrototypeDb } from '@core/prototypes'
 import {
@@ -27,10 +28,18 @@ import type { SpriteSource } from './scene'
 export interface SpriteResolver {
   db: PrototypeDb
   cache: Map<string, readonly SpriteLayer[] | null>
+  /** `?v=` keys of downloaded mods' data URLs (`modVersionKeys`). */
+  modKeys: ReadonlyMap<string, string>
 }
 
 export function spriteResolverFor(db: PrototypeDb): SpriteResolver {
-  return { db, cache: new Map() }
+  return { db, cache: new Map(), modKeys: modVersionKeys(db.mods) }
+}
+
+/** The layer with its URL keyed by its mod's version, when the mod is downloaded. */
+function versioned(layer: SpriteLayer, keys: ReadonlyMap<string, string>): SpriteLayer {
+  const url = versionedDataUrl(layer.url, keys)
+  return url === layer.url ? layer : { ...layer, url }
 }
 
 /**
@@ -42,7 +51,7 @@ export function spriteSourceFor(
   resolver: SpriteResolver,
   layout: BlueprintLayout | null
 ): SpriteSource {
-  const { db, cache } = resolver
+  const { db, cache, modKeys } = resolver
   let at: TileQuery | undefined
   let variations: Map<number, number> | undefined
   let wired: Set<number> | undefined
@@ -93,13 +102,15 @@ export function spriteSourceFor(
           ? resolveGraphics(graphics, e.direction, options)
           : null
       if (layers && connector) layers = [...layers, ...connector.layers()]
+      if (layers && modKeys.size > 0) layers = layers.map((l) => versioned(l, modKeys))
       cache.set(key, layers)
     }
     return layers
   }
   const tile: SpriteSource['tile'] = (t) => {
     const g = db.tileGraphics?.[t.name]
-    return g ? resolveTile(g, t.x, t.y) : null
+    const layer = g ? resolveTile(g, t.x, t.y) : null
+    return layer && versioned(layer, modKeys)
   }
   return { entity, tile }
 }

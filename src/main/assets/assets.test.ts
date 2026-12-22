@@ -1,16 +1,31 @@
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
+import { strToU8, zipSync, type Zippable } from 'fflate'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { parseAssetUrl } from '@core/assets'
 
 vi.mock('electron', () => ({ protocol: {} }))
 
-const { resolveAssetPath } = await import('./protocol')
+const { readAsset, resolveAssetPath } = await import('./protocol')
+type AssetRoots = import('./protocol').AssetRoots
 const { validateInstall } = await import('./locate')
 const { enabledMods, readLocale } = await import('./factorio')
+const { ModZip, ModZips } = await import('./mod-zip')
 
 let tmp: string
+let zips: InstanceType<typeof ModZips>
+
+function writeZip(path: string, files: Zippable): void {
+  writeFileSync(path, zipSync(files))
+}
+
+function writeFiles(root: string, files: Record<string, string>): void {
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(join(root, path, '..'), { recursive: true })
+    writeFileSync(join(root, path), text)
+  }
+}
 
 beforeAll(() => {
   tmp = mkdtempSync(join(tmpdir(), 'fbe-assets-'))
@@ -57,15 +72,58 @@ beforeAll(() => {
         { name: 'base', enabled: true },
         { name: 'space-age', enabled: true },
         { name: 'Krastorio2', enabled: true },
+        { name: 'zip-mod', enabled: true },
+        { name: 'folder-mod', enabled: true },
+        { name: 'dev-mod', enabled: true },
+        { name: 'missing-mod', enabled: true },
         { name: 'disabled-mod', enabled: false }
       ]
     })
   )
-  writeFileSync(join(tmp, 'write', 'mods', 'Krastorio2_2.0.9.zip'), '')
-  writeFileSync(join(tmp, 'write', 'mods', 'Krastorio2_2.0.10.zip'), '')
+  const mods = join(tmp, 'write', 'mods')
+  // broken zips (empty files)
+  writeFileSync(join(mods, 'Krastorio2_2.0.9.zip'), '')
+  writeFileSync(join(mods, 'Krastorio2_2.0.10.zip'), '')
+  // a zip whose top-level folder does not match its file name; an older version next to it
+  writeZip(join(mods, 'zip-mod_1.2.0.zip'), {
+    'zip-mod-src': {
+      'info.json': strToU8(JSON.stringify({ name: 'zip-mod', version: '1.2.0' })),
+      graphics: { 'machine.png': strToU8('zip png'), 'huge.png': new Uint8Array(4096) },
+      locale: {
+        en: {
+          'b.cfg': strToU8('[entity-name]\nzip-machine=Zip machine B\n'),
+          'a.cfg': strToU8('[entity-name]\nfoundry=Zip foundry\nzip-machine=Zip machine A\n')
+        }
+      }
+    }
+  })
+  writeZip(join(mods, 'zip-mod_1.1.0.zip'), {
+    'zip-mod': { graphics: { 'machine.png': strToU8('old png') } }
+  })
+  // a versioned folder, with a link out of it
+  writeFiles(join(mods, 'folder-mod_0.3.0'), {
+    'info.json': JSON.stringify({ version: '0.3.0' }),
+    'graphics/pipe.png': 'folder png',
+    'locale/en/folder.cfg': '[entity-name]\nfoundry=Folder foundry\n'
+  })
+  symlinkSync(join(tmp, 'outside'), join(mods, 'folder-mod_0.3.0', 'escape'), 'junction')
+  // an unversioned folder: version from info.json
+  writeFiles(join(mods, 'dev-mod'), {
+    'info.json': JSON.stringify({ version: '0.9.1' }),
+    'graphics/dev.png': 'dev png'
+  })
+  // a disabled mod
+  writeZip(join(mods, 'disabled-mod_1.0.0.zip'), {
+    'disabled-mod': { 'x.png': strToU8('disabled') }
+  })
+})
+
+beforeAll(() => {
+  zips = new ModZips()
 })
 
 afterAll(() => {
+  zips.closeAll()
   rmSync(tmp, { recursive: true, force: true })
 })
 
@@ -120,24 +178,143 @@ describe('validateInstall', () => {
 })
 
 describe('enabledMods', () => {
-  it('reads versions of built-in and downloaded mods', () => {
+  it('reads versions and locations of built-in and downloaded mods', () => {
     const install = validateInstall(join(tmp, 'Factorio'))!
+    const mods = join(tmp, 'write', 'mods')
     expect(enabledMods(install, join(tmp, 'write'))).toEqual([
       { name: 'base', version: '2.1.25' },
       { name: 'space-age', version: '2.1.25' },
-      { name: 'Krastorio2', version: '2.0.10' }
+      {
+        name: 'Krastorio2',
+        version: '2.0.10',
+        downloaded: true,
+        location: { kind: 'zip', path: join(mods, 'Krastorio2_2.0.10.zip') }
+      },
+      {
+        name: 'zip-mod',
+        version: '1.2.0',
+        downloaded: true,
+        location: { kind: 'zip', path: join(mods, 'zip-mod_1.2.0.zip') }
+      },
+      {
+        name: 'folder-mod',
+        version: '0.3.0',
+        downloaded: true,
+        location: { kind: 'folder', path: join(mods, 'folder-mod_0.3.0') }
+      },
+      {
+        name: 'dev-mod',
+        version: '0.9.1',
+        downloaded: true,
+        location: { kind: 'folder', path: join(mods, 'dev-mod') }
+      },
+      { name: 'missing-mod', version: 'unknown', downloaded: true }
+    ])
+  })
+
+  it('works without a mods directory', () => {
+    const install = validateInstall(join(tmp, 'Factorio'))!
+    expect(enabledMods(install, join(tmp, 'no-write-data'))).toEqual([
+      { name: 'base', version: '2.1.25' }
     ])
   })
 })
 
 describe('readLocale', () => {
-  it('reads built-in mods in load order, later mods winning', () => {
+  it('reads built-in mods first, then downloaded mods (zip and folder) in load order', async () => {
     const install = validateInstall(join(tmp, 'Factorio'))!
-    const locale = readLocale(install, [
-      { name: 'base', version: '2.1.25' },
-      { name: 'space-age', version: '2.1.25' },
-      { name: 'Krastorio2', version: '2.0.10' }
-    ])
+    const locale = await readLocale(install, enabledMods(install, join(tmp, 'write')), zips)
+    expect(locale).toEqual({
+      'entity-name.foundry': 'Folder foundry',
+      'entity-name.lab': 'Lab',
+      'entity-name.zip-machine': 'Zip machine B'
+    })
+  })
+
+  it('reads only built-in mods when downloaded ones have no location', async () => {
+    const install = validateInstall(join(tmp, 'Factorio'))!
+    const locale = await readLocale(
+      install,
+      [
+        { name: 'base', version: '2.1.25' },
+        { name: 'space-age', version: '2.1.25' },
+        { name: 'Krastorio2', version: '2.0.10', downloaded: true }
+      ],
+      zips
+    )
     expect(locale).toEqual({ 'entity-name.foundry': 'Foundry', 'entity-name.lab': 'Lab' })
+  })
+})
+
+describe('ModZip', () => {
+  it('looks entries up relative to the top-level folder, by exact name', async () => {
+    const zip = await ModZip.open(join(tmp, 'write', 'mods', 'zip-mod_1.2.0.zip'))
+    try {
+      expect((await zip.read('graphics/machine.png'))?.toString()).toBe('zip png')
+      expect(await zip.read('zip-mod-src/graphics/machine.png')).toBeNull()
+      expect(await zip.read('graphics/Machine.png')).toBeNull()
+      expect(await zip.read('graphics/missing.png')).toBeNull()
+      expect(zip.list('locale/en').sort()).toEqual(['locale/en/a.cfg', 'locale/en/b.cfg'])
+    } finally {
+      zip.close()
+    }
+  })
+
+  it('refuses entries over the size cap', async () => {
+    const zip = await ModZip.open(join(tmp, 'write', 'mods', 'zip-mod_1.2.0.zip'))
+    try {
+      expect(await zip.read('graphics/huge.png', 1024)).toBeNull()
+      expect((await zip.read('graphics/huge.png', 4096))?.length).toBe(4096)
+    } finally {
+      zip.close()
+    }
+  })
+
+  it('rejects a broken zip, which ModZips reads as missing', async () => {
+    const broken = join(tmp, 'write', 'mods', 'Krastorio2_2.0.10.zip')
+    await expect(ModZip.open(broken)).rejects.toThrow()
+    expect(await zips.read(broken, 'graphics/x.png')).toBeNull()
+  })
+})
+
+describe('readAsset (downloaded mods)', () => {
+  const roots = (): AssetRoots => {
+    const install = validateInstall(join(tmp, 'Factorio'))!
+    const mods = new Map(
+      enabledMods(install, join(tmp, 'write')).flatMap((m) =>
+        m.location ? [[m.name, m.location] as const] : []
+      )
+    )
+    return { icons: null, data: join(tmp, 'Factorio', 'data'), mods }
+  }
+  const read = async (url: string): Promise<string | null> => {
+    const request = parseAssetUrl(url)
+    const bytes = request ? await readAsset(request, roots(), zips) : null
+    return bytes ? bytes.toString() : null
+  }
+
+  it('serves a zip, a versioned folder and an unversioned folder', async () => {
+    expect(await read('factorio-asset://data/zip-mod/graphics/machine.png?v=abc')).toBe('zip png')
+    expect(await read('factorio-asset://data/folder-mod/graphics/pipe.png')).toBe('folder png')
+    expect(await read('factorio-asset://data/dev-mod/graphics/dev.png')).toBe('dev png')
+    expect(await read('factorio-asset://data/base/graphics/entity/belt.png')).toBe('png')
+  })
+
+  it('refuses missing files, disabled and unknown mods, broken zips', async () => {
+    expect(await read('factorio-asset://data/zip-mod/graphics/missing.png')).toBeNull()
+    expect(await read('factorio-asset://data/disabled-mod/x.png')).toBeNull()
+    expect(await read('factorio-asset://data/missing-mod/x.png')).toBeNull()
+    expect(await read('factorio-asset://data/Krastorio2/graphics/x.png')).toBeNull()
+  })
+
+  it('keeps folder mods inside their folder', async () => {
+    expect(await read('factorio-asset://data/folder-mod/escape/secret.png')).toBeNull()
+    expect(
+      await readAsset(
+        { root: 'data', mod: 'folder-mod', segments: ['..', 'dev-mod', 'graphics', 'dev.png'] },
+        roots(),
+        zips
+      )
+    ).toBeNull()
   })
 })

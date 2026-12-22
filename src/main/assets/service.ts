@@ -15,8 +15,11 @@ import {
   readLocale,
   runFactorio,
   writeDataDir,
-  type ModInfo
+  type EnabledMod,
+  type ModInfo,
+  type ModLocation
 } from './factorio'
+import { ModZips } from './mod-zip'
 import { findInstall, validateInstall, type FactorioInstall } from './locate'
 import type { AssetRoots } from './protocol'
 import type { SettingsStore } from '../settings'
@@ -52,6 +55,10 @@ export class AssetService {
   private install: FactorioInstall | null = null
   private cacheDir: string | null = null
   private db: PrototypeDb | null = null
+  /** Enabled downloaded mods by name, where found (from the last `detect`). */
+  private modLocations = new Map<string, ModLocation>()
+  /** Open mod zips; closed whenever game data is detected or loaded again. */
+  readonly zips = new ModZips()
   private listeners = new Set<(status: AssetStatus) => void>()
 
   constructor(
@@ -71,7 +78,8 @@ export class AssetService {
   roots(): AssetRoots {
     return {
       icons: this.status.state === 'ready' && this.cacheDir ? join(this.cacheDir, 'icons') : null,
-      data: this.install ? join(this.install.path, 'data') : null
+      data: this.install ? join(this.install.path, 'data') : null,
+      mods: this.modLocations
     }
   }
 
@@ -88,11 +96,14 @@ export class AssetService {
   async detect(): Promise<AssetStatus> {
     this.setStatus({ state: 'detecting' })
     this.db = null
+    this.zips.closeAll()
+    this.modLocations = new Map()
     this.install = await findInstall(this.settings.get().gamePath)
     if (!this.install) return this.setStatus({ state: 'no-install' })
     const { key, mods } = this.cacheKey(this.install)
     this.cacheDir = join(this.cacheRoot, key)
-    const base = { install: this.installStatus(this.install), mods }
+    this.modLocations = locations(mods)
+    const base = { install: this.installStatus(this.install), mods: modInfos(mods) }
     if (existsSync(join(this.cacheDir, 'prototype-db.json')))
       return this.setStatus({ state: 'ready', ...base })
     return this.setStatus({ state: 'not-loaded', ...base })
@@ -127,7 +138,9 @@ export class AssetService {
     const cacheDir = this.cacheDir
     if (!install || !cacheDir) return this.status
     const { mods } = this.cacheKey(install)
-    const base = { install: this.installStatus(install), mods }
+    this.zips.closeAll()
+    this.modLocations = locations(mods)
+    const base = { install: this.installStatus(install), mods: modInfos(mods) }
     const scriptOutput = join(writeDataDir(install), 'script-output')
 
     try {
@@ -140,8 +153,8 @@ export class AssetService {
       const raw = JSON.parse(await readFile(join(scriptOutput, 'data-raw-dump.json'), 'utf8'))
       const db = buildPrototypeDb(raw, {
         gameVersion: install.version,
-        mods,
-        locale: readLocale(install, mods)
+        mods: modInfos(mods),
+        locale: await readLocale(install, mods, this.zips)
       })
 
       await rm(cacheDir, { recursive: true, force: true })
@@ -171,9 +184,11 @@ export class AssetService {
     }
   }
 
-  private cacheKey(install: FactorioInstall): { key: string; mods: ModInfo[] } {
+  private cacheKey(install: FactorioInstall): { key: string; mods: EnabledMod[] } {
     const mods = enabledMods(install, writeDataDir(install))
-    const hash = createHash('sha1').update(JSON.stringify(mods)).digest('hex').slice(0, 10)
+    // Names and versions only, so where a mod lives does not change the key.
+    const named = mods.map(({ name, version }) => ({ name, version }))
+    const hash = createHash('sha1').update(JSON.stringify(named)).digest('hex').slice(0, 10)
     return { key: `${install.version}-${hash}-f${DB_FORMAT_VERSION}`, mods }
   }
 
@@ -182,4 +197,17 @@ export class AssetService {
     for (const listener of this.listeners) listener(status)
     return status
   }
+}
+
+/** Mods as the status and the prototype DB report them (no local paths). */
+function modInfos(mods: readonly EnabledMod[]): ModInfo[] {
+  return mods.map(({ name, version, downloaded }) =>
+    downloaded ? { name, version, downloaded } : { name, version }
+  )
+}
+
+function locations(mods: readonly EnabledMod[]): Map<string, ModLocation> {
+  const map = new Map<string, ModLocation>()
+  for (const mod of mods) if (mod.location) map.set(mod.name, mod.location)
+  return map
 }
