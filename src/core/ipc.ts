@@ -122,7 +122,7 @@ export interface AssetStatus {
   state: AssetState
   /** `chosen`: the user picked this folder (Settings), so it overrides detection. */
   install?: { path: string; version: string; chosen?: boolean }
-  mods?: { name: string; version: string }[]
+  mods?: { name: string; version: string; downloaded?: true }[]
   /** Progress text while loading, or the error message. */
   message?: string
   /** True when loading failed because the game is running. */

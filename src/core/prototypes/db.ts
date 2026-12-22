@@ -226,7 +226,8 @@ export type IconCategory =
 export interface PrototypeDb {
   formatVersion: number
   gameVersion: string
-  mods: { name: string; version: string }[]
+  /** Enabled mods in load order; `downloaded` for mods from the mods directory. */
+  mods: { name: string; version: string; downloaded?: true }[]
   entities: Record<string, EntityProto>
   /** Entities deconstruction filters offer (format 17+; see `FilterEntityProto`). */
   filterEntities?: Record<string, FilterEntityProto>
@@ -501,7 +502,11 @@ function colorToCss(value: unknown): string | undefined {
  */
 export function buildPrototypeDb(
   raw: Raw,
-  meta: { gameVersion: string; mods: { name: string; version: string }[]; locale?: Locale }
+  meta: {
+    gameVersion: string
+    mods: { name: string; version: string; downloaded?: true }[]
+    locale?: Locale
+  }
 ): PrototypeDb {
   const entities: Record<string, EntityProto> = {}
   const context: StatsContext = { fluid: (name) => fluidHeat(raw['fluid']?.[name]) }

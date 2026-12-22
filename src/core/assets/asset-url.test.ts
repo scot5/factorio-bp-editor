@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { assetVersion, dataUrl, iconUrl, parseAssetUrl } from './asset-url'
+import {
+  assetVersion,
+  dataUrl,
+  iconUrl,
+  modVersionKeys,
+  parseAssetUrl,
+  versionedDataUrl
+} from './asset-url'
 
 describe('asset URLs', () => {
   it('builds and parses icon URLs', () => {
@@ -67,5 +74,35 @@ describe('asset URLs', () => {
     'not a url'
   ])('rejects %s', (url) => {
     expect(parseAssetUrl(url)).toBeNull()
+  })
+})
+
+describe('versioned data URLs of downloaded mods', () => {
+  const mods = [
+    { name: 'base', version: '2.1.25' },
+    { name: 'zip-mod', version: '1.2.0', downloaded: true as const }
+  ]
+  const keys = modVersionKeys(mods)
+
+  it('keys only downloaded mods, by version', () => {
+    expect([...keys.keys()]).toEqual(['zip-mod'])
+    const key = keys.get('zip-mod')!
+    expect(key).toMatch(/^[a-z0-9]{1,16}$/)
+    const updated = modVersionKeys([{ name: 'zip-mod', version: '1.3.0', downloaded: true }])
+    expect(updated.get('zip-mod')).not.toBe(key)
+  })
+
+  it('adds ?v= to downloaded mods only, and parses back to the same request', () => {
+    const builtin = dataUrl('__base__/graphics/entity/belt.png')!
+    expect(versionedDataUrl(builtin, keys)).toBe(builtin)
+    const url = versionedDataUrl(dataUrl('__zip-mod__/graphics/machine.png')!, keys)
+    expect(url).toBe(`factorio-asset://data/zip-mod/graphics/machine.png?v=${keys.get('zip-mod')}`)
+    expect(versionedDataUrl(url, keys)).toBe(url)
+    expect(parseAssetUrl(url)).toEqual({
+      root: 'data',
+      mod: 'zip-mod',
+      segments: ['graphics', 'machine.png']
+    })
+    expect(versionedDataUrl(iconUrl('item', 'zip-mod'), keys)).toBe(iconUrl('item', 'zip-mod'))
   })
 })

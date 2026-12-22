@@ -90,7 +90,7 @@ void app.whenReady().then(() => {
 
   const settings = new SettingsStore(join(app.getPath('userData'), 'settings.json'))
   const assets = new AssetService(join(app.getPath('userData'), 'prototype-cache'), settings)
-  handleAssetProtocol(() => assets.roots())
+  handleAssetProtocol(() => assets.roots(), assets.zips)
   // The agent is optional: nothing is spawned until the renderer asks (docs/spec/07-agent-acp.md).
   // Its blueprint tool calls go to the renderer, which owns the documents.
   const tools = new ToolBridge((call) => {

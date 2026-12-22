@@ -57,6 +57,7 @@ tests/
 | State | Zustand + Immer | Immer patches drive undo/redo and tell the canvas what changed. |
 | Validation | Zod | Runtime schema for imported JSON. Lenient: unknown keys pass through. |
 | Compression | fflate | Fast, works in both renderer and Node. |
+| Mod zips | `yauzl` | Main process only: reads single entries of downloaded mods' zips by random access (03 § Asset protocol). |
 | ACP | `@agentclientprotocol/sdk` (TypeScript ACP library, 2.x) | The client side of the protocol. The agent is `@agentclientprotocol/claude-agent-acp` (07). |
 | MCP | `@modelcontextprotocol/sdk` | Blueprint tool server. |
 | SAT solver | `cadical-wasm` (CaDiCaL, MIT) | Balancer layout (06 § 9), behind a port in core. A dev dependency until `generate_balancer` runs it in a Web Worker (#200). |
@@ -112,7 +113,7 @@ Channel names and payloads live in `src/core/ipc.ts` so both sides share the typ
 
 - `contextIsolation: true`, `sandbox: true`, `nodeIntegration: false` in every window.
 - A strict Content Security Policy. No remote scripts.
-- The custom protocol `factorio-asset://` serves files **only** from inside the configured Factorio `data/` folder and the app's dump cache. It MUST reject path traversal (`..`), absolute paths and symlinks that point outside the root.
+- The custom protocol `factorio-asset://` serves files **only** from inside the configured Factorio `data/` folder, the app's dump cache, and the enabled downloaded mods in the mods directory (their folders, and entries of their zips looked up by exact name with a size cap; [03 § Asset protocol](03-game-assets.md#asset-protocol)). It MUST reject path traversal (`..`), absolute paths and symlinks that point outside the root. A mod folder that is itself a link (a common way to develop mods) is that mod's root.
 - Imported strings are untrusted input. Enforce size limits on decode (for example, reject inflated JSON over 64 MB) to guard against zip bombs.
 - Labels and descriptions in blueprints may contain Factorio rich text (`[item=iron-plate]`, `[color=red]…[/color]`). Render it with a dedicated parser, never as HTML.
 - The agent subprocess runs with the user's permissions. Permission requests from the agent (file writes, terminal commands) go to the user (see [07](07-agent-acp.md#permissions)).

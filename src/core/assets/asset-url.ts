@@ -4,7 +4,7 @@ import type { IconCategory } from '../prototypes/db'
  * URLs of the `factorio-asset://` protocol (docs/spec/03-game-assets.md § Asset protocol):
  *
  *   factorio-asset://icons/<category>/<name>.png   icon from the prototype cache
- *   factorio-asset://data/<mod>/<path>             file from the install's data folder
+ *   factorio-asset://data/<mod>/<path>[?v=<key>]   file of a built-in or downloaded mod
  *
  * Built and parsed here so the renderer (builder) and main process (parser) agree.
  */
@@ -30,12 +30,36 @@ export function assetVersion(db: {
   mods: readonly { name: string; version: string }[]
 }): string {
   const text = [db.formatVersion, db.gameVersion, ...db.mods.map((m) => `${m.name}@${m.version}`)]
+  return fnv1a36(text.join('|'))
+}
+
+function fnv1a36(text: string): string {
   let hash = 0x811c9dc5
-  for (const ch of text.join('|')) {
+  for (const ch of text) {
     hash ^= ch.codePointAt(0)!
     hash = Math.imul(hash, 0x01000193) >>> 0
   }
   return hash.toString(36)
+}
+
+/**
+ * `?v=` keys for data URLs of downloaded mods, by mod name, from their version:
+ * a mod update gives new URLs, not stale textures cached as immutable. Built-in
+ * mods get none (they change only with the install).
+ */
+export function modVersionKeys(
+  mods: readonly { name: string; version: string; downloaded?: true }[]
+): ReadonlyMap<string, string> {
+  return new Map(mods.filter((m) => m.downloaded).map((m) => [m.name, fnv1a36(m.version)]))
+}
+
+/** Adds the `?v=` key of a downloaded mod to its data URL; other URLs come back unchanged. */
+export function versionedDataUrl(url: string, keys: ReadonlyMap<string, string>): string {
+  if (keys.size === 0 || url.includes('?')) return url
+  const prefix = `${ASSET_SCHEME}://data/`
+  if (!url.startsWith(prefix)) return url
+  const key = keys.get(url.slice(prefix.length, url.indexOf('/', prefix.length)))
+  return key ? `${url}?v=${key}` : url
 }
 
 /** `__base__/graphics/entity/x.png` → `factorio-asset://data/base/graphics/entity/x.png`. */
@@ -56,7 +80,7 @@ export type AssetRequest =
  */
 export function parseAssetUrl(url: string): AssetRequest | null {
   // Parsed by hand: `URL` is a DOM/Node global, not available in src/core.
-  // The only query allowed is the version key (`iconUrl`), which the path ignores.
+  // The only query allowed is the version key (`iconUrl`, `versionedDataUrl`), which the path ignores.
   const match = /^factorio-asset:\/\/([a-z]+)(\/[^?#]*)(?:\?v=[a-z0-9]{1,16})?$/i.exec(url)
   if (!match) return null
   const parsed = { hostname: match[1]!.toLowerCase(), pathname: match[2]! }
