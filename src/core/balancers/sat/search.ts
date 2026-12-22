@@ -71,42 +71,62 @@ export async function smallestLayout(
     edgeSplitters = [true, false],
     giveUpAfter = Infinity
   } = options
-  const sizes: { width: number; length: number }[] = []
-  for (let width = narrowest; width <= narrowest + extraWidth; width++) {
-    for (let length = 1; length <= maxLength; length++) sizes.push({ width, length })
-  }
-  sizes.sort((a, b) => a.width * a.length - b.width * b.length || a.width - b.width)
+  const sizes = candidateSizes(narrowest, extraWidth, maxLength)
   const steps: SearchStep[] = []
   const tooSmall: { width: number; length: number }[] = []
   let timedOut = false
   let inRow = 0
   for (const { width, length } of sizes) {
     if (tooSmall.some((u) => width <= u.width && length <= u.length)) continue
-    let unsat = true
-    for (const edge of edgeSplitters) {
-      const size = { width, length, maxDistance: options.maxDistance, edgeSplitters: edge }
-      const r = await layoutNetwork(network, size, solver, options.budgetMs)
-      const step = { width, length, edgeSplitters: edge, status: r.status, solveMs: r.solveMs }
-      steps.push(step)
-      options.onStep?.(step)
-      if (r.rows) {
-        const found = verified(network, r.rows, width, length, options.checkBudgetMs ?? 60_000)
-        return { found, steps, timedOut, gaveUp: false }
-      }
-      if (r.status === 'unknown') {
-        timedOut = true
-        unsat = false
-        break
-      }
-    }
-    if (unsat) {
+    const r = await trySize(network, solver, options, edgeSplitters, width, length, steps)
+    if (r === 'unsat') {
       tooSmall.push({ width, length })
       inRow = 0
-    } else if (++inRow >= giveUpAfter) {
-      return { steps, timedOut, gaveUp: true }
+      continue
     }
+    if (r !== 'unknown') return { found: r, steps, timedOut, gaveUp: false }
+    timedOut = true
+    if (++inRow >= giveUpAfter) return { steps, timedOut, gaveUp: true }
   }
   return { steps, timedOut, gaveUp: false }
+}
+
+/** Every width × length to try, smallest area first, then narrowest. */
+function candidateSizes(
+  narrowest: number,
+  extraWidth: number,
+  maxLength: number
+): { width: number; length: number }[] {
+  const sizes: { width: number; length: number }[] = []
+  for (let width = narrowest; width <= narrowest + extraWidth; width++) {
+    for (let length = 1; length <= maxLength; length++) sizes.push({ width, length })
+  }
+  return sizes.sort((a, b) => a.width * a.length - b.width * b.length || a.width - b.width)
+}
+
+/**
+ * Solves one size with each edge-splitter setting in turn: the verified layout,
+ * `'unsat'` when no setting has one, or `'unknown'` when a solve ran out of budget.
+ */
+async function trySize(
+  network: SplitterNetwork,
+  solver: SatSolver,
+  options: SearchOptions,
+  edgeSplitters: readonly boolean[],
+  width: number,
+  length: number,
+  steps: SearchStep[]
+): Promise<FoundLayout | 'unsat' | 'unknown'> {
+  for (const edge of edgeSplitters) {
+    const size = { width, length, maxDistance: options.maxDistance, edgeSplitters: edge }
+    const r = await layoutNetwork(network, size, solver, options.budgetMs)
+    const step = { width, length, edgeSplitters: edge, status: r.status, solveMs: r.solveMs }
+    steps.push(step)
+    options.onStep?.(step)
+    if (r.rows) return verified(network, r.rows, width, length, options.checkBudgetMs ?? 60_000)
+    if (r.status === 'unknown') return 'unknown'
+  }
+  return 'unsat'
 }
 
 /** check_balancer on a layout; one the encoding promised but that fails it is a bug. */

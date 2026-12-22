@@ -186,7 +186,7 @@ function bookSizes(): Map<string, { any?: BookSize; tu?: BookSize }> {
   const visit = (node: JsonObject): void => {
     const bp = node['blueprint']
     if (isJsonObject(bp)) {
-      const label = String(bp['label'] ?? '')
+      const label = typeof bp['label'] === 'string' ? bp['label'] : ''
       const [, n, m, rest] = /^(\d+)_(\d+)_(.*)$/.exec(label) ?? []
       if (!n || !m || /lane/.test(label)) return
       const size = { ...footprint(bp), label }
@@ -208,8 +208,9 @@ function footprint(bp: JsonObject): { width: number; length: number } {
   let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity]
   for (const e of entities) {
     const p = e['position'] as { x: number; y: number }
-    const across = String(e['name']).endsWith('splitter') && Number(e['direction'] ?? 0) % 8 === 0
-    const along = String(e['name']).endsWith('splitter') && !across
+    const splitter = typeof e['name'] === 'string' && e['name'].endsWith('splitter')
+    const across = splitter && Number(e['direction'] ?? 0) % 8 === 0
+    const along = splitter && !across
     const [hx, hy] = [across ? 1 : 0.5, along ? 1 : 0.5]
     x0 = Math.min(x0, p.x - hx)
     x1 = Math.max(x1, p.x + hx)

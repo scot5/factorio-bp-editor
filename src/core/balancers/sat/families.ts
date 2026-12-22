@@ -206,7 +206,7 @@ function withLoops(
   const outs = stage(b, [...belts, ...holes, ...free])
   const kept = outs.slice(0, size - loops)
   holes.forEach((h, k) => b.fill(h, outs[size - loops + k]!))
-  if (kept.some((o) => o === null)) throw new Error('A stage output carries nothing')
+  if (kept.includes(null)) throw new Error('A stage output carries nothing')
   return kept as Belt[]
 }
 
