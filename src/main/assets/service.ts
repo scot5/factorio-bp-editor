@@ -35,6 +35,9 @@ import type { SettingsStore } from '../settings'
  * The game is only started when the user asks (`load`), never automatically.
  */
 
+/** Cache key input when downloaded mods are enabled (see `cacheKey`). */
+const DOWNLOADED_MODS_MARKER = '|downloaded-mods-1'
+
 const ICON_CATEGORIES: IconCategory[] = [
   'item',
   'entity',
@@ -135,9 +138,11 @@ export class AssetService {
   async load(): Promise<AssetStatus> {
     if (!this.install || !this.cacheDir) await this.detect()
     const install = this.install
-    const cacheDir = this.cacheDir
-    if (!install || !cacheDir) return this.status
-    const { mods } = this.cacheKey(install)
+    if (!install) return this.status
+    // The mods may have changed since `detect`: store the DB under their key.
+    const { key, mods } = this.cacheKey(install)
+    const cacheDir = join(this.cacheRoot, key)
+    this.cacheDir = cacheDir
     this.zips.closeAll()
     this.modLocations = locations(mods)
     const base = { install: this.installStatus(install), mods: modInfos(mods) }
@@ -187,8 +192,14 @@ export class AssetService {
   private cacheKey(install: FactorioInstall): { key: string; mods: EnabledMod[] } {
     const mods = enabledMods(install, writeDataDir(install))
     // Names and versions only, so where a mod lives does not change the key.
+    // With downloaded mods, a marker too: caches from before their sprites and
+    // locale were read lack their names, so they are built again once.
     const named = mods.map(({ name, version }) => ({ name, version }))
-    const hash = createHash('sha1').update(JSON.stringify(named)).digest('hex').slice(0, 10)
+    const marker = mods.some((m) => m.downloaded) ? DOWNLOADED_MODS_MARKER : ''
+    const hash = createHash('sha1')
+      .update(JSON.stringify(named) + marker)
+      .digest('hex')
+      .slice(0, 10)
     return { key: `${install.version}-${hash}-f${DB_FORMAT_VERSION}`, mods }
   }
 

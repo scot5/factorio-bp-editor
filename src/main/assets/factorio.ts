@@ -1,6 +1,6 @@
 import { execFile } from 'child_process'
-import { existsSync, readdirSync, readFileSync, statSync } from 'fs'
-import { dirname, join } from 'path'
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'fs'
+import { dirname, isAbsolute, join, relative } from 'path'
 import { parseEnabledMods, resolveWriteDataDir } from '@core/assets'
 import { parseLocaleCfg, type Locale } from '@core/prototypes'
 import { systemWriteDataDir, type FactorioInstall } from './locate'
@@ -94,6 +94,9 @@ function modCandidates(name: string, modsDir: string, modFiles: readonly string[
 }
 
 function compareCandidates(a: Candidate, b: Candidate): number {
+  // `unknown` (an unversioned folder without a readable info.json) ranks lowest
+  const unknown = Number(b.version === 'unknown') - Number(a.version === 'unknown')
+  if (unknown !== 0) return unknown
   const byVersion = a.version.localeCompare(b.version, undefined, { numeric: true })
   if (byVersion !== 0) return byVersion
   return a.location.kind === b.location.kind ? 0 : a.location.kind === 'folder' ? 1 : -1
@@ -125,8 +128,9 @@ const MAX_LOCALE_BYTES = 4 * 1024 * 1024
 /**
  * English locale: `data/core`, then the built-in mods in load order (from
  * `data/<mod>/locale/en/*.cfg`), then the downloaded mods in load order (from
- * `locale/en/*.cfg` in their zip or folder). Later files win. A broken zip or
- * unreadable file is skipped.
+ * `locale/en/*.cfg` in their zip or folder). Later files win. A broken zip, an
+ * unreadable folder or file, and a file whose real path leaves its mod's
+ * folder (a link) are skipped.
  */
 export async function readLocale(
   install: FactorioInstall,
@@ -134,26 +138,35 @@ export async function readLocale(
   zips: ModZips
 ): Promise<Locale> {
   const locale: Locale = {}
-  const readFolder = (dir: string): void => {
-    if (!isDirectory(dir)) return
-    for (const file of readdirSync(dir)
-      .filter((f) => f.endsWith('.cfg'))
-      .sort()) {
+  /** Reads `<root>/locale/en/*.cfg`, keeping to files whose real path is inside `root`. */
+  const readFolder = (root: string): void => {
+    let realRoot: string
+    let files: string[]
+    try {
+      realRoot = realpathSync(root)
+      files = readdirSync(join(root, 'locale', 'en'))
+    } catch {
+      return // no locale folder, or not readable
+    }
+    for (const name of files.filter((f) => f.endsWith('.cfg')).sort()) {
       try {
-        if (statSync(join(dir, file)).size > MAX_LOCALE_BYTES) continue
-        parseLocaleCfg(readFileSync(join(dir, file), 'utf8'), locale)
+        const file = realpathSync(join(root, 'locale', 'en', name))
+        const rel = relative(realRoot, file)
+        if (rel.startsWith('..') || isAbsolute(rel)) continue
+        if (statSync(file).size > MAX_LOCALE_BYTES) continue
+        parseLocaleCfg(readFileSync(file, 'utf8'), locale)
       } catch {
         // unreadable file: skip it
       }
     }
   }
   for (const name of ['core', ...mods.filter((m) => !m.downloaded).map((m) => m.name)])
-    readFolder(join(install.path, 'data', name, 'locale', 'en'))
+    readFolder(join(install.path, 'data', name))
   for (const mod of mods) {
     const location = mod.location
     if (!location) continue
     if (location.kind === 'folder') {
-      readFolder(join(location.path, 'locale', 'en'))
+      readFolder(location.path)
       continue
     }
     const zip = await zips.get(location.path)

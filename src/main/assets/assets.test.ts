@@ -76,6 +76,7 @@ beforeAll(() => {
         { name: 'folder-mod', enabled: true },
         { name: 'dev-mod', enabled: true },
         { name: 'missing-mod', enabled: true },
+        { name: 'unread-mod', enabled: true },
         { name: 'disabled-mod', enabled: false }
       ]
     })
@@ -112,6 +113,16 @@ beforeAll(() => {
     'info.json': JSON.stringify({ version: '0.9.1' }),
     'graphics/dev.png': 'dev png'
   })
+  // an unversioned folder without info.json next to a versioned zip: the zip wins
+  writeFiles(join(mods, 'unread-mod'), { 'graphics/x.png': 'unversioned' })
+  writeZip(join(mods, 'unread-mod_0.1.0.zip'), {
+    'unread-mod': { 'info.json': strToU8('{}') }
+  })
+  // a locale file linking out of its mod folder
+  writeFiles(join(tmp, 'outside-locale'), {
+    'en/evil.cfg': '[entity-name]\nlab=Outside lab\n'
+  })
+  symlinkSync(join(tmp, 'outside-locale'), join(mods, 'dev-mod', 'locale'), 'junction')
   // a disabled mod
   writeZip(join(mods, 'disabled-mod_1.0.0.zip'), {
     'disabled-mod': { 'x.png': strToU8('disabled') }
@@ -208,7 +219,13 @@ describe('enabledMods', () => {
         downloaded: true,
         location: { kind: 'folder', path: join(mods, 'dev-mod') }
       },
-      { name: 'missing-mod', version: 'unknown', downloaded: true }
+      { name: 'missing-mod', version: 'unknown', downloaded: true },
+      {
+        name: 'unread-mod',
+        version: '0.1.0',
+        downloaded: true,
+        location: { kind: 'zip', path: join(mods, 'unread-mod_0.1.0.zip') }
+      }
     ])
   })
 
