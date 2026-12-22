@@ -336,27 +336,51 @@ export function ownParameters(
       throw new CommandRejected(
         `${source.title} has no parameter ${change.index}: search_library lists its parameters.`
       )
-    const { type } = row.parameter
-    if (change.value === null) {
-      if (row.at !== undefined) dropValues.add(row.at)
-    } else if (change.value !== undefined) {
-      const value = parameterValue(row.key, type, change.value, source.title, change.index)
-      if (row.at === undefined) next.values.push(value)
-      else next.values[row.at] = value
-    }
-    if (change.name === null) {
-      if (row.nameAt !== undefined) dropNames.add(row.nameAt)
-    } else if (change.name !== undefined) {
-      const name: VariantName = { key: row.key, type, name: change.name.trim() }
-      if (!name.name) throw new CommandRejected('A name cannot be empty.')
-      if (row.nameAt === undefined) next.names!.push(name)
-      else next.names![row.nameAt] = name
-    }
+    setValue(next.values, dropValues, row, change, source.title)
+    setName(next.names!, dropNames, row, change)
   }
   next.values = next.values.filter((_, i) => !dropValues.has(i))
   next.names = next.names!.filter((_, i) => !dropNames.has(i))
   if (!next.names.length) delete next.names
   return hasOverrides(next) ? next : null
+}
+
+type ParameterRow = ReturnType<typeof variantRows>['rows'][number]
+
+/** Applies a change's value to the own values: null drops it, undefined leaves it. */
+function setValue(
+  values: ParameterValue[],
+  drop: Set<number>,
+  row: ParameterRow,
+  change: ParameterChange,
+  title: string
+): void {
+  if (change.value === undefined) return
+  if (change.value === null) {
+    if (row.at !== undefined) drop.add(row.at)
+    return
+  }
+  const value = parameterValue(row.key, row.parameter.type, change.value, title, change.index)
+  if (row.at === undefined) values.push(value)
+  else values[row.at] = value
+}
+
+/** Applies a change's name to the own names: null drops it, undefined leaves it. */
+function setName(
+  names: VariantName[],
+  drop: Set<number>,
+  row: ParameterRow,
+  change: ParameterChange
+): void {
+  if (change.name === undefined) return
+  if (change.name === null) {
+    if (row.nameAt !== undefined) drop.add(row.nameAt)
+    return
+  }
+  const name: VariantName = { key: row.key, type: row.parameter.type, name: change.name.trim() }
+  if (!name.name) throw new CommandRejected('A name cannot be empty.')
+  if (row.nameAt === undefined) names.push(name)
+  else names[row.nameAt] = name
 }
 
 function parameterValue(
