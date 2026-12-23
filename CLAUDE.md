@@ -122,4 +122,9 @@ The user can run `/file-issue <description>` to have an issue written with follo
 
 ## Review bots
 
-After opening or pushing to a PR, wait for CI, then fix every open SonarCloud issue, not only gate failures, until `total` is 0: `curl -s "https://sonarcloud.io/api/issues/search?componentKeys=scot5_factorio-bp-editor&pullRequest=<n>&resolved=false"`. Repeat after every push.
+After opening a PR, in this order:
+
+1. **SonarCloud.** Wait for CI, then fix every open SonarCloud issue, not only gate failures, until `total` is 0: `curl -s "https://sonarcloud.io/api/issues/search?componentKeys=scot5_factorio-bp-editor&pullRequest=<n>&resolved=false"`. Repeat after every push.
+2. **CodeRabbit, one review per PR.** Skip this step during `/implement-issue all`: the user runs `/pr-review all` afterwards. Otherwise, once Sonar is clean, run `node .claude/skills/pr-review/scripts/pr-state.mjs request-review <n>`. It refuses when the hourly slot, shared by the whole repository, is taken, or when the PR already has a review.
+   - **Requested:** run `node .claude/skills/pr-review/scripts/pr-state.mjs wait <n> --max-minutes 15` in the background, and again while `coderabbit.state` is `in-progress`. Then address every finding, in threads and in review bodies: triage, fix, check, push and reply as in "Handling a PR" of the [pr-review skill](.claude/skills/pr-review/SKILL.md), but on the PR branch in this checkout. Do step 1 again after the push. Never request a second review.
+   - **Rate limited** (the request is refused because the slot is taken, or `coderabbit.state` becomes `rate-limited`): do not wait for the slot or retry. Say in your final message that the CodeRabbit review is still open. The user runs `/pr-review` later to handle it.
