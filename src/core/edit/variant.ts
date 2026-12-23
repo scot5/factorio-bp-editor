@@ -40,6 +40,10 @@ import { defineStateCommand, type EditState } from './state'
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] }
 
+/** Why an edit of the blueprint itself is refused on a variant document (10 § Editing a variant). */
+export const VARIANT_READ_ONLY =
+  'This is a variant: change its parameters or entity settings, or edit the base.'
+
 /** The definition being edited, or a rejection when the document is not a variant. */
 function variantOf(draft: EditState): Mutable<VariantDef> {
   const variant = draft.links.variant

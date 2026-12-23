@@ -117,7 +117,17 @@ A blueprint's parameters list makes it reusable: when the user places it in the 
 
 ## Editing
 - Keep placeholders when you change an entity that uses one, and keep a number setting's value when it is a parameter, or the setting stops following the parameter.
-- You cannot change the parameters list itself; the user does that in the Parameters section.`
+- An entry a sub-blueprint instance holds is changed in its source, or with set_instance_parameters; ops on it here are refused. On a variant all parameter ops are refused (get_guide variants).
+
+## Changing the list
+1. get_parameters: the entries by index, and addable, the signals and amounts in the settings that are no parameter yet.
+2. propose_edits with these ops:
+   - set_parameter { index, change }: change is one of value (id entries: { name, type? }), number, asked, name, variable, formula (number entries) or relation ({ kind, of } or null; id entries). A value or number is written into every setting that uses the entry.
+   - add_parameter { target }: a signal name or an amount from addable. A signal is replaced by a free placeholder wherever it is used; an amount covers every setting that holds it.
+   - remove_parameter { index }: the settings stay as they are, so a placeholder left in them has no entry any more. Fill in a value first.
+   - move_parameter { index, to }: put an entry above the formulas and dependencies that read it.
+3. Ops run in order and each index is the one after the ops before it. A result gives the entry's parameter_index after the op, so name, variable or formula ops can follow an add_parameter.
+4. Read the warnings (two entries with one value or variable, a formula that reads something not above it), then check with get_parameters draft: true.`
 
 const BALANCERS = `# Balancers
 

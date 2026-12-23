@@ -101,7 +101,7 @@ export function ProposalCard({ docId }: Readonly<{ docId: string }>): React.JSX.
                 />
                 <div className="min-w-0 flex-1">
                   <div className={clsx(result && !result.ok && 'text-ink-muted line-through')}>
-                    {describeOp(op, names)}
+                    {describeOp(op, names, result)}
                   </div>
                   {result && !result.ok && (
                     <div className="text-[11px] text-danger">Cannot apply: {result.error}</div>

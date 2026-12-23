@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { AGENT_INSTRUCTIONS } from './context'
 import { GUIDE_TOPICS, GUIDES, guideIndex } from './guides'
+import { PARAMETER_OPS } from './parameter-ops'
 import { runTool, TOOL_DESCRIPTIONS } from './tools'
 
 /** Topic guides (docs/spec/07-agent-acp.md § Guides). */
@@ -44,6 +45,13 @@ describe('guides', () => {
         expect(names, `${topic} names ${tool}`).toContain(tool)
       }
     }
+  })
+
+  it('parameters explains every parameter op and how to check the result', () => {
+    const { body } = GUIDES.parameters
+    for (const { shape } of PARAMETER_OPS) expect(body).toContain(`${shape.op.value} {`)
+    expect(body).toContain('propose_edits')
+    expect(body).toContain('get_parameters draft: true')
   })
 
   it('name only guide topics that exist', () => {

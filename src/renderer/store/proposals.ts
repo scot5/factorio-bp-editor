@@ -8,6 +8,7 @@ import {
   type AgentOp,
   type OpContext,
   type OpResult,
+  type ParameterEntryOp,
   type PlaceInstanceOp,
   type ProposalDiff,
   type ProposalHost
@@ -18,6 +19,7 @@ import { rootKind, type BlueprintEnvelope, type JsonObject } from '@core/codec'
 import { rootNode, type Blueprint } from '@core/model'
 import type { PrototypeDb, PrototypeLookup } from '@core/prototypes'
 import type { SyncSource } from '@core/subbp'
+import type { BaseParameter } from '@core/variants'
 import { analyseBlueprint } from '../analysis/analyse'
 import { useAssets } from './assets'
 import { useDocuments, type CommandResult, type OpenDocument } from './documents'
@@ -182,6 +184,19 @@ function instanceId(op: PlaceInstanceOp): string {
   return id
 }
 
+/** The parameter each op was proposed on, so a partial Accept or a later edit finds it again. */
+const proposedParameters = new WeakMap<ParameterEntryOp, BaseParameter>()
+
+function proposedOn(
+  op: ParameterEntryOp,
+  found: BaseParameter | undefined
+): BaseParameter | undefined {
+  const kept = proposedParameters.get(op)
+  if (kept || !found) return kept
+  proposedParameters.set(op, found)
+  return found
+}
+
 /** What a proposal's ops run with: the game data, and the library for instance ops. */
 function opContext(
   doc: OpenDocument,
@@ -193,6 +208,7 @@ function opContext(
     db,
     lookup,
     instanceId,
+    proposedOn,
     library: {
       index: useLibrary.getState().index,
       ...(doc.libraryId ? { parent: doc.libraryId } : {}),

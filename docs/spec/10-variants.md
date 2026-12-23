@@ -362,7 +362,7 @@ The Save of a base also checks its variants (`orphansOnSave` in `store/library.t
 
 ## Agent access
 
-Not yet (#141). Read tools see a variant document's resolved blueprint like any other blueprint, and write tools are refused on it with "This is a variant: change its parameters or entity settings, or edit the base". The context block and `get_document_info` (`variant_of`) name the base, and the `variants` and `parameters` guides (07 § Guides) tell the agent what a variant can change and what to tell the user instead.
+Not yet (#223). Read tools see a variant document's resolved blueprint like any other blueprint, and write tools are refused on it with "This is a variant: change its parameters or entity settings, or edit the base". The context block and `get_document_info` (`variant_of`) name the base, and the `variants` and `parameters` guides (07 § Guides) tell the agent what a variant can change and what to tell the user instead.
 
 ## Implementation layout
 
@@ -416,7 +416,7 @@ Each step is one PR:
 - Giving a formula, in the Parameters section, to a plain number entry (#150).
 - Setting a reference back to normal quality over a base's other quality (the picker leaves `normal` out, so the references keep theirs).
 - Assigning orphaned entity settings to another entity (they can only be removed), and marking entities with own settings on the canvas.
-- Agent tools (#141).
+- Agent write tools (#223).
 
 ## Open questions
 

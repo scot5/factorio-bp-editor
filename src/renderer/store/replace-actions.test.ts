@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { encode, type BlueprintEnvelope } from '@core/codec'
 import { emptyVariant } from '@core/variants'
-import { useDocuments, VARIANT_READ_ONLY } from './documents'
+import { VARIANT_READ_ONLY } from '@core/edit'
+import { useDocuments } from './documents'
 import { canReplace, REPLACE_LABEL, replaceFromString } from './replace-actions'
 
 /** Replace from string (docs/spec/10-variants.md § Updating the base). */

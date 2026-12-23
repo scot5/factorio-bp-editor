@@ -7,10 +7,11 @@ import {
   replaceEntity,
   setEntityProperty,
   setLabel,
-  setVariantValue
+  setVariantValue,
+  VARIANT_READ_ONLY
 } from '@core/edit'
 import { emptyVariant, keyOf, parametersOf } from '@core/variants'
-import { useDocuments, VARIANT_READ_ONLY } from './documents'
+import { useDocuments } from './documents'
 
 /** Variant documents (docs/spec/10-variants.md § Editing a variant). */
 
