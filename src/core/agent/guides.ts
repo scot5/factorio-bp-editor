@@ -87,12 +87,21 @@ const VARIANTS = `# Variants
 
 A **variant** is a library blueprint worked out from a **base** blueprint. It stores only what it changes: parameter values, parameter names, formulas, formula variables and dependencies, settings of specific entities (a station name, say), and its own label, description and icons. Which entities there are, where they stand, their wires and tiles always come from the base, so a fix to the base reaches every variant. The context block says when the document is a variant and names its base.
 
-## What you can do
-- The read tools show the resolved blueprint: the base with the variant's values filled in. get_document_info gives the base's title in variant_of; get_parameters shows the entries as the variant resolves them.
-- Write tools are refused on a variant ("This is a variant: change its parameters or entity settings, or edit the base."). Explain instead, and tell the user what to change:
-  - a value, name or formula: the variant's Parameters section;
-  - a layout change (entities, positions, wires, tiles): open the base ("Open base" in the bar above the canvas), change it and save; every variant follows;
-  - a copy that differs in layout is a separate blueprint (Save as new), not a variant.
+## Reading
+- The read tools show the resolved blueprint: the base with the variant's changes. get_document_info gives the base's title in variant_of and the entities the variant leaves out in excluded; get_parameters shows the entries as the variant resolves them.
+
+## Changing a variant
+propose_edits with these ops; every other op, and propose_import, is refused:
+- set_parameter { index, change }: value, number, name, variable, formula or relation of the variant's own. clear_parameter { index, field } follows the base again (field: value, also for a number, name, variable, formula or relation).
+- set_recipe, set_quality, set_modules and set_property give entities settings of the variant's own (a station name: set_property with key station). clear_variant_entity { entities } gives them the base's settings again.
+- delete { entities } leaves entities out of the variant; the base keeps them. include_entities { entities } brings them back, by their entity_number in the base: from excluded in get_document_info or in the delete's result.
+- set_variant_meta { field, value }: label, description or icons; null follows the base again.
+
+Leaving entities out numbers the rest again. All ops of one call use the numbers from before that call. Before a later call names entities, read them again with draft: true. A result gives each op's entities as the draft numbers them.
+
+## What needs the base
+- Adding, moving or turning entities, wires and tiles; adding, removing or moving parameters, and whether the game asks for one. Tell the user to open the base ("Open base" in the bar above the canvas), change it and save; every variant follows.
+- A copy that differs in layout is a separate blueprint, not a variant.
 
 ## How values resolve
 - Number values stay parameters: the game still asks for them on placement, with the variant's value filled in.
@@ -117,7 +126,7 @@ A blueprint's parameters list makes it reusable: when the user places it in the 
 
 ## Editing
 - Keep placeholders when you change an entity that uses one, and keep a number setting's value when it is a parameter, or the setting stops following the parameter.
-- An entry a sub-blueprint instance holds is changed in its source, or with set_instance_parameters; ops on it here are refused. On a variant all parameter ops are refused (get_guide variants).
+- An entry a sub-blueprint instance holds is changed in its source, or with set_instance_parameters; ops on it here are refused.
 
 ## Changing the list
 1. get_parameters: the entries by index, and addable, the signals and amounts in the settings that are no parameter yet.
@@ -126,6 +135,7 @@ A blueprint's parameters list makes it reusable: when the user places it in the 
    - add_parameter { target }: a signal name or an amount from addable. A signal is replaced by a free placeholder wherever it is used; an amount covers every setting that holds it.
    - remove_parameter { index }: the settings stay as they are, so a placeholder left in them has no entry any more. Fill in a value first.
    - move_parameter { index, to }: put an entry above the formulas and dependencies that read it.
+   - clear_parameter { index, field }: only on a variant, where set_parameter (without asked) and this are the only parameter ops (get_guide variants).
 3. Ops run in order and each index is the one after the ops before it. A result gives the entry's parameter_index after the op, so name, variable or formula ops can follow an add_parameter.
 4. Read the warnings (two entries with one value or variable, a formula that reads something not above it), then check with get_parameters draft: true.`
 

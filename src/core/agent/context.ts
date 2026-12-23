@@ -72,7 +72,7 @@ function editorLines(ctx: PromptContext): string[] {
   const lines: string[] = []
   if (ctx.variantOf !== undefined) {
     lines.push(
-      `Variant of ${JSON.stringify(ctx.variantOf)}: the layout comes from the base, and you cannot change a variant (get_guide variants).`
+      `Variant of ${JSON.stringify(ctx.variantOf)}: the layout comes from the base; you can propose its parameters, entity settings, exclusions, label, description and icons (get_guide variants).`
     )
   }
   if (ctx.instances && ctx.instances.length > 0) {

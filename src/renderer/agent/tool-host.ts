@@ -33,7 +33,7 @@ export function installToolHost(): () => void {
       proposals: proposalHost(doc.id),
       sim: simToolHost(doc.id, db),
       ...(doc.links.instances?.length ? { instances: doc.links.instances } : {}),
-      ...(doc.base ? { variantOf: doc.base.title } : {}),
+      ...(doc.base ? { variantOf: doc.base.title, excluded: doc.excludedEntities ?? [] } : {}),
       library: {
         index,
         ...(doc.libraryId ? { parent: doc.libraryId } : {}),

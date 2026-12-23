@@ -15,10 +15,11 @@ import {
   emptyHistory,
   excludeVariantEntities,
   execute,
-  isSettingCommand,
   isStateCommand,
   markClean,
   NO_LINKS,
+  NOTHING_TO_EXCLUDE,
+  ownSettings,
   redo,
   setVariantEntities,
   undo,
@@ -28,7 +29,6 @@ import {
   type EntitiesArgs,
   type ExcludeVariantEntitiesArgs,
   type History,
-  type SetVariantEntitiesArgs,
   type StateCommand,
   type StepResult
 } from '@core/edit'
@@ -37,7 +37,6 @@ import { migrate1to2, type MigrationNote } from '@core/migrate'
 import { validateEnvelope, type ValidationIssue } from '@core/model'
 import { richTextToPlain } from '@core/richtext'
 import {
-  captureSettings,
   excludeKeys,
   resolveEnvelope,
   type ExcludedEntity,
@@ -89,9 +88,6 @@ export interface VariantBase {
   title: string
   envelope: BlueprintEnvelope
 }
-
-/** Why Delete excludes nothing on a variant document. */
-const NOTHING_TO_EXCLUDE = 'These entities are already excluded from this variant.'
 
 /**
  * Opening a string as a document. A book is never a document (08 § Folders and
@@ -381,7 +377,10 @@ export const useDocuments = create<DocumentState>()(
         return get().runCommandIn(docId, excludeVariantEntities, exclude)
       }
       if (doc.base && !isStateCommand(command)) {
-        const own = ownSettings(doc, doc.base, command, args)
+        // An entity edit becomes the variant's own settings (10 § Entity settings).
+        const { variant } = doc.links
+        if (!variant) return { ok: false, message: VARIANT_READ_ONLY }
+        const own = ownSettings(doc.base.envelope, variant, doc.envelope, command, args)
         if (!own.ok) return own
         const result = get().runCommandIn(docId, setVariantEntities, own.args)
         return result.ok ? { ...result, warnings: own.warnings } : result
@@ -456,35 +455,6 @@ function variantView(
   result: ResolveResult
 ): Required<Pick<OpenDocument, 'baseIndexes' | 'excludedEntities'>> {
   return { baseIndexes: result.baseIndexes, excludedEntities: result.excludedEntities }
-}
-
-/**
- * An entity edit on a variant document, as own settings of the variant (10
- * § Entity settings): the command runs on a copy of the resolved blueprint,
- * and what it changed is stored in the definition. Its envelope stays derived.
- */
-function ownSettings<A>(
-  doc: OpenDocument,
-  base: VariantBase,
-  command: Command<A>,
-  args: A
-): { ok: true; args: SetVariantEntitiesArgs; warnings: string[] } | { ok: false; message: string } {
-  const variant = doc.links.variant
-  if (!variant || !isSettingCommand(command)) return { ok: false, message: VARIANT_READ_ONLY }
-  const result = execute(doc.envelope, emptyHistory(), command, args)
-  if (!result.ok) return result
-  const captured = captureSettings(base.envelope, variant, doc.envelope, result.envelope)
-  if (!captured.ok) return { ok: false, message: captured.message ?? VARIANT_READ_ONLY }
-  const mergeKey = command.mergeKey?.(args)
-  return {
-    ok: true,
-    args: {
-      entities: captured.entities,
-      label: command.label(args),
-      ...(mergeKey === undefined ? {} : { mergeKey })
-    },
-    warnings: result.warnings
-  }
 }
 
 function newDocument(
