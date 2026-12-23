@@ -399,6 +399,23 @@ describe('ownParameters', () => {
       ])
     ).toThrow('Each parameter index once per op.')
   })
+
+  it('refuses a clear that would let an orphan take over the parameter', () => {
+    // The source had Wagons, sharing Max Trains' base number; it has since lost it.
+    const old = station()
+    ;(old['parameters'] as JsonObject[]).push({ type: 'number', number: '3', name: 'Wagons' })
+    const own = ownParameters(source('Station', old), undefined, [
+      { index: 1, value: 5 },
+      { index: 2, value: 7 }
+    ])!
+    const src = sources[STATION]!
+    expect(() => ownParameters(src, own, [{ index: 1, value: null }])).toThrow(
+      /Clearing parameter 1 of Station would let another of the instance’s values/
+    )
+    // Without the orphan, the clear goes through.
+    const single = ownParameters(src, undefined, [{ index: 1, value: 5 }])!
+    expect(ownParameters(src, single, [{ index: 1, value: null }])).toBeNull()
+  })
 })
 
 describe('describeOp and opEntities for instance ops', () => {
@@ -430,5 +447,14 @@ describe('describeOp and opEntities for instance ops', () => {
     expect(opEntities(ops[0]!, results[0])).toEqual([2, 3, 4])
     expect(opEntities(ops[1]!, results[1], links.instances)).toEqual([2, 3, 4])
     expect(opEntities(ops[2]!, { ok: true }, links.instances)).toEqual([])
+  })
+
+  it('highlights a placed instance as it ends up after a later swap', () => {
+    const ops: AgentOp[] = [place(), { op: 'swap_instance', id: 'i1', entry: IRON }]
+    const { links, results } = runOps(parent(), ops, context())
+    expect(results[0]!.created_entities).toEqual([2, 3, 4])
+    const members = links.instances![0]!.members.map((m) => m.entity)
+    expect(members).toHaveLength(4)
+    expect(opEntities(ops[0]!, results[0], links.instances)).toEqual(members)
   })
 })

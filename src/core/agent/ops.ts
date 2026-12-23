@@ -539,8 +539,12 @@ export function opEntities(
       return result.created === undefined ? [] : [result.created]
     case 'place_line':
     case 'copy':
-    case 'place_instance':
       return result.created_entities ?? []
+    case 'place_instance': {
+      // Its members now: a later op (a swap to the base) may have changed them.
+      const instance = instances.find((i) => i.id === result.instance)
+      return instance ? instance.members.map((m) => m.entity) : (result.created_entities ?? [])
+    }
     case 'delete':
     case 'set_tiles':
     case 'delete_instance':

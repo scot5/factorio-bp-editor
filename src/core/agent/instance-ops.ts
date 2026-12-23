@@ -342,7 +342,31 @@ export function ownParameters(
   next.values = next.values.filter((_, i) => !dropValues.has(i))
   next.names = next.names!.filter((_, i) => !dropNames.has(i))
   if (!next.names.length) delete next.names
+  checkCleared(source, next, changes)
   return hasOverrides(next) ? next : null
+}
+
+/**
+ * Refuses a clear that would not bring back the source's value or name: an
+ * orphan that matches the parameter once its own value is gone would take
+ * over (10 § Matching), as the inspector's Inherit refuses (`inheritBlocker`).
+ */
+function checkCleared(
+  source: SyncSource,
+  next: ParameterChanges,
+  changes: readonly ParameterChange[]
+): void {
+  const { rows } = variantRows(source.materialised.source as JsonObject, next)
+  for (const change of changes) {
+    const row = rows.find((r) => r.parameter.index === change.index)
+    if (!row) continue
+    const value = change.value === null && row.at !== undefined
+    const name = change.name === null && row.nameAt !== undefined
+    if (value || name)
+      throw new CommandRejected(
+        `Clearing parameter ${change.index} of ${source.title} would let another of the instance’s ${value ? 'values' : 'names'} (one whose parameter the source no longer has) take its place: set it instead.`
+      )
+  }
 }
 
 type ParameterRow = ReturnType<typeof variantRows>['rows'][number]

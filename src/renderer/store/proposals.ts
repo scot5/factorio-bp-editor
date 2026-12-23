@@ -347,6 +347,9 @@ async function readSources(
   return { sources, problems }
 }
 
+/** Library reads an append tries before giving up on a proposal that keeps changing. */
+const MAX_READS = 3
+
 /** The write tools of one document (07 § Write tools). */
 export function proposalHost(docId: string): ProposalHost {
   return {
@@ -361,14 +364,26 @@ export function proposalHost(docId: string): ProposalHost {
       return { envelope: draft.envelope, ...(instances?.length ? { instances } : {}) }
     },
     async edits(ops, summary) {
-      const doc = documentOf(docId)
-      checkBlueprint(doc)
-      const old = useProposals.getState().proposals[docId]
+      // The library read yields: the user may accept or reject the proposal, or another
+      // call change it, meanwhile. Then read again from the state as it is now.
+      let old: Proposal | undefined
+      let read: Awaited<ReturnType<typeof readSources>>
+      for (let attempt = 1; ; attempt++) {
+        const doc = documentOf(docId)
+        checkBlueprint(doc)
+        old = useProposals.getState().proposals[docId]
+        const ready = old?.kind === 'edits' ? old : undefined
+        const { db, lookup } = useAssets.getState()
+        const earlier = ready ? draftOf(doc, ready, db, lookup)?.links.instances : undefined
+        read = await readSources(ops, [...(doc.links.instances ?? []), ...(earlier ?? [])])
+        if (useProposals.getState().proposals[docId] === old) break
+        if (attempt === MAX_READS)
+          throw new ToolError('internal', 'The proposal kept changing while the library was read.')
+      }
       const keep = old?.kind === 'edits' ? old : undefined
       const { db, lookup } = useAssets.getState()
-      const earlier = keep ? draftOf(doc, keep, db, lookup)?.links.instances : undefined
-      const read = await readSources(ops, [...(doc.links.instances ?? []), ...(earlier ?? [])])
       const now = documentOf(docId)
+      checkBlueprint(now)
       const p: Proposal = {
         id: nextProposal++,
         kind: 'edits',

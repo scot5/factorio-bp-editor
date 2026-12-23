@@ -971,6 +971,28 @@ describe('search_library and instance drafts', () => {
     expect(JSON.stringify(result)).not.toContain('0eN')
   })
 
+  it('lists parameters by their raw index when an earlier entry is skipped', async () => {
+    const skipped: JsonObject = {
+      ...station,
+      parameters: [{}, { type: 'number', number: '3', name: 'Limit' }]
+    }
+    const host: LibraryToolHost = {
+      index: { ...index, entries: [entry(BASE, 'Station')] },
+      source: (e) =>
+        Promise.resolve({
+          ok: true,
+          value: {
+            title: e.title,
+            materialised: materialise({ title: e.title, blueprint: skipped })
+          }
+        })
+    }
+    const result = await ok('search_library', {}, context({ library: host }))
+    expect((result['entries'] as Record<string, unknown>[])[0]!['parameters']).toEqual([
+      { index: 1, type: 'number', name: 'Limit', number: '3' }
+    ])
+  })
+
   it('filters by text and kind, pages, and marks cycles', async () => {
     const byText = await ok('search_library', { query: 'TRAINS' }, context({ library }))
     expect((byText['entries'] as { id: string }[]).map((r) => r.id)).toEqual([BASE])

@@ -3,7 +3,7 @@ import type { LibraryEntry, LibraryIndex } from '../library'
 import { layoutBlueprint } from '../model'
 import type { PrototypeLookup } from '../prototypes'
 import { cycleMessage, type SyncSource } from '../subbp'
-import { parametersOf, variantRows } from '../variants'
+import { variantRows } from '../variants'
 
 /**
  * `search_library` (docs/spec/07-agent-acp.md § Read tools): the library
@@ -137,10 +137,10 @@ function summary(source: SyncSource, lookup: PrototypeLookup): Record<string, un
 
 /** The source's parameter entries, by the index `place_instance` and `set_instance_parameters` take. */
 function parameterList(source: JsonObject): Record<string, unknown>[] {
-  const entries = parametersOf(source).length
   const { rows } = variantRows(source, { values: [] })
+  // Settings values are not parameter entries; their indexes follow the raw list.
   return rows
-    .filter((r) => r.parameter.index < entries)
+    .filter((r) => !r.parameter.setting)
     .map(({ parameter: p }) => ({
       index: p.index,
       type: p.type,
