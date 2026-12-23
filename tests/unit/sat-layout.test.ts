@@ -1,14 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { BALANCER_TEMPLATES } from '@core/balancers'
 import { encodeLayout } from '@core/balancers/sat/encode'
+import { balancerNetwork, butterflyNetwork } from '@core/balancers/sat/families'
 import { layoutNetwork, type LayoutResult } from '@core/balancers/sat/layout'
-import { butterflyNetwork, networkOfGrid, type SplitterNetwork } from '@core/balancers/sat/network'
+import type { SplitterNetwork } from '@core/balancers/sat/network'
 import { cadicalSolver } from './cadical-solver'
 
 /** SAT balancer layout (spike #199, docs/spec/06-analysis.md § 9) with cadical-wasm. */
 
-const template = (id: string): SplitterNetwork =>
-  networkOfGrid(BALANCER_TEMPLATES.find((t) => t.id === id)!.grid)
+/** The small balancer family network for "n-m". */
+const template = (id: string): SplitterNetwork => {
+  const [n, m] = id.split('-').map(Number)
+  return balancerNetwork(n!, m!)
+}
 
 const lay = (
   network: SplitterNetwork,

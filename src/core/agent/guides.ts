@@ -123,7 +123,7 @@ A balancer is a splitter network that takes N input belts to M output belts.
 ## Start from a template
 - find_balancer gives a known-good layout for inputs → outputs (tu: true for throughput-unlimited; max_width, max_length; belt for the tier) at an origin and flow direction. It returns place ops, the area, the input and output belts, and its check_balancer result.
 - Check the area is free (get_ascii_map), then propose its ops in one propose_edits together with the belts that join its inputs and outputs, and run check_balancer with draft: true on the area.
-- found: false lists the sizes there are. Then use a larger template and leave inputs or outputs unused only if the user agrees, or build it by hand as below.
+- Templates cover most sizes up to 8 belts per side, plain and TU, but not all (none yet for 6 → 6 or a TU 8 → 8, for example). found: false means a size without a template, or limits (max_width, max_length, the tier's underground reach) that no template meets; it lists the sizes there are. Then ask before you relax a limit, use a larger template with inputs or outputs left unused only if the user agrees, or build it by hand as below.
 
 ## Building blocks
 - 2 → 2: one splitter; balanced and TU.

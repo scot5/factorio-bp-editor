@@ -48,15 +48,21 @@ describe('pickTemplate', () => {
   it('picks the smallest template of that size, a TU one when asked', () => {
     expect(pickTemplate({ inputs: 4, outputs: 4 }, vanilla)?.id).toBe('4-4')
     expect(pickTemplate({ inputs: 4, outputs: 4, tu: true }, vanilla)?.id).toBe('4-4-tu')
-    expect(pickTemplate({ inputs: 2, outputs: 4, tu: true }, vanilla)).toBeUndefined()
-    expect(pickTemplate({ inputs: 7, outputs: 7 }, vanilla)).toBeUndefined()
+    expect(pickTemplate({ inputs: 2, outputs: 4, tu: true }, vanilla)?.id).toBe('2-4-tu')
+    // A TU template is picked when it is the only one of its size.
+    expect(pickTemplate({ inputs: 1, outputs: 3 }, vanilla)?.id).toBe('1-3')
+    expect(pickTemplate({ inputs: 5, outputs: 5 }, vanilla)).toBeUndefined()
   })
 
   it('keeps to the size limits and the underground reach', () => {
-    expect(pickTemplate({ inputs: 4, outputs: 4, maxLength: 9 }, vanilla)?.id).toBe('4-4')
-    expect(pickTemplate({ inputs: 4, outputs: 4, maxLength: 8 }, vanilla)).toBeUndefined()
+    expect(pickTemplate({ inputs: 4, outputs: 4, maxLength: 7 }, vanilla)?.id).toBe('4-4')
+    expect(pickTemplate({ inputs: 4, outputs: 4, maxLength: 6 }, vanilla)).toBeUndefined()
     expect(pickTemplate({ inputs: 4, outputs: 4, maxWidth: 3 }, vanilla)).toBeUndefined()
-    expect(pickTemplate({ inputs: 4, outputs: 4 }, { ...vanilla, maxDistance: 3 })).toBeUndefined()
+    // 4-4's underground pair spans 4 tiles; 4-4-tu's span 2.
+    expect(pickTemplate({ inputs: 4, outputs: 4 }, { ...vanilla, maxDistance: 3 })?.id).toBe(
+      '4-4-tu'
+    )
+    expect(pickTemplate({ inputs: 4, outputs: 4 }, { ...vanilla, maxDistance: 1 })).toBeUndefined()
     expect(pickTemplate({ inputs: 2, outputs: 2 }, { ...vanilla, maxDistance: 3 })?.id).toBe('2-2')
   })
 
@@ -75,28 +81,26 @@ describe('placeTemplate', () => {
     const placed = placeTemplate(t, resolveTier(null, 'fast-transport-belt'), { x: 10, y: -5 }, 0)
     expect(placed).toEqual({
       width: 2,
-      height: 3,
+      height: 2,
       entities: [
-        { name: 'fast-transport-belt', position: { x: 10.5, y: -4.5 }, direction: 0 },
-        { name: 'fast-transport-belt', position: { x: 11.5, y: -4.5 }, direction: 0 },
-        { name: 'fast-splitter', position: { x: 11, y: -3.5 }, direction: 0 },
-        { name: 'fast-transport-belt', position: { x: 10.5, y: -2.5 }, direction: 0 }
+        { name: 'fast-splitter', position: { x: 11, y: -4.5 }, direction: 0 },
+        { name: 'fast-transport-belt', position: { x: 11.5, y: -3.5 }, direction: 0 }
       ]
     })
   })
 
   it('turns the template to the flow direction', () => {
     const east = placeTemplate(t, vanilla, { x: 0, y: 0 }, 4)
-    expect([east.width, east.height]).toEqual([3, 2])
-    // The input, at the bottom flowing north, is now at the left flowing east.
-    expect(east.entities[3]).toEqual({
+    expect([east.width, east.height]).toEqual([2, 2])
+    // The input, at the bottom right flowing north, is now at the left bottom flowing east.
+    expect(east.entities[1]).toEqual({
       name: 'transport-belt',
-      position: { x: 0.5, y: 0.5 },
+      position: { x: 0.5, y: 1.5 },
       direction: 4
     })
-    expect(east.entities[2]).toMatchObject({ position: { x: 1.5, y: 1 }, direction: 4 })
+    expect(east.entities[0]).toMatchObject({ position: { x: 1.5, y: 1 }, direction: 4 })
     const west = placeTemplate(t, vanilla, { x: 0, y: 0 }, 12)
-    expect(west.entities[3]).toMatchObject({ position: { x: 2.5, y: 1.5 }, direction: 12 })
+    expect(west.entities[1]).toMatchObject({ position: { x: 1.5, y: 0.5 }, direction: 12 })
   })
 
   it('keeps underground entrances and exits', () => {

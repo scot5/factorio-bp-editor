@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { BALANCER_TEMPLATES } from '../templates'
+import { butterflyNetwork } from './families'
 import {
-  butterflyNetwork,
   checkGrid,
   edgeColours,
   edgesFrom,
@@ -11,7 +10,26 @@ import {
   type SplitterNetwork
 } from './network'
 
-const grid = (id: string): readonly string[] => BALANCER_TEMPLATES.find((t) => t.id === id)!.grid
+/** Hand-drawn grids of the first templates, kept as fixtures for networkOfGrid. */
+const GRIDS: Record<string, readonly string[]> = {
+  '2-1': ['b^ ..', 's^ s^', 'b^ b^'],
+  '2-2': ['b^ b^', 's^ s^', 'b^ b^'],
+  // A 1 → 4 whose fourth output loops back into the first splitter.
+  '1-3': ['b^ b^ b^ b> bv', 's^ s^ s^ s^ bv', '.. s^ s^ .. bv', '.. b^ b^ b< b<', '.. b^ .. .. ..'],
+  '4-4-tu': [
+    'b^ b^ b^ b^',
+    's^ s^ s^ s^',
+    'b^ s^ s^ b^',
+    'b^ o^ o^ b^',
+    'b^ b< b> b^',
+    '.. s^ s^ ..',
+    'b> b^ b^ b<',
+    'b^ i^ i^ b^',
+    's^ s^ s^ s^',
+    'b^ b^ b^ b^'
+  ]
+}
+const grid = (id: string): readonly string[] => GRIDS[id]!
 
 describe('splitter networks', () => {
   it('builds the 4 → 4 butterfly: 2 layers of 2 splitters', () => {

@@ -781,9 +781,9 @@ describe('find_balancer', () => {
     )) as { ops: unknown[] }
     expect(result).toMatchObject({
       found: true,
-      template: { id: '2-2', inputs: 2, outputs: 2, tu: true, width: 2, length: 3 },
+      template: { id: '2-2', inputs: 2, outputs: 2, tu: true, width: 2, length: 2 },
       belts: { belt: 'transport-belt', underground: 'underground-belt', splitter: 'splitter' },
-      area: { left: 4, top: 10, right: 7, bottom: 12 },
+      area: { left: 4, top: 10, right: 6, bottom: 12 },
       inputs: [{ id: 'I1', direction: 4 }, { id: 'I2' }],
       outputs: [{ id: 'O1' }, { id: 'O2' }],
       check: { balanced: true, all_reach_all: true, throughput_unlimited: true }
@@ -831,13 +831,13 @@ describe('find_balancer', () => {
   it('lists the sizes there are when nothing fits', async () => {
     const result = await ok(
       'find_balancer',
-      { inputs: 5, outputs: 7, origin: { x: 0, y: 0 } },
+      { inputs: 5, outputs: 5, origin: { x: 0, y: 0 } },
       ctx()
     )
     expect(result).toMatchObject({
       found: false,
       available: expect.arrayContaining([
-        { id: '2-2', inputs: 2, outputs: 2, tu: true, width: 2, length: 3 }
+        { id: '2-2', inputs: 2, outputs: 2, tu: true, width: 2, length: 2 }
       ])
     })
     expect(
