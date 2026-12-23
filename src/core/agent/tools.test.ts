@@ -667,6 +667,17 @@ describe('sub-blueprint instances and parameters', () => {
     expect(plain).not.toHaveProperty('instance_count')
   })
 
+  it('get_document_info lists what a variant excludes, by number in the base', async () => {
+    const entity = { entity_number: 7, name: 'steel-chest', position: { x: 0.5, y: 0.5 }, bar: 1 }
+    const variant = context({ variantOf: 'Unloader', excluded: [{ index: 3, entity }] })
+    expect(await ok('get_document_info', {}, variant)).toMatchObject({
+      excluded: [{ entity_number: 7, name: 'steel-chest', position: { x: 0.5, y: 0.5 } }]
+    })
+    expect(await ok('get_document_info', {}, context({ excluded: [] }))).not.toHaveProperty(
+      'excluded'
+    )
+  })
+
   it('get_parameters lists the entries with their uses', async () => {
     const params = {
       ...factory,

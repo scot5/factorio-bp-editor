@@ -2,10 +2,12 @@ import { create } from 'zustand'
 import {
   ToolError,
   applyAgentOps,
+  pinVariantOps,
   proposalDiff,
   replaceItem,
   runOps,
   type AgentOp,
+  type EntityPin,
   type OpContext,
   type OpResult,
   type ParameterEntryOp,
@@ -13,7 +15,7 @@ import {
   type ProposalDiff,
   type ProposalHost
 } from '@core/agent'
-import type { DocumentLinks } from '@core/edit'
+import { VARIANT_READ_ONLY, type DocumentLinks } from '@core/edit'
 import type { AnalysisResult } from '@core/analysis'
 import { rootKind, type BlueprintEnvelope, type JsonObject } from '@core/codec'
 import { rootNode, type Blueprint } from '@core/model'
@@ -197,6 +199,17 @@ function proposedOn(
   return found
 }
 
+/** On a variant, the base entities each op names: later exclusions number the blueprint again. */
+const pinnedEntities = new WeakMap<AgentOp, EntityPin>()
+
+/** Pins new ops with the numbers the agent read: the open draft's, or the document's. */
+function pinOps(doc: OpenDocument, links: DocumentLinks, ops: readonly AgentOp[]): void {
+  const variant = links.variant ?? doc.links.variant
+  if (!doc.base || !variant) return
+  for (const [op, pin] of pinVariantOps(doc.base.envelope, variant, ops))
+    pinnedEntities.set(op, pin)
+}
+
 /** What a proposal's ops run with: the game data, and the library for instance ops. */
 function opContext(
   doc: OpenDocument,
@@ -209,6 +222,7 @@ function opContext(
     lookup,
     instanceId,
     proposedOn,
+    ...(doc.base ? { base: doc.base.envelope, pinned: (op) => pinnedEntities.get(op) } : {}),
     library: {
       index: useLibrary.getState().index,
       ...(doc.libraryId ? { parent: doc.libraryId } : {}),
@@ -409,6 +423,8 @@ export function proposalHost(docId: string): ProposalHost {
         sources: { ...keep?.sources, ...read.sources },
         problems: { ...keep?.problems, ...read.problems }
       }
+      const open = keep ? draftOf(now, keep, db, lookup) : null
+      pinOps(now, open?.links ?? now.links, ops)
       store(docId, p)
       const first = keep?.ops.length ?? 0
       const results = draftOf(now, p, db, lookup)?.results.slice(first) ?? []
@@ -423,6 +439,7 @@ export function proposalHost(docId: string): ProposalHost {
     async importBlueprint(item, summary) {
       const doc = documentOf(docId)
       checkBlueprint(doc)
+      if (doc.base) throw new ToolError('invalid-input', VARIANT_READ_ONLY)
       const p: Proposal = {
         id: nextProposal++,
         kind: 'import',

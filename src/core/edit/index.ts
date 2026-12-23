@@ -250,6 +250,7 @@ export {
   tileRect,
   type SetTilesArgs
 } from './tiles'
+export { ownSettings, type OwnSettingsResult } from './own-settings'
 export {
   assignOrphan,
   clearVariantEntity,
@@ -261,6 +262,7 @@ export {
   excludeVariantEntities,
   includeVariantEntities,
   isSettingCommand,
+  NOTHING_TO_EXCLUDE,
   setVariantEntities,
   setVariantFormula,
   setVariantMeta,

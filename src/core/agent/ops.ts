@@ -18,15 +18,16 @@ import {
   placement,
   rotateEntities,
   setEntityProperty,
-  setModules,
   setQuality,
   setRecipe,
   setTiles,
   boxCells,
   MAX_TILES_PER_EDIT,
   nextEntityNumber,
+  VARIANT_READ_ONLY,
   type Command,
-  type DocumentLinks
+  type DocumentLinks,
+  type EditState
 } from '../edit'
 import { NO_LINKS } from '../edit/state'
 import { relinkReplaced, type RelinkChoices } from '../edit/subbp'
@@ -57,7 +58,19 @@ import {
   type ParameterOp,
   type ParameterOpContext
 } from './parameter-ops'
+import { settingStep, step, type Step } from './setting-ops'
 import { usedBy } from './structures'
+import {
+  describeVariantOp,
+  entitiesText,
+  isVariantOp,
+  pinVariantOps,
+  runVariantOp,
+  runVariantOps,
+  VARIANT_OPS,
+  type VariantOp,
+  type VariantOpContext
+} from './variant-ops'
 
 /**
  * Edit operations the agent proposes (docs/spec/07-agent-acp.md § Write tools).
@@ -186,12 +199,13 @@ export const AGENT_OP = z.discriminatedUnion('op', [
   z.object({ op: z.literal('connect_wire'), from: wireEnd, to: wireEnd }),
   z.object({ op: z.literal('disconnect_wire'), from: wireEnd, to: wireEnd }),
   ...PARAMETER_OPS,
-  ...INSTANCE_OPS
+  ...INSTANCE_OPS,
+  ...VARIANT_OPS
 ])
 
 export type AgentOp = z.infer<typeof AGENT_OP>
 
-export interface OpContext extends InstanceOpContext, ParameterOpContext {
+export interface OpContext extends InstanceOpContext, ParameterOpContext, VariantOpContext {
   /**
    * Members of the blueprint's sub-blueprint instances, which a place keeps
    * (05 § Replacing). `applyAgentOps` sets it from the instances at each op.
@@ -199,8 +213,8 @@ export interface OpContext extends InstanceOpContext, ParameterOpContext {
   locked?: LockedMembers
 }
 
-/** An op on entities, tiles and wires: everything but the instance and parameter ops. */
-type EntityOp = Exclude<AgentOp, InstanceOp | ParameterOp>
+/** An op on entities, tiles and wires: everything but the instance, parameter and variant ops. */
+type EntityOp = Exclude<AgentOp, InstanceOp | ParameterOp | VariantOp>
 
 type PlaceOp = Extract<AgentOp, { op: 'place' }>
 
@@ -267,9 +281,6 @@ const placeOp = defineCommand<{ ctx: OpContext; op: PlaceOp }>({
   }
 })
 
-/** One op as command calls; `place` with a recipe or quality is a place plus setters. */
-type Step = [Command<never>, unknown]
-
 function blueprintEntities(envelope: BlueprintEnvelope): BlueprintEntity[] {
   const list = rootBlueprint(envelope)['entities']
   return Array.isArray(list) ? (list as unknown as BlueprintEntity[]) : []
@@ -291,7 +302,6 @@ function indexesOf(list: BlueprintEntity[], numbers: readonly number[]): number[
 function stepsOf(envelope: BlueprintEnvelope, op: EntityOp, ctx: OpContext): Step[] {
   const list = blueprintEntities(envelope)
   const { db, lookup } = ctx
-  const step = <A>(command: Command<A>, args: A): Step => [command as Command<never>, args]
   const targets = (numbers: readonly number[]): { lookup: PrototypeLookup; indexes: number[] } => ({
     lookup,
     indexes: indexesOf(list, numbers)
@@ -312,34 +322,10 @@ function stepsOf(envelope: BlueprintEnvelope, op: EntityOp, ctx: OpContext): Ste
     case 'mirror':
       return [step(mirrorEntities, { ...targets(op.entities), axis: op.axis })]
     case 'set_recipe':
-      return [
-        step(setRecipe, {
-          ...targets(op.entities),
-          recipe: op.recipe ?? undefined,
-          ...(op.quality ? { quality: op.quality } : {}),
-          db
-        })
-      ]
     case 'set_quality':
-      return [step(setQuality, { ...targets(op.entities), quality: op.quality, db })]
     case 'set_modules':
-      return [
-        step(setModules, {
-          ...targets(op.entities),
-          modules: op.modules.map((m) =>
-            m ? { name: m.name, ...(m.quality ? { quality: m.quality } : {}) } : null
-          ),
-          db
-        })
-      ]
     case 'set_property':
-      return [
-        step(setEntityProperty, {
-          ...targets(op.entities),
-          key: op.key,
-          value: (op.value ?? undefined) as JsonValue | undefined
-        })
-      ]
+      return [settingStep(op, targets(op.entities), db)]
     case 'set_tiles':
       return [step(setTiles, { cells: tileCells(op, db), name: op.name })]
     case 'connect_wire':
@@ -452,29 +438,42 @@ export const applyAgentOps = defineStateCommand<ApplyOpsArgs>({
   label: (args) => args.label,
   ownsInstances: true,
   run(draft, args) {
-    const warnings: string[] = []
-    for (const op of args.ops) {
-      if (isInstanceOp(op)) {
-        warnings.push(...(runInstanceOp(draft, op, args)?.warnings ?? []))
-        continue
-      }
-      const instances = plain(draft.links.instances ?? [])
-      const envelope = draft.envelope as BlueprintEnvelope
-      const before = instances.length ? plain(envelope) : undefined
-      if (isParameterOp(op)) {
-        warnings.push(...(runParameterOp(draft, op, args)?.warnings ?? []))
-      } else {
-        const ctx = { ...args, locked: lockedMembers(instances) }
-        for (const [command, stepArgs] of stepsOf(envelope, op, ctx)) {
-          warnings.push(...(command.run(envelope, stepArgs as never)?.warnings ?? []))
-        }
-      }
-      const problem = before && lockProblem(before, plain(envelope), instances)
-      if (problem) throw new CommandRejected(problem)
-    }
-    return { warnings }
+    if (draft.links.variant && args.base) return applyToVariant(draft, args, args.base)
+    return { warnings: args.ops.flatMap((op) => applyToBlueprint(draft, op, args)) }
   }
 })
+
+/** Only the definition changes; the store resolves the blueprint again (10 § Agent access). */
+function applyToVariant(
+  draft: EditState,
+  args: ApplyOpsArgs,
+  base: BlueprintEnvelope
+): { warnings: string[] } {
+  const pins = pinVariantOps(base, plain(draft.links.variant!), args.ops)
+  const warnings = args.ops.flatMap(
+    (op) => runVariantOp(draft, op, args, args.pinned?.(op) ?? pins.get(op)).warnings ?? []
+  )
+  return { warnings }
+}
+
+/** Runs one op on an ordinary blueprint, and returns its warnings. */
+function applyToBlueprint(draft: EditState, op: AgentOp, args: ApplyOpsArgs): readonly string[] {
+  if (isVariantOp(op)) throw new CommandRejected('This document is not a variant.')
+  if (isInstanceOp(op)) return runInstanceOp(draft, op, args)?.warnings ?? []
+  // A variant document whose base is not given.
+  if (draft.links.variant) throw new CommandRejected(VARIANT_READ_ONLY)
+  const instances = plain(draft.links.instances ?? [])
+  const envelope = draft.envelope
+  const before = instances.length ? plain(envelope) : undefined
+  const warnings = isParameterOp(op)
+    ? (runParameterOp(draft, op, args)?.warnings ?? [])
+    : stepsOf(envelope, op, { ...args, locked: lockedMembers(instances) }).flatMap(
+        ([command, stepArgs]) => command.run(envelope, stepArgs as never)?.warnings ?? []
+      )
+  const problem = before && lockProblem(before, plain(envelope), instances)
+  if (problem) throw new CommandRejected(problem)
+  return warnings
+}
 
 export interface OpResult {
   ok: boolean
@@ -493,6 +492,13 @@ export interface OpResult {
   parameter_index?: number
   /** Parameter ops: entity_numbers whose settings used the entry when the op ran. */
   used_by?: number[]
+  /**
+   * On a variant, for ops on entities: the entity_numbers they have in the
+   * whole draft, which excluding entities numbers again.
+   */
+  entities?: number[]
+  /** On a variant, for a `delete`: the numbers in the base of the entities it excluded. */
+  excluded?: number[]
 }
 
 /**
@@ -507,6 +513,9 @@ export function runOps(
   ctx: OpContext,
   links: DocumentLinks = NO_LINKS
 ): { envelope: BlueprintEnvelope; links: DocumentLinks; results: OpResult[] } {
+  const { variant } = links
+  if (variant && ctx.base)
+    return runVariantOps(envelope, ops, { ...ctx, base: ctx.base }, { ...links, variant })
   let current = envelope
   let currentLinks = links
   // Warnings about the parameters list that each parameter op brought (05 § Parameters).
@@ -619,6 +628,7 @@ export function opEntities(
     }
     case 'delete':
     case 'set_tiles':
+    case 'set_variant_meta':
     case 'delete_instance':
     case 'detach_instance':
       return []
@@ -638,25 +648,29 @@ export function opEntities(
     case 'add_parameter':
     case 'remove_parameter':
     case 'move_parameter':
+    case 'clear_parameter':
       return result.used_by ?? []
+    case 'include_entities':
+      return result.entities ?? []
     default:
-      return op.entities
+      return result.entities ?? op.entities
   }
 }
 
 /**
  * A short description of an op for the proposal list; `names` gives titles for
- * instance ops, the op's result in the draft the title of a parameter.
+ * instance ops and says whether the document is a variant, the op's result in
+ * the draft gives the title of a parameter.
  */
 export function describeOp(
   op: AgentOp,
-  names?: OpNames,
+  names?: OpNames & { variant?: boolean },
   result?: Pick<OpResult, 'parameter'>
 ): string {
   if (isInstanceOp(op)) return describeInstanceOp(op, names)
   if (isParameterOp(op)) return describeParameterOp(op, result?.parameter)
-  const n = (list: readonly number[]): string =>
-    list.length === 1 ? `entity ${list[0]}` : `${list.length} entities`
+  if (isVariantOp(op)) return describeVariantOp(op)
+  const n = entitiesText
   switch (op.op) {
     case 'place': {
       const recipe = op.recipe ? ` (${op.recipe})` : ''
@@ -669,7 +683,8 @@ export function describeOp(
       return `Copy ${n(op.entities)}${times} by ${op.dx}, ${op.dy}`
     }
     case 'delete':
-      return `Delete ${n(op.entities)}`
+      // On a variant, as its command's label (10 § Excluded entities).
+      return `${names?.variant ? 'Exclude' : 'Delete'} ${n(op.entities)}`
     case 'move':
       return `Move ${n(op.entities)} by ${op.dx}, ${op.dy}`
     case 'rotate':

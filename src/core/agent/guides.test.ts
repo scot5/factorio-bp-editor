@@ -3,6 +3,7 @@ import { AGENT_INSTRUCTIONS } from './context'
 import { GUIDE_TOPICS, GUIDES, guideIndex } from './guides'
 import { PARAMETER_OPS } from './parameter-ops'
 import { runTool, TOOL_DESCRIPTIONS } from './tools'
+import { VARIANT_OPS } from './variant-ops'
 
 /** Topic guides (docs/spec/07-agent-acp.md § Guides). */
 
@@ -52,6 +53,17 @@ describe('guides', () => {
     for (const { shape } of PARAMETER_OPS) expect(body).toContain(`${shape.op.value} {`)
     expect(body).toContain('propose_edits')
     expect(body).toContain('get_parameters draft: true')
+  })
+
+  it('variants explains every variant op, what needs the base, and the numbering', () => {
+    const { body } = GUIDES.variants
+    for (const { shape } of VARIANT_OPS) expect(body).toContain(`${shape.op.value} {`)
+    for (const op of ['set_parameter {', 'clear_parameter {', 'delete {', 'set_property'])
+      expect(body).toContain(op)
+    expect(body).toContain('propose_edits')
+    expect(body).toContain('Open base')
+    expect(body).toContain('from before that call')
+    expect(body).not.toMatch(/write tools are refused/i)
   })
 
   it('name only guide topics that exist', () => {

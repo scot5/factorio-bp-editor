@@ -37,7 +37,10 @@ export function ProposalCard({ docId }: Readonly<{ docId: string }>): React.JSX.
   const okCount = draft?.results.filter((r) => r.ok).length ?? 0
   const selectedCount = proposal.selected.filter(Boolean).length
   const keys = opKeys(proposal.ops)
-  const names = opNames(index, [...(doc.links.instances ?? []), ...(draft?.links.instances ?? [])])
+  const names = {
+    ...opNames(index, [...(doc.links.instances ?? []), ...(draft?.links.instances ?? [])]),
+    variant: doc.base !== undefined
+  }
   const focusOp = (index: number | null): void => useProposals.getState().setFocus(index)
   const accept = (onlySelected: boolean): void => {
     const result = useProposals.getState().accept(docId, onlySelected)

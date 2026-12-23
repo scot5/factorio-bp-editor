@@ -44,6 +44,9 @@ type Mutable<T> = { -readonly [K in keyof T]: T[K] }
 export const VARIANT_READ_ONLY =
   'This is a variant: change its parameters or entity settings, or edit the base.'
 
+/** Why Delete excludes nothing on a variant (10 § Excluded entities). */
+export const NOTHING_TO_EXCLUDE = 'These entities are already excluded from this variant.'
+
 /** The definition being edited, or a rejection when the document is not a variant. */
 function variantOf(draft: EditState): Mutable<VariantDef> {
   const variant = draft.links.variant

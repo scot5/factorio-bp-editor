@@ -37,6 +37,7 @@ import {
   type Watch,
   type WatchProposal
 } from '../sim'
+import type { ExcludedEntity } from '../variants'
 import type { Instance } from '../subbp'
 import { BeltToolRefused, checkBalancerTool, findBalancerTool, traceBeltTool } from './belt-tools'
 import { CircuitToolRefused, explainNetworkTool } from './circuit-tools'
@@ -78,6 +79,8 @@ export interface ToolContext {
   instances?: readonly Instance[]
   /** Only for a variant document: its base's title (10). */
   variantOf?: string
+  /** Only for a variant document: the base entities it excludes (10 § Excluded entities). */
+  excluded?: readonly ExcludedEntity[]
   /** The library, for `search_library`; absent: the tool lists nothing. */
   library?: LibraryToolHost
 }
@@ -362,7 +365,7 @@ export const TOOL_DESCRIPTIONS: Readonly<Record<ToolName, string>> = {
   render_snapshot:
     'A PNG of the canvas as the user sees it (the blueprint, current view). Only available when the user allows screenshots.',
   propose_edits:
-    'Propose edits to the blueprint as a list of ops (place, place_line for a straight run of belts, pipes or walls, copy to repeat entities with their wires, delete, move, rotate, mirror, set_recipe, set_quality, set_modules, set_property, set_tiles, connect_wire, disconnect_wire), ops on the blueprint’s parameters by index (set_parameter, add_parameter, remove_parameter, move_parameter; get_guide parameters), and ops on whole sub-blueprint instances by id (place_instance from a search_library entry, move_instance, rotate_instance, mirror_instance, delete_instance, swap_instance, update_instance, set_instance_parameters, detach_instance; get_guide sub-blueprints). Entities are named by entity_number. Nothing changes until the user accepts. Calls add to the open proposal; each op is checked and the result lists refused ops, created entity_numbers (created_entities for place_line, copy and place_instance, which also gives the new instance id), the diff and warnings before and after.',
+    'Propose edits to the blueprint as a list of ops (place, place_line for a straight run of belts, pipes or walls, copy to repeat entities with their wires, delete, move, rotate, mirror, set_recipe, set_quality, set_modules, set_property, set_tiles, connect_wire, disconnect_wire), ops on the blueprint’s parameters by index (set_parameter, add_parameter, remove_parameter, move_parameter; get_guide parameters), and ops on whole sub-blueprint instances by id (place_instance from a search_library entry, move_instance, rotate_instance, mirror_instance, delete_instance, swap_instance, update_instance, set_instance_parameters, detach_instance; get_guide sub-blueprints). On a variant only set_parameter, clear_parameter, the set_ ops on entities, clear_variant_entity, delete (excludes), include_entities and set_variant_meta work (get_guide variants). Entities are named by entity_number. Nothing changes until the user accepts. Calls add to the open proposal; each op is checked and the result lists refused ops, created entity_numbers (created_entities for place_line, copy and place_instance, which also gives the new instance id), the diff and warnings before and after.',
   propose_import:
     'Propose replacing the blueprint with a whole new one (for redesigns): plain blueprint JSON in blueprint, or a blueprint string the user gave you in string. Replaces any open proposal. Nothing changes until the user accepts; the result shows the diff and warnings before and after.',
   discard_proposal: 'Withdraw the open proposal.',
@@ -615,6 +618,13 @@ function documentInfo(ctx: ToolContext): unknown {
     description: plain(root.payload['description']),
     entity_count: root.kind === 'blueprint' ? count : undefined,
     variant_of: ctx.variantOf,
+    excluded: ctx.excluded?.length
+      ? ctx.excluded.map(({ entity }) => ({
+          entity_number: entity['entity_number'],
+          name: entity['name'],
+          position: entity['position']
+        }))
+      : undefined,
     instance_count: ctx.instances?.length || undefined,
     game_version: versionOf(root.payload),
     game_data: ctx.db ? { version: ctx.db.gameVersion, mods: ctx.db.mods.map((m) => m.name) } : null

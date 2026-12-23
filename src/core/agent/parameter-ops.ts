@@ -3,6 +3,11 @@ import type { BlueprintEnvelope, JsonObject } from '../codec'
 import {
   addableParameters,
   addParameter,
+  clearVariantFormula,
+  clearVariantName,
+  clearVariantRelation,
+  clearVariantValue,
+  clearVariantVariable,
   CommandRejected,
   moveParameter,
   removeParameter,
@@ -28,7 +33,8 @@ import { RelationSchema } from '../variants/relations'
  * Agent ops on a blueprint's parameters (docs/spec/07-agent-acp.md § Write
  * tools). Each runs a command of `src/core/edit/parameters.ts`, as the
  * Parameters section does (05 § Parameters). `runParameterOp` is the one
- * place that maps an op to its command.
+ * place that maps an op to its command on a blueprint; on a variant,
+ * `variant-ops.ts` does (10 § Agent access).
  */
 
 const INT32_MIN = -2_147_483_648
@@ -98,6 +104,13 @@ export const PARAMETER_OPS = [
     op: z.literal('move_parameter'),
     index,
     to: z.int().nonnegative().describe('Its new index in the list')
+  }),
+  z.object({
+    op: z.literal('clear_parameter'),
+    index,
+    field: z
+      .enum(['value', 'name', 'variable', 'formula', 'relation'])
+      .describe('Variants only: what follows the base again (value: also a number)')
   })
 ] as const
 
@@ -177,9 +190,12 @@ export function runParameterOp(
   op: ParameterOp,
   ctx: ParameterOpContext
 ): CommandOutcome | void {
+  // A variant's ops run in `variant-ops.ts`, which has its base.
   if (draft.links.variant) throw new CommandRejected(VARIANT_READ_ONLY)
+  if (op.op === 'clear_parameter')
+    throw new CommandRejected('Only a variant has a base to follow: use set_parameter.')
   const target = parameterTarget(rootBlueprint(draft.envelope as BlueprintEnvelope), op, ctx)
-  if (!target) throw new CommandRejected(missing(op))
+  if (!target) throw new CommandRejected(missingParameter(op))
   const args = { index: target.index, title: parameterTitle(target) }
   switch (op.op) {
     case 'set_parameter':
@@ -193,7 +209,8 @@ export function runParameterOp(
   }
 }
 
-function missing(op: ParameterOp): string {
+/** Why an op names no entry. */
+export function missingParameter(op: ParameterOp): string {
   return op.op === 'add_parameter'
     ? `${op.target} is not in the settings, or is a parameter already. Call get_parameters.`
     : `No parameter ${op.index}, or the list has changed. Call get_parameters.`
@@ -207,6 +224,7 @@ export function parameterIndexAfter(
 ): number | undefined {
   switch (op.op) {
     case 'set_parameter':
+    case 'clear_parameter':
       return target.index
     case 'add_parameter':
       return parametersOf(after).at(-1)?.index
@@ -229,5 +247,15 @@ export function describeParameterOp(op: ParameterOp, title?: string): string {
       return removeParameter.label(args)
     case 'move_parameter':
       return moveParameter.label({ ...args, to: op.to })
+    case 'clear_parameter':
+      return CLEAR_LABELS[op.field]({ at: 0, title: args.title })
   }
 }
+
+const CLEAR_LABELS = {
+  value: clearVariantValue.label,
+  name: clearVariantName.label,
+  variable: clearVariantVariable.label,
+  formula: clearVariantFormula.label,
+  relation: clearVariantRelation.label
+} as const
