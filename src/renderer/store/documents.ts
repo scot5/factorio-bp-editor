@@ -22,6 +22,7 @@ import {
   redo,
   setVariantEntities,
   undo,
+  VARIANT_READ_ONLY,
   type Command,
   type DocumentLinks,
   type EntitiesArgs,
@@ -88,10 +89,6 @@ export interface VariantBase {
   title: string
   envelope: BlueprintEnvelope
 }
-
-/** Why an entity edit is refused on a variant document (10 § Editing a variant). */
-export const VARIANT_READ_ONLY =
-  'This is a variant: change its parameters or entity settings, or edit the base.'
 
 /** Why Delete excludes nothing on a variant document. */
 const NOTHING_TO_EXCLUDE = 'These entities are already excluded from this variant.'

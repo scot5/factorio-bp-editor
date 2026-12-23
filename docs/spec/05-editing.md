@@ -182,6 +182,8 @@ Asked by the user on 2026-12-14: an ordinary blueprint's parameters can be chang
 
 **Inspector** (`BlueprintParameters.tsx`, in the Parameters section with nothing selected): per entry (`parameter-row`) its name (`parameter-name-N`), value (`parameter-value-N`), **Ask in game** (`parameter-asked-N`), variable and formula (`parameter-variable-N`, `parameter-formula-text-N`) or dependency (`parameter-relation-N`, `parameter-relation-N-of`), and buttons to move and remove it (`parameter-up-N`, `parameter-down-N`, `parameter-remove-N`). Entries of sub-blueprints are text only. Below them is **Add a parameter…** (`parameter-add`) with the signals and amounts in the settings, and what is wrong with the list (`parameter-warnings`, `parameterWarnings` in `variants/warnings.ts`): a formula or dependency that reads what is not above it, two entries with one variable, and a placeholder in the settings that has no entry. None of them block anything. In a variant document the section is that of 10 § Editing a variant.
 
+**Agent.** The agent proposes the same edits with the parameter ops of `propose_edits` (07 § Write tools), which run these commands.
+
 **Not yet:** changing an entry's `quality-condition`, and giving a value a quality (a variant can, 10 § Resolving step 2). Tracked in #149.
 
 ### Tiles

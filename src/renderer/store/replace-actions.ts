@@ -1,11 +1,17 @@
 import { decode, DecodeError, type BlueprintEnvelope, type JsonObject } from '@core/codec'
 import { replaceItem } from '@core/agent'
-import { emptyHistory, execute, type DocumentLinks, type ReplaceChoice } from '@core/edit'
+import {
+  emptyHistory,
+  execute,
+  VARIANT_READ_ONLY,
+  type DocumentLinks,
+  type ReplaceChoice
+} from '@core/edit'
 import { migrate1to2 } from '@core/migrate'
 import { rootNode, type Blueprint } from '@core/model'
 import { relinkInstances, type Instance, type RelinkDiffers, type SyncSource } from '@core/subbp'
 import { migrateOptions, useAssets } from './assets'
-import { useDocuments, VARIANT_READ_ONLY, type CommandResult, type OpenDocument } from './documents'
+import { useDocuments, type CommandResult, type OpenDocument } from './documents'
 import { useLibrary } from './library'
 import { freshSource, shownInstances } from './subbp-sources'
 

@@ -676,9 +676,57 @@ describe('sub-blueprint instances and parameters', () => {
     expect(await ok('get_parameters', {}, context({ envelope }))).toEqual({
       parameters: [
         { index: 0, type: 'id', id: 'iron-gear-wheel', name: 'Product', asked: true, used_by: [1] }
-      ]
+      ],
+      addable: { signals: [], amounts: [] }
     })
-    expect(await ok('get_parameters')).toEqual({ parameters: [] })
+  })
+
+  it('get_parameters lists what can be added, and reads the draft', async () => {
+    const env: BlueprintEnvelope = {
+      blueprint: {
+        item: 'blueprint',
+        entities: [
+          {
+            entity_number: 1,
+            name: 'train-stop',
+            position: { x: 1, y: 1 },
+            station: '[item=coal] Load',
+            manual_trains_limit: 3
+          }
+        ],
+        version: 562954250027018
+      }
+    }
+    const ops = AGENT_OP.array().parse([
+      { op: 'add_parameter', target: 'coal' },
+      { op: 'add_parameter', target: 3 },
+      { op: 'set_parameter', index: 1, change: { name: 'Limit' } }
+    ])
+    const { envelope } = runOps(env, ops, { db: null, lookup: fallbackPrototypeLookup })
+    const ctx = context({
+      envelope: env,
+      proposals: {
+        edits: () => Promise.resolve({}),
+        importBlueprint: () => Promise.resolve({}),
+        discard: () => ({}),
+        draft: () => ({ envelope })
+      }
+    })
+    expect(await ok('get_parameters', {}, ctx)).toEqual({
+      parameters: [],
+      addable: { signals: ['coal'], amounts: [3] }
+    })
+    expect(await ok('get_parameters', { draft: true }, ctx)).toEqual({
+      parameters: [
+        { index: 0, type: 'id', id: 'parameter-0', asked: true, used_by: [1] },
+        { index: 1, type: 'number', name: 'Limit', number: '3', asked: true, used_by: [1] }
+      ],
+      addable: { signals: [], amounts: [] }
+    })
+    // A variant's list comes from its base.
+    expect(await ok('get_parameters', {}, { ...ctx, variantOf: 'Station' })).toEqual({
+      parameters: []
+    })
   })
 })
 

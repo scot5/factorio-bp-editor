@@ -268,6 +268,7 @@ export {
   setVariantRelation,
   setVariantValue,
   setVariantVariable,
+  VARIANT_READ_ONLY,
   type AssignOrphanArgs,
   type ClearVariantNameArgs,
   type ClearVariantValueArgs,

@@ -1,0 +1,62 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import { AGENT_OP } from '@core/agent'
+import type { JsonObject } from '@core/codec'
+import { fallbackPrototypeLookup } from '@core/prototypes'
+import { useDocuments } from './documents'
+import { draftOf, useProposals } from './proposals'
+
+/** Accepting parameter ops (docs/spec/07-agent-acp.md § Write tools). */
+
+const blueprint = (): JsonObject => ({
+  item: 'blueprint',
+  entities: [
+    { entity_number: 1, name: 'train-stop', position: { x: 1, y: 1 }, manual_trains_limit: 3 }
+  ],
+  parameters: [
+    { type: 'number', number: '2000', name: 'Wagon' },
+    { type: 'number', number: '3', name: 'Train limit' }
+  ],
+  version: 562954250027018
+})
+const store = (): ReturnType<typeof useDocuments.getState> => useDocuments.getState()
+const active = (): ReturnType<typeof store>['documents'][number] =>
+  store().documents.find((d) => d.id === store().activeId)!
+
+beforeEach(() => {
+  for (const d of store().documents) store().closeDocument(d.id)
+  useProposals.setState({ proposals: {}, outcomes: {} })
+})
+
+describe('accepting parameter ops', () => {
+  it('Accept selected changes the entry the op was proposed on, as one undo step', () => {
+    store().openEnvelope({ blueprint: blueprint() })
+    const before = JSON.stringify(active().envelope)
+    const id = active().id
+    const proposal = {
+      id: 1,
+      kind: 'edits' as const,
+      ops: AGENT_OP.array().parse([
+        { op: 'remove_parameter', index: 0 },
+        { op: 'set_parameter', index: 0, change: { number: 8 } }
+      ]),
+      selected: [false, true],
+      summary: 'Raise the limit',
+      sources: {},
+      problems: {}
+    }
+    useProposals.setState({ proposals: { [id]: proposal } })
+    const draft = draftOf(active(), proposal, null, fallbackPrototypeLookup)
+    expect(draft?.results.map((r) => r.parameter)).toEqual(['Wagon', 'Train limit'])
+
+    expect(useProposals.getState().accept(id, true)).toMatchObject({ ok: true })
+    expect(active().envelope).toMatchObject({
+      blueprint: {
+        entities: [{ manual_trains_limit: 8 }],
+        parameters: [{ number: '2000' }, { number: '8', name: 'Train limit' }]
+      }
+    })
+    expect(active().history.undo).toHaveLength(1)
+    store().undo()
+    expect(JSON.stringify(active().envelope)).toBe(before)
+  })
+})

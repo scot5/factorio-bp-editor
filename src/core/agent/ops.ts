@@ -36,6 +36,7 @@ import { rootNode, type Blueprint, type BlueprintEntity } from '../model'
 import { rootBlueprint } from '../edit/item'
 import { lockedMembers, lockProblem } from '../subbp/lock'
 import type { Instance } from '../subbp'
+import { parameterTitle, parameterWarnings, type BaseParameter } from '../variants'
 import { canRotate, type PrototypeDb, type PrototypeLookup } from '../prototypes'
 import {
   describeInstanceOp,
@@ -46,6 +47,17 @@ import {
   type InstanceOpContext,
   type OpNames
 } from './instance-ops'
+import {
+  describeParameterOp,
+  isParameterOp,
+  PARAMETER_OPS,
+  parameterIndexAfter,
+  parameterTarget,
+  runParameterOp,
+  type ParameterOp,
+  type ParameterOpContext
+} from './parameter-ops'
+import { usedBy } from './structures'
 
 /**
  * Edit operations the agent proposes (docs/spec/07-agent-acp.md § Write tools).
@@ -173,12 +185,13 @@ export const AGENT_OP = z.discriminatedUnion('op', [
   }),
   z.object({ op: z.literal('connect_wire'), from: wireEnd, to: wireEnd }),
   z.object({ op: z.literal('disconnect_wire'), from: wireEnd, to: wireEnd }),
+  ...PARAMETER_OPS,
   ...INSTANCE_OPS
 ])
 
 export type AgentOp = z.infer<typeof AGENT_OP>
 
-export interface OpContext extends InstanceOpContext {
+export interface OpContext extends InstanceOpContext, ParameterOpContext {
   /**
    * Members of the blueprint's sub-blueprint instances, which a place keeps
    * (05 § Replacing). `applyAgentOps` sets it from the instances at each op.
@@ -186,8 +199,8 @@ export interface OpContext extends InstanceOpContext {
   locked?: LockedMembers
 }
 
-/** An op on entities, tiles and wires: everything but the instance ops. */
-type EntityOp = Exclude<AgentOp, InstanceOp>
+/** An op on entities, tiles and wires: everything but the instance and parameter ops. */
+type EntityOp = Exclude<AgentOp, InstanceOp | ParameterOp>
 
 type PlaceOp = Extract<AgentOp, { op: 'place' }>
 
@@ -429,7 +442,8 @@ export interface ApplyOpsArgs extends OpContext {
 /**
  * All ops as one command, so accepting a proposal is one undo step (05 § Undo
  * history). It runs on the whole edit state, since instance ops change the
- * links too. Instance ops run the sub-blueprint commands; every other op is
+ * links too. Instance ops run the sub-blueprint commands; every other op
+ * (the parameter commands too, which look at the links) is
  * checked against the lock here, as `execute` checks other commands (11 §
  * Locking), with the instances as they are at that op.
  */
@@ -447,9 +461,13 @@ export const applyAgentOps = defineStateCommand<ApplyOpsArgs>({
       const instances = plain(draft.links.instances ?? [])
       const envelope = draft.envelope as BlueprintEnvelope
       const before = instances.length ? plain(envelope) : undefined
-      const ctx = { ...args, locked: lockedMembers(instances) }
-      for (const [command, stepArgs] of stepsOf(envelope, op, ctx)) {
-        warnings.push(...(command.run(envelope, stepArgs as never)?.warnings ?? []))
+      if (isParameterOp(op)) {
+        warnings.push(...(runParameterOp(draft, op, args)?.warnings ?? []))
+      } else {
+        const ctx = { ...args, locked: lockedMembers(instances) }
+        for (const [command, stepArgs] of stepsOf(envelope, op, ctx)) {
+          warnings.push(...(command.run(envelope, stepArgs as never)?.warnings ?? []))
+        }
       }
       const problem = before && lockProblem(before, plain(envelope), instances)
       if (problem) throw new CommandRejected(problem)
@@ -469,6 +487,12 @@ export interface OpResult {
   created?: number
   /** entity_numbers a `place_line`, `copy` or `place_instance` op created, in order. */
   created_entities?: number[]
+  /** Parameter ops: the title the entry had when the op ran, also on a refused op. */
+  parameter?: string
+  /** Parameter ops: the entry's index after the op; absent when it was removed. */
+  parameter_index?: number
+  /** Parameter ops: entity_numbers whose settings used the entry when the op ran. */
+  used_by?: number[]
 }
 
 /**
@@ -485,14 +509,22 @@ export function runOps(
 ): { envelope: BlueprintEnvelope; links: DocumentLinks; results: OpResult[] } {
   let current = envelope
   let currentLinks = links
+  // Warnings about the parameters list that each parameter op brought (05 § Parameters).
+  const brought: { out: OpResult; warnings: string[] }[] = []
   const results = ops.map((op): OpResult => {
     const spot = op.op === 'place' ? placed(current, op, ctx) : undefined
     const bulk = op.op === 'place_line' || op.op === 'copy'
     const firstNew = bulk ? nextEntityNumber(blueprintEntities(current)) : 0
     const before = op.op === 'place_instance' ? new Set(instanceIds(currentLinks)) : undefined
+    const parameter = isParameterOp(op) ? parameterState(current, op, ctx) : undefined
     const args = { ...ctx, ops: [op], label: '' }
     const result = execute(current, emptyHistory(), applyAgentOps, args, { links: currentLinks })
-    if (!result.ok) return { ok: false, error: result.message }
+    if (!result.ok)
+      return {
+        ok: false,
+        error: result.message,
+        ...(parameter?.target ? { parameter: parameterTitle(parameter.target) } : {})
+      }
     current = result.envelope
     currentLinks = result.links
     const out: OpResult = { ok: true }
@@ -504,6 +536,18 @@ export function runOps(
       }
     }
     if (result.warnings.length > 0) out.warnings = result.warnings
+    if (isParameterOp(op) && parameter?.target) {
+      const { target, used, warnings } = parameter
+      const after = rootBlueprint(current)
+      const index = parameterIndexAfter(op, target, after)
+      out.parameter = parameterTitle(target)
+      if (index !== undefined) out.parameter_index = index
+      out.used_by = used
+      brought.push({
+        out,
+        warnings: parameterWarnings(after).filter((w) => !warnings.includes(w))
+      })
+    }
     if (spot) {
       const created = blueprintEntities(current)[placedIndex(current, spot)]
       if (created) out.created = created.entity_number
@@ -515,7 +559,30 @@ export function runOps(
     }
     return out
   })
+  // Only what still holds in the whole draft: a later op may have put it right.
+  const left = new Set(
+    brought.some((b) => b.warnings.length) ? parameterWarnings(rootBlueprint(current)) : []
+  )
+  for (const { out, warnings } of brought) {
+    const kept = warnings.filter((w) => left.has(w))
+    if (kept.length) out.warnings = [...(out.warnings ?? []), ...kept]
+  }
   return { envelope: current, links: currentLinks, results }
+}
+
+/** What a parameter op is about, before it runs. */
+function parameterState(
+  envelope: BlueprintEnvelope,
+  op: ParameterOp,
+  ctx: OpContext
+): { target: BaseParameter | undefined; used: number[]; warnings: string[] } {
+  const blueprint = rootBlueprint(envelope)
+  const target = parameterTarget(blueprint, op, ctx)
+  return {
+    target,
+    used: target ? usedBy(blueprint, target) : [],
+    warnings: parameterWarnings(blueprint)
+  }
 }
 
 const instanceIds = (links: DocumentLinks): string[] => (links.instances ?? []).map((i) => i.id)
@@ -524,7 +591,8 @@ const instanceIds = (links: DocumentLinks): string[] => (links.instances ?? []).
  * The entity_numbers an op touches in the draft, for highlighting it on the
  * canvas (07 § Proposal review): the entity a `place` created, both ends of a
  * wire, the members of the instance an instance op placed or changed (in the
- * draft's `instances`), the listed entities otherwise. Nothing for a refused
+ * draft's `instances`), the entities whose settings use a parameter, the
+ * listed entities otherwise. Nothing for a refused
  * op, a delete (deleted entities are not in the draft) or a detach (its
  * entities are no instance's any more).
  */
@@ -562,14 +630,27 @@ export function opEntities(
     case 'connect_wire':
     case 'disconnect_wire':
       return [op.from.entity, op.to.entity]
+    case 'set_parameter':
+    case 'add_parameter':
+    case 'remove_parameter':
+    case 'move_parameter':
+      return result.used_by ?? []
     default:
       return op.entities
   }
 }
 
-/** A short description of an op for the proposal list; `names` gives titles for instance ops. */
-export function describeOp(op: AgentOp, names?: OpNames): string {
+/**
+ * A short description of an op for the proposal list; `names` gives titles for
+ * instance ops, the op's result in the draft the title of a parameter.
+ */
+export function describeOp(
+  op: AgentOp,
+  names?: OpNames,
+  result?: Pick<OpResult, 'parameter'>
+): string {
   if (isInstanceOp(op)) return describeInstanceOp(op, names)
+  if (isParameterOp(op)) return describeParameterOp(op, result?.parameter)
   const n = (list: readonly number[]): string =>
     list.length === 1 ? `entity ${list[0]}` : `${list.length} entities`
   switch (op.op) {

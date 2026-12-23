@@ -1,8 +1,9 @@
 import { isJsonObject, type JsonObject } from '../codec'
 import type { Blueprint } from '../model'
 import type { PrototypeLookup } from '../prototypes'
+import { addableParameters } from '../edit/parameters'
 import { instanceBoxes, type Instance } from '../subbp'
-import { amountUses, idUses, parametersOf, type ValueUses } from '../variants'
+import { amountUses, idUses, parametersOf, type BaseParameter, type ValueUses } from '../variants'
 
 /**
  * What the editor knows about a blueprint beyond its entities, for the read
@@ -99,10 +100,8 @@ export interface ParameterRow {
 
 /** The blueprint's parameter entries, in order, with where each is used. */
 export function parameterRows(blueprint: JsonObject): ParameterRow[] {
-  const list = blueprint['entities']
-  const entities = Array.isArray(list) ? list : []
   return parametersOf(blueprint).map((p) => {
-    const uses = usesOf(blueprint, p.type, p.id, p.number)
+    const uses = usesOf(blueprint, p)
     return {
       index: p.index,
       type: p.type,
@@ -114,23 +113,37 @@ export function parameterRows(blueprint: JsonObject): ParameterRow[] {
       ...(p.dependent ? { dependent: true } : {}),
       asked: p.asked,
       ...(p.relation ? { depends_on: { kind: p.relation.kind, of: p.relation.of } } : {}),
-      used_by: uses.entities.flatMap((i) => {
-        const entity = entities[i]
-        const n = isJsonObject(entity) ? entity['entity_number'] : undefined
-        return typeof n === 'number' ? [n] : []
-      }),
+      used_by: entityNumbers(blueprint, uses),
       ...(uses.schedules ? { in_schedules: true } : {}),
       ...(uses.icons ? { in_icons: true } : {})
     }
   })
 }
 
-function usesOf(
-  blueprint: JsonObject,
-  type: 'id' | 'number',
-  id: string | undefined,
-  number: string | undefined
-): ValueUses {
+/** entity_numbers whose settings use a parameter (or a value that could be one). */
+export const usedBy = (blueprint: JsonObject, parameter: BaseParameter): number[] =>
+  entityNumbers(blueprint, usesOf(blueprint, parameter))
+
+/** The signals and amounts in the settings that `add_parameter` can make a parameter. */
+export function addableRows(blueprint: JsonObject): { signals: string[]; amounts: number[] } {
+  const addable = addableParameters(blueprint)
+  return {
+    signals: addable.flatMap((p) => (p.type === 'id' && p.id !== undefined ? [p.id] : [])),
+    amounts: addable.flatMap((p) => (p.type === 'number' ? [Number(p.number)] : []))
+  }
+}
+
+function entityNumbers(blueprint: JsonObject, uses: ValueUses): number[] {
+  const list = blueprint['entities']
+  const entities = Array.isArray(list) ? list : []
+  return uses.entities.flatMap((i) => {
+    const entity = entities[i]
+    const n = isJsonObject(entity) ? entity['entity_number'] : undefined
+    return typeof n === 'number' ? [n] : []
+  })
+}
+
+function usesOf(blueprint: JsonObject, { type, id, number }: BaseParameter): ValueUses {
   if (type === 'id')
     return id ? idUses(blueprint, id) : { entities: [], schedules: false, icons: false }
   const amount = Number(number)
