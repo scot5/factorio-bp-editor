@@ -16,12 +16,12 @@ export type OwnSettingsResult =
  */
 export function ownSettings<A>(
   base: BlueprintEnvelope,
-  variant: VariantDef,
+  variant: VariantDef | undefined,
   resolved: BlueprintEnvelope,
   command: Command<A>,
   args: A
 ): OwnSettingsResult {
-  if (!isSettingCommand(command)) return { ok: false, message: VARIANT_READ_ONLY }
+  if (!variant || !isSettingCommand(command)) return { ok: false, message: VARIANT_READ_ONLY }
   const result = execute(resolved, emptyHistory(), command, args)
   if (!result.ok) return result
   const captured = captureSettings(base, variant, resolved, result.envelope)

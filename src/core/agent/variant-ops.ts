@@ -110,6 +110,22 @@ const VARIANT_OP_NAMES: ReadonlySet<string> = new Set(VARIANT_OPS.map((s) => s.s
 /** Whether an op works on a variant only. */
 export const isVariantOp = (op: { op: string }): op is VariantOp => VARIANT_OP_NAMES.has(op.op)
 
+/** "entity 4", "2 entities" */
+export const entitiesText = (list: readonly number[]): string =>
+  list.length === 1 ? `entity ${list[0]}` : `${list.length} entities`
+
+/** A short description of a variant op for the proposal list. */
+export function describeVariantOp(op: VariantOp): string {
+  switch (op.op) {
+    case 'include_entities':
+      return `Include ${entitiesText(op.entities)} of the base`
+    case 'clear_variant_entity':
+      return `Inherit the settings of ${entitiesText(op.entities)}`
+    case 'set_variant_meta':
+      return `${op.value === null ? 'Inherit' : 'Set'} ${op.field}`
+  }
+}
+
 /** An op that names entities and can run on a variant. */
 type EntityTargetOp =
   SettingOp | Extract<AgentOp, { op: 'delete' | 'clear_variant_entity' | 'include_entities' }>
@@ -449,13 +465,11 @@ function ownText(text: string, field: Field): string {
   return own
 }
 
-/** Runs the command of a change. The base's own text or dependency goes back to following the base, as in the inspector. */
+/** Runs the command of a change. */
 function setParameterOf(state: VariantState, row: ParameterRow, change: Change): void {
-  const { draft, blueprint, variant } = state
-  const { parameter: p, key, title } = row
-  const follow = (field: Field, at: number | undefined): void => {
-    if (at !== undefined) clearParameter(state, row, field)
-  }
+  const { draft } = state
+  const { key, title } = row
+  if ('asked' in change) throw new CommandRejected(NOT_ON_VARIANT)
   if ('value' in change) {
     only(row, 'id', 'signal value')
     const { name, type } = change.value
@@ -465,41 +479,73 @@ function setParameterOf(state: VariantState, row: ParameterRow, change: Change):
     only(row, 'number', 'number')
     const value = { key, type: 'number' as const, value: change.number }
     setVariantValue.run(draft, { value, ...place(row.at), title })
-  } else if ('asked' in change) {
-    throw new CommandRejected(NOT_ON_VARIANT)
-  } else if ('name' in change) {
-    const name = ownText(change.name, 'name')
-    if (name === p.name) return follow('name', row.nameAt)
-    setVariantName.run(draft, { name: { key, type: p.type, name }, ...place(row.nameAt), title })
-  } else if ('variable' in change) {
-    only(row, 'number', 'variable')
-    const variable = ownText(change.variable, 'variable')
-    if (variable === p.variable) return follow('variable', row.variableAt)
-    setVariantVariable.run(draft, {
+  } else if ('relation' in change) setRelation(state, row, change.relation)
+  else if ('name' in change) setName(state, row, change.name)
+  else if ('variable' in change) setVariable(state, row, change.variable)
+  else setFormula(state, row, change.formula)
+}
+
+/** Given the base's own text or dependency, a field follows the base again, as in the inspector. */
+function follow(
+  state: VariantState,
+  row: ParameterRow,
+  field: Field,
+  at: number | undefined
+): void {
+  if (at !== undefined) clearParameter(state, row, field)
+}
+
+function setName(state: VariantState, row: ParameterRow, text: string): void {
+  const { parameter: p, key, nameAt, title } = row
+  const name = ownText(text, 'name')
+  if (name === p.name) follow(state, row, 'name', nameAt)
+  else
+    setVariantName.run(state.draft, {
+      name: { key, type: p.type, name },
+      ...place(nameAt),
+      title
+    })
+}
+
+function setVariable(state: VariantState, row: ParameterRow, text: string): void {
+  only(row, 'number', 'variable')
+  const { parameter: p, key, variableAt, title } = row
+  const variable = ownText(text, 'variable')
+  if (variable === p.variable) follow(state, row, 'variable', variableAt)
+  else
+    setVariantVariable.run(state.draft, {
       variable: { key, type: 'number', variable },
-      ...place(row.variableAt),
+      ...place(variableAt),
       title
     })
-  } else if ('formula' in change) {
-    only(row, 'number', 'formula')
-    // Written with the names get_parameters shows; stored in the base's (10 § Formulas).
-    const formula = formulaInBaseNames(blueprint, variant, ownText(change.formula, 'formula'))
-    if (formula === p.formula) return follow('formula', row.formulaAt)
-    setVariantFormula.run(draft, {
+}
+
+function setFormula(state: VariantState, row: ParameterRow, text: string): void {
+  only(row, 'number', 'formula')
+  const { parameter: p, key, formulaAt, title } = row
+  // Written with the names get_parameters shows; stored in the base's (10 § Formulas).
+  const own = ownText(text, 'formula')
+  const formula = formulaInBaseNames(state.blueprint, state.variant, own)
+  if (formula === p.formula) follow(state, row, 'formula', formulaAt)
+  else
+    setVariantFormula.run(state.draft, {
       formula: { key, type: 'number', formula },
-      ...place(row.formulaAt),
+      ...place(formulaAt),
       title
     })
-  } else {
-    only(row, 'id', 'dependency')
-    const relation = relationInBaseIds(state, change.relation)
-    if (sameRelation(relation, p.relation)) return follow('relation', row.relationAt)
-    setVariantRelation.run(draft, {
+}
+
+function setRelation(state: VariantState, row: ParameterRow, wanted: Relation | null): void {
+  only(row, 'id', 'dependency')
+  const { parameter: p, key, relationAt, title } = row
+  const relation = relationInBaseIds(state, wanted)
+  if (sameRelation(relation, p.relation)) follow(state, row, 'relation', relationAt)
+  else
+    setVariantRelation.run(state.draft, {
       relation: { key, type: 'id', relation },
-      ...place(row.relationAt),
+      ...place(relationAt),
       title
     })
-  }
 }
 
 /** A dependency on an id as `get_parameters` shows it, with the id the base has for that entry. */
@@ -535,15 +581,20 @@ function clearParameter(
   }
   switch (field) {
     case 'value':
-      return void clearVariantValue.run(draft, cleared(variant.values, row.at))
+      clearVariantValue.run(draft, cleared(variant.values, row.at))
+      break
     case 'name':
-      return void clearVariantName.run(draft, cleared(variant.names, row.nameAt))
+      clearVariantName.run(draft, cleared(variant.names, row.nameAt))
+      break
     case 'variable':
-      return void clearVariantVariable.run(draft, cleared(variant.variables, row.variableAt))
+      clearVariantVariable.run(draft, cleared(variant.variables, row.variableAt))
+      break
     case 'formula':
-      return void clearVariantFormula.run(draft, cleared(variant.formulas, row.formulaAt))
+      clearVariantFormula.run(draft, cleared(variant.formulas, row.formulaAt))
+      break
     case 'relation':
-      return void clearVariantRelation.run(draft, cleared(variant.relations, row.relationAt))
+      clearVariantRelation.run(draft, cleared(variant.relations, row.relationAt))
+      break
   }
 }
 

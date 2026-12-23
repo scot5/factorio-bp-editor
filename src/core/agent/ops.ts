@@ -26,7 +26,8 @@ import {
   nextEntityNumber,
   VARIANT_READ_ONLY,
   type Command,
-  type DocumentLinks
+  type DocumentLinks,
+  type EditState
 } from '../edit'
 import { NO_LINKS } from '../edit/state'
 import { relinkReplaced, type RelinkChoices } from '../edit/subbp'
@@ -60,6 +61,8 @@ import {
 import { settingStep, step, type Step } from './setting-ops'
 import { usedBy } from './structures'
 import {
+  describeVariantOp,
+  entitiesText,
   isVariantOp,
   pinVariantOps,
   runVariantOp,
@@ -435,41 +438,42 @@ export const applyAgentOps = defineStateCommand<ApplyOpsArgs>({
   label: (args) => args.label,
   ownsInstances: true,
   run(draft, args) {
-    const warnings: string[] = []
-    const variant = draft.links.variant && plain(draft.links.variant)
-    if (variant && args.base) {
-      // Only the definition changes; the store resolves the blueprint again (10 § Agent access).
-      const pins = pinVariantOps(args.base, variant, args.ops)
-      for (const op of args.ops) {
-        const pin = args.pinned?.(op) ?? pins.get(op)
-        warnings.push(...(runVariantOp(draft, op, args, pin).warnings ?? []))
-      }
-      return { warnings }
-    }
-    for (const op of args.ops) {
-      if (isVariantOp(op)) throw new CommandRejected('This document is not a variant.')
-      if (variant && !isInstanceOp(op)) throw new CommandRejected(VARIANT_READ_ONLY)
-      if (isInstanceOp(op)) {
-        warnings.push(...(runInstanceOp(draft, op, args)?.warnings ?? []))
-        continue
-      }
-      const instances = plain(draft.links.instances ?? [])
-      const envelope = draft.envelope as BlueprintEnvelope
-      const before = instances.length ? plain(envelope) : undefined
-      if (isParameterOp(op)) {
-        warnings.push(...(runParameterOp(draft, op, args)?.warnings ?? []))
-      } else {
-        const ctx = { ...args, locked: lockedMembers(instances) }
-        for (const [command, stepArgs] of stepsOf(envelope, op, ctx)) {
-          warnings.push(...(command.run(envelope, stepArgs as never)?.warnings ?? []))
-        }
-      }
-      const problem = before && lockProblem(before, plain(envelope), instances)
-      if (problem) throw new CommandRejected(problem)
-    }
-    return { warnings }
+    if (draft.links.variant && args.base) return applyToVariant(draft, args, args.base)
+    return { warnings: args.ops.flatMap((op) => applyToBlueprint(draft, op, args)) }
   }
 })
+
+/** Only the definition changes; the store resolves the blueprint again (10 § Agent access). */
+function applyToVariant(
+  draft: EditState,
+  args: ApplyOpsArgs,
+  base: BlueprintEnvelope
+): { warnings: string[] } {
+  const pins = pinVariantOps(base, plain(draft.links.variant!), args.ops)
+  const warnings = args.ops.flatMap(
+    (op) => runVariantOp(draft, op, args, args.pinned?.(op) ?? pins.get(op)).warnings ?? []
+  )
+  return { warnings }
+}
+
+/** Runs one op on an ordinary blueprint, and returns its warnings. */
+function applyToBlueprint(draft: EditState, op: AgentOp, args: ApplyOpsArgs): readonly string[] {
+  if (isVariantOp(op)) throw new CommandRejected('This document is not a variant.')
+  if (isInstanceOp(op)) return runInstanceOp(draft, op, args)?.warnings ?? []
+  // A variant document whose base is not given.
+  if (draft.links.variant) throw new CommandRejected(VARIANT_READ_ONLY)
+  const instances = plain(draft.links.instances ?? [])
+  const envelope = draft.envelope
+  const before = instances.length ? plain(envelope) : undefined
+  const warnings = isParameterOp(op)
+    ? (runParameterOp(draft, op, args)?.warnings ?? [])
+    : stepsOf(envelope, op, { ...args, locked: lockedMembers(instances) }).flatMap(
+        ([command, stepArgs]) => command.run(envelope, stepArgs as never)?.warnings ?? []
+      )
+  const problem = before && lockProblem(before, plain(envelope), instances)
+  if (problem) throw new CommandRejected(problem)
+  return warnings
+}
 
 export interface OpResult {
   ok: boolean
@@ -665,8 +669,8 @@ export function describeOp(
 ): string {
   if (isInstanceOp(op)) return describeInstanceOp(op, names)
   if (isParameterOp(op)) return describeParameterOp(op, result?.parameter)
-  const n = (list: readonly number[]): string =>
-    list.length === 1 ? `entity ${list[0]}` : `${list.length} entities`
+  if (isVariantOp(op)) return describeVariantOp(op)
+  const n = entitiesText
   switch (op.op) {
     case 'place': {
       const recipe = op.recipe ? ` (${op.recipe})` : ''
@@ -681,12 +685,6 @@ export function describeOp(
     case 'delete':
       // On a variant, as its command's label (10 § Excluded entities).
       return `${names?.variant ? 'Exclude' : 'Delete'} ${n(op.entities)}`
-    case 'include_entities':
-      return `Include ${n(op.entities)} of the base`
-    case 'clear_variant_entity':
-      return `Inherit the settings of ${n(op.entities)}`
-    case 'set_variant_meta':
-      return `${op.value === null ? 'Inherit' : 'Set'} ${op.field}`
     case 'move':
       return `Move ${n(op.entities)} by ${op.dx}, ${op.dy}`
     case 'rotate':

@@ -378,9 +378,8 @@ export const useDocuments = create<DocumentState>()(
       }
       if (doc.base && !isStateCommand(command)) {
         // An entity edit becomes the variant's own settings (10 § Entity settings).
-        const { variant } = doc.links
-        if (!variant) return { ok: false, message: VARIANT_READ_ONLY }
-        const own = ownSettings(doc.base.envelope, variant, doc.envelope, command, args)
+        const { base, links, envelope } = doc
+        const own = ownSettings(base.envelope, links.variant, envelope, command, args)
         if (!own.ok) return own
         const result = get().runCommandIn(docId, setVariantEntities, own.args)
         return result.ok ? { ...result, warnings: own.warnings } : result
