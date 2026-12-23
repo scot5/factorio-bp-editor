@@ -248,7 +248,7 @@ In `src/core/edit/subbp.ts`. They take `{ path, … , lookup }` like the entity 
 - **Export** is unchanged: the parent's materialised blueprint, renumbered as in 05 § Export. Links are never exported.
 - **Copy** of instance entities copies plain entities (the clipboard is a string, 05 § Copy and paste). Pasting does not make instances (§ Not yet). **New blueprint from the selection** makes plain entities too.
 - **Analysis, diff and the circuit debugger** work on the materialised blueprint, unchanged.
-- **Agent:** read tools see the materialised blueprint. Write proposals that touch members are refused when they are applied, with the lock message. Placing instances is not an agent tool yet. The context block lists the blueprint's instances by title, `list_instances` and the `instances` of `query_entities` say which entities are members, and the `sub-blueprints` guide (07 § Guides) explains the lock and what to edit instead.
+- **Agent:** read tools see the materialised blueprint. Entity ops that touch members are refused when they are applied, with the lock message. The agent finds sources with `search_library` and places, moves, turns, mirrors, deletes, swaps, updates and detaches whole instances, and sets their own parameters, with the instance ops of `propose_edits` (07 § Write tools), which run the commands above; proposals draft the links with the envelope, so `draft: true` reads show the result. Relink stays a user action. The context block lists the blueprint's instances by title, `list_instances` and the `instances` of `query_entities` say which entities are members, and the `sub-blueprints` guide (07 § Guides) explains the lock and the instance ops.
 
 ## Implementation layout
 
@@ -292,7 +292,7 @@ Each step is one PR. 10's step 1 (the edit state) comes first.
 
 - Per-instance changes of a member's settings that are no parameter value (a station name, say; a variant can, 10 § Entity settings) (#153).
 - Setting own parameters on several selected instances at once (#152).
-- Pasting instances, duplicating an instance with a shortcut, and agent tools for sub-blueprints. Agent tools: #141.
+- Pasting instances, and duplicating an instance with a shortcut.
 - An analysis breakdown per sub-blueprint.
 
 ## Open questions

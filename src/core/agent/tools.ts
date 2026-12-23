@@ -42,6 +42,7 @@ import { BeltToolRefused, checkBalancerTool, findBalancerTool, traceBeltTool } f
 import { CircuitToolRefused, explainNetworkTool } from './circuit-tools'
 import { GUIDE_TOPICS, GUIDES } from './guides'
 import { blueprintFromJson, blueprintFromString, IMPORT_BLUEPRINT, ImportRefused } from './import'
+import { MAX_LIBRARY_PAGE, searchLibrary, type LibraryToolHost } from './library-search'
 import { AGENT_OP, type AgentOp } from './ops'
 import { instanceRows, instancesAmong, memberIndex, parameterRows } from './structures'
 
@@ -77,6 +78,8 @@ export interface ToolContext {
   instances?: readonly Instance[]
   /** Only for a variant document: its base's title (10). */
   variantOf?: string
+  /** The library, for `search_library`; absent: the tool lists nothing. */
+  library?: LibraryToolHost
 }
 
 /** What the `sim_*` tools see of the circuit debugger. */
@@ -218,9 +221,20 @@ export const TOOL_INPUTS = {
       .min(1)
       .max(100)
       .optional()
-      .describe('One instance’s id: also lists its members’ entity_numbers.')
+      .describe('One instance’s id: also lists its members’ entity_numbers.'),
+    draft
   }),
   get_parameters: z.object({}),
+  search_library: z.object({
+    query: z
+      .string()
+      .max(200)
+      .optional()
+      .describe('Text in the title, description, folder or base title; omit to list all.'),
+    kind: z.enum(['blueprint', 'variant']).optional(),
+    offset: z.int().nonnegative().optional(),
+    limit: z.int().positive().max(MAX_LIBRARY_PAGE).optional()
+  }),
   trace_belt: z.object({
     entity_number: z.int().positive(),
     upstream: z.boolean().optional().describe('Follow the line back to where it starts instead.'),
@@ -332,6 +346,8 @@ export const TOOL_DESCRIPTIONS: Readonly<Record<ToolName, string>> = {
     'The guide for one topic of the index in your instructions: the rules and editor features for working on it. Read it once per session before working on that topic.',
   list_instances:
     'The blueprint’s sub-blueprint instances: id, title, source entry, placement, bounding box, entity and tile counts, and whether it has own parameters. With id, that instance only, with its members’ entity_numbers. Members are locked (get_guide sub-blueprints).',
+  search_library:
+    'The library blueprints and variants you can place as sub-blueprints (place_instance): id, title, kind, folder, variant_of, and a summary read from each: entity and tile counts, box and size in the source’s own coordinates, entity counts by name, and its parameters by index. Entries you cannot place here are marked cannot_place. Paged with offset and limit (default 20). Never a string.',
   get_parameters:
     'The blueprint’s parameter entries in order (id or number, placeholder, name, value, formula, variable, dependency, whether the game asks for it) and the entity_numbers whose settings use each (get_guide parameters).',
   trace_belt:
@@ -346,7 +362,7 @@ export const TOOL_DESCRIPTIONS: Readonly<Record<ToolName, string>> = {
   render_snapshot:
     'A PNG of the canvas as the user sees it (the blueprint, current view). Only available when the user allows screenshots.',
   propose_edits:
-    'Propose edits to the blueprint as a list of ops (place, place_line for a straight run of belts, pipes or walls, copy to repeat entities with their wires, delete, move, rotate, mirror, set_recipe, set_quality, set_modules, set_property, set_tiles, connect_wire, disconnect_wire). Entities are named by entity_number. Nothing changes until the user accepts. Calls add to the open proposal; each op is checked and the result lists refused ops, created entity_numbers (created_entities for place_line and copy), the diff and warnings before and after.',
+    'Propose edits to the blueprint as a list of ops (place, place_line for a straight run of belts, pipes or walls, copy to repeat entities with their wires, delete, move, rotate, mirror, set_recipe, set_quality, set_modules, set_property, set_tiles, connect_wire, disconnect_wire), and ops on whole sub-blueprint instances by id (place_instance from a search_library entry, move_instance, rotate_instance, mirror_instance, delete_instance, swap_instance, update_instance, set_instance_parameters, detach_instance; get_guide sub-blueprints). Entities are named by entity_number. Nothing changes until the user accepts. Calls add to the open proposal; each op is checked and the result lists refused ops, created entity_numbers (created_entities for place_line, copy and place_instance, which also gives the new instance id), the diff and warnings before and after.',
   propose_import:
     'Propose replacing the blueprint with a whole new one (for redesigns): plain blueprint JSON in blueprint, or a blueprint string the user gave you in string. Replaces any open proposal. Nothing changes until the user accepts; the result shows the diff and warnings before and after.',
   discard_proposal: 'Withdraw the open proposal.',
@@ -423,6 +439,7 @@ const RUNNERS: { [N in ToolName]: Runner<N> } = {
     return { instances: rows }
   },
   get_parameters: (ctx) => ({ parameters: parameterRows(blueprintOf(ctx).node.payload) }),
+  search_library: (ctx, args) => searchLibrary(ctx.library, args, lookupOf(ctx.db)),
   trace_belt: (ctx, { entity_number, upstream }) =>
     beltTool(() =>
       traceBeltTool(blueprintOf(ctx).layout, typeLookup(ctx), entity_number, upstream ?? false)

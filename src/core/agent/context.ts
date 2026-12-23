@@ -79,7 +79,7 @@ function editorLines(ctx: PromptContext): string[] {
     const n = ctx.instances.length
     const titles = nameCounts(ctx.instances.map((t) => JSON.stringify(t)))
     lines.push(
-      `Sub-blueprints: ${n} ${n === 1 ? 'instance' : 'instances'} (${titles}); their entities are locked (get_guide sub-blueprints).`
+      `Sub-blueprints: ${n} ${n === 1 ? 'instance' : 'instances'} (${titles}); their entities are locked; move, turn, update or delete whole instances with the instance ops (get_guide sub-blueprints).`
     )
   }
   const params = ctx.parameters

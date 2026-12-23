@@ -55,22 +55,32 @@ const SUB_BLUEPRINTS = `# Sub-blueprints
 A sub-blueprint **instance** is a library blueprint (or one of its variants) placed into this blueprint. Its entities are ordinary entities here: they export, analyse and simulate like any other. The editor remembers where they came from, so it can update them when the source changes. The context block says how many instances the blueprint has.
 
 ## Locked
-- The entities of an instance (its members) are locked. An op that changes a member is refused with "Part of sub-blueprint <title>. Edit the source, or detach it.": settings, recipe, modules, quality, moving, turning or deleting it, a wire between two members of one instance, and tiles on the cells the instance placed.
-- An instance moves, turns, mirrors and is deleted only as a whole, by the user; your tools cannot do that yet.
+- The entities of an instance (its members) are locked. An entity op that changes a member is refused with "Part of sub-blueprint <title>. Edit the source, or detach it.": settings, recipe, modules, quality, moving, turning or deleting it, a wire between two members of one instance, and tiles on the cells the instance placed.
+- An instance moves, turns, mirrors and is deleted only as a whole, with the instance ops below.
 
 ## Finding them
 - list_instances gives each instance's id, title, bounding box and placement; list_instances with an id adds its members' entity_numbers.
-- query_entities lists the instances among the entities of the page (instances: id, title, entities, the members' entity_numbers on that page), and get_entity gives an entity's instance. Leave those entities out of your ops.
+- query_entities lists the instances among the entities of the page (instances: id, title, entities, the members' entity_numbers on that page), and get_entity gives an entity's instance. Leave those entities out of your entity ops.
 - Allowed: a wire between a member and an entity outside the instance, and any edit to the blueprint's own entities. A place over an instance keeps the members, and the new entity is left out where they stand.
 
+## Placing one
+1. search_library finds the blueprints and variants you can place: id, title, variant_of, and a summary (box and size in the source's own coordinates, entity counts, parameters by index). Skip entries marked cannot_place.
+2. Pick a free spot (get_ascii_map), then propose_edits with place_instance { entry, x, y, turns?, mirror?, parameters? }. x, y is the offset in whole tiles: the source's box, turned, moves by x, y. The result gives the new instance id and its entity_numbers (created_entities).
+3. Check with draft: true reads: list_instances and query_entities show the placed instance and its members.
+
+## Changing instances
+- move_instance { id, dx, dy }, rotate_instance { id, turn }, mirror_instance { id, axis } and delete_instance { id } work on the whole instance, its tiles too.
+- swap_instance { id, entry } changes its source to the base or another variant of the same base; update_instance { id } brings an out-of-date instance up to date with its source.
+- set_instance_parameters { id, parameters } gives one instance values or names of its own, by the source's parameter index ([{ index, value?, name? }]; null for a value or name goes back to the source's); parameters: null drops them all.
+- detach_instance { id } turns it into plain entities for good and ends the link to the source. Ask the user first, and never suggest it as the easy way out.
+- An instance placed in this proposal can be named by its id in later ops of the same proposal.
+
 ## Working with instances
-- Change what is around the instances with propose_edits. Leave the members alone.
 - When the fix belongs inside an instance, say so: the user opens its source from the library, changes it and saves, and the editor offers to update every blueprint that uses it.
-- Never suggest Detach as the easy way out: it turns the instance into plain entities and drops the link for good. Mention it only when the user wants this copy to differ from the source.
 - Do not use propose_import on a blueprint with instances: replacing the blueprint keeps only the instances it can find again whole, and drops the links of the rest.
 
 ## Parameters
-- Placeholders are shared: an instance's parameter-1 is this blueprint's parameter-1, so the game asks for it once for every instance that uses it. A variant that renames the placeholder, or own parameters the user sets on one instance, give an instance a parameter of its own.
+- Placeholders are shared: an instance's parameter-1 is this blueprint's parameter-1, so the game asks for it once for every instance that uses it. A variant that renames the placeholder, or own parameters set on one instance, give an instance a parameter of its own.
 - The blueprint lists the parameters of its instances like its own (get_parameters). See get_guide parameters.`
 
 const VARIANTS = `# Variants
@@ -215,7 +225,8 @@ export const GUIDES = {
   },
   'sub-blueprints': {
     title: 'Sub-blueprints',
-    summary: 'locked instances of library blueprints, what you may edit around them',
+    summary:
+      'locked instances of library blueprints: placing, moving, updating them, editing around them',
     body: SUB_BLUEPRINTS
   },
   variants: {

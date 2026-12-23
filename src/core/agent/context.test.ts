@@ -69,7 +69,7 @@ describe('contextBlock', () => {
     })
     expect(block.split('\n').slice(2, 5)).toEqual([
       'Variant of "Unloader": the layout comes from the base, and you cannot change a variant (get_guide variants).',
-      'Sub-blueprints: 3 instances ("Iron unloader" ×2, "Coal loader" ×1); their entities are locked (get_guide sub-blueprints).',
+      'Sub-blueprints: 3 instances ("Iron unloader" ×2, "Coal loader" ×1); their entities are locked; move, turn, update or delete whole instances with the instance ops (get_guide sub-blueprints).',
       'Parameters: 3 (2 id, 1 number) (get_guide parameters).'
     ])
     const plain = contextBlock({
