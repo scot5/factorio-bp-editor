@@ -89,6 +89,7 @@ Tick each `done` item you met. If you could not meet one, say why in the PR, and
 - `git push -u origin <branch>`, then `gh pr create --base main` with:
   - a title that says what changed;
   - a body with a short summary, `Fixes #<n>`, how you tested, a `Follow-ups` heading listing the issues you filed (if any), and the attribution line the session gives for PRs.
+- Then follow "Review bots" in CLAUDE.md. With `all`, skip its CodeRabbit step: do not request a review, and go on to the next issue once SonarCloud is clean.
 
 ## 7. When an issue cannot be finished
 
