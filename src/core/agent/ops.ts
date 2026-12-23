@@ -36,7 +36,7 @@ import { rootNode, type Blueprint, type BlueprintEntity } from '../model'
 import { rootBlueprint } from '../edit/item'
 import { lockedMembers, lockProblem } from '../subbp/lock'
 import type { Instance } from '../subbp'
-import { parameterTitle, parameterWarnings, type BaseParameter } from '../variants'
+import { parameterTitle, parameterWarnings } from '../variants'
 import { canRotate, type PrototypeDb, type PrototypeLookup } from '../prototypes'
 import {
   describeInstanceOp,
@@ -510,7 +510,7 @@ export function runOps(
   let current = envelope
   let currentLinks = links
   // Warnings about the parameters list that each parameter op brought (05 § Parameters).
-  const brought: { out: OpResult; warnings: string[] }[] = []
+  const brought: BroughtWarnings[] = []
   const results = ops.map((op): OpResult => {
     const spot = op.op === 'place' ? placed(current, op, ctx) : undefined
     const bulk = op.op === 'place_line' || op.op === 'copy'
@@ -519,12 +519,7 @@ export function runOps(
     const parameter = isParameterOp(op) ? parameterState(current, op, ctx) : undefined
     const args = { ...ctx, ops: [op], label: '' }
     const result = execute(current, emptyHistory(), applyAgentOps, args, { links: currentLinks })
-    if (!result.ok)
-      return {
-        ok: false,
-        error: result.message,
-        ...(parameter?.target ? { parameter: parameterTitle(parameter.target) } : {})
-      }
+    if (!result.ok) return { ok: false, error: result.message, ...parameter?.title }
     current = result.envelope
     currentLinks = result.links
     const out: OpResult = { ok: true }
@@ -536,18 +531,7 @@ export function runOps(
       }
     }
     if (result.warnings.length > 0) out.warnings = result.warnings
-    if (isParameterOp(op) && parameter?.target) {
-      const { target, used, warnings } = parameter
-      const after = rootBlueprint(current)
-      const index = parameterIndexAfter(op, target, after)
-      out.parameter = parameterTitle(target)
-      if (index !== undefined) out.parameter_index = index
-      out.used_by = used
-      brought.push({
-        out,
-        warnings: parameterWarnings(after).filter((w) => !warnings.includes(w))
-      })
-    }
+    if (parameter) brought.push(parameter.finish(current, out))
     if (spot) {
       const created = blueprintEntities(current)[placedIndex(current, spot)]
       if (created) out.created = created.entity_number
@@ -559,29 +543,49 @@ export function runOps(
     }
     return out
   })
-  // Only what still holds in the whole draft: a later op may have put it right.
-  const left = new Set(
-    brought.some((b) => b.warnings.length) ? parameterWarnings(rootBlueprint(current)) : []
-  )
-  for (const { out, warnings } of brought) {
-    const kept = warnings.filter((w) => left.has(w))
-    if (kept.length) out.warnings = [...(out.warnings ?? []), ...kept]
-  }
+  addBroughtWarnings(current, brought)
   return { envelope: current, links: currentLinks, results }
 }
 
-/** What a parameter op is about, before it runs. */
+/** An op's result, and the warnings about the parameters list that the op brought. */
+interface BroughtWarnings {
+  out: OpResult
+  warnings: string[]
+}
+
+/** What a parameter op is about before it runs; `finish` adds it to the op's result afterwards. */
 function parameterState(
   envelope: BlueprintEnvelope,
   op: ParameterOp,
   ctx: OpContext
-): { target: BaseParameter | undefined; used: number[]; warnings: string[] } {
-  const blueprint = rootBlueprint(envelope)
-  const target = parameterTarget(blueprint, op, ctx)
+): {
+  title: Pick<OpResult, 'parameter'>
+  finish(after: BlueprintEnvelope, out: OpResult): BroughtWarnings
+} {
+  const before = rootBlueprint(envelope)
+  const target = parameterTarget(before, op, ctx)
+  const title = target ? { parameter: parameterTitle(target) } : {}
   return {
-    target,
-    used: target ? usedBy(blueprint, target) : [],
-    warnings: parameterWarnings(blueprint)
+    title,
+    finish(envelopeAfter, out) {
+      const after = rootBlueprint(envelopeAfter)
+      const old = new Set(parameterWarnings(before))
+      const index = target && parameterIndexAfter(op, target, after)
+      Object.assign(out, title)
+      if (index !== undefined) out.parameter_index = index
+      if (target) out.used_by = usedBy(before, target)
+      return { out, warnings: parameterWarnings(after).filter((w) => !old.has(w)) }
+    }
+  }
+}
+
+/** Adds the brought warnings that still hold in the whole draft: a later op may put one right. */
+function addBroughtWarnings(draft: BlueprintEnvelope, brought: readonly BroughtWarnings[]): void {
+  if (!brought.some((b) => b.warnings.length > 0)) return
+  const left = new Set(parameterWarnings(rootBlueprint(draft)))
+  for (const { out, warnings } of brought) {
+    const kept = warnings.filter((w) => left.has(w))
+    if (kept.length > 0) out.warnings = [...(out.warnings ?? []), ...kept]
   }
 }
 
@@ -592,9 +596,9 @@ const instanceIds = (links: DocumentLinks): string[] => (links.instances ?? []).
  * canvas (07 § Proposal review): the entity a `place` created, both ends of a
  * wire, the members of the instance an instance op placed or changed (in the
  * draft's `instances`), the entities whose settings use a parameter, the
- * listed entities otherwise. Nothing for a refused
- * op, a delete (deleted entities are not in the draft) or a detach (its
- * entities are no instance's any more).
+ * listed entities otherwise. Nothing for a refused op, a delete (deleted
+ * entities are not in the draft) or a detach (its entities are no instance's
+ * any more).
  */
 export function opEntities(
   op: AgentOp,
